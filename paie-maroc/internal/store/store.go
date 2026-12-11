@@ -1001,6 +1001,7 @@ ON CONFLICT(period, employee_id) DO UPDATE SET
 	gross_centimes=excluded.gross_centimes,
 	exempt_centimes=excluded.exempt_centimes,
 	advance_centimes=excluded.advance_centimes,
+	snapshot_json='',
 	updated_at=CURRENT_TIMESTAMP`
 
 // checkUniqueIdentifiers refuses a CIN, CNSS number or RIB already used by another

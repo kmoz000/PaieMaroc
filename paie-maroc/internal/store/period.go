@@ -259,6 +259,9 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if err != nil {
 		return err
 	}
+	if err := checkUniqueIdentifiers(ctx, tx, master); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(master)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}

@@ -968,7 +968,12 @@ func (app *App) beginADMSImport(ctx context.Context, serial string) (pointerserv
 	if configured, err := netip.ParseAddr(strings.TrimSpace(device.Host)); err == nil {
 		remote, err := netip.ParseAddr(pointerservice.RemoteIPFromContext(ctx))
 		if err != nil || remote.Unmap() != configured.Unmap() {
-			return nil, errors.New("pointeuse PUSH / ADMS : adresse IP différente de celle configurée")
+			// The device keeps its punches and retries; surface the refusal on the device
+			// card so a DHCP/NAT address change is noticed and the address corrected.
+			refusal := fmt.Errorf("pointeuse PUSH / ADMS %s : envoi refusé depuis %s, adresse configurée %s — mettez à jour l'adresse IP de la pointeuse (les pointages restent en mémoire sur l'appareil)",
+				serial, pointerservice.RemoteIPFromContext(ctx), configured)
+			app.store.RecordAttendanceSyncError(ctx, device.ID, refusal)
+			return nil, refusal
 		}
 	}
 	session, err := app.store.BeginAttendanceImport(ctx, device.ID)

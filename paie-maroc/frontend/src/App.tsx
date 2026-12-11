@@ -4440,7 +4440,7 @@ function EmployeeDialog({
             }
             error={errors.dependants}
             min={0}
-            max={6}
+            max={20}
           />
           <div className="span-two">
             <TextField

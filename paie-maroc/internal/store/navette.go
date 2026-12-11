@@ -409,7 +409,7 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 			continue
 		}
 		result, err := tx.ExecContext(ctx,
-			`UPDATE payroll_entries SET days_worked = ?, updated_at = CURRENT_TIMESTAMP WHERE period = ? AND employee_id = ?`,
+			`UPDATE payroll_entries SET days_worked = ?, snapshot_json = '', updated_at = CURRENT_TIMESTAMP WHERE period = ? AND employee_id = ?`,
 			row.PaidDays, month, row.EmployeeID)
 		if err != nil {
 			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)

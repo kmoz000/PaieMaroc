@@ -3644,7 +3644,19 @@ td span small {
 }
 
 .payslip-dialog {
-  width: min(980px, 96vw);
+  width: min(1180px, 96vw);
+  max-width: none;
+}
+.payslip-dialog .sage-payslip {
+  min-width: 0;
+  overflow-x: auto;
+}
+.payslip-dialog .sage-payslip table {
+  table-layout: auto;
+}
+.payslip-dialog .sage-payslip th,
+.payslip-dialog .sage-payslip td {
+  padding: 3px 5px;
 }
 /* Dialog footer: actions on the right, separated from the content */
 .dialog-foot {
@@ -4533,4 +4545,15 @@ td span small {
 .settings-stack {
   display: grid;
   gap: var(--space-4);
+}
+@media print {
+  /* Fit the ~1100 px Sage sheet on an A4 page (≈ 720 px printable). */
+  .payslip-dialog .sage-payslip {
+    zoom: 0.64;
+    overflow: visible !important;
+  }
+  .payslip-dialog .sage-payslip th,
+  .payslip-dialog .sage-payslip td {
+    white-space: normal;
+  }
 }

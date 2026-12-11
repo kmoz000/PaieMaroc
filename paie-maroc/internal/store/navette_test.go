@@ -193,3 +193,36 @@ func TestNavetteCSVRoundTrip(t *testing.T) {
 		t.Fatal("unknown code imported")
 	}
 }
+
+func TestApplyNavetteToReopenedPeriodUpdatesFrozenRow(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	seedNavetteEmployee(t, database, "EMP-001", "168764721", "DIM")
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-09"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.ClosePeriod(ctx, "2026-09"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.ReopenPeriod(ctx, "2026-09"); err != nil {
+		t.Fatal(err)
+	}
+	entries := []store.NavetteEntry{}
+	for day := 1; day <= 10; day++ {
+		entries = append(entries, store.NavetteEntry{EmployeeID: "EMP-001", Day: day, Code: "P"})
+	}
+	if _, err := database.SaveNavetteBulk(ctx, "", "2026-09", entries); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ApplyNavetteToPeriod(ctx, "SITE-01", "2026-09"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := database.ListPeriodEmployees(ctx, "2026-09", "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Items[0].DaysWorked != 10 {
+		t.Fatalf("navette ignored on a reopened month: days = %d, want 10", page.Items[0].DaysWorked)
+	}
+}

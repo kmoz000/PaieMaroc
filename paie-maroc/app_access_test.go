@@ -104,6 +104,7 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 		CNSS: "123456789", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "CASA"}
 	rabat := casa
 	rabat.ID, rabat.SiteID = "EMP-0002", "RABAT"
+	rabat.CIN, rabat.CNSS, rabat.RIB = "BK654321", "213456785", "011780000099998888777797"
 	for _, employee := range []payroll.Employee{casa, rabat} {
 		if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 			t.Fatal(err)
