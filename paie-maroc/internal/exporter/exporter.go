@@ -41,6 +41,7 @@ type Request struct {
 	Period      string              `json:"period"`
 	ExecutionAt time.Time           `json:"executionAt"`
 	BatchNumber int                 `json:"batchNumber"`
+	Sage        SageConfig          `json:"sage"`
 }
 
 // File is the generated artifact and its control metadata.
@@ -68,6 +69,10 @@ func Generate(request Request) (File, error) {
 		return generateISO20022(request)
 	case FormatCNSSControl:
 		return generateCNSSControl(request)
+	case FormatSage100:
+		return generateSage100(request)
+	case FormatLivrePaie:
+		return generateLivrePaie(request)
 	default:
 		return File{}, fmt.Errorf("format d'export non pris en charge: %q", request.Format)
 	}

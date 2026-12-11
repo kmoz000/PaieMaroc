@@ -1,5 +1,5 @@
 html {
-  background: #f6f9fc;
+  background: var(--bg);
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -10,13 +10,8 @@ body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  font-family:
-    Inter,
-    ui-sans-serif,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
 }
 #root {
@@ -32,10 +27,10 @@ select {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #0874dc;
+  outline: 2px solid var(--brand-blue);
   outline-offset: 2px;
 }
 ::selection {
-  color: #fff;
-  background: #0874dc;
+  color: var(--gray-0);
+  background: var(--brand-blue);
 }

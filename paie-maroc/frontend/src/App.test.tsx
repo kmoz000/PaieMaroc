@@ -55,6 +55,7 @@ describe("employee dialog", () => {
   it("shows validation feedback inside the open dialog", async () => {
     const user = userEvent.setup();
     render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Préparer la paie/ }, { timeout: 2000 }));
 
     await user.click(
       await screen.findByRole("button", { name: "Ajouter" }, { timeout: 2000 }),
@@ -73,6 +74,7 @@ describe("employee dialog", () => {
   it("keeps a newly saved employee visible in the browser preview", async () => {
     const user = userEvent.setup();
     render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Préparer la paie/ }, { timeout: 2000 }));
 
     await user.click(
       await screen.findByRole("button", { name: "Ajouter" }, { timeout: 2000 }),
@@ -193,5 +195,52 @@ PersistentKeepalive = 25` } },
     await user.click(screen.getByRole("button", { name: "Analyser et remplir" }));
     expect(screen.getByLabelText(/\[Interface\] PrivateKey/)).toHaveValue("interface-private");
     expect(screen.getByLabelText(/\[Peer\] PublicKey/)).toHaveValue("gateway-public");
+  });
+});
+
+describe("Moroccan payroll & interactive manual pointing", () => {
+  it("opens the Moroccan Art. 370 payslip and Livre de paie", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Préparer la paie/ }, { timeout: 2000 }));
+
+    const bulletinButtons = await screen.findAllByRole("button", { name: "Bulletin" }, { timeout: 2000 });
+    await user.click(bulletinButtons[0]);
+    expect(screen.getByRole("dialog", { name: /Bulletin de paie/ })).toBeVisible();
+    expect(screen.getByText(/Code du travail Art. 370/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Fermer" }));
+
+    await user.click(screen.getByRole("button", { name: /Exports bancaires/ }));
+    expect(screen.getByRole("button", { name: /Bordereau CNSS/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Livre de paie \(Art/ }));
+    expect(screen.getByRole("heading", { name: /Livre de paie/ })).toBeVisible();
+  });
+
+  it("supports interactive manual pointing grid and Moroccan leaves", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Journal de pointage/ }, { timeout: 2000 }));
+    expect(screen.getByText("POINTAGE MANUEL INTERACTIF")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Grille interactive" }));
+    expect(screen.getByText(/Cliquez sur une cellule pour pointer/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Congés & absences" }));
+    expect(screen.getByRole("heading", { name: "Congés & Absences" })).toBeVisible();
+    expect(screen.getByText("DROIT ANNUEL")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "État Navette" }));
+    expect(screen.getByRole("heading", { name: /État Navette Pointage/ })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Exports bancaires/ }));
+    expect(screen.getByRole("button", { name: /Sage 100 Compta i7/ })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Multi-Sites & Synchro/ }));
+    expect(screen.getByRole("heading", { name: /Sites & Synchro Live/ })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Accès & utilisateurs/ }));
+    expect(screen.getAllByRole("button", { name: "Pause" })[0]).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /Modules/ })[0]).toBeVisible();
   });
 });

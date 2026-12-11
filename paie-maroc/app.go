@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -401,13 +404,25 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if err != nil {
 		return exporter.StreamResult{}, fmt.Errorf("création du fichier: %w", err)
 	}
+	walker := app.store.WalkPayroll
+	if period := strings.TrimSpace(input.Period); period != "" {
+		walker = func(ctx context.Context, yield func(payroll.Result) error) error {
+			return app.store.WalkPeriodEmployees(ctx, period, func(emp payroll.Employee) error {
+				res, calcErr := payroll.Calculate(emp)
+				if calcErr != nil {
+					return calcErr
+				}
+				return yield(res)
+			})
+		}
+	}
 	result, streamErr := exporter.Stream(
 		app.ctx,
 		exporter.StreamRequest{
 			Format: input.Format, Company: input.Company, Period: input.Period,
 			ExecutionAt: executionAt, BatchNumber: input.BatchNumber,
 		},
-		app.store.WalkPayroll,
+		walker,
 		output,
 	)
 	closeErr := output.Close()
@@ -509,6 +524,11 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 	if len(input.Employees) > 10_000 {
 		return exporter.File{}, errors.New("utilisez l'export massif sur disque au-delà de 10 000 salariés")
 	}
+	for i := range input.Employees {
+		if input.Employees[i].Period == "" {
+			input.Employees[i].Period = input.Period
+		}
+	}
 	batch, issues := payroll.CalculateBatch(input.Employees)
 	if len(issues) > 0 {
 		return exporter.File{}, fmt.Errorf(
@@ -529,6 +549,7 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 		Period:      input.Period,
 		ExecutionAt: executionAt,
 		BatchNumber: input.BatchNumber,
+		Sage:        app.sageConfig(),
 	})
 }
 
@@ -984,6 +1005,73 @@ func safeAttendanceSpreadsheetCell(value string) string {
 	return value
 }
 
+// SummarizeAttendancePeriod aggregates attendance punches, overtime, late minutes,
+// and holiday work for a YYYY-MM month using the configured WorkPolicy.
+func (app *App) SummarizeAttendancePeriod(month string) ([]attendance.PeriodSummaryRow, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return nil, err
+	}
+	month = strings.TrimSpace(month)
+	if len(month) != 7 {
+		return nil, errors.New("mois invalide (format attendu AAAA-MM)")
+	}
+	start, err := time.Parse("2006-01", month)
+	if err != nil {
+		return nil, errors.New("mois invalide (format attendu AAAA-MM)")
+	}
+	from := start.Format("2006-01-02")
+	to := start.AddDate(0, 1, -1).Format("2006-01-02")
+
+	policy, err := app.store.GetAttendanceWorkPolicy(app.ctx)
+	if err != nil {
+		return nil, err
+	}
+	holidaysList, err := app.store.ListAttendanceHolidays(app.ctx, month)
+	if err != nil {
+		return nil, err
+	}
+	holidays := make(map[string]attendance.Holiday, len(holidaysList))
+	for _, h := range holidaysList {
+		holidays[h.Date] = h
+	}
+	var punches []attendance.Punch
+	if err := app.store.WalkAttendancePunches(app.ctx, attendance.PunchFilter{From: from, To: to}, func(p attendance.Punch) error {
+		punches = append(punches, p)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return attendance.SummarizePeriod(punches, holidays, policy), nil
+}
+
+func (app *App) ListEmployeeLeaves(employeeID string) ([]store.LeaveRecord, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return nil, err
+	}
+	return app.store.ListLeaves(app.ctx, employeeID)
+}
+
+func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return store.LeaveRecord{}, err
+	}
+	return app.store.SaveLeave(app.ctx, input)
+}
+
+func (app *App) DeleteEmployeeLeave(id int64) error {
+	if _, err := app.requireAdmin(); err != nil {
+		return err
+	}
+	return app.store.DeleteLeave(app.ctx, id)
+}
+
+func (app *App) GetLeaveBalance(employeeID, refDate string) (store.LeaveBalance, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return store.LeaveBalance{}, err
+	}
+	return app.store.GetLeaveBalance(app.ctx, employeeID, refDate)
+}
+
 func (app *App) setSession(id int64) {
 	app.sessionMu.Lock()
 	app.sessionID = id
@@ -998,8 +1086,11 @@ func (app *App) currentUser() (auth.User, error) {
 		return auth.User{}, errors.New("connexion requise")
 	}
 	user, err := app.store.GetUser(app.ctx, id)
-	if err != nil || !user.Enabled {
+	if err != nil || !user.Enabled || user.Paused {
 		app.setSession(0)
+		if user.Paused {
+			return auth.User{}, errors.New("compte mis en pause par l’administrateur")
+		}
 		return auth.User{}, errors.New("connexion requise")
 	}
 	return user, nil
@@ -1012,6 +1103,17 @@ func (app *App) requireAuthenticated() (auth.User, error) {
 	return app.currentUser()
 }
 
+func (app *App) requireModule(module string) (auth.User, error) {
+	user, err := app.requireAuthenticated()
+	if err != nil {
+		return auth.User{}, err
+	}
+	if !user.HasModuleAccess(module) {
+		return auth.User{}, fmt.Errorf("accès restreint au module %s", module)
+	}
+	return user, nil
+}
+
 func (app *App) requireAdmin() (auth.User, error) {
 	user, err := app.requireAuthenticated()
 	if err != nil {
@@ -1021,4 +1123,140 @@ func (app *App) requireAdmin() (auth.User, error) {
 		return auth.User{}, store.ErrAdminRequired
 	}
 	return user, nil
+}
+
+// Navette Pointage (multi-site monthly attendance matrix)
+func (app *App) ListNavette(siteID, month string) ([]store.NavetteRow, error) {
+	if _, err := app.requireModule("attendance"); err != nil {
+		return nil, err
+	}
+	return app.store.ListNavette(app.ctx, siteID, month)
+}
+
+func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
+	if _, err := app.requireModule("attendance"); err != nil {
+		return err
+	}
+	return app.store.SaveNavetteEntry(app.ctx, entry)
+}
+
+// Multi-Site & Live Sync over WireGuard
+func (app *App) ListSites() ([]store.Site, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return nil, err
+	}
+	return app.store.ListSites(app.ctx)
+}
+
+func (app *App) SaveSite(site store.Site) (store.Site, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return store.Site{}, err
+	}
+	return app.store.SaveSite(app.ctx, site)
+}
+
+func (app *App) DeleteSite(id string) error {
+	if _, err := app.requireAdmin(); err != nil {
+		return err
+	}
+	return app.store.DeleteSite(app.ctx, id)
+}
+
+func (app *App) SyncWithRemoteSite(siteID string) (string, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return "", err
+	}
+	site, err := app.store.SiteByID(app.ctx, siteID)
+	if err != nil {
+		return "", err
+	}
+	if !site.Enabled {
+		return "", errors.New("ce site est désactivé")
+	}
+	if strings.TrimSpace(site.SyncEndpoint) == "" {
+		return "", errors.New("adresse de synchronisation (WireGuard/LAN) manquante")
+	}
+	localSnap, err := app.store.ExportSyncSnapshot(app.ctx, "SITE-01")
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(localSnap)
+	if err != nil {
+		return "", err
+	}
+	endpoint := site.SyncEndpoint
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		endpoint = "http://" + endpoint
+	}
+	transport := &http.Transport{
+		DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+	}
+	if site.UseWireGuard && app.pointerManager != nil {
+		transport.DialContext = app.pointerManager.DialContext
+	}
+	client := &http.Client{Timeout: 15 * time.Second, Transport: transport}
+	req, err := http.NewRequestWithContext(app.ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/api/sync", bytes.NewReader(payload))
+	if err != nil {
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+err.Error())
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if site.SyncToken != "" {
+		req.Header.Set("Authorization", "Bearer "+site.SyncToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+err.Error())
+		return "", fmt.Errorf("échec connexion site %s: %w", site.Name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		msg := fmt.Sprintf("HTTP %d", resp.StatusCode)
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+msg)
+		return "", fmt.Errorf("réponse distante invalide (%s)", msg)
+	}
+	var remoteSnap store.SyncSnapshot
+	if err := json.NewDecoder(resp.Body).Decode(&remoteSnap); err != nil {
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: décodage")
+		return "", err
+	}
+	applied, err := app.store.ApplySyncSnapshot(app.ctx, remoteSnap)
+	if err != nil {
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+err.Error())
+		return "", err
+	}
+	status := fmt.Sprintf("ok (%d enregistrements)", applied)
+	app.store.RecordSiteSyncStatus(app.ctx, site.ID, status)
+	return fmt.Sprintf("Synchronisation %s réussie : %d enregistrement(s) fusionné(s).", site.Name, applied), nil
+}
+
+func (app *App) ExportLocalSyncSnapshot() (store.SyncSnapshot, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return store.SyncSnapshot{}, err
+	}
+	return app.store.ExportSyncSnapshot(app.ctx, "SITE-01")
+}
+
+func (app *App) ImportRemoteSyncSnapshot(snap store.SyncSnapshot) (int, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return app.store.ApplySyncSnapshot(app.ctx, snap)
+}
+
+// Multi-user pause & module access control
+func (app *App) SetUserPaused(id int64, paused bool) error {
+	actor, err := app.requireAdmin()
+	if err != nil {
+		return err
+	}
+	return app.store.SetUserPaused(app.ctx, actor.ID, id, paused)
+}
+
+func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) error {
+	actor, err := app.requireAdmin()
+	if err != nil {
+		return err
+	}
+	return app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs)
 }

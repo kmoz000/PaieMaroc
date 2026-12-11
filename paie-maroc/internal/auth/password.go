@@ -33,20 +33,43 @@ var (
 
 // User is the safe, public representation of a local account.
 type User struct {
-	ID          int64  `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Role        string `json:"role"`
-	Enabled     bool   `json:"enabled"`
-	CreatedAt   string `json:"createdAt"`
-	LastLoginAt string `json:"lastLoginAt"`
+	ID             int64    `json:"id"`
+	Username       string   `json:"username"`
+	DisplayName    string   `json:"displayName"`
+	Role           string   `json:"role"`
+	Enabled        bool     `json:"enabled"`
+	Paused         bool     `json:"paused"`
+	AllowedModules []string `json:"allowedModules"`
+	SiteIDs        []string `json:"siteIds"`
+	CreatedAt      string   `json:"createdAt"`
+	LastLoginAt    string   `json:"lastLoginAt"`
+}
+
+func (u User) HasModuleAccess(module string) bool {
+	if !u.Enabled || u.Paused {
+		return false
+	}
+	if u.Role == RoleAdmin {
+		return true
+	}
+	if len(u.AllowedModules) == 0 {
+		return true
+	}
+	for _, m := range u.AllowedModules {
+		if m == "*" || m == module {
+			return true
+		}
+	}
+	return false
 }
 
 type CreateInput struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Password    string `json:"password"`
-	Role        string `json:"role"`
+	Username       string   `json:"username"`
+	DisplayName    string   `json:"displayName"`
+	Password       string   `json:"password"`
+	Role           string   `json:"role"`
+	AllowedModules []string `json:"allowedModules,omitempty"`
+	SiteIDs        []string `json:"siteIds,omitempty"`
 }
 
 func NormalizeUsername(value string) string {

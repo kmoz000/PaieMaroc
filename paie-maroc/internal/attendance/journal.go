@@ -240,6 +240,71 @@ func SummarizeDay(punches []Punch, policy WorkPolicy, holiday bool) DailySummary
 	return result
 }
 
+// PeriodSummaryRow aggregates attendance metrics for one employee over a date range.
+type PeriodSummaryRow struct {
+	EmployeeID         string `json:"employeeId"`
+	EmployeeName       string `json:"employeeName"`
+	DaysWorked         int    `json:"daysWorked"`
+	WorkedMinutes      int    `json:"workedMinutes"`
+	LateMinutes        int    `json:"lateMinutes"`
+	OvertimeMinutes    int    `json:"overtimeMinutes"`
+	HolidayMinutes     int    `json:"holidayMinutes"`
+	AnomalyCount       int    `json:"anomalyCount"`
+	SuggestedDaysCount int    `json:"suggestedDaysCount"`
+}
+
+// SummarizePeriod groups punches by employee and day, runs SummarizeDay, and aggregates totals.
+func SummarizePeriod(punches []Punch, holidays map[string]Holiday, policy WorkPolicy) []PeriodSummaryRow {
+	type empDayKey struct {
+		empID string
+		date  string
+	}
+	byEmpDay := map[empDayKey][]Punch{}
+	empNames := map[string]string{}
+	for _, p := range punches {
+		if p.EmployeeID == "" || len(p.OccurredAt) < 10 {
+			continue
+		}
+		day := p.OccurredAt[:10]
+		k := empDayKey{empID: p.EmployeeID, date: day}
+		byEmpDay[k] = append(byEmpDay[k], p)
+		if empNames[p.EmployeeID] == "" && p.EmployeeName != "" {
+			empNames[p.EmployeeID] = p.EmployeeName
+		}
+	}
+
+	agg := map[string]*PeriodSummaryRow{}
+	for k, dayPunches := range byEmpDay {
+		h, isHol := holidays[k.date]
+		isPaidHoliday := isHol && h.Paid
+		summary := SummarizeDay(dayPunches, policy, isPaidHoliday)
+		row, ok := agg[k.empID]
+		if !ok {
+			row = &PeriodSummaryRow{
+				EmployeeID:   k.empID,
+				EmployeeName: empNames[k.empID],
+			}
+			agg[k.empID] = row
+		}
+		if summary.WorkedMinutes > 0 {
+			row.DaysWorked++
+		}
+		row.WorkedMinutes += summary.WorkedMinutes
+		row.LateMinutes += summary.LateMinutes
+		row.OvertimeMinutes += summary.OvertimeMinutes
+		row.HolidayMinutes += summary.HolidayMinutes
+		row.AnomalyCount += len(summary.Anomalies)
+	}
+
+	out := make([]PeriodSummaryRow, 0, len(agg))
+	for _, row := range agg {
+		row.SuggestedDaysCount = min(26, row.DaysWorked)
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].EmployeeID < out[j].EmployeeID })
+	return out
+}
+
 func ValidateExportColumns(columns []string) ([]string, error) {
 	allowed := map[string]bool{
 		"employeeId": true, "employeeName": true, "occurredAt": true, "direction": true,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -71,11 +72,19 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 	if issues := payroll.Validate(employee); len(issues) > 0 {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
-	_, err := store.db.ExecContext(ctx, upsertSQL, employeeArgs(employee)...)
+	employee = withComputedGross(employee)
+	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(employee)...); err != nil {
+		return fmt.Errorf("enregistrement salarié: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
+		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (store *Store) Delete(ctx context.Context, id string) error {
@@ -95,7 +104,7 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 	}
 	prefix = strings.ToUpper(strings.TrimSpace(prefix))
 	query := `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
-		gross_centimes, exempt_centimes, advance_centimes
+		gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees WHERE id > ?`
 	args := []any{cursor}
 	if prefix != "" {
@@ -115,6 +124,7 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 	items := make([]payroll.Employee, 0, limit)
 	for rows.Next() {
 		var employee payroll.Employee
+		var profileJSON string
 		if err := rows.Scan(
 			&employee.ID,
 			&employee.FirstName,
@@ -127,9 +137,14 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 			&employee.GrossCentimes,
 			&employee.ExemptCentimes,
 			&employee.AdvanceCentimes,
+			&employee.HireDate,
+			&employee.JobTitle,
+			&employee.SiteID,
+			&profileJSON,
 		); err != nil {
 			return Page{}, fmt.Errorf("décodage salarié: %w", err)
 		}
+		applyProfileJSON(&employee, profileJSON)
 		items = append(items, employee)
 	}
 	if err := rows.Err(); err != nil {
@@ -152,7 +167,7 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 // retain rows indefinitely; this contract keeps memory usage independent of size.
 func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) error) error {
 	rows, err := store.db.QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib,
-		days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
+		days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("parcours de la paie: %w", err)
@@ -163,13 +178,16 @@ func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) 
 			return err
 		}
 		var employee payroll.Employee
+		var profileJSON string
 		if err := rows.Scan(
 			&employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN, &employee.CNSS,
 			&employee.RIB, &employee.DaysWorked, &employee.Dependants, &employee.GrossCentimes,
-			&employee.ExemptCentimes, &employee.AdvanceCentimes,
+			&employee.ExemptCentimes, &employee.AdvanceCentimes, &employee.HireDate, &employee.JobTitle,
+			&employee.SiteID, &profileJSON,
 		); err != nil {
 			return fmt.Errorf("décodage de la paie: %w", err)
 		}
+		applyProfileJSON(&employee, profileJSON)
 		result, err := payroll.Calculate(employee)
 		if err != nil {
 			return fmt.Errorf("calcul %s: %w", employee.ID, err)
@@ -396,6 +414,10 @@ func (store *Store) prepare() error {
 			gross_centimes INTEGER NOT NULL,
 			exempt_centimes INTEGER NOT NULL,
 			advance_centimes INTEGER NOT NULL,
+			hire_date TEXT NOT NULL DEFAULT '',
+			job_title TEXT NOT NULL DEFAULT '',
+			site_id TEXT NOT NULL DEFAULT 'SITE-01',
+			profile_json TEXT NOT NULL DEFAULT '{}',
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS employees_last_name_idx ON employees(search_last_name, id)`,
@@ -526,11 +548,76 @@ func (store *Store) prepare() error {
 			rules_version TEXT NOT NULL,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) STRICT`,
+		`CREATE TABLE IF NOT EXISTS employee_leaves (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+			leave_type TEXT NOT NULL CHECK(leave_type IN ('conge_paye', 'maladie', 'maternite', 'exceptionnel', 'sans_solde')),
+			start_date TEXT NOT NULL,
+			end_date TEXT NOT NULL,
+			days REAL NOT NULL CHECK(days > 0),
+			status TEXT NOT NULL DEFAULT 'approved' CHECK(status IN ('pending', 'approved', 'rejected')),
+			note TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS employee_leaves_emp_idx ON employee_leaves(employee_id, start_date DESC)`,
+		`CREATE TABLE IF NOT EXISTS sites (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			address TEXT NOT NULL DEFAULT '',
+			cnss_affiliate TEXT NOT NULL DEFAULT '',
+			rib TEXT NOT NULL DEFAULT '',
+			is_local INTEGER NOT NULL DEFAULT 0 CHECK(is_local IN (0, 1)),
+			sync_endpoint TEXT NOT NULL DEFAULT '',
+			sync_token TEXT NOT NULL DEFAULT '',
+			use_wireguard INTEGER NOT NULL DEFAULT 1 CHECK(use_wireguard IN (0, 1)),
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+			last_sync_at TEXT NOT NULL DEFAULT '',
+			last_sync_status TEXT NOT NULL DEFAULT 'never',
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		) STRICT`,
+		`INSERT OR IGNORE INTO sites (id, name, address, is_local, use_wireguard, enabled)
+		 VALUES ('SITE-01', 'Siège principal', '', 1, 1, 1)`,
+		`CREATE TABLE IF NOT EXISTS navette_entries (
+			site_id TEXT NOT NULL DEFAULT 'SITE-01',
+			month TEXT NOT NULL,
+			employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+			day INTEGER NOT NULL CHECK(day BETWEEN 1 AND 31),
+			code TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (month, employee_id, day)
+		) STRICT`,
 	}
 	for _, statement := range statements {
 		if _, err := store.db.Exec(statement); err != nil {
 			return fmt.Errorf("initialisation base: %w", err)
 		}
+	}
+	if err := store.ensureColumn("employees", "hire_date", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("employees", "job_title", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("employees", "site_id", "TEXT NOT NULL DEFAULT 'SITE-01'"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("employees", "profile_json", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("payroll_entries", "variables_json", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("payroll_entries", "snapshot_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("users", "paused", "INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0, 1))"); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("users", "allowed_modules", `TEXT NOT NULL DEFAULT '["*"]'`); err != nil {
+		return err
+	}
+	if err := store.ensureColumn("users", "site_ids", `TEXT NOT NULL DEFAULT '["*"]'`); err != nil {
+		return err
 	}
 	if err := store.ensureColumn("attendance_devices", "transport", "TEXT NOT NULL DEFAULT 'lan' CHECK(transport IN ('lan', 'wireguard'))"); err != nil {
 		return err
@@ -682,11 +769,104 @@ func parseMAD(value string) (int64, error) {
 	return dirhams*100 + centimes, nil
 }
 
+type employeeProfile struct {
+	Department     string `json:"department,omitempty"`
+	ContractType   string `json:"contractType,omitempty"`
+	BirthDate      string `json:"birthDate,omitempty"`
+	Gender         string `json:"gender,omitempty"`
+	MaritalStatus  string `json:"maritalStatus,omitempty"`
+	ChildrenCount  int    `json:"childrenCount,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Phone          string `json:"phone,omitempty"`
+	Email          string `json:"email,omitempty"`
+	PaymentMethod  string `json:"paymentMethod,omitempty"`
+	BankName       string `json:"bankName,omitempty"`
+	MutuelleNumber string `json:"mutuelleNumber,omitempty"`
+	CIMRNumber     string `json:"cimrNumber,omitempty"`
+	CIMRRateBP     int    `json:"cimrRateBp,omitempty"`
+	RestDay        string `json:"restDay,omitempty"`
+
+	BaseSalaryCentimes       int64 `json:"baseSalaryCentimes,omitempty"`
+	MutuelleEmployeeCentimes int64 `json:"mutuelleEmployeeCentimes,omitempty"`
+	MutuelleEmployerCentimes int64 `json:"mutuelleEmployerCentimes,omitempty"`
+	TargetNetCentimes        int64 `json:"targetNetCentimes,omitempty"`
+}
+
+func encodeProfileJSON(e payroll.Employee) string {
+	p := employeeProfile{
+		Department:     strings.TrimSpace(e.Department),
+		ContractType:   strings.TrimSpace(e.ContractType),
+		BirthDate:      strings.TrimSpace(e.BirthDate),
+		Gender:         strings.TrimSpace(e.Gender),
+		MaritalStatus:  strings.TrimSpace(e.MaritalStatus),
+		ChildrenCount:  e.ChildrenCount,
+		Address:        strings.TrimSpace(e.Address),
+		Phone:          strings.TrimSpace(e.Phone),
+		Email:          strings.TrimSpace(e.Email),
+		PaymentMethod:  strings.TrimSpace(e.PaymentMethod),
+		BankName:       strings.TrimSpace(e.BankName),
+		MutuelleNumber: strings.TrimSpace(e.MutuelleNumber),
+		CIMRNumber:     strings.TrimSpace(e.CIMRNumber),
+		CIMRRateBP:     e.CIMRRateBP,
+		RestDay:        strings.TrimSpace(e.RestDay),
+
+		BaseSalaryCentimes:       e.BaseSalaryCentimes,
+		MutuelleEmployeeCentimes: e.MutuelleEmployeeCentimes,
+		MutuelleEmployerCentimes: e.MutuelleEmployerCentimes,
+		TargetNetCentimes:        e.TargetNetCentimes,
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+func applyProfileJSON(e *payroll.Employee, raw string) {
+	if strings.TrimSpace(raw) == "" || raw == "{}" {
+		return
+	}
+	var p employeeProfile
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return
+	}
+	e.Department = p.Department
+	e.ContractType = p.ContractType
+	e.BirthDate = p.BirthDate
+	e.Gender = p.Gender
+	e.MaritalStatus = p.MaritalStatus
+	e.ChildrenCount = p.ChildrenCount
+	e.Address = p.Address
+	e.Phone = p.Phone
+	e.Email = p.Email
+	e.PaymentMethod = p.PaymentMethod
+	e.BankName = p.BankName
+	e.MutuelleNumber = p.MutuelleNumber
+	e.CIMRNumber = p.CIMRNumber
+	e.CIMRRateBP = p.CIMRRateBP
+	e.RestDay = p.RestDay
+	e.BaseSalaryCentimes = p.BaseSalaryCentimes
+	e.MutuelleEmployeeCentimes = p.MutuelleEmployeeCentimes
+	e.MutuelleEmployerCentimes = p.MutuelleEmployerCentimes
+	e.TargetNetCentimes = p.TargetNetCentimes
+}
+
+// profileOverwriteSQL replaces the profile exactly as edited in the UI. The bulk
+// upsert keeps the previous profile when the new one is empty (CSV imports carry
+// no profile), which would otherwise make cleared fields impossible to save.
+const profileOverwriteSQL = `UPDATE employees SET profile_json = ? WHERE id = ?`
+
 func employeeArgs(employee payroll.Employee) []any {
+	siteID := strings.TrimSpace(employee.SiteID)
+	if siteID == "" {
+		siteID = "SITE-01"
+	}
 	return []any{
 		employee.ID, employee.FirstName, employee.LastName, strings.ToUpper(employee.LastName), employee.CIN,
 		digits(employee.CNSS), digits(employee.RIB), employee.DaysWorked, employee.Dependants,
 		employee.GrossCentimes, employee.ExemptCentimes, employee.AdvanceCentimes,
+		strings.TrimSpace(employee.HireDate), strings.TrimSpace(employee.JobTitle),
+		siteID, encodeProfileJSON(employee),
 	}
 }
 
@@ -702,8 +882,8 @@ func digits(value string) string {
 
 const upsertSQL = `INSERT INTO employees (
 	id, first_name, last_name, search_last_name, cin, cnss, rib, days_worked, dependants,
-	gross_centimes, exempt_centimes, advance_centimes
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	first_name=excluded.first_name,
 	last_name=excluded.last_name,
@@ -716,6 +896,10 @@ ON CONFLICT(id) DO UPDATE SET
 	gross_centimes=excluded.gross_centimes,
 	exempt_centimes=excluded.exempt_centimes,
 	advance_centimes=excluded.advance_centimes,
+	hire_date=CASE WHEN excluded.hire_date <> '' THEN excluded.hire_date ELSE employees.hire_date END,
+	job_title=CASE WHEN excluded.job_title <> '' THEN excluded.job_title ELSE employees.job_title END,
+	site_id=CASE WHEN excluded.site_id <> '' THEN excluded.site_id ELSE employees.site_id END,
+	profile_json=CASE WHEN excluded.profile_json <> '{}' THEN excluded.profile_json ELSE employees.profile_json END,
 	updated_at=CURRENT_TIMESTAMP`
 
 const upsertPeriodEntrySQL = `INSERT INTO payroll_entries (

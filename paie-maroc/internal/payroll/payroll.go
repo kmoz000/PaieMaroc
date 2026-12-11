@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
-	RulesVersion = "MA-2026.1"
+	RulesVersion = "MA-2026.2"
 	cnssCap      = int64(600_000)
 )
 
@@ -32,6 +33,39 @@ type Employee struct {
 	GrossCentimes   int64  `json:"grossCentimes"`
 	ExemptCentimes  int64  `json:"exemptCentimes"`
 	AdvanceCentimes int64  `json:"advanceCentimes"`
+	HireDate        string `json:"hireDate,omitempty"`
+	JobTitle        string `json:"jobTitle,omitempty"`
+	SiteID          string `json:"siteId,omitempty"`
+	Department      string `json:"department,omitempty"`
+	ContractType    string `json:"contractType,omitempty"`
+	BirthDate       string `json:"birthDate,omitempty"`
+	Gender          string `json:"gender,omitempty"`
+	MaritalStatus   string `json:"maritalStatus,omitempty"`
+	ChildrenCount   int    `json:"childrenCount,omitempty"`
+	Address         string `json:"address,omitempty"`
+	Phone           string `json:"phone,omitempty"`
+	Email           string `json:"email,omitempty"`
+	PaymentMethod   string `json:"paymentMethod,omitempty"`
+	BankName        string `json:"bankName,omitempty"`
+	MutuelleNumber  string `json:"mutuelleNumber,omitempty"`
+	CIMRNumber      string `json:"cimrNumber,omitempty"`
+	CIMRRateBP      int    `json:"cimrRateBp,omitempty"`
+	RestDay         string `json:"restDay,omitempty"`
+
+	// Period (AAAA-MM) anchors seniority and year-dependent tax rules.
+	Period string `json:"period,omitempty"`
+	// BaseSalaryCentimes switches the employee to itemized pay: gross is built from
+	// the prorated base, overtime, seniority bonus and pay items.
+	BaseSalaryCentimes       int64     `json:"baseSalaryCentimes,omitempty"`
+	OvertimeHours25          float64   `json:"overtimeHours25,omitempty"`
+	OvertimeHours50          float64   `json:"overtimeHours50,omitempty"`
+	OvertimeHours100         float64   `json:"overtimeHours100,omitempty"`
+	Items                    []PayItem `json:"items,omitempty"`
+	MutuelleEmployeeCentimes int64     `json:"mutuelleEmployeeCentimes,omitempty"`
+	MutuelleEmployerCentimes int64     `json:"mutuelleEmployerCentimes,omitempty"`
+	// TargetNetCentimes (net → brut): when set, the base salary is solved so that net pay
+	// before advances and other deductions equals this contractual net amount.
+	TargetNetCentimes int64 `json:"targetNetCentimes,omitempty"`
 }
 
 // Result exposes every intermediate amount used to obtain net pay.
@@ -40,15 +74,30 @@ type Result struct {
 	TaxableGross        int64    `json:"taxableGross"`
 	EmployeeCNSS        int64    `json:"employeeCnss"`
 	EmployeeAMO         int64    `json:"employeeAmo"`
+	EmployeeCIMR        int64    `json:"employeeCimr"`
 	ProfessionalExpense int64    `json:"professionalExpense"`
 	IncomeTax           int64    `json:"incomeTax"`
 	NetPay              int64    `json:"netPay"`
 	EmployerCNSS        int64    `json:"employerCnss"`
 	EmployerAMO         int64    `json:"employerAmo"`
+	EmployerCIMR        int64    `json:"employerCimr"`
 	FamilyAllowance     int64    `json:"familyAllowance"`
 	TrainingTax         int64    `json:"trainingTax"`
 	EmployerCost        int64    `json:"employerCost"`
+	SeniorityYears      int      `json:"seniorityYears"`
+	SeniorityRateBP     int      `json:"seniorityRateBp"`
 	RulesVersion        string   `json:"rulesVersion"`
+
+	BaseProrated     int64 `json:"baseProrated"`
+	OvertimePay      int64 `json:"overtimePay"`
+	SeniorityBonus   int64 `json:"seniorityBonus"`
+	TaxableGains     int64 `json:"taxableGains"`
+	ExemptGains      int64 `json:"exemptGains"`
+	OtherDeductions  int64 `json:"otherDeductions"`
+	MutuelleEmployee int64 `json:"mutuelleEmployee"`
+	MutuelleEmployer int64 `json:"mutuelleEmployer"`
+	NetTaxable       int64 `json:"netTaxable"`
+	FamilyRelief     int64 `json:"familyRelief"`
 }
 
 // BatchResult contains calculations and control totals.
@@ -111,63 +160,125 @@ func Validate(employee Employee) []ValidationIssue {
 	if employee.Dependants < 0 || employee.Dependants > 6 {
 		add("dependants", "Le nombre de personnes à charge doit être compris entre 0 et 6.")
 	}
-	if employee.GrossCentimes <= 0 {
-		add("grossCentimes", "Le salaire brut doit être supérieur à zéro.")
+	if employee.Itemized() {
+		if employee.ExemptCentimes < 0 {
+			add("exemptCentimes", "Les éléments exonérés ne peuvent pas être négatifs.")
+		}
+	} else {
+		if employee.GrossCentimes <= 0 {
+			add("grossCentimes", "Le salaire brut doit être supérieur à zéro.")
+		}
+		if employee.ExemptCentimes < 0 || employee.ExemptCentimes > employee.GrossCentimes {
+			add("exemptCentimes", "Les éléments exonérés doivent être compris entre zéro et le brut.")
+		}
 	}
-	if employee.ExemptCentimes < 0 || employee.ExemptCentimes > employee.GrossCentimes {
-		add("exemptCentimes", "Les éléments exonérés doivent être compris entre zéro et le brut.")
-	}
+	validateItems(employee, add)
 	if employee.AdvanceCentimes < 0 {
 		add("advanceCentimes", "L'avance ne peut pas être négative.")
+	}
+	if hire := strings.TrimSpace(employee.HireDate); hire != "" {
+		if _, err := time.Parse("2006-01-02", hire); err != nil {
+			add("hireDate", "La date d'embauche doit être au format AAAA-MM-JJ.")
+		}
+	}
+	if birth := strings.TrimSpace(employee.BirthDate); birth != "" {
+		if _, err := time.Parse("2006-01-02", birth); err != nil {
+			add("birthDate", "La date de naissance doit être au format AAAA-MM-JJ.")
+		}
+	}
+	if employee.CIMRRateBP < 0 || employee.CIMRRateBP > 1200 {
+		add("cimrRateBp", "Le taux CIMR doit être compris entre 0% et 12%.")
 	}
 
 	return issues
 }
 
-// Calculate returns the monthly payroll result using the MA-2026.1 ruleset.
+// Calculate returns the monthly payroll result using the MA-2026 ruleset.
 func Calculate(employee Employee) (Result, error) {
 	if issues := Validate(employee); len(issues) > 0 {
 		return Result{}, fmt.Errorf("invalid employee %q: %s", employee.ID, issues[0].Message)
 	}
+	if employee.TargetNetCentimes > 0 {
+		return solveTargetNet(employee)
+	}
+	return calculate(employee)
+}
 
-	taxableGross := employee.GrossCentimes - employee.ExemptCentimes
+func calculate(employee Employee) (Result, error) {
+
+	refDate := employee.PeriodReferenceDate()
+	seniorityYears := SeniorityYears(employee.HireDate, refDate.Format("2006-01-02"))
+	seniorityRateBP := SeniorityRateBasisPoints(seniorityYears)
+	comp := compose(employee, seniorityRateBP)
+	gross := comp.Gross
+	if gross <= 0 {
+		return Result{}, errors.New("le salaire brut calculé doit être supérieur à zéro")
+	}
+	taxableGross := gross - comp.Exempt
 	cnssBase := min(taxableGross, cnssCap)
 	employeeCNSS := percentage(cnssBase, 448)
 	employeeAMO := percentage(taxableGross, 226)
+	employeeCIMR := int64(0)
+	employerCIMR := int64(0)
+	if employee.CIMRRateBP > 0 {
+		employeeCIMR = percentage(taxableGross, int64(employee.CIMRRateBP))
+		// Standard Moroccan CIMR employer share is 1.3x employee share (e.g., 3% / 3.9% or 6% / 7.8%).
+		employerCIMR = percentage(taxableGross, int64(employee.CIMRRateBP)*13/10)
+	}
+	mutuelleEmployee := employee.MutuelleEmployeeCentimes
+	mutuelleEmployer := employee.MutuelleEmployerCentimes
 	professionalExpense := monthlyProfessionalExpense(taxableGross)
-	taxableAnnual := max(
-		int64(0),
-		(taxableGross-employeeCNSS-employeeAMO-professionalExpense)*12,
-	)
-	incomeTaxAnnual := annualIncomeTax(taxableAnnual)
-	familyReliefAnnual := int64(min(employee.Dependants, 6)) * 50_000
+	netTaxable := max(int64(0), taxableGross-employeeCNSS-employeeAMO-employeeCIMR-mutuelleEmployee-professionalExpense)
+	incomeTaxAnnual := annualIncomeTax(netTaxable * 12)
+	// CGI art. 74: per-dependant reduction (year-dependent), capped at 6 dependants.
+	familyReliefAnnual := int64(min(employee.Dependants, 6)) * familyReliefPerDependantAnnual(refDate.Year())
 	incomeTax := max(int64(0), roundDiv(incomeTaxAnnual-familyReliefAnnual, 12))
+	familyRelief := roundDiv(incomeTaxAnnual, 12) - incomeTax
 
 	employerCNSS := percentage(cnssBase, 898)
 	// Employer AMO combines the 2.26% share and 1.85% employer-only increase.
 	employerAMO := percentage(taxableGross, 411)
 	familyAllowance := percentage(taxableGross, 640)
 	trainingTax := percentage(taxableGross, 160)
-	employerCharges := employerCNSS + employerAMO + familyAllowance + trainingTax
-	netPay := employee.GrossCentimes - employeeCNSS - employeeAMO - incomeTax - employee.AdvanceCentimes
+	employerCharges := employerCNSS + employerAMO + employerCIMR + mutuelleEmployer + familyAllowance + trainingTax
+	netPay := gross - employeeCNSS - employeeAMO - employeeCIMR - mutuelleEmployee - incomeTax -
+		employee.AdvanceCentimes - comp.OtherDeductions
 	if netPay < 0 {
 		return Result{}, errors.New("les retenues dépassent le salaire brut")
 	}
 
+	normalized := normalizedEmployee(employee)
+	normalized.GrossCentimes = gross
+	normalized.ExemptCentimes = comp.Exempt
+
 	return Result{
-		Employee:            normalizedEmployee(employee),
+		Employee:            normalized,
 		TaxableGross:        taxableGross,
 		EmployeeCNSS:        employeeCNSS,
 		EmployeeAMO:         employeeAMO,
+		EmployeeCIMR:        employeeCIMR,
 		ProfessionalExpense: professionalExpense,
 		IncomeTax:           incomeTax,
 		NetPay:              netPay,
 		EmployerCNSS:        employerCNSS,
 		EmployerAMO:         employerAMO,
+		EmployerCIMR:        employerCIMR,
 		FamilyAllowance:     familyAllowance,
 		TrainingTax:         trainingTax,
-		EmployerCost:        employee.GrossCentimes + employerCharges,
+		EmployerCost:        gross + employerCharges,
+		SeniorityYears:      seniorityYears,
+		SeniorityRateBP:     seniorityRateBP,
 		RulesVersion:        RulesVersion,
+		BaseProrated:        comp.BaseProrated,
+		OvertimePay:         comp.OvertimePay,
+		SeniorityBonus:      comp.SeniorityBonus,
+		TaxableGains:        comp.TaxableGains,
+		ExemptGains:         comp.ExemptGains,
+		OtherDeductions:     comp.OtherDeductions,
+		MutuelleEmployee:    mutuelleEmployee,
+		MutuelleEmployer:    mutuelleEmployer,
+		NetTaxable:          netTaxable,
+		FamilyRelief:        familyRelief,
 	}, nil
 }
 
@@ -219,11 +330,11 @@ func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 			continue
 		}
 		result.Rows = append(result.Rows, row)
-		result.GrossTotalCentimes += employee.GrossCentimes
+		result.GrossTotalCentimes += row.Employee.GrossCentimes
 		result.NetTotalCentimes += row.NetPay
-		result.EmployeeSocialTotal += row.EmployeeCNSS + row.EmployeeAMO
+		result.EmployeeSocialTotal += row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
 		result.IncomeTaxTotal += row.IncomeTax
-		result.EmployerChargesTotal += row.EmployerCNSS + row.EmployerAMO + row.FamilyAllowance + row.TrainingTax
+		result.EmployerChargesTotal += row.EmployerCost - row.Employee.GrossCentimes
 		result.EmployerCostCentimes += row.EmployerCost
 	}
 
@@ -277,7 +388,61 @@ func normalizedEmployee(employee Employee) Employee {
 	employee.CIN = strings.ToUpper(strings.ReplaceAll(employee.CIN, " ", ""))
 	employee.CNSS = compactDigits(employee.CNSS)
 	employee.RIB = compactDigits(employee.RIB)
+	employee.HireDate = strings.TrimSpace(employee.HireDate)
+	employee.JobTitle = strings.TrimSpace(employee.JobTitle)
 	return employee
+}
+
+// SeniorityYears returns completed years of service between hireDate and refDate (YYYY-MM-DD).
+func SeniorityYears(hireDate, refDate string) int {
+	hire, err := time.Parse("2006-01-02", strings.TrimSpace(hireDate))
+	if err != nil {
+		return 0
+	}
+	ref, err := time.Parse("2006-01-02", strings.TrimSpace(refDate))
+	if err != nil {
+		ref = time.Now()
+	}
+	if ref.Before(hire) {
+		return 0
+	}
+	years := ref.Year() - hire.Year()
+	if ref.Month() < hire.Month() || (ref.Month() == hire.Month() && ref.Day() < hire.Day()) {
+		years--
+	}
+	return max(0, years)
+}
+
+// SeniorityRateBasisPoints returns the Moroccan Code du travail Art. 350 seniority bonus rate in basis points.
+func SeniorityRateBasisPoints(years int) int {
+	switch {
+	case years >= 25:
+		return 2500
+	case years >= 20:
+		return 2000
+	case years >= 12:
+		return 1500
+	case years >= 5:
+		return 1000
+	case years >= 2:
+		return 500
+	default:
+		return 0
+	}
+}
+
+// AnnualLeaveEntitlementDays returns the Moroccan Code du travail Art. 231-232 annual paid leave days
+// (18 working days/year + 1.5 days per 5 years of seniority, capped at 30 days/year).
+func AnnualLeaveEntitlementDays(years int) float64 {
+	if years < 0 {
+		years = 0
+	}
+	bonus := float64(years/5) * 1.5
+	total := 18.0 + bonus
+	if total > 30.0 {
+		return 30.0
+	}
+	return total
 }
 
 func compactDigits(value string) string {

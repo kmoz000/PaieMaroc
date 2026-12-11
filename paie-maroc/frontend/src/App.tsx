@@ -8,11 +8,14 @@ import {
   CreatePeriod,
   CreateUser,
   DeleteAttendanceHoliday,
+  DeleteEmployeeLeave,
   DeletePeriod,
+  DeleteSite,
   GenerateCNSSBDS,
   GeneratePointerWireGuardIdentity,
   GetAttendanceWorkPolicy,
   GetAuthState,
+  GetLeaveBalance,
   GetPointerConnectivity,
   ImportEmployeesCSVToPeriod,
   LinkAttendanceEmployee,
@@ -20,24 +23,37 @@ import {
   ListAttendanceHolidays,
   ListAttendancePunchChanges,
   ListAttendancePunches,
+  ListEmployeeLeaves,
+  ListNavette,
   ListPeriodEmployees,
   ListPeriods,
+  ListSites,
   ListUsers,
   Login,
   Logout,
   PreviewExport,
   ReopenPeriod,
   ResetUserPassword,
+  SaveAllEmployeesExport,
   SaveAttendanceDevice,
   SaveAttendanceExport,
   SaveAttendanceHoliday,
   SaveAttendancePunch,
   SaveAttendanceWorkPolicy,
+  SaveEmployeeLeave,
   SaveExport,
   SavePeriodEmployee,
+  GetCompanySettings,
+  GetEmployeeCumuls,
+  SaveAnnualSummary,
   SavePointerConnectivity,
+  SaveSite,
   SetUserEnabled,
+  SetUserPaused,
+  SetUserPermissions,
+  SummarizeAttendancePeriod,
   SyncAttendanceDevice,
+  SyncWithRemoteSite,
   TestAttendanceDevice,
   TestPointerWireGuard,
   ValidatePayroll,
@@ -56,18 +72,29 @@ import {
   type CNSSReadiness,
 } from "./cnss-guidance";
 import {
+  annualLeaveEntitlement,
   employeePatterns,
   nextEmployeeID,
+  seniorityRatePercent,
+  seniorityYears,
   validateEmployee,
 } from "./employee-validation";
 import type { Employee } from "./employee-validation";
+import { isItemized } from "./employee-validation";
 import {DateField, MonthField} from "./date-picker";
 import { parseWireGuardConfig } from "./wireguard-config";
+import { PayItemsEditor } from "./pay-items-editor";
+import { PayslipWithData } from "./payslip";
+import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
+import { NavetteGrid } from "./navette-grid";
 import "./App.css";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
 const SignaturePage = lazy(() => import("./signature-page"));
+const DashboardScreen = lazy(() => import("./dashboard"));
+const CompanySettingsPage = lazy(() => import("./company-settings"));
+const HRDocumentsPage = lazy(() => import("./hr-documents"));
 
 type User = {
   id: number;
@@ -75,8 +102,42 @@ type User = {
   displayName: string;
   role: string;
   enabled: boolean;
+  paused?: boolean;
+  allowedModules?: string[];
+  siteIds?: string[];
   createdAt: string;
   lastLoginAt: string;
+};
+type Site = {
+  id: string;
+  name: string;
+  address: string;
+  cnssAffiliate: string;
+  rib: string;
+  isLocal: boolean;
+  syncEndpoint: string;
+  syncToken?: string;
+  useWireGuard: boolean;
+  enabled: boolean;
+  lastSyncAt: string;
+  lastSyncStatus: string;
+};
+type NavetteRow = {
+  employeeId: string;
+  employeeName: string;
+  siteId: string;
+  restDay: string;
+  days: Record<number, string>;
+  present: number;
+  rcp: number;
+  cge: number;
+  jf: number;
+  repos: number;
+  cgs: number;
+  mal: number;
+  abs: number;
+  paidDays: number;
+  total: number;
 };
 type AuthState = {
   setupRequired: boolean;
@@ -86,11 +147,54 @@ type AuthState = {
 type EmployeeErrors = Partial<Record<keyof Employee, string>>;
 type Row = {
   employee: Employee;
+  taxableGross?: number;
   employeeCnss: number;
   employeeAmo: number;
+  employeeCimr?: number;
+  professionalExpense?: number;
   incomeTax: number;
   netPay: number;
+  employerCnss?: number;
+  employerAmo?: number;
+  employerCimr?: number;
+  familyAllowance?: number;
+  trainingTax?: number;
   employerCost: number;
+  seniorityYears?: number;
+  seniorityRateBp?: number;
+  rulesVersion?: string;
+};
+type LeaveRecord = {
+  id: number;
+  employeeId: string;
+  employeeName: string;
+  leaveType: "conge_paye" | "maladie" | "maternite" | "exceptionnel" | "sans_solde";
+  startDate: string;
+  endDate: string;
+  days: number;
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  createdAt: string;
+};
+type LeaveBalance = {
+  employeeId: string;
+  hireDate: string;
+  seniorityYears: number;
+  annualEntitlement: number;
+  accruedDays: number;
+  takenPaidDays: number;
+  remainingDays: number;
+};
+type PeriodSummaryRow = {
+  employeeId: string;
+  employeeName: string;
+  daysWorked: number;
+  workedMinutes: number;
+  lateMinutes: number;
+  overtimeMinutes: number;
+  holidayMinutes: number;
+  anomalyCount: number;
+  suggestedDaysCount: number;
 };
 type Batch = {
   rows: Row[];
@@ -249,7 +353,10 @@ type Route =
   | "periods"
   | "attendance"
   | "devices"
-  | "access";
+  | "sites"
+  | "access"
+  | "settings"
+  | "hrdocs";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 const isMac = /Mac/i.test(navigator.platform);
@@ -266,6 +373,8 @@ const demoEmployees: Employee[] = [
     grossCentimes: 1280000,
     exemptCentimes: 50000,
     advanceCentimes: 0,
+    hireDate: "2020-03-01",
+    jobTitle: "Responsable Comptable",
   },
   {
     id: "AT-0024",
@@ -279,6 +388,8 @@ const demoEmployees: Employee[] = [
     grossCentimes: 940000,
     exemptCentimes: 0,
     advanceCentimes: 100000,
+    hireDate: "2023-06-15",
+    jobTitle: "Développeur",
   },
   {
     id: "AT-0031",
@@ -292,12 +403,14 @@ const demoEmployees: Employee[] = [
     grossCentimes: 760000,
     exemptCentimes: 0,
     advanceCentimes: 0,
+    hireDate: "2025-01-10",
+    jobTitle: "Chargée RH",
   },
 ];
 
 function employeeFieldFromError(message: string): keyof Employee | undefined {
   const field = message.match(
-    /^(id|firstName|lastName|cin|cnss|rib|daysWorked|dependants|grossCentimes|exemptCentimes|advanceCentimes):/,
+    /^(id|firstName|lastName|cin|cnss|rib|daysWorked|dependants|grossCentimes|exemptCentimes|advanceCentimes|hireDate|jobTitle):/,
   )?.[1];
   return field as keyof Employee | undefined;
 }
@@ -318,7 +431,7 @@ const blankBatch: Batch = {
   incomeTaxTotal: 0,
   employerChargesTotal: 0,
   employerCostCentimes: 0,
-  rulesVersion: "MA-2026.1",
+  rulesVersion: "MA-2026.2",
 };
 const blankDevice: Device = {
   id: 0,
@@ -483,6 +596,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
   };
+
   return (
     <svg
       width={size}
@@ -538,7 +652,8 @@ export default function App() {
     [bootReady, setBootReady] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setBootReady(true), 720);
-    return () => window.clearTimeout(timer);
+  
+  return () => window.clearTimeout(timer);
   }, []);
   useEffect(() => {
     if (!isNative) {
@@ -550,29 +665,34 @@ export default function App() {
       .catch((error) => setStartupError(friendlyError(error)));
   }, []);
   if (startupError)
-    return (
+  
+  return (
       <DesktopFrame>
         <CenteredError message={startupError} />
       </DesktopFrame>
     );
   if (!state || !bootReady)
-    return (
+  
+  return (
       <DesktopFrame>
         <BootSequence />
       </DesktopFrame>
     );
   if (state.setupRequired)
-    return (
+  
+  return (
       <DesktopFrame>
         <AuthScreen mode="setup" onSuccess={setState} />
       </DesktopFrame>
     );
   if (!state.authenticated || !state.user)
-    return (
+  
+  return (
       <DesktopFrame>
         <AuthScreen mode="login" onSuccess={setState} />
       </DesktopFrame>
     );
+
   return (
     <DesktopFrame>
       <Workspace
@@ -590,6 +710,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
   const toggleMaximise = () => {
     if (isNative && !isMac) WindowToggleMaximise();
   };
+
   return (
     <div className={`desktop-window ${isMac ? "platform-mac" : ""}`}>
       <header className="desktop-titlebar" onDoubleClick={toggleMaximise}>
@@ -634,6 +755,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
 }
 
 function BootSequence() {
+
   return (
     <div className="boot">
       <div className="boot-emblem">
@@ -693,6 +815,7 @@ function AuthScreen({
       setBusy(false);
     }
   }
+
   return (
     <div className="auth-shell">
       <section className="auth-story">
@@ -804,6 +927,22 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [batch, setBatch] = useState<Batch>(blankBatch),
     [loading, setLoading] = useState(true),
     [message, setMessage] = useState("Données privées · stockage local"),
+    [sites, setSites] = useState<Site[]>([
+      {
+        id: "SITE-01",
+        name: "Siège principal",
+        address: "",
+        cnssAffiliate: "6389401",
+        rib: "",
+        isLocal: true,
+        syncEndpoint: "",
+        useWireGuard: true,
+        enabled: true,
+        lastSyncAt: "",
+        lastSyncStatus: "local",
+      },
+    ]),
+    [activeSiteId, setActiveSiteId] = useState("ALL"),
     [editing, setEditing] = useState<Employee | null>(null),
     [periodDialog, setPeriodDialog] = useState(false),
     [refresh, setRefresh] = useState(0);
@@ -834,6 +973,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     loadPeriods()
       .catch((error) => setMessage(friendlyError(error)))
       .finally(() => setLoading(false));
+    if (isNative) {
+      ListSites()
+        .then((res) => {
+          if (Array.isArray(res) && res.length > 0) setSites(res as Site[]);
+        })
+        .catch(() => {});
+    }
   }, []);
   useEffect(() => {
     if (!activePeriod) {
@@ -958,7 +1104,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   }[] = [
     {
       label: "DOCUMENTS",
-      items: [["signature", "Signer un document", "pen"]],
+      items: [
+        ["signature", "Signer un document", "pen"],
+        ["hrdocs", "Documents RH", "pen"],
+      ],
     },
     {
       label: "PILOTAGE",
@@ -984,17 +1133,37 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       ],
     },
   ];
-  if (user.role === "admin")
+  if (user.role === "admin") {
+    navSections[3].items.push(["sites", "Multi-Sites & Synchro", "database"]);
     navSections[3].items.push(["access", "Accès & utilisateurs", "key"]);
-  const nav = navSections.flatMap((section) => section.items);
+  }
+  navSections[3].items.push(["settings", "Paramètres société", "key"]);
+  const hasModuleAccess = (mod: Route) => {
+    if (user.role === "admin") return true;
+    const allowed = user.allowedModules;
+    if (!allowed || allowed.length === 0 || allowed.includes("*")) return true;
+    return allowed.includes(mod);
+  };
+  const visibleSections = navSections
+    .map((s) => ({ ...s, items: s.items.filter(([v]) => hasModuleAccess(v)) }))
+    .filter((s) => s.items.length > 0);
+  const nav = visibleSections.flatMap((section) => section.items);
+  const visibleEmployees = useMemo(
+    () =>
+      activeSiteId === "ALL"
+        ? employees
+        : employees.filter((e) => (e.siteId || "SITE-01") === activeSiteId),
+    [employees, activeSiteId],
+  );
   const activeLabel = nav.find((item) => item[0] === route)?.[1] || "";
   const activeIndex = nav.findIndex((item) => item[0] === route) + 1;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <Brand light />
         <nav aria-label="Navigation principale">
-          {navSections.map((section) => (
+          {visibleSections.map((section) => (
             <section key={section.label}>
               <small>{section.label}</small>
               {section.items.map(([value, label, icon]) => (
@@ -1071,6 +1240,22 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           </div>
         </header>
         <div className="workspace">
+          {sites.length > 0 && (
+            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 8 }}>
+              <label style={{ fontSize: 11, letterSpacing: "0.06em", opacity: 0.75 }}>SITE ACTIF</label>
+              <select
+                value={activeSiteId}
+                onChange={(e) => setActiveSiteId(e.target.value)}
+                style={{ padding: "5px 10px", borderRadius: 8, fontSize: 12 }}
+                aria-label="Site actif"
+              >
+                <option value="ALL">Tous les sites ({sites.length})</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
+                ))}
+              </select>
+            </div>
+          )}
           {loading ? (
             <div className="panel loading">
               <span className="spinner" />
@@ -1087,17 +1272,39 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             >
               <SignaturePage notify={setMessage} />
             </Suspense>
+          ) : route === "sites" ? (
+            <SitesPage
+              sites={sites}
+              reload={async () => {
+                if (!isNative) return;
+                const res = await ListSites();
+                setSites(res as Site[]);
+              }}
+              notify={setMessage}
+            />
+          ) : route === "overview" || route === "settings" || route === "hrdocs" ? (
+            <Suspense fallback={<div className="panel loading"><span className="spinner" />Chargement…</div>}>
+              {route === "overview" ? (
+                <DashboardScreen navigate={setRoute} />
+              ) : route === "settings" ? (
+                <CompanySettingsPage isAdmin={user.role === "admin"} notify={setMessage} />
+              ) : (
+                <HRDocumentsPage employees={visibleEmployees} notify={setMessage} />
+              )}
+            </Suspense>
           ) : route === "access" ? (
-            <AccessPage current={user} notify={setMessage} />
+            <AccessPage current={user} sites={sites} notify={setMessage} />
           ) : route === "devices" ? (
             <DevicesPage
-              employees={employees}
+              employees={visibleEmployees}
               isAdmin={user.role === "admin"}
               notify={setMessage}
             />
           ) : route === "attendance" ? (
             <AttendancePage
-              employees={employees}
+              employees={visibleEmployees}
+              sites={sites}
+              activeSiteId={activeSiteId}
               activePeriod={activePeriod}
               isAdmin={user.role === "admin"}
               notify={setMessage}
@@ -1142,6 +1349,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       {editing && (
         <EmployeeDialog
           value={editing}
+          sites={sites}
           close={() => setEditing(null)}
           save={saveEmployee}
         />
@@ -1184,7 +1392,9 @@ function PayrollPage({
     [busy, setBusy] = useState(false),
     [format, setFormat] = useState("simt500"),
     [cnssResult, setCNSSResult] = useState<CNSSResult | null>(null),
-    [cnssIssue, setCNSSIssue] = useState<CNSSErrorNotice | null>(null);
+    [cnssIssue, setCNSSIssue] = useState<CNSSErrorNotice | null>(null),
+    [payslipRow, setPayslipRow] = useState<Row | null>(null),
+    [showLivre, setShowLivre] = useState(false);
   const rows = useMemo(() => {
     const query = search.toLowerCase().trim();
     return query
@@ -1294,17 +1504,33 @@ function PayrollPage({
       setBusy(false);
     }
   }
+  async function exportCompany() {
+    const fallback = { name: "Mon entreprise", affiliateCnss: "", rib: "", participant: "" };
+    if (!isNative) return fallback;
+    const settings = await GetCompanySettings();
+    if (!settings.name || settings.rib.length !== 24)
+      throw new Error("Renseignez la raison sociale et le RIB (24 chiffres) dans Paramètres société.");
+    return {
+      name: settings.name,
+      affiliateCnss: settings.affiliateCnss,
+      rib: settings.rib,
+      participant: settings.participant || settings.rib.slice(0, 3),
+    };
+  }
   async function exportFile() {
     if (!period) return;
     setBusy(true);
+    let company;
+    try {
+      company = await exportCompany();
+    } catch (error) {
+      notify(friendlyError(error));
+      setBusy(false);
+      return;
+    }
     const input = {
       format,
-      company: {
-        name: "Mon entreprise",
-        affiliateCnss: "1773341",
-        rib: "011780000000000000000123",
-        participant: "011",
-      },
+      company,
       employees,
       period: period.period,
       executionDate: `${period.period}-28`,
@@ -1324,8 +1550,31 @@ function PayrollPage({
       setBusy(false);
     }
   }
+  async function exportStream(streamFormat: "csv" | "simt500") {
+    if (!period) return;
+    setBusy(true);
+    try {
+      if (!isNative) {
+        notify(`Export massif ${streamFormat.toUpperCase()} prêt pour ${period.period}`);
+        return;
+      }
+      const res = await SaveAllEmployeesExport({
+        format: streamFormat,
+        company: await exportCompany(),
+        period: period.period,
+        executionDate: `${period.period}-28`,
+        batchNumber: 1,
+      } as never);
+      notify(`Export massif terminé · ${(res as { recordCount?: number }).recordCount ?? ""} lignes`);
+    } catch (error) {
+      notify(friendlyError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   if (!period) return <EmptyState />;
   const active = period.period;
+
   return (
     <>
       <div className="page-title">
@@ -1418,41 +1667,183 @@ function PayrollPage({
           generate={cnss}
         />
       ) : route === "exports" ? (
-        <section className="panel export-panel">
-          <div>
-            <span className="action-icon">
-              <Icon name="send" />
-            </span>
+        <>
+          <section className="panel export-panel">
             <div>
-              <h2>Remise bancaire</h2>
-              <p>Choisissez uniquement le format confirmé par votre banque.</p>
+              <span className="action-icon">
+                <Icon name="send" />
+              </span>
+              <div>
+                <h2>Remise bancaire & Bordereaux</h2>
+                <p>Choisissez le format confirmé par votre banque ou le bordereau de contrôle CNSS.</p>
+              </div>
             </div>
-          </div>
-          <div className="format-picker">
-            {[
-              ["simt500", "SIMT 500", "TXT"],
-              ["csv", "CSV universel", "CSV"],
-              ["iso20022", "ISO 20022", "XML"],
-            ].map((item) => (
+            <div className="format-picker">
+              {[
+                ["simt500", "SIMT 500", "TXT"],
+                ["csv", "CSV universel", "CSV"],
+                ["iso20022", "ISO 20022", "XML"],
+                ["cnss-control", "Bordereau CNSS", "TXT"],
+                ["sage100", "Sage 100 Compta i7", "TXT ANSI"],
+                ["livre", "Livre de paie", "CSV"],
+              ].map((item) => (
+                <button
+                  key={item[0]}
+                  className={format === item[0] ? "selected" : ""}
+                  onClick={() => setFormat(item[0])}
+                >
+                  <small>{item[2]}</small>
+                  {item[1]}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
               <button
-                key={item[0]}
-                className={format === item[0] ? "selected" : ""}
-                onClick={() => setFormat(item[0])}
+                className="button primary"
+                onClick={exportFile}
+                disabled={busy}
               >
-                <small>{item[2]}</small>
-                {item[1]}
+                Contrôler et exporter
+                <Icon name="arrow" />
               </button>
-            ))}
-          </div>
-          <button
-            className="button primary"
-            onClick={exportFile}
-            disabled={busy}
-          >
-            Contrôler et exporter
-            <Icon name="arrow" />
-          </button>
-        </section>
+              <button
+                className="button secondary"
+                onClick={() => exportStream(format === "simt500" ? "simt500" : "csv")}
+                disabled={busy}
+                title="Exporte toute la période en flux constant (ZIP à 99 999 opérations pour SIMT500)"
+              >
+                Export massif ({format === "simt500" ? "SIMT500 ZIP" : "CSV streaming"})
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy || !period}
+                title="Cumuls annuels par salarié (base de la déclaration 9421)"
+                onClick={async () => {
+                  if (!period || !isNative) return;
+                  try {
+                    const path = await SaveAnnualSummary(period.period.slice(0, 4));
+                    notify(`État annuel enregistré · ${path}`);
+                  } catch (error) {
+                    notify(friendlyError(error));
+                  }
+                }}
+              >
+                État annuel {period ? period.period.slice(0, 4) : ""}
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => setShowLivre((v) => !v)}
+              >
+                {showLivre ? "Masquer le Livre de paie" : "Livre de paie (Art. 370)"}
+              </button>
+            </div>
+          </section>
+          {showLivre && (
+            <section className="panel table-panel" style={{ marginTop: 16 }}>
+              <div className="panel-head">
+                <div>
+                  <h2>Livre de paie MENSUEL · {active}</h2>
+                  <p>Ventilation par salarié et rubriques Sage 100 Paie & RH ({batch.rulesVersion}) · Édition en MAD.</p>
+                </div>
+                <div className="table-actions">
+                  <button className="button secondary" onClick={() => window.print()}>
+                    Imprimer le Livre de paie
+                  </button>
+                </div>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>RUBRIQUES</th>
+                      {batch.rows.map((r) => (
+                        <th key={r.employee.id} style={{ textAlign: "right" }}>
+                          <div>{r.employee.id}</div>
+                          <small>{r.employee.lastName} {r.employee.firstName}</small>
+                        </th>
+                      ))}
+                      <th style={{ textAlign: "right" }}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>10 · Jours travaillés</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{r.employee.daysWorked.toFixed(2)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{batch.rows.reduce((s, r) => s + r.employee.daysWorked, 0).toFixed(2)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>30 · Salaire de Base</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employee.grossCentimes - r.employee.exemptCentimes)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employee.grossCentimes - r.employee.exemptCentimes, 0))}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>5010 · Indemnité de Transport / Exonéré</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employee.exemptCentimes)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employee.exemptCentimes, 0))}</strong></td>
+                    </tr>
+                    <tr style={{ background: "var(--surface-muted, #f6f7f5)" }}>
+                      <td><strong>Total Brut</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.employee.grossCentimes)}</strong></td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.grossTotalCentimes)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>7010 · Cotisation CNSS (4,48%)</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employeeCnss)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employeeCnss, 0))}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>7020 · Cotisation AMO (2,26%)</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employeeAmo)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employeeAmo, 0))}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>7950 · Frais Professionnels</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.professionalExpense ?? 0)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + (r.professionalExpense ?? 0), 0))}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>8010 · Prélèvement IGR / IR Net</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.incomeTax)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.incomeTaxTotal)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>9000 · Avance sur Salaire</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{r.employee.advanceCentimes > 0 ? `-${money(r.employee.advanceCentimes)}` : "0,00"}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>-{money(batch.rows.reduce((s, r) => s + r.employee.advanceCentimes, 0))}</strong></td>
+                    </tr>
+                    <tr style={{ background: "var(--surface-muted, #f6f7f5)" }}>
+                      <td><strong>90540 · Net à Payer</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.netPay)}</strong></td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.netTotalCentimes)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>Cotisations patronales sociales</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employerCost - r.employee.grossCentimes)}</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.employerChargesTotal)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td>Congés acquis dans le mois</td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>1,50</td>)}
+                      <td style={{ textAlign: "right" }}><strong>{(batch.rows.length * 1.5).toFixed(2)}</strong></td>
+                    </tr>
+                    <tr>
+                      <td><strong>Coût total employeur</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.employerCost)}</strong></td>)}
+                      <td style={{ textAlign: "right" }}><strong>{money(batch.employerCostCentimes)}</strong></td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th>Nombre de salariés : {batch.rows.length}</th>
+                      <th colSpan={batch.rows.length} />
+                      <th style={{ textAlign: "right" }}>ETP : {batch.rows.length.toFixed(2)}</th>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
       ) : (
         <>
           <section className="panel table-panel">
@@ -1530,13 +1921,24 @@ function PayrollPage({
                         <em className="badge success">Prêt</em>
                       </td>
                       <td>
-                        <button
-                          className="icon-button"
-                          disabled={!canEdit}
-                          onClick={() => edit(row.employee)}
-                        >
-                          <Icon name="more" />
-                        </button>
+                        <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                          <button
+                            className="button secondary"
+                            style={{ padding: "5px 9px", fontSize: 12 }}
+                            onClick={() => setPayslipRow(row)}
+                            title="Afficher et imprimer le bulletin de paie"
+                          >
+                            Bulletin
+                          </button>
+                          <button
+                            className="icon-button"
+                            disabled={!canEdit}
+                            onClick={() => edit(row.employee)}
+                            title="Modifier la fiche"
+                          >
+                            <Icon name="more" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1577,7 +1979,76 @@ function PayrollPage({
           </section>
         </>
       )}
+      {payslipRow && (
+        <PayslipDialog
+          row={payslipRow}
+          period={active}
+          rulesVersion={batch.rulesVersion}
+          close={() => setPayslipRow(null)}
+        />
+      )}
     </>
+  );
+}
+
+function printPayslip() {
+  const body = document.body;
+  const cleanup = () => {
+    body.classList.remove("printing-payslip");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  body.classList.add("printing-payslip");
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+}
+
+async function loadPayslipCompany(): Promise<PayslipCompany> {
+  if (!isNative) return { name: "" };
+  const c = await GetCompanySettings();
+  return { name: c.name, address: c.address, city: c.city, affiliateCnss: c.affiliateCnss, ice: c.ice };
+}
+
+async function loadPayslipCumuls(period: string, employeeId: string): Promise<PayslipCumuls> {
+  if (!isNative) throw new Error("hors application");
+  return GetEmployeeCumuls(period, employeeId);
+}
+
+function PayslipDialog({
+  row,
+  period,
+  rulesVersion,
+  close,
+}: {
+  row: Row;
+  period: string;
+  rulesVersion: string;
+  close: () => void;
+}) {
+  const e = row.employee;
+  return (
+    <div className="backdrop" role="dialog" aria-modal="true" aria-label={`Bulletin de paie ${e.firstName} ${e.lastName}`} onMouseDown={close}>
+      <div className="dialog payslip-dialog" onMouseDown={(ev) => ev.stopPropagation()}>
+        <DialogHead
+          eyebrow={`BULLETIN DE PAIE · ${period} · ${row.rulesVersion || rulesVersion}`}
+          title={`${e.gender === "F" ? "Mme" : "M."} ${e.lastName} ${e.firstName} · ${e.id}`}
+          close={close}
+        />
+        <PayslipWithData
+          row={row as PayslipRow}
+          period={period}
+          loadCompany={loadPayslipCompany}
+          loadCumuls={loadPayslipCumuls}
+        />
+        <div className="dialog-foot">
+          <button type="button" className="button secondary" onClick={close}>
+            Fermer
+          </button>
+          <button type="button" className="button primary" onClick={() => printPayslip()}>
+            Imprimer / PDF
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1597,6 +2068,7 @@ function PeriodsPage({
   remove: () => void;
 }) {
   const selected = periods.find((item) => item.period === active);
+
   return (
     <>
       <div className="page-title">
@@ -1684,11 +2156,158 @@ function PeriodsPage({
   );
 }
 
+function SitesPage({
+  sites,
+  reload,
+  notify,
+}: {
+  sites: Site[];
+  reload: () => Promise<void>;
+  notify: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<Site>({
+    id: "",
+    name: "",
+    address: "",
+    cnssAffiliate: "",
+    rib: "",
+    isLocal: false,
+    syncEndpoint: "",
+    syncToken: "",
+    useWireGuard: true,
+    enabled: true,
+    lastSyncAt: "",
+    lastSyncStatus: "never",
+  });
+  const [syncingId, setSyncingId] = useState("");
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    try {
+      if (isNative) {
+        await SaveSite(draft as never);
+        await reload();
+      }
+      setDraft({ ...draft, id: "", name: "", address: "", syncEndpoint: "", syncToken: "" });
+      notify(`Site ${draft.id} enregistré.`);
+    } catch (err) {
+      notify(friendlyError(err));
+    }
+  }
+
+  async function syncNow(siteId: string) {
+    setSyncingId(siteId);
+    try {
+      if (!isNative) {
+        notify(`Synchro WireGuard simulée avec ${siteId}`);
+        return;
+      }
+      const msg = await SyncWithRemoteSite(siteId);
+      await reload();
+      notify(msg);
+    } catch (err) {
+      notify(friendlyError(err));
+    } finally {
+      setSyncingId("");
+    }
+  }
+
+  async function remove(id: string) {
+    try {
+      if (isNative) {
+        await DeleteSite(id);
+        await reload();
+      }
+      notify(`Site ${id} supprimé.`);
+    } catch (err) {
+      notify(friendlyError(err));
+    }
+  }
+
+
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">MULTI-SITES & WIREGUARD</span>
+          <h1>Sites & Synchro Live</h1>
+          <p>Partagez les fiches salariés, pointages et navettes entre sites via le tunnel WireGuard.</p>
+        </div>
+      </div>
+      <div className="access-layout">
+        <section className="panel users-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Établissements ({sites.length})</h2>
+              <p>Chaque site peut être synchronisé en direct via WireGuard ou LAN.</p>
+            </div>
+          </div>
+          {sites.map((s) => (
+            <div className="user-row" key={s.id}>
+              <b className="avatar large">{s.id.slice(0, 2)}</b>
+              <span>
+                <strong>{s.name} {s.isLocal && <em>Local</em>}</strong>
+                <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || "Local uniquement"}</small>
+                <small>Statut : {s.lastSyncStatus || "jamais"} {s.lastSyncAt ? `(${s.lastSyncAt})` : ""}</small>
+              </span>
+              {!s.isLocal && s.syncEndpoint && (
+                <button
+                  className="button secondary small"
+                  disabled={syncingId === s.id}
+                  onClick={() => syncNow(s.id)}
+                >
+                  {syncingId === s.id ? "Synchro…" : "Synchroniser"}
+                </button>
+              )}
+              {!s.isLocal && s.id !== "SITE-01" && (
+                <button className="icon-button" onClick={() => remove(s.id)} aria-label={`Supprimer ${s.name}`}>
+                  <Icon name="trash" />
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+        <form className="panel invite-card" onSubmit={save}>
+          <span className="eyebrow">NOUVEAU SITE</span>
+          <h2>Ajouter / modifier un site</h2>
+          <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
+          <TextField label="Nom du site" value={draft.name} set={(name) => setDraft({ ...draft, name })} placeholder="Odyssée Park (Artus)" />
+          <TextField label="Adresse" value={draft.address} set={(address) => setDraft({ ...draft, address })} placeholder="Agadir / Casablanca" required={false} />
+          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setDraft({ ...draft, cnssAffiliate })} placeholder="6389401" required={false} />
+          <TextField label="Endpoint Synchro (WireGuard / LAN)" value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
+          <TextField label="Jeton de synchro partagé" value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder="Secret inter-sites" required={false} />
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+            <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
+            Passer par le tunnel WireGuard
+          </label>
+          <button className="button primary wide">Enregistrer le site</button>
+        </form>
+      </div>
+    </>
+  );
+}
+
+const allModulesList: { id: Route; label: string }[] = [
+  { id: "overview", label: "Vue d’ensemble" },
+  { id: "employees", label: "Collaborateurs" },
+  { id: "payroll", label: "Préparer la paie" },
+  { id: "periods", label: "Mois & clôtures" },
+  { id: "cnss", label: "Déclaration CNSS" },
+  { id: "exports", label: "Exports & Sage 100" },
+  { id: "attendance", label: "Pointage & Navette" },
+  { id: "devices", label: "Pointeuses ZKTeco" },
+  { id: "signature", label: "Signer un document" },
+  { id: "hrdocs", label: "Documents RH" },
+  { id: "settings", label: "Paramètres société" },
+];
+
 function AccessPage({
   current,
+  sites,
   notify,
 }: {
   current: User;
+  sites: Site[];
   notify: (value: string) => void;
 }) {
   const [users, setUsers] = useState<User[]>([]),
@@ -1697,7 +2316,10 @@ function AccessPage({
     [password, setPassword] = useState(""),
     [role, setRole] = useState("manager"),
     [reset, setReset] = useState<User | null>(null),
-    [resetPassword, setResetPassword] = useState("");
+    [resetPassword, setResetPassword] = useState(""),
+    [permUser, setPermUser] = useState<User | null>(null),
+    [permModules, setPermModules] = useState<string[]>(["*"]),
+    [permSites, setPermSites] = useState<string[]>(["*"]);
   const load = () =>
     isNative
       ? ListUsers().then((value) => setUsers(value as User[]))
@@ -1752,6 +2374,31 @@ function AccessPage({
       notify(friendlyError(error));
     }
   }
+  async function togglePause(user: User) {
+    try {
+      const nextPaused = !user.paused;
+      if (isNative) await SetUserPaused(user.id, nextPaused);
+      else setUsers((cur) => cur.map((u) => u.id === user.id ? { ...u, paused: nextPaused } : u));
+      await load();
+      notify(`${user.displayName} ${nextPaused ? "mis en pause" : "repris"}`);
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+  async function savePermissions(event: FormEvent) {
+    event.preventDefault();
+    if (!permUser) return;
+    try {
+      if (isNative) await SetUserPermissions(permUser.id, permModules, permSites);
+      else setUsers((cur) => cur.map((u) => u.id === permUser.id ? { ...u, allowedModules: permModules, siteIds: permSites } : u));
+      await load();
+      notify(`Droits mis à jour pour ${permUser.displayName}`);
+      setPermUser(null);
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+
   return (
     <>
       <div className="page-title">
@@ -1786,15 +2433,33 @@ function AccessPage({
                   @{user.username} · {roleName(user.role)}
                 </small>
               </span>
-              <em className={`badge ${user.enabled ? "success" : "neutral"}`}>
-                {user.enabled ? "Actif" : "Suspendu"}
+              <em className={`badge ${user.enabled && !user.paused ? "success" : "neutral"}`}>
+                {!user.enabled ? "Désactivé" : user.paused ? "En pause" : "Actif"}
               </em>
+              <button
+                className="icon-button labeled"
+                onClick={() => {
+                  setPermUser(user);
+                  setPermModules(user.allowedModules?.length ? user.allowedModules : ["*"]);
+                  setPermSites(user.siteIds?.length ? user.siteIds : ["*"]);
+                }}
+              >
+                <Icon name="shield" />
+                Modules
+              </button>
               <button
                 className="icon-button labeled"
                 onClick={() => setReset(user)}
               >
                 <Icon name="key" />
                 Mot de passe
+              </button>
+              <button
+                className="button secondary small"
+                disabled={user.id === current.id}
+                onClick={() => togglePause(user)}
+              >
+                {user.paused ? "Reprendre" : "Pause"}
               </button>
               <button
                 className="button secondary small"
@@ -1869,17 +2534,93 @@ function AccessPage({
           </form>
         </div>
       )}
+      {permUser && (
+        <div className="backdrop" onMouseDown={() => setPermUser(null)}>
+          <form className="dialog compact" onSubmit={savePermissions} onMouseDown={(e) => e.stopPropagation()}>
+            <DialogHead
+              eyebrow="RESTRICTION DES MODULES & SITES"
+              title={permUser.displayName}
+              close={() => setPermUser(null)}
+            />
+            <div style={{ display: "grid", gap: 10, fontSize: 13 }}>
+              <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={permModules.includes("*")}
+                  onChange={(e) => setPermModules(e.target.checked ? ["*"] : ["overview", "payroll", "attendance"])}
+                />
+                Accès complet à tous les modules
+              </label>
+              {!permModules.includes("*") && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                  {allModulesList.map((m) => (
+                    <label key={m.id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input
+                        type="checkbox"
+                        checked={permModules.includes(m.id)}
+                        onChange={(e) =>
+                          setPermModules((cur) =>
+                            e.target.checked ? [...cur.filter((x) => x !== "*"), m.id] : cur.filter((x) => x !== m.id),
+                          )
+                        }
+                      />
+                      {m.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div style={{ borderTop: "1px solid var(--border, #e2e5e0)", paddingTop: 8 }}>
+                <strong style={{ display: "block", marginBottom: 4 }}>Sites autorisés :</strong>
+                <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <input
+                    type="checkbox"
+                    checked={permSites.includes("*")}
+                    onChange={(e) => setPermSites(e.target.checked ? ["*"] : sites.slice(0, 1).map((s) => s.id))}
+                  />
+                  Tous les sites
+                </label>
+                {!permSites.includes("*") && (
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+                    {sites.map((s) => (
+                      <label key={s.id} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                        <input
+                          type="checkbox"
+                          checked={permSites.includes(s.id)}
+                          onChange={(e) =>
+                            setPermSites((cur) =>
+                              e.target.checked ? [...cur, s.id] : cur.filter((x) => x !== s.id),
+                            )
+                          }
+                        />
+                        {s.name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="dialog-actions">
+              <button type="button" className="button secondary" onClick={() => setPermUser(null)}>Annuler</button>
+              <button className="button primary">Enregistrer les droits</button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   );
 }
 
 function AttendancePage({
   employees,
+  sites,
+  activeSiteId,
   activePeriod,
   isAdmin,
   notify,
 }: {
   employees: Employee[];
+  sites: Site[];
+  activeSiteId: string;
   activePeriod: string;
   isAdmin: boolean;
   notify: (value: string) => void;
@@ -1888,8 +2629,9 @@ function AttendancePage({
     month = activePeriod || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
     lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate(),
     monthEnd = `${month}-${String(lastDay).padStart(2, "0")}`,
-    [view, setView] = useState<"journal" | "calendar" | "rules">("journal"),
-    [journalMode, setJournalMode] = useState<"events" | "days">("events"),
+    [view, setView] = useState<"journal" | "navette" | "leaves" | "calendar" | "rules">("journal"),
+    [navetteRows, setNavetteRows] = useState<NavetteRow[]>([]),
+    [journalMode, setJournalMode] = useState<"events" | "days" | "grid">("events"),
     [filter, setFilter] = useState<PunchFilter>({
       from: `${month}-01`,
       to: monthEnd,
@@ -1907,6 +2649,23 @@ function AttendancePage({
     [syncing, setSyncing] = useState(false),
     [editing, setEditing] = useState<Punch | "new" | null>(null),
     [exportOpen, setExportOpen] = useState(false),
+    [quickEmployeeId, setQuickEmployeeId] = useState(employees[0]?.id || ""),
+    [quickDate, setQuickDate] = useState(`${month}-10`),
+    [quickTime, setQuickTime] = useState("09:00"),
+    [quickNote, setQuickNote] = useState(""),
+    [gridWeekStart, setGridWeekStart] = useState(`${month}-07`),
+    [selectedCell, setSelectedCell] = useState<{ employeeId: string; date: string } | null>(null),
+    [periodSummary, setPeriodSummary] = useState<PeriodSummaryRow[]>([]),
+    [leaves, setLeaves] = useState<LeaveRecord[]>([]),
+    [leaveBalance, setLeaveBalance] = useState<LeaveBalance | null>(null),
+    [leaveDraft, setLeaveDraft] = useState({
+      employeeId: employees[0]?.id || "",
+      leaveType: "conge_paye" as LeaveRecord["leaveType"],
+      startDate: `${month}-15`,
+      endDate: `${month}-17`,
+      days: 3,
+      note: "",
+    }),
     [holidayDraft, setHolidayDraft] = useState<Holiday>({
       date: `${month}-01`,
       name: "",
@@ -1945,14 +2704,18 @@ function AttendancePage({
   async function loadReferenceData() {
     try {
       if (isNative) {
-        const [deviceRows, holidayRows, savedPolicy] = await Promise.all([
+        const [deviceRows, holidayRows, savedPolicy, leaveRows, summaryRows] = await Promise.all([
           ListAttendanceDevices(),
           ListAttendanceHolidays(month),
           GetAttendanceWorkPolicy(),
+          ListEmployeeLeaves(""),
+          SummarizeAttendancePeriod(month),
         ]);
         setDevices(deviceRows as Device[]);
         setHolidays(holidayRows as Holiday[]);
         setPolicy(savedPolicy as WorkPolicy);
+        setLeaves(leaveRows as LeaveRecord[]);
+        setPeriodSummary(summaryRows as PeriodSummaryRow[]);
       } else {
         setDevices([{ ...blankDevice, id: 1, lastStatus: "online", linkedUsers: 3 }]);
         setHolidays([
@@ -2053,6 +2816,182 @@ function AttendancePage({
     }
   }
 
+  async function quickPoint(empId: string, date: string, timeStr: string, direction: "entry" | "exit", note = "") {
+    if (!empId) {
+      notify("Sélectionnez un salarié pour pointer.");
+      return;
+    }
+    const occurredAt = new Date(`${date}T${timeStr}:00`).toISOString();
+    try {
+      if (isNative) {
+        await SaveAttendancePunch({
+          id: 0,
+          employeeId: empId,
+          deviceId: 0,
+          occurredAt,
+          direction,
+          verification: "manual",
+          note: note || "Pointage manuel interactif",
+          reason: "Pointage manuel interactif",
+        } as never);
+        await loadJournal();
+        const summaryRows = await SummarizeAttendancePeriod(month);
+        setPeriodSummary(summaryRows as PeriodSummaryRow[]);
+      } else {
+        const emp = employees.find((e) => e.id === empId);
+        setPage((cur) => ({
+          ...cur,
+          total: cur.total + 1,
+          items: [
+            {
+              id: Date.now(),
+              employeeId: empId,
+              employeeName: emp ? `${emp.firstName} ${emp.lastName}` : empId,
+              deviceId: 0,
+              deviceName: "Saisie manuelle",
+              deviceUserId: "",
+              occurredAt,
+              direction,
+              verification: "manual",
+              source: "manual",
+              note: note || "Pointage manuel interactif",
+              edited: false,
+              updatedAt: "",
+              unlinked: false,
+            },
+            ...cur.items,
+          ],
+        }));
+      }
+      notify(`${direction === "entry" ? "Entrée" : "Sortie"} enregistrée (${date} ${timeStr}).`);
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+
+  async function quickFullDay(empId: string, date: string) {
+    await quickPoint(empId, date, "09:00", "entry", "Journée standard (entrée)");
+    await quickPoint(empId, date, "18:00", "exit", "Journée standard (sortie)");
+  }
+
+  async function refreshLeaveBalance(empId: string) {
+    if (!empId) return;
+    if (!isNative) {
+      setLeaveBalance({
+        employeeId: empId,
+        hireDate: employees.find((e) => e.id === empId)?.hireDate || "",
+        seniorityYears: 3,
+        annualEntitlement: 18,
+        accruedDays: 15,
+        takenPaidDays: leaves.filter((l) => l.employeeId === empId && l.leaveType === "conge_paye" && l.status === "approved").reduce((s, l) => s + l.days, 0),
+        remainingDays: 15 - leaves.filter((l) => l.employeeId === empId && l.leaveType === "conge_paye" && l.status === "approved").reduce((s, l) => s + l.days, 0),
+      });
+      return;
+    }
+    try {
+      const bal = await GetLeaveBalance(empId, monthEnd);
+      setLeaveBalance(bal as LeaveBalance);
+    } catch {
+      setLeaveBalance(null);
+    }
+  }
+
+  async function saveLeave(event: FormEvent) {
+    event.preventDefault();
+    try {
+      if (isNative) {
+        await SaveEmployeeLeave({ id: 0, ...leaveDraft, status: "approved" } as never);
+        const rows = await ListEmployeeLeaves("");
+        setLeaves(rows as LeaveRecord[]);
+      } else {
+        const emp = employees.find((e) => e.id === leaveDraft.employeeId);
+        setLeaves((cur) => [
+          {
+            id: Date.now(),
+            employeeId: leaveDraft.employeeId,
+            employeeName: emp ? `${emp.firstName} ${emp.lastName}` : leaveDraft.employeeId,
+            leaveType: leaveDraft.leaveType,
+            startDate: leaveDraft.startDate,
+            endDate: leaveDraft.endDate,
+            days: leaveDraft.days,
+            status: "approved",
+            note: leaveDraft.note,
+            createdAt: new Date().toISOString(),
+          },
+          ...cur,
+        ]);
+      }
+      await refreshLeaveBalance(leaveDraft.employeeId);
+      setLeaveDraft({ ...leaveDraft, note: "" });
+      notify("Congé / absence enregistré.");
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+
+  async function removeLeave(id: number) {
+    try {
+      if (isNative) {
+        await DeleteEmployeeLeave(id);
+        const rows = await ListEmployeeLeaves("");
+        setLeaves(rows as LeaveRecord[]);
+      } else {
+        setLeaves((cur) => cur.filter((l) => l.id !== id));
+      }
+      notify("Congé supprimé.");
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+
+  const gridDays = useMemo(() => {
+    const start = new Date(`${gridWeekStart}T12:00:00`);
+    if (Number.isNaN(start.getTime())) return [];
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      return d.toISOString().slice(0, 10);
+    });
+  }, [gridWeekStart]);
+
+  const shiftGridWeek = (deltaDays: number) => {
+    const d = new Date(`${gridWeekStart}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return;
+    d.setDate(d.getDate() + deltaDays);
+    setGridWeekStart(d.toISOString().slice(0, 10));
+  };
+
+  async function loadNavette() {
+    if (!isNative) {
+      setNavetteRows(
+        employees.map((e) => ({
+          employeeId: e.id,
+          employeeName: `${e.lastName} ${e.firstName}`,
+          siteId: e.siteId || "SITE-01",
+          restDay: e.restDay || "DIM",
+          days: { 1: "P" },
+          present: 1,
+          rcp: 0,
+          cge: 0,
+          jf: 0,
+          repos: 0,
+          cgs: 0,
+          mal: 0,
+          abs: 0,
+          paidDays: 1,
+          total: 1,
+        })),
+      );
+      return;
+    }
+    try {
+      const rows = await ListNavette(activeSiteId, month);
+      setNavetteRows(rows as NavetteRow[]);
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+
   return (
     <>
       <div className="page-title attendance-title">
@@ -2082,12 +3021,56 @@ function AttendancePage({
 
       <div className="attendance-tabs" role="tablist">
         <button className={view === "journal" ? "active" : ""} onClick={() => setView("journal")}>Journal</button>
+        <button className={view === "navette" ? "active" : ""} onClick={() => { setView("navette"); loadNavette(); }}>État Navette</button>
+        <button className={view === "leaves" ? "active" : ""} onClick={() => { setView("leaves"); refreshLeaveBalance(leaveDraft.employeeId); }}>Congés & absences</button>
         <button className={view === "calendar" ? "active" : ""} onClick={() => setView("calendar")}>Calendrier & coefficients</button>
         <button className={view === "rules" ? "active" : ""} onClick={() => setView("rules")}>Règles de travail</button>
       </div>
 
       {view === "journal" && (
         <>
+          {isAdmin && (
+            <section className="panel" style={{ padding: "14px 16px", marginBottom: 14, display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <span className="eyebrow">POINTAGE MANUEL INTERACTIF</span>
+                  <strong style={{ display: "block", fontSize: 14 }}>Saisie rapide en 1 clic</strong>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => quickPoint(quickEmployeeId, quickDate, quickTime, "entry", quickNote)}
+                  >
+                    + Entrée ({quickTime})
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => quickPoint(quickEmployeeId, quickDate, quickTime, "exit", quickNote)}
+                  >
+                    + Sortie ({quickTime})
+                  </button>
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={() => quickFullDay(quickEmployeeId, quickDate)}
+                  >
+                    Journée 09h–18h
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "2fr 1.2fr 0.9fr 1.5fr", gap: 10, alignItems: "end" }}>
+                <SelectField label="Salarié" value={quickEmployeeId} set={setQuickEmployeeId} compact required={false}>
+                  <option value="">Choisir un salarié…</option>
+                  {employees.map((e) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName} ({e.id})</option>)}
+                </SelectField>
+                <DateField label="Date" value={quickDate} set={setQuickDate} compact />
+                <TextField label="Heure" type="time" value={quickTime} set={setQuickTime} compact />
+                <TextField label="Note" value={quickNote} set={setQuickNote} placeholder="Ex. Télétravail, mission…" compact required={false} />
+              </div>
+            </section>
+          )}
           <section className="panel attendance-filters">
             <DateField label="Du" value={filter.from} set={(from) => setFilter({ ...filter, from })} compact />
             <DateField label="Au" value={filter.to} set={(to) => setFilter({ ...filter, to })} compact />
@@ -2117,13 +3100,117 @@ function AttendancePage({
               <div className="table-actions">
                 <div className="view-switch">
                   <button className={journalMode === "events" ? "active" : ""} onClick={() => setJournalMode("events")}>Événements</button>
+                  <button className={journalMode === "grid" ? "active" : ""} onClick={() => setJournalMode("grid")}>Grille interactive</button>
                   <button className={journalMode === "days" ? "active" : ""} onClick={() => setJournalMode("days")}>Par jour</button>
                 </div>
                 <button className="button secondary" onClick={() => setExportOpen(true)} disabled={!isAdmin}><Icon name="send" /> Export personnalisé</button>
               </div>
             </div>
             <div className="table-scroll">
-              {journalMode === "events" ? (
+              {journalMode === "grid" ? (
+                <div style={{ display: "grid", gap: 12, padding: "4px 0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <button type="button" className="button secondary" style={{ padding: "5px 10px" }} onClick={() => shiftGridWeek(-7)}>← Semaine préc.</button>
+                      <strong style={{ fontSize: 13 }}>Semaine du {gridDays[0]} au {gridDays[6]}</strong>
+                      <button type="button" className="button secondary" style={{ padding: "5px 10px" }} onClick={() => shiftGridWeek(7)}>Semaine suiv. →</button>
+                    </div>
+                    <small style={{ color: "var(--muted)" }}>Cliquez sur une cellule pour pointer ou corriger le jour</small>
+                  </div>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>SALARIÉ</th>
+                        {gridDays.map((d) => {
+                          const isHol = holidays.some((h) => h.date === d);
+                        
+  return (
+                            <th key={d} style={{ textAlign: "center" }}>
+                              {new Date(`${d}T12:00:00`).toLocaleDateString("fr-MA", { weekday: "short", day: "2-digit" })}
+                              {isHol ? " ★" : ""}
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {employees.map((emp) => (
+                        <tr key={emp.id}>
+                          <td>
+                            <strong>{emp.firstName} {emp.lastName}</strong>
+                            <small>{emp.id}</small>
+                          </td>
+                          {gridDays.map((d) => {
+                            const dayPunches = page.items.filter((p) => p.employeeId === emp.id && p.occurredAt.slice(0, 10) === d);
+                            const ordered = [...dayPunches].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+                            let entry: Date | null = null;
+                            let mins = 0;
+                            let anom = 0;
+                            for (const p of ordered) {
+                              const dir = p.direction === "unknown" ? (entry ? "exit" : "entry") : p.direction;
+                              if (dir === "entry") { if (entry) anom++; entry = new Date(p.occurredAt); }
+                              else if (!entry) anom++;
+                              else { mins += Math.max(0, Math.round((new Date(p.occurredAt).getTime() - entry.getTime()) / 60000)); entry = null; }
+                            }
+                            if (entry) anom++;
+                            const onLeave = leaves.find((l) => l.employeeId === emp.id && l.status === "approved" && d >= l.startDate && d <= l.endDate);
+                            const isSelected = selectedCell?.employeeId === emp.id && selectedCell?.date === d;
+                          
+  return (
+                              <td key={d} style={{ textAlign: "center", padding: 4 }}>
+                                <button
+                                  type="button"
+                                  className={`button ${isSelected ? "primary" : "secondary"}`}
+                                  style={{ width: "100%", padding: "6px 4px", fontSize: 12, justifyContent: "center" }}
+                                  onClick={() => setSelectedCell(isSelected ? null : { employeeId: emp.id, date: d })}
+                                >
+                                  {anom > 0 ? `⚠ ${formatMinutes(mins)}` : mins > 0 ? `✓ ${formatMinutes(mins)}` : onLeave ? "🏖 Congé" : "+"}
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {selectedCell && (
+                    <div className="panel" style={{ padding: 14, border: "1px solid var(--accent, #059669)", display: "grid", gap: 10 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                        <div>
+                          <span className="eyebrow">POINTAGE DU JOUR · {selectedCell.date}</span>
+                          <strong>{employees.find((e) => e.id === selectedCell.employeeId)?.firstName} {employees.find((e) => e.id === selectedCell.employeeId)?.lastName}</strong>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          {isAdmin && (
+                            <>
+                              <button type="button" className="button primary" onClick={() => quickFullDay(selectedCell.employeeId, selectedCell.date)}>
+                                Journée 09:00 → 18:00
+                              </button>
+                              <button type="button" className="button secondary" onClick={() => quickPoint(selectedCell.employeeId, selectedCell.date, "09:00", "entry")}>
+                                + Entrée 09:00
+                              </button>
+                              <button type="button" className="button secondary" onClick={() => quickPoint(selectedCell.employeeId, selectedCell.date, "18:00", "exit")}>
+                                + Sortie 18:00
+                              </button>
+                            </>
+                          )}
+                          <button type="button" className="button secondary" onClick={() => setSelectedCell(null)}>Fermer</button>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        {page.items
+                          .filter((p) => p.employeeId === selectedCell.employeeId && p.occurredAt.slice(0, 10) === selectedCell.date)
+                          .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+                          .map((p) => (
+                            <span key={p.id} className="badge neutral" style={{ padding: "6px 10px" }}>
+                              {p.direction === "entry" ? "Entrée" : p.direction === "exit" ? "Sortie" : "À qualifier"} · {p.occurredAt.slice(11, 16)} ({p.source})
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : journalMode === "events" ? (
                 <table>
                   <thead><tr><th>SALARIÉ</th><th>DATE & HEURE</th><th>SENS</th><th>PREUVE</th><th>POINTEUSE</th><th>ÉTAT</th><th /></tr></thead>
                   <tbody>{page.items.map((punch) => (
@@ -2156,7 +3243,158 @@ function AttendancePage({
             </div>
             <div className="panel-foot"><span>Tri du plus récent · données locales SQLite</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
           </section>
+          {periodSummary.length > 0 && (
+            <section className="panel table-panel" style={{ marginTop: 14 }}>
+              <div className="panel-head">
+                <div>
+                  <h2>Synthèse mensuelle · {month}</h2>
+                  <p>Calculée selon les règles marocaines (Code du travail Art. 184–201) et les jours fériés confirmés.</p>
+                </div>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>SALARIÉ</th>
+                      <th>JOURS POINTÉS</th>
+                      <th>HEURES TRAVAILLÉES</th>
+                      <th>RETARDS</th>
+                      <th>HEURES SUPP.</th>
+                      <th>FÉRIÉS</th>
+                      <th>ANOMALIES</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {periodSummary.map((s) => (
+                      <tr key={s.employeeId}>
+                        <td><strong>{s.employeeName || s.employeeId}</strong><small>{s.employeeId}</small></td>
+                        <td>{s.daysWorked} j (suggéré : {s.suggestedDaysCount} j)</td>
+                        <td>{formatMinutes(s.workedMinutes)}</td>
+                        <td>{s.lateMinutes > 0 ? `${s.lateMinutes} min` : "—"}</td>
+                        <td>{s.overtimeMinutes > 0 ? formatMinutes(s.overtimeMinutes) : "—"}</td>
+                        <td>{s.holidayMinutes > 0 ? formatMinutes(s.holidayMinutes) : "—"}</td>
+                        <td>{s.anomalyCount > 0 ? <em className="badge neutral">{s.anomalyCount}</em> : "OK"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
+      )}
+
+      {view === "leaves" && (
+        <div className="attendance-calendar-layout">
+          <section className="panel table-panel">
+            <div className="panel-head">
+              <div>
+                <h2>Congés & Absences</h2>
+                <p>Suivi légal marocain (Art. 231 : 1,5 j/mois + 1,5 j par tranche de 5 ans d’ancienneté, plafonné à 30 j/an).</p>
+              </div>
+            </div>
+            {leaveBalance && (
+              <div className="attendance-metrics" style={{ marginBottom: 12 }}>
+                <span><small>DROIT ANNUEL</small><strong>{leaveBalance.annualEntitlement} j</strong></span>
+                <span><small>ACQUIS À DATE</small><strong>{leaveBalance.accruedDays} j</strong></span>
+                <span><small>PRIS (PAYÉS)</small><strong>{leaveBalance.takenPaidDays} j</strong></span>
+                <span><small>SOLDE RESTANT</small><strong>{leaveBalance.remainingDays} j</strong></span>
+              </div>
+            )}
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>SALARIÉ</th>
+                    <th>TYPE</th>
+                    <th>PÉRIODE</th>
+                    <th>JOURS</th>
+                    <th>NOTE</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {leaves.map((l) => (
+                    <tr key={l.id}>
+                      <td><strong>{l.employeeName}</strong><small>{l.employeeId}</small></td>
+                      <td>
+                        <em className="badge neutral">
+                          {l.leaveType === "conge_paye" ? "Congé payé" : l.leaveType === "maladie" ? "Maladie" : l.leaveType === "maternite" ? "Maternité" : l.leaveType === "exceptionnel" ? "Exceptionnel" : "Sans solde"}
+                        </em>
+                      </td>
+                      <td>{l.startDate} → {l.endDate}</td>
+                      <td>{l.days} j</td>
+                      <td>{l.note || "—"}</td>
+                      <td>
+                        {isAdmin && (
+                          <button className="icon-button" onClick={() => removeLeave(l.id)} aria-label="Supprimer ce congé">
+                            <Icon name="trash" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {leaves.length === 0 && <div className="empty-table">Aucun congé ou absence enregistré.</div>}
+            </div>
+          </section>
+          <form className="panel holiday-form" onSubmit={saveLeave}>
+            <span className="eyebrow">NOUVELLE DEMANDE</span>
+            <h2>Enregistrer un congé</h2>
+            <SelectField
+              label="Salarié"
+              value={leaveDraft.employeeId}
+              set={(employeeId) => {
+                setLeaveDraft({ ...leaveDraft, employeeId });
+                refreshLeaveBalance(employeeId);
+              }}
+            >
+              {employees.map((e) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>)}
+            </SelectField>
+            <SelectField
+              label="Type d’absence"
+              value={leaveDraft.leaveType}
+              set={(leaveType) => setLeaveDraft({ ...leaveDraft, leaveType: leaveType as LeaveRecord["leaveType"] })}
+            >
+              <option value="conge_paye">Congé payé annuel (Art. 231)</option>
+              <option value="maladie">Arrêt maladie</option>
+              <option value="maternite">Congé maternité (14 sem. · Art. 152)</option>
+              <option value="exceptionnel">Absence exceptionnelle (mariage / naissance…)</option>
+              <option value="sans_solde">Congé sans solde</option>
+            </SelectField>
+            <DateField label="Du" value={leaveDraft.startDate} set={(startDate) => setLeaveDraft({ ...leaveDraft, startDate })} />
+            <DateField label="Au" value={leaveDraft.endDate} set={(endDate) => setLeaveDraft({ ...leaveDraft, endDate })} />
+            <TextField
+              label="Nombre de jours ouvrables"
+              type="number"
+              value={String(leaveDraft.days)}
+              set={(v) => setLeaveDraft({ ...leaveDraft, days: Number(v) })}
+              min={0.5}
+              max={365}
+              step={0.5}
+            />
+            <TextField
+              label="Motif / justificatif"
+              value={leaveDraft.note}
+              set={(note) => setLeaveDraft({ ...leaveDraft, note })}
+              placeholder="Ex. Certificat médical, congé annuel…"
+              required={false}
+            />
+            <button className="button primary wide" disabled={!isAdmin}>Enregistrer le congé</button>
+          </form>
+        </div>
+      )}
+
+      {view === "navette" && (
+        <NavetteGrid
+          rows={navetteRows}
+          onRowsChange={setNavetteRows}
+          month={month}
+          siteId={activeSiteId}
+          siteLabel={activeSiteId === "ALL" ? `Tous les sites (${sites.length})` : activeSiteId}
+          notify={notify}
+        />
       )}
 
       {view === "calendar" && (
@@ -2278,6 +3516,7 @@ function AttendancePunchDialog({
       setError(friendlyError(caught));
     }
   }
+
   return (
     <div className="backdrop" onMouseDown={close}>
       <form className="dialog attendance-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
@@ -2330,6 +3569,7 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
     } catch (caught) { setError(friendlyError(caught)); }
     finally { setBusy(false); }
   }
+
   return (
     <div className="backdrop" onMouseDown={close}>
       <form className="dialog compact export-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
@@ -2346,6 +3586,7 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
 }
 
 function verificationLabel(value: string) {
+
   return ({ face: "Visage", fingerprint: "Empreinte", card: "Badge", password: "Code", manual: "Manuel", other: "Autre" } as Record<string, string>)[value] || value;
 }
 
@@ -2437,6 +3678,7 @@ function DevicesPage({
       notify(friendlyError(error));
     }
   }
+
   return (
     <>
       <div className="page-title">
@@ -2864,6 +4106,7 @@ function PointerConnectivityPanel({
   }
 
   const localPublicKey = generatedPublicKey || status?.config.wireGuard.publicKey;
+
   return (
     <section className="panel pointer-connectivity" data-testid="pointer-connectivity">
       <header className="pointer-connectivity-head">
@@ -2983,10 +4226,12 @@ function PointerConnectivityPanel({
 
 function EmployeeDialog({
   value,
+  sites = [],
   close,
   save,
 }: {
   value: Employee;
+  sites?: Site[];
   close: () => void;
   save: (value: Employee) => Promise<void>;
 }) {
@@ -3003,6 +4248,7 @@ function EmployeeDialog({
     window.requestAnimationFrame(() =>
       document.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus(),
     );
+
   return (
     <div
       className="backdrop"
@@ -3054,7 +4300,7 @@ function EmployeeDialog({
         }}
       >
         <DialogHead
-          eyebrow="FICHE UNIQUE"
+          eyebrow="FICHE SALARIÉ COMPLÈTE · SAGE 100 PAIE & RH"
           title={
             employee.firstName
               ? `${employee.firstName} ${employee.lastName}`
@@ -3062,7 +4308,7 @@ function EmployeeDialog({
           }
           close={close}
         />
-        <div className="form-grid two">
+        <div className="form-grid two" style={{ maxHeight: "64vh", overflowY: "auto", paddingRight: 6 }}>
           <TextField
             name="firstName"
             label="Prénom"
@@ -3162,7 +4408,8 @@ function EmployeeDialog({
           </div>
           <TextField
             name="grossCentimes"
-            label="Salaire brut ce mois (MAD)"
+            label={isItemized(employee) ? "Salaire brut (calculé à la paie)" : "Salaire brut ce mois (MAD)"}
+            readOnly={isItemized(employee)}
             type="number"
             value={String(employee.grossCentimes / 100)}
             set={(value) =>
@@ -3214,6 +4461,182 @@ function EmployeeDialog({
             min={0}
             step={0.01}
           />
+          <PayItemsEditor
+            employee={employee}
+            onChange={(next) => update(next, "items")}
+          />
+          <TextField
+            name="jobTitle"
+            label="Poste / Fonction"
+            hint="Optionnel · affiché sur le bulletin"
+            value={employee.jobTitle || ""}
+            set={(jobTitle) => update({ ...employee, jobTitle }, "jobTitle")}
+            error={errors.jobTitle}
+            maxLength={80}
+          />
+          <DateField
+            label="Date d’embauche"
+            value={employee.hireDate || ""}
+            set={(hireDate) => update({ ...employee, hireDate }, "hireDate")}
+            required={false}
+          />
+          <SelectField
+            label="Site / Établissement"
+            value={employee.siteId || "SITE-01"}
+            set={(siteId) => update({ ...employee, siteId }, "siteId")}
+            required={false}
+          >
+            {(sites.length ? sites : [{ id: "SITE-01", name: "Siège principal" }]).map((s) => (
+              <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
+            ))}
+          </SelectField>
+          <TextField
+            name="department"
+            label="Département / Service"
+            value={employee.department || ""}
+            set={(department) => update({ ...employee, department }, "department")}
+            required={false}
+          />
+          <SelectField
+            label="Type de contrat"
+            value={employee.contractType || "CDI"}
+            set={(contractType) => update({ ...employee, contractType }, "contractType")}
+            required={false}
+          >
+            <option value="CDI">CDI</option>
+            <option value="CDD">CDD</option>
+            <option value="ANAPEC">ANAPEC / Idmaj</option>
+            <option value="Stage">Stage</option>
+          </SelectField>
+          <SelectField
+            label="Jour de repos (Navette)"
+            value={employee.restDay || "DIM"}
+            set={(restDay) => update({ ...employee, restDay }, "restDay")}
+            required={false}
+          >
+            <option value="DIM">Dimanche (DIM)</option>
+            <option value="SAM">Samedi (SAM)</option>
+            <option value="LUN">Lundi (LUN)</option>
+            <option value="MAR">Mardi (MAR)</option>
+            <option value="MER">Mercredi (MER)</option>
+            <option value="JEU">Jeudi (JEU)</option>
+            <option value="VEN">Vendredi (VEN)</option>
+          </SelectField>
+          <SelectField
+            label="Sexe"
+            value={employee.gender || "M"}
+            set={(gender) => update({ ...employee, gender }, "gender")}
+            required={false}
+          >
+            <option value="M">Masculin</option>
+            <option value="F">Féminin</option>
+          </SelectField>
+          <SelectField
+            label="Situation familiale (S.F)"
+            value={employee.maritalStatus || "Célibataire"}
+            set={(maritalStatus) => update({ ...employee, maritalStatus }, "maritalStatus")}
+            required={false}
+          >
+            <option value="Célibataire">Célibataire</option>
+            <option value="Marié(e)">Marié(e)</option>
+            <option value="Divorcé(e)">Divorcé(e)</option>
+            <option value="Veuf(ve)">Veuf(ve)</option>
+          </SelectField>
+          <DateField
+            label="Date de naissance"
+            value={employee.birthDate || ""}
+            set={(birthDate) => update({ ...employee, birthDate }, "birthDate")}
+            required={false}
+          />
+          <TextField
+            name="childrenCount"
+            label="Enfants (Nb Enf)"
+            type="number"
+            value={String(employee.childrenCount ?? 0)}
+            set={(v) => update({ ...employee, childrenCount: Number(v) }, "childrenCount")}
+            min={0}
+            max={15}
+            required={false}
+          />
+          <SelectField
+            label="Mode de règlement"
+            value={employee.paymentMethod || "Virement"}
+            set={(paymentMethod) => update({ ...employee, paymentMethod }, "paymentMethod")}
+            required={false}
+          >
+            <option value="Virement">Virement</option>
+            <option value="Chèque">Chèque</option>
+            <option value="Espèces">Espèces</option>
+          </SelectField>
+          <TextField
+            name="bankName"
+            label="Banque"
+            value={employee.bankName || ""}
+            set={(bankName) => update({ ...employee, bankName }, "bankName")}
+            placeholder="Attijariwafa / BMCE / CIH…"
+            required={false}
+          />
+          <TextField
+            name="mutuelleNumber"
+            label="N° Mutuelle"
+            value={employee.mutuelleNumber || ""}
+            set={(mutuelleNumber) => update({ ...employee, mutuelleNumber }, "mutuelleNumber")}
+            required={false}
+          />
+          <TextField
+            name="cimrNumber"
+            label="N° CIMR"
+            value={employee.cimrNumber || ""}
+            set={(cimrNumber) => update({ ...employee, cimrNumber }, "cimrNumber")}
+            required={false}
+          />
+          <TextField
+            name="cimrRateBp"
+            label="Taux CIMR salarié (%)"
+            type="number"
+            value={String((employee.cimrRateBp ?? 0) / 100)}
+            set={(v) => update({ ...employee, cimrRateBp: Math.round(Number(v) * 100) }, "cimrRateBp")}
+            min={0}
+            max={12}
+            step={0.5}
+            required={false}
+          />
+          <TextField
+            name="phone"
+            label="Téléphone"
+            value={employee.phone || ""}
+            set={(phone) => update({ ...employee, phone }, "phone")}
+            required={false}
+          />
+          <TextField
+            name="email"
+            label="Email"
+            value={employee.email || ""}
+            set={(email) => update({ ...employee, email }, "email")}
+            required={false}
+          />
+          <div className="span-two">
+            <TextField
+              name="address"
+              label="Adresse"
+              value={employee.address || ""}
+              set={(address) => update({ ...employee, address }, "address")}
+              required={false}
+            />
+          </div>
+          {employee.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) && (
+            <div className="span-two banner brand" style={{ marginTop: 4 }}>
+              <Icon name="check" />
+              <div>
+                <strong>
+                  Ancienneté : {seniorityYears(employee.hireDate)} an(s) · Prime légale Art. 350 : +{seniorityRatePercent(seniorityYears(employee.hireDate))}%
+                </strong>
+                <small>
+                  Droit annuel aux congés payés (Art. 231) : {annualLeaveEntitlement(seniorityYears(employee.hireDate))} jours ouvrables/an.
+                </small>
+              </div>
+            </div>
+          )}
         </div>
         {error && (
           <div className="form-error dialog-error" role="alert">
@@ -3253,6 +4676,7 @@ function PeriodDialog({
     suggested = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
     [period, setPeriod] = useState(suggested),
     [source, setSource] = useState(periods[0]?.period || "");
+
   return (
     <div className="backdrop">
       <form
@@ -3311,6 +4735,7 @@ function Metric({
   detail: string;
   icon: string;
 }) {
+
   return (
     <article className="panel metric">
       <div>
@@ -3335,6 +4760,7 @@ function Flow({
   title: string;
   text: string;
 }) {
+
   return (
     <div className="panel flow-card">
       <span>{number}</span>
@@ -3395,6 +4821,7 @@ function TextField({
 }) {
   const id = useId(),
     errorID = `${id}-error`;
+
   return (
     <label
       className={`field pm-control ${compact ? "compact-control" : ""} ${error ? "invalid" : ""}`}
@@ -3456,6 +4883,7 @@ function SelectField({
   required?: boolean;
 }) {
   const id = useId();
+
   return (
     <label
       className={`field pm-control select-control ${compact ? "compact-control" : ""}`}
@@ -3490,6 +4918,7 @@ function SearchField({
   set: (value: string) => void;
 }) {
   const id = useId();
+
   return (
     <div className="search-control" role="search">
       <label className="visually-hidden" htmlFor={id}>
@@ -3526,6 +4955,7 @@ function DialogHead({
   title: string;
   close: () => void;
 }) {
+
   return (
     <div className="dialog-head">
       <div>
@@ -3556,6 +4986,7 @@ function CNSSWorkbench({
   generate: () => void;
 }) {
   const completed = Boolean(result);
+
   return (
     <section className="panel bds-workbench" data-testid="cnss-workbench">
       <header className="bds-head">
@@ -3693,6 +5124,7 @@ function BDSNotice({
   tone: "error" | "warning" | "info";
   role?: "alert" | "status";
 }) {
+
   return (
     <div className={`bds-notice ${tone}`} role={role}>
       <span>
@@ -3719,6 +5151,7 @@ function BDSNotice({
   );
 }
 function EmptyState() {
+
   return (
     <section className="panel empty-state">
       <span>
@@ -3744,6 +5177,7 @@ function EmptyState() {
   );
 }
 function Brand({ light = false }: { light?: boolean }) {
+
   return (
     <div className={`brand ${light ? "light" : ""}`}>
       <img
@@ -3754,6 +5188,7 @@ function Brand({ light = false }: { light?: boolean }) {
   );
 }
 function CenteredError({ message }: { message: string }) {
+
   return (
     <div className="boot error">
       <Brand />

@@ -1,0 +1,424 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// NavetteEntry stores one employee's daily navette code for a given site and
+// month, matching the ETAT NAVETTE POINTAGE spreadsheet. Valid codes are listed
+// in NavetteCodes.
+type NavetteEntry struct {
+	SiteID     string `json:"siteId"`
+	Month      string `json:"month"`
+	EmployeeID string `json:"employeeId"`
+	Day        int    `json:"day"`
+	Code       string `json:"code"`
+}
+
+type NavetteRow struct {
+	EmployeeID   string         `json:"employeeId"`
+	EmployeeName string         `json:"employeeName"`
+	SiteID       string         `json:"siteId"`
+	RestDay      string         `json:"restDay"`
+	Days         map[int]string `json:"days"`
+	NavetteCounts
+}
+
+// NavetteCounts is the "ETAT SYNTHESE" block of the navette sheet.
+type NavetteCounts struct {
+	Present  int `json:"present"`
+	RCP      int `json:"rcp"`
+	CGE      int `json:"cge"`
+	JF       int `json:"jf"`
+	Repos    int `json:"repos"`
+	CGS      int `json:"cgs"`
+	MAL      int `json:"mal"`
+	ABS      int `json:"abs"`
+	MAT      int `json:"mat"`
+	CN       int `json:"cn"`
+	PaidDays int `json:"paidDays"`
+	Total    int `json:"total"`
+}
+
+// NavetteCodes lists the accepted daily codes in display order.
+var NavetteCodes = []string{"P", "REPO", "RCP", "CGE", "JF", "CGS", "MAL", "ABS", "MAT", "CN"}
+
+var validNavetteCodes = map[string]bool{
+	"": true, "P": true, "REPO": true, "RCP": true, "CGE": true, "JF": true,
+	"CGS": true, "MAL": true, "ABS": true, "MAT": true, "CN": true,
+}
+
+// MaxNavettePaidDays caps paid days at the standard Moroccan monthly basis.
+const MaxNavettePaidDays = 26
+
+// SummarizeNavetteDays counts the codes of one employee's month.
+//
+// Paid-day rule (days paid by the employer, fed into payroll days_worked):
+//
+//		PaidDays = P + CGE + JF + RCP + CN, capped at 26.
+//
+//	  - P (présent), CGE (congé payé), JF (jour férié chômé payé) and RCP
+//	    (récupération) are paid by the employer.
+//	  - CN (congé de naissance, 3 days, Code du travail art. 269) is paid by the employer.
+//	  - REPO (weekly rest) is not a worked day; the 26-day basis already excludes it.
+//	  - MAT (maternité) and MAL (maladie, beyond the 3-day carence) are indemnified
+//	    by the CNSS, not the employer; CGS (congé sans solde) and ABS are unpaid.
+func SummarizeNavetteDays(days map[int]string) NavetteCounts {
+	counts := NavetteCounts{}
+	for _, code := range days {
+		switch code {
+		case "P":
+			counts.Present++
+		case "RCP":
+			counts.RCP++
+		case "CGE":
+			counts.CGE++
+		case "JF":
+			counts.JF++
+		case "REPO":
+			counts.Repos++
+		case "CGS":
+			counts.CGS++
+		case "MAL":
+			counts.MAL++
+		case "ABS":
+			counts.ABS++
+		case "MAT":
+			counts.MAT++
+		case "CN":
+			counts.CN++
+		default:
+			continue
+		}
+		counts.Total++
+	}
+	counts.PaidDays = min(counts.Present+counts.CGE+counts.JF+counts.RCP+counts.CN, MaxNavettePaidDays)
+	return counts
+}
+
+// NormalizeNavetteCode maps spreadsheet spellings (case-insensitive, accents
+// ignored) to canonical codes. It returns false for unknown values.
+func NormalizeNavetteCode(value string) (string, bool) {
+	cleaned := strings.ToUpper(strings.TrimSpace(value))
+	cleaned = strings.NewReplacer("É", "E", "È", "E", "Ê", "E", "À", "A", "Ç", "C", ".", "", "_", " ", "-", " ").Replace(cleaned)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	switch cleaned {
+	case "":
+		return "", true
+	case "P", "PRESENT":
+		return "P", true
+	case "REPO", "REPOS", "R":
+		return "REPO", true
+	case "RCP", "RECP", "RECUP", "RECUPERATION":
+		return "RCP", true
+	case "CGE", "CONGE", "CP":
+		return "CGE", true
+	case "JF", "FERIE", "JOUR FERIE":
+		return "JF", true
+	case "CGS", "CONGE SANS SOLDE", "SANS SOLDE":
+		return "CGS", true
+	case "MAL", "MALADIE":
+		return "MAL", true
+	case "ABS", "ABSENCE", "ABSENT":
+		return "ABS", true
+	case "MAT", "MATERNITE", "CONGE MATERNITE":
+		return "MAT", true
+	case "CN", "CONGE NAISSANCE", "CONGE DE NAISSANCE", "NAISSANCE":
+		return "CN", true
+	}
+	return "", false
+}
+
+var navetteWeekdays = [...]string{"DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"}
+
+// navetteMonth validates AAAA-MM and returns its number of days.
+func navetteMonth(month string) (string, int, error) {
+	month = strings.TrimSpace(month)
+	parsed, err := time.Parse("2006-01", month)
+	if err != nil {
+		return "", 0, errors.New("mois invalide (AAAA-MM)")
+	}
+	return month, time.Date(parsed.Year(), parsed.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day(), nil
+}
+
+func navetteWeekday(month string, day int) string {
+	parsed, _ := time.Parse("2006-01", month)
+	return navetteWeekdays[time.Date(parsed.Year(), parsed.Month(), day, 0, 0, 0, 0, time.UTC).Weekday()]
+}
+
+func normalizeRestDay(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if len(value) > 3 {
+		value = value[:3]
+	}
+	for _, day := range navetteWeekdays {
+		if day == value {
+			return value
+		}
+	}
+	return "DIM"
+}
+
+func isAllSites(siteID string) bool {
+	siteID = strings.TrimSpace(siteID)
+	return siteID == "" || siteID == "ALL"
+}
+
+func (store *Store) ListNavette(ctx context.Context, siteID, month string) ([]NavetteRow, error) {
+	month, _, err := navetteMonth(month)
+	if err != nil {
+		return nil, err
+	}
+	return listNavette(ctx, store.db, siteID, month)
+}
+
+// navetteQuerier is satisfied by *sql.DB and *sql.Tx.
+type navetteQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func listNavette(ctx context.Context, query navetteQuerier, siteID, month string) ([]NavetteRow, error) {
+	siteID = strings.TrimSpace(siteID)
+	empQuery := `SELECT id, TRIM(first_name || ' ' || last_name), site_id, profile_json FROM employees`
+	empArgs := []any{}
+	if !isAllSites(siteID) {
+		empQuery += ` WHERE site_id = ?`
+		empArgs = append(empArgs, siteID)
+	}
+	empQuery += ` ORDER BY last_name, first_name, id LIMIT 500`
+
+	empRows, err := query.QueryContext(ctx, empQuery, empArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("lecture salariés navette: %w", err)
+	}
+	rows := []NavetteRow{}
+	byEmp := map[string]int{}
+	for empRows.Next() {
+		var empID, empName, empSite, profileJSON string
+		if err := empRows.Scan(&empID, &empName, &empSite, &profileJSON); err != nil {
+			_ = empRows.Close()
+			return nil, err
+		}
+		var tmp struct {
+			RestDay string `json:"restDay"`
+		}
+		_ = decodeJSONString(profileJSON, &tmp)
+		byEmp[empID] = len(rows)
+		rows = append(rows, NavetteRow{
+			EmployeeID:   empID,
+			EmployeeName: empName,
+			SiteID:       empSite,
+			RestDay:      normalizeRestDay(tmp.RestDay),
+			Days:         map[int]string{},
+		})
+	}
+	if err := empRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := empRows.Err(); err != nil {
+		return nil, err
+	}
+
+	entryQuery := `SELECT employee_id, day, code FROM navette_entries WHERE month = ?`
+	entryArgs := []any{month}
+	if !isAllSites(siteID) {
+		entryQuery += ` AND site_id = ?`
+		entryArgs = append(entryArgs, siteID)
+	}
+	entryRows, err := query.QueryContext(ctx, entryQuery, entryArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("lecture codes navette: %w", err)
+	}
+	defer entryRows.Close()
+	for entryRows.Next() {
+		var empID, code string
+		var day int
+		if err := entryRows.Scan(&empID, &day, &code); err != nil {
+			return nil, err
+		}
+		if idx, ok := byEmp[empID]; ok && code != "" {
+			rows[idx].Days[day] = code
+		}
+	}
+	if err := entryRows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].NavetteCounts = SummarizeNavetteDays(rows[i].Days)
+	}
+	return rows, nil
+}
+
+func (store *Store) SaveNavetteEntry(ctx context.Context, entry NavetteEntry) error {
+	_, err := store.SaveNavetteBulk(ctx, entry.SiteID, entry.Month, []NavetteEntry{entry})
+	return err
+}
+
+// SaveNavetteBulk upserts (or clears, for an empty code) many cells of one
+// month in a single transaction. The stored site is always the employee's own
+// site so the cell stays visible in that site's navette.
+func (store *Store) SaveNavetteBulk(ctx context.Context, siteID, month string, entries []NavetteEntry) (int, error) {
+	month, lastDay, err := navetteMonth(month)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	saved, err := saveNavetteEntries(ctx, tx, month, lastDay, entries)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return saved, nil
+}
+
+func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay int, entries []NavetteEntry) (int, error) {
+	sites := map[string]string{}
+	for _, entry := range entries {
+		employeeID := strings.TrimSpace(entry.EmployeeID)
+		if employeeID == "" {
+			return 0, errors.New("employeeId: salarié requis")
+		}
+		if _, ok := sites[employeeID]; ok {
+			continue
+		}
+		var site string
+		if err := tx.QueryRowContext(ctx, `SELECT site_id FROM employees WHERE id = ?`, employeeID).Scan(&site); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, fmt.Errorf("salarié introuvable: %s", employeeID)
+			}
+			return 0, err
+		}
+		if strings.TrimSpace(site) == "" {
+			site = "SITE-01"
+		}
+		sites[employeeID] = site
+	}
+	saved := 0
+	for _, entry := range entries {
+		employeeID := strings.TrimSpace(entry.EmployeeID)
+		if entry.Month != "" && strings.TrimSpace(entry.Month) != month {
+			return 0, fmt.Errorf("month: %q différent de %s", entry.Month, month)
+		}
+		if entry.Day < 1 || entry.Day > lastDay {
+			return 0, fmt.Errorf("day: jour entre 1 et %d requis", lastDay)
+		}
+		code, ok := NormalizeNavetteCode(entry.Code)
+		if !ok || !validNavetteCodes[code] {
+			return 0, fmt.Errorf("code navette invalide: %q", entry.Code)
+		}
+		var err error
+		if code == "" {
+			_, err = tx.ExecContext(ctx,
+				`DELETE FROM navette_entries WHERE month = ? AND employee_id = ? AND day = ?`,
+				month, employeeID, entry.Day)
+		} else {
+			_, err = tx.ExecContext(ctx, `INSERT INTO navette_entries (
+				site_id, month, employee_id, day, code
+			) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(month, employee_id, day) DO UPDATE SET
+				site_id=excluded.site_id, code=excluded.code, updated_at=CURRENT_TIMESTAMP`,
+				sites[employeeID], month, employeeID, entry.Day, code)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("enregistrement navette: %w", err)
+		}
+		saved++
+	}
+	return saved, nil
+}
+
+// FillNavetteDefaults fills every empty day of the month with REPO on the
+// employee's weekly rest day and P otherwise. Existing codes are never
+// overwritten. employeeID "" fills every employee of the site.
+func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, employeeID string) (int, error) {
+	month, lastDay, err := navetteMonth(month)
+	if err != nil {
+		return 0, err
+	}
+	employeeID = strings.TrimSpace(employeeID)
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := listNavette(ctx, tx, siteID, month)
+	if err != nil {
+		return 0, err
+	}
+	entries := []NavetteEntry{}
+	for _, row := range rows {
+		if employeeID != "" && row.EmployeeID != employeeID {
+			continue
+		}
+		for day := 1; day <= lastDay; day++ {
+			if row.Days[day] != "" {
+				continue
+			}
+			code := "P"
+			if navetteWeekday(month, day) == row.RestDay {
+				code = "REPO"
+			}
+			entries = append(entries, NavetteEntry{EmployeeID: row.EmployeeID, Month: month, Day: day, Code: code})
+		}
+	}
+	filled, err := saveNavetteEntries(ctx, tx, month, lastDay, entries)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return filled, nil
+}
+
+// ApplyNavetteToPeriod copies each employee's navette PaidDays into
+// payroll_entries.days_worked of the draft period equal to month. Employees
+// without any navette code that month are left untouched. It returns the
+// number of payroll entries updated.
+func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month string) (int, error) {
+	month, _, err := navetteMonth(month)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := requireDraftPeriod(ctx, tx, month); err != nil {
+		return 0, err
+	}
+	rows, err := listNavette(ctx, tx, siteID, month)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, row := range rows {
+		if row.Total == 0 {
+			continue
+		}
+		result, err := tx.ExecContext(ctx,
+			`UPDATE payroll_entries SET days_worked = ?, updated_at = CURRENT_TIMESTAMP WHERE period = ? AND employee_id = ?`,
+			row.PaidDays, month, row.EmployeeID)
+		if err != nil {
+			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)
+		}
+		changed, _ := result.RowsAffected()
+		updated += int(changed)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}

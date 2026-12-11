@@ -1,0 +1,115 @@
+package main
+
+import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+)
+
+// GetCompanySettings returns the employer identity and Sage accounting mapping.
+func (app *App) GetCompanySettings() (store.CompanySettings, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return store.CompanySettings{}, err
+	}
+	return app.store.GetCompanySettings(app.ctx)
+}
+
+// SaveCompanySettings persists the employer identity and Sage mapping (administrators only).
+func (app *App) SaveCompanySettings(settings store.CompanySettings) (store.CompanySettings, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return store.CompanySettings{}, err
+	}
+	return app.store.SaveCompanySettings(app.ctx, settings)
+}
+
+// DefaultSageConfig returns the standard CGNC payroll accounts.
+func (app *App) DefaultSageConfig() exporter.SageConfig {
+	return exporter.DefaultSageConfig()
+}
+
+// GetDashboard returns workforce distributions and payroll trends for the last months.
+func (app *App) GetDashboard(months int) (store.Dashboard, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return store.Dashboard{}, err
+	}
+	return app.store.Dashboard(app.ctx, months)
+}
+
+// GetEmployeeCumuls returns year-to-date payroll totals for a payslip.
+func (app *App) GetEmployeeCumuls(period, employeeID string) (store.Cumuls, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return store.Cumuls{}, err
+	}
+	return app.store.EmployeeCumuls(app.ctx, period, employeeID)
+}
+
+func (app *App) sageConfig() exporter.SageConfig {
+	if app.store == nil {
+		return exporter.DefaultSageConfig()
+	}
+	settings, err := app.store.GetCompanySettings(app.ctx)
+	if err != nil {
+		return exporter.DefaultSageConfig()
+	}
+	return settings.Sage
+}
+
+// GetAnnualSummary returns the yearly per-employee totals (basis of the état 9421).
+func (app *App) GetAnnualSummary(year string) ([]store.AnnualRow, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return nil, err
+	}
+	return app.store.AnnualSummary(app.ctx, year)
+}
+
+// SaveAnnualSummary writes the yearly statement as an Excel-friendly CSV chosen by the user.
+func (app *App) SaveAnnualSummary(year string) (string, error) {
+	rows, err := app.GetAnnualSummary(year)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", errors.New("aucune paie enregistrée pour cette année")
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+	writer := csv.NewWriter(&buf)
+	writer.Comma = ';'
+	writer.UseCRLF = true
+	amount := func(c int64) string { return strings.Replace(fmt.Sprintf("%.2f", float64(c)/100), ".", ",", 1) }
+	_ = writer.Write([]string{"Matricule", "Nom", "Prénom", "CIN", "N° CNSS", "Adresse", "Mois", "Jours",
+		"Salaire brut", "Éléments exonérés", "Base CNSS", "Cotisations salariales", "Frais professionnels",
+		"Net imposable", "Réduction charges de famille", "IR retenu", "Net payé", "Charges patronales"})
+	for _, r := range rows {
+		_ = writer.Write([]string{r.EmployeeID, r.LastName, r.FirstName, r.CIN, r.CNSS, r.Address,
+			fmt.Sprint(r.Months), fmt.Sprint(r.DaysWorked), amount(r.Gross), amount(r.Exempt), amount(r.CNSSBase),
+			amount(r.EmployeeSocial), amount(r.ProfessionalExpense), amount(r.NetTaxable), amount(r.FamilyRelief),
+			amount(r.IncomeTax), amount(r.NetPay), amount(r.EmployerCharges)})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return "", err
+	}
+	path, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
+		Title:           "Enregistrer l'état annuel des salaires",
+		DefaultFilename: "ETAT_ANNUEL_SALAIRES_" + year + ".csv",
+	})
+	if err != nil {
+		return "", fmt.Errorf("ouverture du dialogue d'enregistrement: %w", err)
+	}
+	if path == "" {
+		return "", errors.New("enregistrement annulé")
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		return "", fmt.Errorf("écriture de l'état annuel: %w", err)
+	}
+	return path, nil
+}

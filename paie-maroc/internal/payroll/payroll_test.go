@@ -164,6 +164,37 @@ func TestCalculateBatchRejectsDuplicates(t *testing.T) {
 	}
 }
 
+func TestCalculateFamilyRelief2026AndSeniority(t *testing.T) {
+	t.Parallel()
+
+	withoutDependants := validEmployee(1_000_000)
+	res0, err := payroll.Calculate(withoutDependants)
+	if err != nil {
+		t.Fatalf("Calculate(0 dependants) error = %v", err)
+	}
+
+	withTwoDependants := validEmployee(1_000_000)
+	withTwoDependants.Dependants = 2
+	withTwoDependants.HireDate = "2020-01-01"
+	res2, err := payroll.Calculate(withTwoDependants)
+	if err != nil {
+		t.Fatalf("Calculate(2 dependants) error = %v", err)
+	}
+	// CGI 2026 art. 74: 600 MAD/year per dependant = 50 MAD/month (5,000 centimes) per dependant.
+	if diff := res0.IncomeTax - res2.IncomeTax; diff != 10_000 {
+		t.Fatalf("family relief diff = %d, want 10000 centimes", diff)
+	}
+	if res2.SeniorityRateBP != 1000 {
+		t.Fatalf("SeniorityRateBP = %d, want 1000 (10%% for >=5 years)", res2.SeniorityRateBP)
+	}
+	if got := payroll.AnnualLeaveEntitlementDays(10); got != 21.0 {
+		t.Fatalf("AnnualLeaveEntitlementDays(10) = %v, want 21.0", got)
+	}
+	if got := payroll.AnnualLeaveEntitlementDays(45); got != 30.0 {
+		t.Fatalf("AnnualLeaveEntitlementDays(45) = %v, want 30.0 (capped)", got)
+	}
+}
+
 func validEmployee(gross int64) payroll.Employee {
 	return payroll.Employee{
 		ID:             "EMP-001",

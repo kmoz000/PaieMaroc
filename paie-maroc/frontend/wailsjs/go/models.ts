@@ -58,6 +58,34 @@ export namespace attendance {
 	        this.source = source["source"];
 	    }
 	}
+	export class PeriodSummaryRow {
+	    employeeId: string;
+	    employeeName: string;
+	    daysWorked: number;
+	    workedMinutes: number;
+	    lateMinutes: number;
+	    overtimeMinutes: number;
+	    holidayMinutes: number;
+	    anomalyCount: number;
+	    suggestedDaysCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodSummaryRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.employeeName = source["employeeName"];
+	        this.daysWorked = source["daysWorked"];
+	        this.workedMinutes = source["workedMinutes"];
+	        this.lateMinutes = source["lateMinutes"];
+	        this.overtimeMinutes = source["overtimeMinutes"];
+	        this.holidayMinutes = source["holidayMinutes"];
+	        this.anomalyCount = source["anomalyCount"];
+	        this.suggestedDaysCount = source["suggestedDaysCount"];
+	    }
+	}
 	export class ProbeResult {
 	    reachable: boolean;
 	    latencyMs: number;
@@ -314,6 +342,8 @@ export namespace auth {
 	    displayName: string;
 	    password: string;
 	    role: string;
+	    allowedModules?: string[];
+	    siteIds?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateInput(source);
@@ -325,6 +355,8 @@ export namespace auth {
 	        this.displayName = source["displayName"];
 	        this.password = source["password"];
 	        this.role = source["role"];
+	        this.allowedModules = source["allowedModules"];
+	        this.siteIds = source["siteIds"];
 	    }
 	}
 	export class User {
@@ -333,6 +365,9 @@ export namespace auth {
 	    displayName: string;
 	    role: string;
 	    enabled: boolean;
+	    paused: boolean;
+	    allowedModules: string[];
+	    siteIds: string[];
 	    createdAt: string;
 	    lastLoginAt: string;
 	
@@ -347,6 +382,9 @@ export namespace auth {
 	        this.displayName = source["displayName"];
 	        this.role = source["role"];
 	        this.enabled = source["enabled"];
+	        this.paused = source["paused"];
+	        this.allowedModules = source["allowedModules"];
+	        this.siteIds = source["siteIds"];
 	        this.createdAt = source["createdAt"];
 	        this.lastLoginAt = source["lastLoginAt"];
 	    }
@@ -374,6 +412,80 @@ export namespace exporter {
 	        this.participant = source["participant"];
 	    }
 	}
+	export class SageAccount {
+	    account: string;
+	    tiers: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SageAccount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account = source["account"];
+	        this.tiers = source["tiers"];
+	    }
+	}
+	export class SageConfig {
+	    journalCode: string;
+	    accountLength: number;
+	    decimalComma: boolean;
+	    includeHeader: boolean;
+	    utf8: boolean;
+	    netPerEmployee: boolean;
+	    gross: SageAccount;
+	    employerSocial: SageAccount;
+	    netPay: SageAccount;
+	    advances: SageAccount;
+	    cnss: SageAccount;
+	    amo: SageAccount;
+	    cimr: SageAccount;
+	    mutuelle: SageAccount;
+	    incomeTax: SageAccount;
+	    otherDeductions: SageAccount;
+	
+	    static createFrom(source: any = {}) {
+	        return new SageConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.journalCode = source["journalCode"];
+	        this.accountLength = source["accountLength"];
+	        this.decimalComma = source["decimalComma"];
+	        this.includeHeader = source["includeHeader"];
+	        this.utf8 = source["utf8"];
+	        this.netPerEmployee = source["netPerEmployee"];
+	        this.gross = this.convertValues(source["gross"], SageAccount);
+	        this.employerSocial = this.convertValues(source["employerSocial"], SageAccount);
+	        this.netPay = this.convertValues(source["netPay"], SageAccount);
+	        this.advances = this.convertValues(source["advances"], SageAccount);
+	        this.cnss = this.convertValues(source["cnss"], SageAccount);
+	        this.amo = this.convertValues(source["amo"], SageAccount);
+	        this.cimr = this.convertValues(source["cimr"], SageAccount);
+	        this.mutuelle = this.convertValues(source["mutuelle"], SageAccount);
+	        this.incomeTax = this.convertValues(source["incomeTax"], SageAccount);
+	        this.otherDeductions = this.convertValues(source["otherDeductions"], SageAccount);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class StreamResult {
 	    recordCount: number;
 	    totalCentimes: number;
@@ -390,6 +502,87 @@ export namespace exporter {
 	        this.totalCentimes = source["totalCentimes"];
 	        this.fileCount = source["fileCount"];
 	        this.contract = source["contract"];
+	    }
+	}
+
+}
+
+export namespace hrdocs {
+	
+	export class Document {
+	    title: string;
+	    html: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Document(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.html = source["html"];
+	    }
+	}
+	export class STCInput {
+	    hireDate: string;
+	    exitDate: string;
+	    reason: string;
+	    monthlyGrossCentimes: number;
+	    daysWorkedLastMonth: number;
+	    remainingLeaveDays: number;
+	    noticeDaysPaid: number;
+	    otherCentimes: number;
+	    advancesCentimes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new STCInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hireDate = source["hireDate"];
+	        this.exitDate = source["exitDate"];
+	        this.reason = source["reason"];
+	        this.monthlyGrossCentimes = source["monthlyGrossCentimes"];
+	        this.daysWorkedLastMonth = source["daysWorkedLastMonth"];
+	        this.remainingLeaveDays = source["remainingLeaveDays"];
+	        this.noticeDaysPaid = source["noticeDaysPaid"];
+	        this.otherCentimes = source["otherCentimes"];
+	        this.advancesCentimes = source["advancesCentimes"];
+	    }
+	}
+	export class STCResult {
+	    seniorityYears: number;
+	    seniorityMonths: number;
+	    dailyRate: number;
+	    hourlyRate: number;
+	    lastSalary: number;
+	    leaveIndemnity: number;
+	    noticeIndemnity: number;
+	    severanceHours: number;
+	    severanceIndemnity: number;
+	    other: number;
+	    advances: number;
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new STCResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seniorityYears = source["seniorityYears"];
+	        this.seniorityMonths = source["seniorityMonths"];
+	        this.dailyRate = source["dailyRate"];
+	        this.hourlyRate = source["hourlyRate"];
+	        this.lastSalary = source["lastSalary"];
+	        this.leaveIndemnity = source["leaveIndemnity"];
+	        this.noticeIndemnity = source["noticeIndemnity"];
+	        this.severanceHours = source["severanceHours"];
+	        this.severanceIndemnity = source["severanceIndemnity"];
+	        this.other = source["other"];
+	        this.advances = source["advances"];
+	        this.total = source["total"];
 	    }
 	}
 
@@ -581,6 +774,48 @@ export namespace main {
 	        this.contract = source["contract"];
 	    }
 	}
+	export class HRDocumentInput {
+	    kind: string;
+	    employeeId: string;
+	    issueDate: string;
+	    exitDate: string;
+	    signatoryName: string;
+	    signatoryTitle: string;
+	    stc?: hrdocs.STCInput;
+	
+	    static createFrom(source: any = {}) {
+	        return new HRDocumentInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.employeeId = source["employeeId"];
+	        this.issueDate = source["issueDate"];
+	        this.exitDate = source["exitDate"];
+	        this.signatoryName = source["signatoryName"];
+	        this.signatoryTitle = source["signatoryTitle"];
+	        this.stc = this.convertValues(source["stc"], hrdocs.STCInput);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class LargeExportInput {
 	    format: string;
 	    company: exporter.Company;
@@ -670,6 +905,26 @@ export namespace main {
 
 export namespace payroll {
 	
+	export class PayItem {
+	    code: string;
+	    label: string;
+	    kind: string;
+	    amountCentimes: number;
+	    taxable: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	        this.amountCentimes = source["amountCentimes"];
+	        this.taxable = source["taxable"];
+	    }
+	}
 	export class Employee {
 	    id: string;
 	    firstName: string;
@@ -682,6 +937,33 @@ export namespace payroll {
 	    grossCentimes: number;
 	    exemptCentimes: number;
 	    advanceCentimes: number;
+	    hireDate?: string;
+	    jobTitle?: string;
+	    siteId?: string;
+	    department?: string;
+	    contractType?: string;
+	    birthDate?: string;
+	    gender?: string;
+	    maritalStatus?: string;
+	    childrenCount?: number;
+	    address?: string;
+	    phone?: string;
+	    email?: string;
+	    paymentMethod?: string;
+	    bankName?: string;
+	    mutuelleNumber?: string;
+	    cimrNumber?: string;
+	    cimrRateBp?: number;
+	    restDay?: string;
+	    period?: string;
+	    baseSalaryCentimes?: number;
+	    overtimeHours25?: number;
+	    overtimeHours50?: number;
+	    overtimeHours100?: number;
+	    items?: PayItem[];
+	    mutuelleEmployeeCentimes?: number;
+	    mutuelleEmployerCentimes?: number;
+	    targetNetCentimes?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Employee(source);
@@ -700,22 +982,81 @@ export namespace payroll {
 	        this.grossCentimes = source["grossCentimes"];
 	        this.exemptCentimes = source["exemptCentimes"];
 	        this.advanceCentimes = source["advanceCentimes"];
+	        this.hireDate = source["hireDate"];
+	        this.jobTitle = source["jobTitle"];
+	        this.siteId = source["siteId"];
+	        this.department = source["department"];
+	        this.contractType = source["contractType"];
+	        this.birthDate = source["birthDate"];
+	        this.gender = source["gender"];
+	        this.maritalStatus = source["maritalStatus"];
+	        this.childrenCount = source["childrenCount"];
+	        this.address = source["address"];
+	        this.phone = source["phone"];
+	        this.email = source["email"];
+	        this.paymentMethod = source["paymentMethod"];
+	        this.bankName = source["bankName"];
+	        this.mutuelleNumber = source["mutuelleNumber"];
+	        this.cimrNumber = source["cimrNumber"];
+	        this.cimrRateBp = source["cimrRateBp"];
+	        this.restDay = source["restDay"];
+	        this.period = source["period"];
+	        this.baseSalaryCentimes = source["baseSalaryCentimes"];
+	        this.overtimeHours25 = source["overtimeHours25"];
+	        this.overtimeHours50 = source["overtimeHours50"];
+	        this.overtimeHours100 = source["overtimeHours100"];
+	        this.items = this.convertValues(source["items"], PayItem);
+	        this.mutuelleEmployeeCentimes = source["mutuelleEmployeeCentimes"];
+	        this.mutuelleEmployerCentimes = source["mutuelleEmployerCentimes"];
+	        this.targetNetCentimes = source["targetNetCentimes"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Result {
 	    employee: Employee;
 	    taxableGross: number;
 	    employeeCnss: number;
 	    employeeAmo: number;
+	    employeeCimr: number;
 	    professionalExpense: number;
 	    incomeTax: number;
 	    netPay: number;
 	    employerCnss: number;
 	    employerAmo: number;
+	    employerCimr: number;
 	    familyAllowance: number;
 	    trainingTax: number;
 	    employerCost: number;
+	    seniorityYears: number;
+	    seniorityRateBp: number;
 	    rulesVersion: string;
+	    baseProrated: number;
+	    overtimePay: number;
+	    seniorityBonus: number;
+	    taxableGains: number;
+	    exemptGains: number;
+	    otherDeductions: number;
+	    mutuelleEmployee: number;
+	    mutuelleEmployer: number;
+	    netTaxable: number;
+	    familyRelief: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -727,15 +1068,29 @@ export namespace payroll {
 	        this.taxableGross = source["taxableGross"];
 	        this.employeeCnss = source["employeeCnss"];
 	        this.employeeAmo = source["employeeAmo"];
+	        this.employeeCimr = source["employeeCimr"];
 	        this.professionalExpense = source["professionalExpense"];
 	        this.incomeTax = source["incomeTax"];
 	        this.netPay = source["netPay"];
 	        this.employerCnss = source["employerCnss"];
 	        this.employerAmo = source["employerAmo"];
+	        this.employerCimr = source["employerCimr"];
 	        this.familyAllowance = source["familyAllowance"];
 	        this.trainingTax = source["trainingTax"];
 	        this.employerCost = source["employerCost"];
+	        this.seniorityYears = source["seniorityYears"];
+	        this.seniorityRateBp = source["seniorityRateBp"];
 	        this.rulesVersion = source["rulesVersion"];
+	        this.baseProrated = source["baseProrated"];
+	        this.overtimePay = source["overtimePay"];
+	        this.seniorityBonus = source["seniorityBonus"];
+	        this.taxableGains = source["taxableGains"];
+	        this.exemptGains = source["exemptGains"];
+	        this.otherDeductions = source["otherDeductions"];
+	        this.mutuelleEmployee = source["mutuelleEmployee"];
+	        this.mutuelleEmployer = source["mutuelleEmployer"];
+	        this.netTaxable = source["netTaxable"];
+	        this.familyRelief = source["familyRelief"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -800,6 +1155,7 @@ export namespace payroll {
 		    return a;
 		}
 	}
+	
 	
 	
 	export class ValidationIssue {
@@ -1138,6 +1494,122 @@ export namespace signing {
 
 export namespace store {
 	
+	export class AnnualRow {
+	    employeeId: string;
+	    lastName: string;
+	    firstName: string;
+	    cin: string;
+	    cnss: string;
+	    address: string;
+	    year: string;
+	    months: number;
+	    gross: number;
+	    netTaxable: number;
+	    employeeSocial: number;
+	    cnssBase: number;
+	    incomeTax: number;
+	    familyRelief: number;
+	    daysWorked: number;
+	    netPay: number;
+	    employerCharges: number;
+	    exempt: number;
+	    professionalExpense: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AnnualRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.lastName = source["lastName"];
+	        this.firstName = source["firstName"];
+	        this.cin = source["cin"];
+	        this.cnss = source["cnss"];
+	        this.address = source["address"];
+	        this.year = source["year"];
+	        this.months = source["months"];
+	        this.gross = source["gross"];
+	        this.netTaxable = source["netTaxable"];
+	        this.employeeSocial = source["employeeSocial"];
+	        this.cnssBase = source["cnssBase"];
+	        this.incomeTax = source["incomeTax"];
+	        this.familyRelief = source["familyRelief"];
+	        this.daysWorked = source["daysWorked"];
+	        this.netPay = source["netPay"];
+	        this.employerCharges = source["employerCharges"];
+	        this.exempt = source["exempt"];
+	        this.professionalExpense = source["professionalExpense"];
+	    }
+	}
+	export class Bucket {
+	    label: string;
+	    count: number;
+	    gross: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Bucket(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.count = source["count"];
+	        this.gross = source["gross"];
+	    }
+	}
+	export class CompanySettings {
+	    name: string;
+	    address: string;
+	    city: string;
+	    ice: string;
+	    if: string;
+	    rc: string;
+	    patente: string;
+	    affiliateCnss: string;
+	    rib: string;
+	    bankName: string;
+	    participant: string;
+	    sage: exporter.SageConfig;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompanySettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.address = source["address"];
+	        this.city = source["city"];
+	        this.ice = source["ice"];
+	        this.if = source["if"];
+	        this.rc = source["rc"];
+	        this.patente = source["patente"];
+	        this.affiliateCnss = source["affiliateCnss"];
+	        this.rib = source["rib"];
+	        this.bankName = source["bankName"];
+	        this.participant = source["participant"];
+	        this.sage = this.convertValues(source["sage"], exporter.SageConfig);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class CreatePeriodInput {
 	    period: string;
 	    copyFrom: string;
@@ -1151,6 +1623,132 @@ export namespace store {
 	        this.period = source["period"];
 	        this.copyFrom = source["copyFrom"];
 	    }
+	}
+	export class Cumuls {
+	    year: string;
+	    months: number;
+	    gross: number;
+	    netTaxable: number;
+	    employeeSocial: number;
+	    cnssBase: number;
+	    incomeTax: number;
+	    familyRelief: number;
+	    daysWorked: number;
+	    netPay: number;
+	    employerCharges: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Cumuls(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.year = source["year"];
+	        this.months = source["months"];
+	        this.gross = source["gross"];
+	        this.netTaxable = source["netTaxable"];
+	        this.employeeSocial = source["employeeSocial"];
+	        this.cnssBase = source["cnssBase"];
+	        this.incomeTax = source["incomeTax"];
+	        this.familyRelief = source["familyRelief"];
+	        this.daysWorked = source["daysWorked"];
+	        this.netPay = source["netPay"];
+	        this.employerCharges = source["employerCharges"];
+	    }
+	}
+	export class PeriodTrend {
+	    period: string;
+	    status: string;
+	    headcount: number;
+	    gross: number;
+	    net: number;
+	    incomeTax: number;
+	    employeeSocial: number;
+	    employerCharges: number;
+	    employerCost: number;
+	    overtime: number;
+	    advances: number;
+	    errors: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodTrend(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.period = source["period"];
+	        this.status = source["status"];
+	        this.headcount = source["headcount"];
+	        this.gross = source["gross"];
+	        this.net = source["net"];
+	        this.incomeTax = source["incomeTax"];
+	        this.employeeSocial = source["employeeSocial"];
+	        this.employerCharges = source["employerCharges"];
+	        this.employerCost = source["employerCost"];
+	        this.overtime = source["overtime"];
+	        this.advances = source["advances"];
+	        this.errors = source["errors"];
+	    }
+	}
+	export class Dashboard {
+	    generatedAt: string;
+	    headcount: number;
+	    averageGross: number;
+	    medianGross: number;
+	    trend: PeriodTrend[];
+	    bySite: Bucket[];
+	    byDepartment: Bucket[];
+	    byContract: Bucket[];
+	    byGender: Bucket[];
+	    byAge: Bucket[];
+	    bySeniority: Bucket[];
+	    bySalaryBand: Bucket[];
+	    missingCnss: number;
+	    missingBirthDate: number;
+	    missingHireDate: number;
+	    leaveDaysYear: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Dashboard(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.generatedAt = source["generatedAt"];
+	        this.headcount = source["headcount"];
+	        this.averageGross = source["averageGross"];
+	        this.medianGross = source["medianGross"];
+	        this.trend = this.convertValues(source["trend"], PeriodTrend);
+	        this.bySite = this.convertValues(source["bySite"], Bucket);
+	        this.byDepartment = this.convertValues(source["byDepartment"], Bucket);
+	        this.byContract = this.convertValues(source["byContract"], Bucket);
+	        this.byGender = this.convertValues(source["byGender"], Bucket);
+	        this.byAge = this.convertValues(source["byAge"], Bucket);
+	        this.bySeniority = this.convertValues(source["bySeniority"], Bucket);
+	        this.bySalaryBand = this.convertValues(source["bySalaryBand"], Bucket);
+	        this.missingCnss = source["missingCnss"];
+	        this.missingBirthDate = source["missingBirthDate"];
+	        this.missingHireDate = source["missingHireDate"];
+	        this.leaveDaysYear = source["leaveDaysYear"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ImportStats {
 	    imported: number;
@@ -1168,6 +1766,166 @@ export namespace store {
 	        this.rejected = source["rejected"];
 	        this.errors = source["errors"];
 	        this.durationMs = source["durationMs"];
+	    }
+	}
+	export class LeaveBalance {
+	    employeeId: string;
+	    hireDate: string;
+	    seniorityYears: number;
+	    annualEntitlement: number;
+	    accruedDays: number;
+	    takenPaidDays: number;
+	    remainingDays: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LeaveBalance(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.hireDate = source["hireDate"];
+	        this.seniorityYears = source["seniorityYears"];
+	        this.annualEntitlement = source["annualEntitlement"];
+	        this.accruedDays = source["accruedDays"];
+	        this.takenPaidDays = source["takenPaidDays"];
+	        this.remainingDays = source["remainingDays"];
+	    }
+	}
+	export class LeaveInput {
+	    id: number;
+	    employeeId: string;
+	    leaveType: string;
+	    startDate: string;
+	    endDate: string;
+	    days: number;
+	    status: string;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LeaveInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.employeeId = source["employeeId"];
+	        this.leaveType = source["leaveType"];
+	        this.startDate = source["startDate"];
+	        this.endDate = source["endDate"];
+	        this.days = source["days"];
+	        this.status = source["status"];
+	        this.note = source["note"];
+	    }
+	}
+	export class LeaveRecord {
+	    id: number;
+	    employeeId: string;
+	    employeeName: string;
+	    leaveType: string;
+	    startDate: string;
+	    endDate: string;
+	    days: number;
+	    status: string;
+	    note: string;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LeaveRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.employeeId = source["employeeId"];
+	        this.employeeName = source["employeeName"];
+	        this.leaveType = source["leaveType"];
+	        this.startDate = source["startDate"];
+	        this.endDate = source["endDate"];
+	        this.days = source["days"];
+	        this.status = source["status"];
+	        this.note = source["note"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class NavetteEntry {
+	    siteId: string;
+	    month: string;
+	    employeeId: string;
+	    day: number;
+	    code: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NavetteEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.siteId = source["siteId"];
+	        this.month = source["month"];
+	        this.employeeId = source["employeeId"];
+	        this.day = source["day"];
+	        this.code = source["code"];
+	    }
+	}
+	export class NavetteImportResult {
+	    rows: number;
+	    cells: number;
+	    unmatched: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new NavetteImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rows = source["rows"];
+	        this.cells = source["cells"];
+	        this.unmatched = source["unmatched"];
+	    }
+	}
+	export class NavetteRow {
+	    employeeId: string;
+	    employeeName: string;
+	    siteId: string;
+	    restDay: string;
+	    days: Record<number, string>;
+	    present: number;
+	    rcp: number;
+	    cge: number;
+	    jf: number;
+	    repos: number;
+	    cgs: number;
+	    mal: number;
+	    abs: number;
+	    mat: number;
+	    cn: number;
+	    paidDays: number;
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new NavetteRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.employeeName = source["employeeName"];
+	        this.siteId = source["siteId"];
+	        this.restDay = source["restDay"];
+	        this.days = source["days"];
+	        this.present = source["present"];
+	        this.rcp = source["rcp"];
+	        this.cge = source["cge"];
+	        this.jf = source["jf"];
+	        this.repos = source["repos"];
+	        this.cgs = source["cgs"];
+	        this.mal = source["mal"];
+	        this.abs = source["abs"];
+	        this.mat = source["mat"];
+	        this.cn = source["cn"];
+	        this.paidDays = source["paidDays"];
+	        this.total = source["total"];
 	    }
 	}
 	export class Page {
@@ -1227,6 +1985,79 @@ export namespace store {
 	        this.createdAt = source["createdAt"];
 	        this.closedAt = source["closedAt"];
 	    }
+	}
+	
+	export class Site {
+	    id: string;
+	    name: string;
+	    address: string;
+	    cnssAffiliate: string;
+	    rib: string;
+	    isLocal: boolean;
+	    syncEndpoint: string;
+	    syncToken?: string;
+	    useWireGuard: boolean;
+	    enabled: boolean;
+	    lastSyncAt: string;
+	    lastSyncStatus: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Site(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.address = source["address"];
+	        this.cnssAffiliate = source["cnssAffiliate"];
+	        this.rib = source["rib"];
+	        this.isLocal = source["isLocal"];
+	        this.syncEndpoint = source["syncEndpoint"];
+	        this.syncToken = source["syncToken"];
+	        this.useWireGuard = source["useWireGuard"];
+	        this.enabled = source["enabled"];
+	        this.lastSyncAt = source["lastSyncAt"];
+	        this.lastSyncStatus = source["lastSyncStatus"];
+	    }
+	}
+	export class SyncSnapshot {
+	    originSiteId: string;
+	    generatedAt: string;
+	    sites: Site[];
+	    employees: payroll.Employee[];
+	    navette: NavetteEntry[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.originSiteId = source["originSiteId"];
+	        this.generatedAt = source["generatedAt"];
+	        this.sites = this.convertValues(source["sites"], Site);
+	        this.employees = this.convertValues(source["employees"], payroll.Employee);
+	        this.navette = this.convertValues(source["navette"], NavetteEntry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

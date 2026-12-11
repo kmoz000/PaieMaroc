@@ -1,0 +1,182 @@
+import { useId } from "react";
+import type { Employee, PayItem } from "./employee-validation";
+
+export type PayMode = "gross" | "base" | "net";
+
+/** Common Moroccan pay rubrics, with their usual tax treatment. */
+export const PAY_ITEM_PRESETS: PayItem[] = [
+  { code: "5010", label: "Indemnité de transport", kind: "gain", amountCentimes: 0, taxable: false },
+  { code: "5020", label: "Prime de panier", kind: "gain", amountCentimes: 0, taxable: false },
+  { code: "5030", label: "Indemnité de représentation", kind: "gain", amountCentimes: 0, taxable: false },
+  { code: "3010", label: "Prime de rendement", kind: "gain", amountCentimes: 0, taxable: true },
+  { code: "3020", label: "Prime d'assiduité", kind: "gain", amountCentimes: 0, taxable: true },
+  { code: "3030", label: "Commission", kind: "gain", amountCentimes: 0, taxable: true },
+  { code: "3040", label: "Gratification / 13e mois", kind: "gain", amountCentimes: 0, taxable: true },
+  { code: "3050", label: "Indemnité de logement", kind: "gain", amountCentimes: 0, taxable: true },
+  { code: "9100", label: "Remboursement prêt", kind: "deduction", amountCentimes: 0, taxable: false },
+  { code: "9110", label: "Retenue diverse", kind: "deduction", amountCentimes: 0, taxable: false },
+  { code: "9120", label: "Opposition sur salaire", kind: "deduction", amountCentimes: 0, taxable: false },
+];
+
+export function payModeOf(employee: Employee): PayMode {
+  if ((employee.targetNetCentimes ?? 0) > 0) return "net";
+  if ((employee.baseSalaryCentimes ?? 0) > 0) return "base";
+  return "gross";
+}
+
+/** Switches pay mode, seeding the new amount from the current one. */
+export function withPayMode(employee: Employee, mode: PayMode): Employee {
+  const reference =
+    employee.targetNetCentimes || employee.baseSalaryCentimes || employee.grossCentimes || 0;
+  switch (mode) {
+    case "gross":
+      return { ...employee, baseSalaryCentimes: 0, targetNetCentimes: 0, grossCentimes: employee.grossCentimes || reference };
+    case "base":
+      return { ...employee, baseSalaryCentimes: reference, targetNetCentimes: 0 };
+    case "net":
+      return { ...employee, targetNetCentimes: reference, baseSalaryCentimes: 0 };
+  }
+}
+
+export const toCentimes = (value: string) => {
+  const parsed = Number(value.replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed * 100)) : 0;
+};
+
+export const toHours = (value: string) => {
+  const parsed = Number(value.replace(",", "."));
+  return Number.isFinite(parsed) ? Math.min(200, Math.max(0, Math.round(parsed * 100) / 100)) : 0;
+};
+
+const madInput = (centimes = 0) => (centimes ? String(centimes / 100) : "");
+
+function Amount({ label, value, onChange, hint }: { label: string; value?: number; onChange: (c: number) => void; hint?: string }) {
+  const id = useId();
+  return (
+    <label className="field pm-control" htmlFor={id}>
+      <span className="control-label">
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
+      <span className="control-shell">
+        <input id={id} type="number" min={0} step={0.01} inputMode="decimal" value={madInput(value)} onChange={(e) => onChange(toCentimes(e.target.value))} />
+      </span>
+    </label>
+  );
+}
+
+function Hours({ label, value, onChange }: { label: string; value?: number; onChange: (h: number) => void }) {
+  const id = useId();
+  return (
+    <label className="field pm-control compact-control" htmlFor={id}>
+      <span className="control-label">{label}</span>
+      <span className="control-shell">
+        <input id={id} type="number" min={0} max={200} step={0.25} inputMode="decimal" value={value ? String(value) : ""} onChange={(e) => onChange(toHours(e.target.value))} />
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Edits how gross pay is built for the month: typed gross (legacy), base salary
+ * (prorated on days worked + overtime + seniority bonus) or target net (net → brut),
+ * plus variable rubrics (primes, indemnités, retenues) and mutuelle contributions.
+ */
+export function PayItemsEditor({ employee, onChange, disabled = false }: { employee: Employee; onChange: (next: Employee) => void; disabled?: boolean }) {
+  const mode = payModeOf(employee);
+  const items = employee.items ?? [];
+  const setItems = (next: PayItem[]) => onChange({ ...employee, items: next });
+  const patchItem = (index: number, patch: Partial<PayItem>) =>
+    setItems(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+
+  return (
+    <fieldset className="pay-items-editor" disabled={disabled}>
+      <legend>Composition de la paie</legend>
+      <div className="pay-mode" role="radiogroup" aria-label="Mode de calcul du salaire">
+        {([
+          ["gross", "Brut saisi"],
+          ["base", "Salaire de base"],
+          ["net", "Net cible (net → brut)"],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} onClick={() => onChange(withPayMode(employee, value))}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {mode === "base" && (
+        <Amount label="Salaire de base mensuel (MAD)" hint="Proratisé sur 26 jours · ancienneté ajoutée automatiquement" value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
+      )}
+      {mode === "net" && (
+        <Amount label="Net à payer cible (MAD)" hint="Avant avances et retenues · le salaire de base est recalculé" value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
+      )}
+      {mode !== "gross" && (
+        <div className="pay-overtime">
+          <span className="control-label">Heures supplémentaires du mois</span>
+          <Hours label="+25 %" value={employee.overtimeHours25} onChange={(h) => onChange({ ...employee, overtimeHours25: h })} />
+          <Hours label="+50 %" value={employee.overtimeHours50} onChange={(h) => onChange({ ...employee, overtimeHours50: h })} />
+          <Hours label="+100 %" value={employee.overtimeHours100} onChange={(h) => onChange({ ...employee, overtimeHours100: h })} />
+        </div>
+      )}
+      <div className="pay-items">
+        <div className="pay-items-head">
+          <span className="control-label">Rubriques variables</span>
+          <select
+            aria-label="Ajouter une rubrique"
+            value=""
+            onChange={(e) => {
+              const preset = PAY_ITEM_PRESETS.find((p) => p.code === e.target.value);
+              if (preset) setItems([...items, { ...preset }]);
+            }}
+          >
+            <option value="">+ Ajouter une rubrique…</option>
+            {PAY_ITEM_PRESETS.map((p) => (
+              <option key={p.code} value={p.code}>
+                {p.code} · {p.label} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : "(exonérée)"}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="button secondary" onClick={() => setItems([...items, { code: "", label: "", kind: "gain", amountCentimes: 0, taxable: true }])}>
+            Rubrique libre
+          </button>
+        </div>
+        {items.length > 0 && (
+          <table className="pay-items-table">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Libellé</th>
+                <th>Type</th>
+                <th>Imposable</th>
+                <th>Montant (MAD)</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, index) => (
+                <tr key={index}>
+                  <td><input aria-label="Code" value={item.code} maxLength={8} onChange={(e) => patchItem(index, { code: e.target.value })} /></td>
+                  <td><input aria-label="Libellé" value={item.label} maxLength={60} onChange={(e) => patchItem(index, { label: e.target.value })} /></td>
+                  <td>
+                    <select aria-label="Type" value={item.kind} onChange={(e) => patchItem(index, { kind: e.target.value as PayItem["kind"], taxable: e.target.value === "gain" ? item.taxable : false })}>
+                      <option value="gain">Gain</option>
+                      <option value="deduction">Retenue</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input type="checkbox" aria-label="Imposable (CNSS + IR)" checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />
+                  </td>
+                  <td><input aria-label="Montant" type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => patchItem(index, { amountCentimes: toCentimes(e.target.value) })} /></td>
+                  <td><button type="button" className="button secondary" aria-label={`Supprimer ${item.label || "la rubrique"}`} onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="pay-mutuelle">
+        <Amount label="Mutuelle salarié (MAD/mois)" hint="Déductible de l'IR" value={employee.mutuelleEmployeeCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployeeCentimes: c })} />
+        <Amount label="Mutuelle patronale (MAD/mois)" value={employee.mutuelleEmployerCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployerCentimes: c })} />
+      </div>
+    </fieldset>
+  );
+}

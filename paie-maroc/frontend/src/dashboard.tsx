@@ -1,0 +1,727 @@
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { GetDashboard } from "../wailsjs/go/main/App";
+import {
+  formatInt,
+  formatMAD,
+  formatMADShort,
+  formatPercent,
+  formatPeriodShort,
+} from "./format";
+
+// ---------- Types (mirror store.Dashboard; Go nil slices may arrive as null) ----------
+
+export type Bucket = { label: string; count: number; gross: number };
+export type PeriodTrend = {
+  period: string;
+  status: string;
+  headcount: number;
+  gross: number;
+  net: number;
+  incomeTax: number;
+  employeeSocial: number;
+  employerCharges: number;
+  employerCost: number;
+  overtime: number;
+  advances: number;
+  errors: number;
+};
+export type DashboardData = {
+  generatedAt: string;
+  headcount: number;
+  averageGross: number;
+  medianGross: number;
+  trend: PeriodTrend[] | null;
+  bySite: Bucket[] | null;
+  byDepartment: Bucket[] | null;
+  byContract: Bucket[] | null;
+  byGender: Bucket[] | null;
+  byAge: Bucket[] | null;
+  bySeniority: Bucket[] | null;
+  bySalaryBand: Bucket[] | null;
+  missingCnss: number;
+  missingBirthDate: number;
+  missingHireDate: number;
+  leaveDaysYear: number;
+};
+
+export type DashboardRoute = "employees" | "periods" | "payroll" | "attendance";
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+// ---------- Pure helpers ----------
+
+/** Splits a month's employer cost into stacked components that add up to employerCost. */
+export function costSegments(t: PeriodTrend) {
+  const net = Math.max(0, t.net);
+  const incomeTax = Math.max(0, t.incomeTax);
+  const employeeSocial = Math.max(0, t.employeeSocial);
+  const employerCharges = Math.max(0, t.employerCharges);
+  const other = Math.max(0, t.gross - net - incomeTax - employeeSocial);
+  return [
+    { key: "net", label: "Net versé", value: net },
+    { key: "ir", label: "IR", value: incomeTax },
+    { key: "social", label: "Cotisations salariales", value: employeeSocial },
+    { key: "employer", label: "Charges patronales", value: employerCharges },
+    { key: "other", label: "Autres retenues (avances…)", value: other },
+  ];
+}
+
+export function percentDelta(current: number, previous: number | undefined) {
+  if (previous === undefined || previous === 0) return undefined;
+  return ((current - previous) / previous) * 100;
+}
+
+/** Rounded "nice" axis maximum. */
+export function niceMax(value: number) {
+  if (value <= 0) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(value));
+  for (const step of [1, 2, 2.5, 5, 10]) {
+    if (value <= step * magnitude) return step * magnitude;
+  }
+  return 10 * magnitude;
+}
+
+const list = <T,>(value: T[] | null | undefined): T[] => value ?? [];
+
+// ---------- Container ----------
+
+export default function DashboardScreen({
+  navigate,
+}: {
+  navigate?: (route: DashboardRoute) => void;
+}) {
+  const [months, setMonths] = useState(12);
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(isNative());
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!isNative()) return;
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    GetDashboard(months)
+      .then((result) => {
+        if (!cancelled) setData(result as unknown as DashboardData);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err).replace(/^Error:\s*/, ""));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [months]);
+
+  return (
+    <DashboardView
+      data={data}
+      months={months}
+      setMonths={setMonths}
+      loading={loading}
+      error={error}
+      navigate={navigate}
+    />
+  );
+}
+
+// ---------- View ----------
+
+export function DashboardView({
+  data,
+  months,
+  setMonths,
+  loading = false,
+  error = "",
+  navigate,
+}: {
+  data: DashboardData | null;
+  months: number;
+  setMonths: (value: number) => void;
+  loading?: boolean;
+  error?: string;
+  navigate?: (route: DashboardRoute) => void;
+}) {
+  const trend = list(data?.trend);
+  const latest = trend[trend.length - 1];
+  const previous = trend[trend.length - 2];
+
+  return (
+    <div className="dash">
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">TABLEAU DE BORD · RH & PAIE</span>
+          <h1>Vue d’ensemble</h1>
+          <p>
+            {latest
+              ? `Dernière paie : ${latest.period} · ${latest.status === "closed" ? "clôturée" : "en brouillon"}`
+              : "Indicateurs de l’effectif et de la masse salariale."}
+          </p>
+        </div>
+        <div className="dash-range" role="group" aria-label="Période d’analyse">
+          {[6, 12, 24].map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={months === value ? "active" : ""}
+              aria-pressed={months === value}
+              onClick={() => setMonths(value)}
+            >
+              {value} mois
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <div className="banner" role="alert">
+          <div>
+            <strong>Tableau de bord indisponible</strong>
+            <small>{error}</small>
+          </div>
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="panel loading" aria-busy="true">
+          <span className="spinner" />
+          Calcul des indicateurs…
+        </div>
+      ) : !data ? (
+        <section className="panel dash-empty">
+          <h2>Aucune donnée à afficher</h2>
+          <p>Le tableau de bord se remplit à partir des fiches salariés et des mois de paie enregistrés.</p>
+        </section>
+      ) : (
+        <>
+          <KpiRow data={data} latest={latest} previous={previous} />
+
+          <div className="dash-grid">
+            <Card className="span-2" title="Évolution du coût employeur" subtitle={`${trend.length} mois · net, IR, cotisations, charges patronales et brut`}>
+              {trend.length ? (
+                <TrendChart trend={trend} />
+              ) : (
+                <EmptyChart text="Aucun mois de paie pour l’instant. Créez un mois pour voir la tendance." />
+              )}
+            </Card>
+            <Card title="Répartition du coût" subtitle={latest ? `Mois ${latest.period}` : "Dernier mois"}>
+              {latest && latest.employerCost > 0 ? (
+                <Donut
+                  label={`Répartition du coût employeur ${latest.period}`}
+                  centerValue={formatMADShort(latest.employerCost)}
+                  centerLabel="coût total"
+                  items={costSegments(latest).map((s, i) => ({ label: s.label, value: s.value, series: i + 1 }))}
+                  format={formatMAD}
+                />
+              ) : (
+                <EmptyChart text="Pas encore de paie calculée." />
+              )}
+            </Card>
+
+            <Card title="Effectif par site">
+              <HBarChart label="Effectif par site" buckets={list(data.bySite)} />
+            </Card>
+            <Card title="Effectif par département">
+              <HBarChart label="Effectif par département" buckets={list(data.byDepartment)} />
+            </Card>
+            <Card title="Répartition par genre">
+              <Donut
+                label="Répartition de l’effectif par genre"
+                centerValue={formatInt(data.headcount)}
+                centerLabel="salariés"
+                items={list(data.byGender).map((b, i) => ({ label: b.label, value: b.count, series: i + 1 }))}
+                format={(v) => `${formatInt(v)} salarié(s)`}
+              />
+            </Card>
+
+            <Card title="Pyramide des âges">
+              <Histogram label="Effectif par tranche d’âge" buckets={list(data.byAge)} />
+            </Card>
+            <Card title="Ancienneté">
+              <Histogram label="Effectif par ancienneté" buckets={list(data.bySeniority)} />
+            </Card>
+            <Card title="Tranches de salaire brut (MAD)">
+              <Histogram label="Effectif par tranche de salaire brut" buckets={list(data.bySalaryBand)} />
+            </Card>
+
+            <Card title="Types de contrat">
+              <HBarChart label="Effectif par type de contrat" buckets={list(data.byContract)} showGross />
+            </Card>
+            <Card title="Qualité des données">
+              <DataQuality data={data} trend={trend} navigate={navigate} />
+            </Card>
+            <Card title="Congés pris cette année">
+              <div className="dash-stat">
+                <strong>{formatInt(data.leaveDaysYear)}</strong>
+                <span>jour(s) de congé payé enregistrés</span>
+                <small>
+                  {data.headcount > 0
+                    ? `Soit ${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(data.leaveDaysYear / data.headcount)} jour(s) par salarié`
+                    : "Aucun salarié"}
+                </small>
+                {navigate && (
+                  <button type="button" className="dash-link" onClick={() => navigate("attendance")}>
+                    Gérer les congés →
+                  </button>
+                )}
+              </div>
+            </Card>
+          </div>
+          <p className="dash-foot">
+            Données calculées le {data.generatedAt ? new Date(data.generatedAt).toLocaleString("fr-FR") : "—"} · montants en MAD
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Card({
+  title,
+  subtitle,
+  className = "",
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`panel dash-card ${className}`}>
+      <header>
+        <h2>{title}</h2>
+        {subtitle && <p>{subtitle}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function EmptyChart({ text }: { text: string }) {
+  return <p className="dash-empty-chart">{text}</p>;
+}
+
+function DataTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: (string | number)[][] }) {
+  return (
+    <table className="visually-hidden">
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          {headers.map((h) => (
+            <th key={h} scope="col">{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            {row.map((cell, j) => (j === 0 ? <th key={j} scope="row">{cell}</th> : <td key={j}>{cell}</td>))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// ---------- KPIs ----------
+
+function KpiRow({ data, latest, previous }: { data: DashboardData; latest?: PeriodTrend; previous?: PeriodTrend }) {
+  const delta = latest ? percentDelta(latest.gross, previous?.gross) : undefined;
+  const tiles: { label: string; value: string; detail: ReactNode }[] = [
+    {
+      label: "Effectif",
+      value: formatInt(data.headcount),
+      detail: latest ? `${formatInt(latest.headcount)} payé(s) en ${latest.period}` : "Fiches salariés",
+    },
+    {
+      label: "Masse salariale brute",
+      value: latest ? formatMAD(latest.gross) : "—",
+      detail:
+        delta === undefined ? (
+          latest ? `Mois ${latest.period}` : "Aucun mois"
+        ) : (
+          <span className={`dash-delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}`}>
+            <span aria-hidden="true">{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"}</span>{" "}
+            {delta > 0 ? "+" : ""}
+            {formatPercent(delta)} vs {previous?.period}
+          </span>
+        ),
+    },
+    {
+      label: "Coût employeur",
+      value: latest ? formatMAD(latest.employerCost) : "—",
+      detail: latest ? `dont ${formatMAD(latest.employerCharges)} de charges` : "—",
+    },
+    {
+      label: "Net versé",
+      value: latest ? formatMAD(latest.net) : "—",
+      detail: latest && latest.advances ? `après ${formatMAD(latest.advances)} d’avances` : "Virements du mois",
+    },
+    {
+      label: "IR du mois",
+      value: latest ? formatMAD(latest.incomeTax) : "—",
+      detail: latest && latest.gross ? `${formatPercent((latest.incomeTax / latest.gross) * 100)} du brut` : "—",
+    },
+    {
+      label: "Salaire brut moyen",
+      value: formatMAD(data.averageGross),
+      detail: `Médian : ${formatMAD(data.medianGross)}`,
+    },
+  ];
+  return (
+    <div className="dash-kpis">
+      {tiles.map((tile) => (
+        <article key={tile.label} className="dash-kpi">
+          <span>{tile.label}</span>
+          <strong>{tile.value}</strong>
+          <small>{tile.detail}</small>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+// ---------- Trend (stacked bars + gross line) ----------
+
+const SERIES_COUNT = 5;
+
+function TrendChart({ trend }: { trend: PeriodTrend[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const width = 720,
+    height = 260,
+    padL = 56,
+    padR = 12,
+    padT = 14,
+    padB = 30;
+  const plotW = width - padL - padR,
+    plotH = height - padT - padB;
+  const max = niceMax(Math.max(...trend.map((t) => Math.max(t.employerCost, t.gross)), 0));
+  const slot = plotW / trend.length;
+  const barW = Math.max(4, Math.min(36, slot * 0.6));
+  const y = (v: number) => padT + plotH - (v / max) * plotH;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const linePoints = trend.map((t, i) => `${padL + slot * i + slot / 2},${y(t.gross)}`).join(" ");
+  const labelEvery = Math.ceil(trend.length / 12);
+  const first = trend[0],
+    last = trend[trend.length - 1];
+  const summary = `Coût employeur mensuel de ${first.period} à ${last.period} : de ${formatMAD(first.employerCost)} à ${formatMAD(last.employerCost)}. Brut du dernier mois ${formatMAD(last.gross)}.`;
+  const segmentsLegend = costSegments(last);
+  const hovered = hover === null ? null : trend[hover];
+
+  return (
+    <div className="dash-trend">
+      <ul className="dash-legend" aria-hidden="true">
+        {segmentsLegend.map((s, i) => (
+          <li key={s.key}>
+            <i className={`dash-swatch s${i + 1}`} />
+            {s.label}
+          </li>
+        ))}
+        <li>
+          <i className="dash-swatch line" />
+          Brut
+        </li>
+      </ul>
+      <div className="dash-plot">
+        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={summary} onMouseLeave={() => setHover(null)}>
+          {ticks.map((t) => (
+            <g key={t} className="dash-grid-line">
+              <line x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} />
+              <text x={padL - 6} y={y(t) + 4} textAnchor="end">
+                {formatMADShort(t)}
+              </text>
+            </g>
+          ))}
+          {trend.map((t, i) => {
+            const x = padL + slot * i + (slot - barW) / 2;
+            let acc = 0;
+            return (
+              <g key={t.period} className={hover !== null && hover !== i ? "dim" : ""}>
+                {costSegments(t).map((s, k) => {
+                  const h = (s.value / max) * plotH;
+                  const top = y(acc + s.value);
+                  acc += s.value;
+                  if (h <= 0) return null;
+                  return (
+                    <rect
+                      key={s.key}
+                      className={`dash-seg s${(k % SERIES_COUNT) + 1}`}
+                      x={x}
+                      y={top}
+                      width={barW}
+                      height={Math.max(0, h - (k > 0 ? 1 : 0))}
+                      rx={k === 0 ? 0 : 0}
+                    />
+                  );
+                })}
+                {t.errors > 0 && (
+                  <text className="dash-error-mark" x={x + barW / 2} y={y(acc) - 4} textAnchor="middle">
+                    !
+                  </text>
+                )}
+                {i % labelEvery === 0 && (
+                  <text className="dash-axis-label" x={x + barW / 2} y={height - 10} textAnchor="middle">
+                    {formatPeriodShort(t.period)}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          <polyline className="dash-line" points={linePoints} fill="none" />
+          {trend.map((t, i) => (
+            <circle key={t.period} className="dash-dot" cx={padL + slot * i + slot / 2} cy={y(t.gross)} r={hover === i ? 5 : 3} />
+          ))}
+          {trend.map((t, i) => (
+            <rect
+              key={`hit-${t.period}`}
+              className="dash-hit"
+              x={padL + slot * i}
+              y={padT}
+              width={slot}
+              height={plotH}
+              onMouseEnter={() => setHover(i)}
+            />
+          ))}
+        </svg>
+        {hovered && hover !== null && (
+          <div
+            className="dash-tooltip"
+            role="status"
+            style={{ left: `${((padL + slot * hover + slot / 2) / width) * 100}%` }}
+          >
+            <strong>
+              {hovered.period} · {hovered.status === "closed" ? "clôturée" : "brouillon"}
+            </strong>
+            <dl>
+              {costSegments(hovered).map((s, i) => (
+                <div key={s.key}>
+                  <dt>
+                    <i className={`dash-swatch s${i + 1}`} /> {s.label}
+                  </dt>
+                  <dd>{formatMAD(s.value)}</dd>
+                </div>
+              ))}
+              <div className="total">
+                <dt>Coût employeur</dt>
+                <dd>{formatMAD(hovered.employerCost)}</dd>
+              </div>
+              <div>
+                <dt>
+                  <i className="dash-swatch line" /> Brut
+                </dt>
+                <dd>{formatMAD(hovered.gross)}</dd>
+              </div>
+              <div>
+                <dt>Effectif payé</dt>
+                <dd>{formatInt(hovered.headcount)}</dd>
+              </div>
+              {hovered.errors > 0 && (
+                <div className="warn">
+                  <dt>Erreurs de calcul</dt>
+                  <dd>{hovered.errors}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+        )}
+      </div>
+      <DataTable
+        caption="Évolution mensuelle de la paie"
+        headers={["Mois", "Effectif", "Brut", "Net", "IR", "Cotisations salariales", "Charges patronales", "Coût employeur", "Erreurs"]}
+        rows={trend.map((t) => [
+          t.period,
+          t.headcount,
+          formatMAD(t.gross),
+          formatMAD(t.net),
+          formatMAD(t.incomeTax),
+          formatMAD(t.employeeSocial),
+          formatMAD(t.employerCharges),
+          formatMAD(t.employerCost),
+          t.errors,
+        ])}
+      />
+    </div>
+  );
+}
+
+// ---------- Donut ----------
+
+function Donut({
+  label,
+  items,
+  centerValue,
+  centerLabel,
+  format,
+}: {
+  label: string;
+  items: { label: string; value: number; series: number }[];
+  centerValue: string;
+  centerLabel: string;
+  format: (value: number) => string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const total = items.reduce((sum, item) => sum + Math.max(0, item.value), 0);
+  if (total <= 0) return <EmptyChart text="Aucune donnée." />;
+  const r = 52,
+    c = 2 * Math.PI * r;
+  let offset = 0;
+  const share = (v: number) => (v / total) * 100;
+  const summary = `${label} : ${items.map((i) => `${i.label} ${formatPercent(share(i.value))}`).join(", ")}.`;
+  const shown = hover === null ? null : items[hover];
+  return (
+    <div className="dash-donut">
+      <svg viewBox="0 0 140 140" role="img" aria-label={summary} onMouseLeave={() => setHover(null)}>
+        <g transform="rotate(-90 70 70)">
+          {items.map((item, i) => {
+            const len = (Math.max(0, item.value) / total) * c;
+            const gap = items.length > 1 && len > 2 ? 1.5 : 0;
+            const el = (
+              <circle
+                key={item.label}
+                className={`dash-arc s${((item.series - 1) % SERIES_COUNT) + 1} ${hover !== null && hover !== i ? "dim" : ""}`}
+                cx="70"
+                cy="70"
+                r={r}
+                fill="none"
+                strokeWidth={hover === i ? 20 : 16}
+                strokeDasharray={`${Math.max(0, len - gap)} ${c}`}
+                strokeDashoffset={-offset}
+                onMouseEnter={() => setHover(i)}
+              />
+            );
+            offset += len;
+            return el;
+          })}
+        </g>
+        <text x="70" y="68" textAnchor="middle" className="dash-donut-value">
+          {shown ? formatPercent(share(shown.value), 0) : centerValue}
+        </text>
+        <text x="70" y="84" textAnchor="middle" className="dash-donut-label">
+          {shown ? shown.label.slice(0, 18) : centerLabel}
+        </text>
+      </svg>
+      <ul className="dash-legend vertical">
+        {items.map((item) => (
+          <li key={item.label}>
+            <i className={`dash-swatch s${((item.series - 1) % SERIES_COUNT) + 1}`} aria-hidden="true" />
+            <span>{item.label}</span>
+            <b>{formatPercent(share(item.value), 0)}</b>
+            <small>{format(item.value)}</small>
+          </li>
+        ))}
+      </ul>
+      <DataTable caption={label} headers={["Catégorie", "Valeur", "Part"]} rows={items.map((i) => [i.label, format(i.value), formatPercent(share(i.value))])} />
+    </div>
+  );
+}
+
+// ---------- Horizontal bars ----------
+
+function HBarChart({ label, buckets, showGross = false }: { label: string; buckets: Bucket[]; showGross?: boolean }) {
+  const rows = useMemo(() => {
+    const sorted = [...buckets].sort((a, b) => b.count - a.count);
+    if (sorted.length <= 8) return sorted;
+    const rest = sorted.slice(7).reduce((acc, b) => ({ label: "Autres", count: acc.count + b.count, gross: acc.gross + b.gross }), { label: "Autres", count: 0, gross: 0 });
+    return [...sorted.slice(0, 7), rest];
+  }, [buckets]);
+  if (!rows.length) return <EmptyChart text="Aucune donnée." />;
+  const max = Math.max(...rows.map((r) => r.count), 1);
+  const total = rows.reduce((s, r) => s + r.count, 0);
+  const summary = `${label} : ${rows.map((r) => `${r.label} ${r.count}`).join(", ")}.`;
+  return (
+    <div className="dash-hbars">
+      <div role="img" aria-label={summary}>
+        {rows.map((row) => (
+          <div key={row.label} className="dash-hbar" title={`${row.label} · ${row.count} salarié(s) · brut ${formatMAD(row.gross)}`}>
+            <span className="name">{row.label}</span>
+            <span className="track">
+              <span className="fill" style={{ width: `${(row.count / max) * 100}%` }} />
+            </span>
+            <span className="value">
+              {row.count}
+              <small>{showGross ? formatMADShort(row.gross) : formatPercent((row.count / total) * 100, 0)}</small>
+            </span>
+          </div>
+        ))}
+      </div>
+      <DataTable caption={label} headers={["Catégorie", "Effectif", "Masse brute"]} rows={rows.map((r) => [r.label, r.count, formatMAD(r.gross)])} />
+    </div>
+  );
+}
+
+// ---------- Histogram ----------
+
+function Histogram({ label, buckets }: { label: string; buckets: Bucket[] }) {
+  const total = buckets.reduce((s, b) => s + b.count, 0);
+  if (!buckets.length || total === 0) return <EmptyChart text="Aucune donnée." />;
+  const max = Math.max(...buckets.map((b) => b.count), 1);
+  const summary = `${label} : ${buckets.map((b) => `${b.label} ${b.count}`).join(", ")}.`;
+  return (
+    <div className="dash-histo">
+      <div className="bars" role="img" aria-label={summary}>
+        {buckets.map((b) => (
+          <div key={b.label} className={`col ${b.label === "Non renseigné" ? "unknown" : ""}`} title={`${b.label} · ${b.count} salarié(s) · brut ${formatMAD(b.gross)}`}>
+            <span className="count">{b.count || ""}</span>
+            <span className="bar" style={{ height: `${(b.count / max) * 100}%` }} />
+            <span className="label">{b.label}</span>
+          </div>
+        ))}
+      </div>
+      <DataTable caption={label} headers={["Tranche", "Effectif", "Masse brute"]} rows={buckets.map((b) => [b.label, b.count, formatMAD(b.gross)])} />
+    </div>
+  );
+}
+
+// ---------- Data quality ----------
+
+function DataQuality({
+  data,
+  trend,
+  navigate,
+}: {
+  data: DashboardData;
+  trend: PeriodTrend[];
+  navigate?: (route: DashboardRoute) => void;
+}) {
+  const errorMonths = trend.filter((t) => t.errors > 0);
+  const items: { label: string; count: number; route: DashboardRoute; action: string; detail?: string }[] = [
+    { label: "N° CNSS manquant", count: data.missingCnss, route: "employees", action: "Compléter les fiches" },
+    { label: "Date de naissance manquante", count: data.missingBirthDate, route: "employees", action: "Compléter les fiches" },
+    { label: "Date d’embauche manquante", count: data.missingHireDate, route: "employees", action: "Compléter les fiches" },
+    {
+      label: "Mois avec erreurs de calcul",
+      count: errorMonths.length,
+      route: "periods",
+      action: "Voir les mois",
+      detail: errorMonths.length ? errorMonths.map((t) => `${t.period} (${t.errors})`).join(", ") : undefined,
+    },
+  ];
+  const issues = items.reduce((s, i) => s + i.count, 0);
+  return (
+    <div className="dash-quality">
+      <p className={`dash-quality-status ${issues ? "warn" : "ok"}`}>
+        <span aria-hidden="true">{issues ? "⚠" : "✓"}</span> {issues ? `${issues} point(s) à corriger` : "Données complètes"}
+      </p>
+      <ul>
+        {items.map((item) => (
+          <li key={item.label} className={item.count ? "warn" : "ok"}>
+            <b>{item.count}</b>
+            <span>
+              {item.label}
+              {item.detail && <small>{item.detail}</small>}
+            </span>
+            {item.count > 0 && navigate && (
+              <button type="button" className="dash-link" onClick={() => navigate(item.route)}>
+                {item.action} →
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

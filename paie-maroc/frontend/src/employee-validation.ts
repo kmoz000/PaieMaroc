@@ -10,7 +10,46 @@ export type Employee = {
   grossCentimes: number;
   exemptCentimes: number;
   advanceCentimes: number;
+  hireDate?: string;
+  jobTitle?: string;
+  siteId?: string;
+  department?: string;
+  contractType?: string;
+  birthDate?: string;
+  gender?: string;
+  maritalStatus?: string;
+  childrenCount?: number;
+  address?: string;
+  phone?: string;
+  email?: string;
+  paymentMethod?: string;
+  bankName?: string;
+  mutuelleNumber?: string;
+  cimrNumber?: string;
+  cimrRateBp?: number;
+  restDay?: string;
+  period?: string;
+  baseSalaryCentimes?: number;
+  targetNetCentimes?: number;
+  overtimeHours25?: number;
+  overtimeHours50?: number;
+  overtimeHours100?: number;
+  items?: PayItem[];
+  mutuelleEmployeeCentimes?: number;
+  mutuelleEmployerCentimes?: number;
 };
+
+export type PayItem = {
+  code: string;
+  label: string;
+  kind: "gain" | "deduction";
+  amountCentimes: number;
+  taxable: boolean;
+};
+
+/** Itemized employees have gross pay built from base salary / target net and rubrics. */
+export const isItemized = (employee: Employee) =>
+  (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0;
 
 export type EmployeeIssue = {
   field: keyof Employee;
@@ -62,10 +101,17 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
       "Les personnes à charge doivent être comprises entre 0 et 6.",
     );
   if (
-    !Number.isSafeInteger(employee.grossCentimes) ||
-    employee.grossCentimes <= 0
+    !isItemized(employee) &&
+    (!Number.isSafeInteger(employee.grossCentimes) ||
+      employee.grossCentimes <= 0)
   )
     add("grossCentimes", "Le salaire brut doit être supérieur à zéro.");
+  for (const item of employee.items ?? []) {
+    if (!item.label.trim() || !(item.amountCentimes > 0)) {
+      add("items", "Chaque rubrique doit avoir un libellé et un montant positif.");
+      break;
+    }
+  }
   if (
     !Number.isSafeInteger(employee.exemptCentimes) ||
     employee.exemptCentimes < 0
@@ -76,7 +122,44 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     employee.advanceCentimes < 0
   )
     add("advanceCentimes", "L’avance ne peut pas être négative.");
+  if (
+    employee.hireDate &&
+    employee.hireDate.trim() !== "" &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate.trim())
+  )
+    add("hireDate", "La date d’embauche doit être au format AAAA-MM-JJ.");
   return issues;
+}
+
+export function seniorityYears(hireDate?: string, refDate?: string): number {
+  if (!hireDate || !/^\d{4}-\d{2}-\d{2}$/.test(hireDate.trim())) return 0;
+  const hire = new Date(`${hireDate.trim()}T00:00:00`);
+  const ref = refDate && /^\d{4}-\d{2}-\d{2}$/.test(refDate.trim())
+    ? new Date(`${refDate.trim()}T00:00:00`)
+    : new Date();
+  if (Number.isNaN(hire.getTime()) || ref < hire) return 0;
+  let years = ref.getFullYear() - hire.getFullYear();
+  if (
+    ref.getMonth() < hire.getMonth() ||
+    (ref.getMonth() === hire.getMonth() && ref.getDate() < hire.getDate())
+  ) {
+    years--;
+  }
+  return Math.max(0, years);
+}
+
+export function seniorityRatePercent(years: number): number {
+  if (years >= 25) return 25;
+  if (years >= 20) return 20;
+  if (years >= 12) return 15;
+  if (years >= 5) return 10;
+  if (years >= 2) return 5;
+  return 0;
+}
+
+export function annualLeaveEntitlement(years: number): number {
+  if (years < 0) years = 0;
+  return Math.min(30, 18 + Math.floor(years / 5) * 1.5);
 }
 
 export function nextEmployeeID(employees: Employee[]): string {

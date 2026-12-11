@@ -164,14 +164,22 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker) (ImportStats, err
 		if cnssNumber == "" {
 			cnssNumber = "000000000"
 		}
+		// Salaire réel déclaré = brut soumis (hors indemnités exonérées), built from
+		// rubrics for itemized employees.
+		declared := employee.GrossCentimes - employee.ExemptCentimes
+		if result, err := payroll.Calculate(employee); err == nil {
+			declared = result.TaxableGross
+		} else if employee.Itemized() {
+			return fmt.Errorf("calcul impossible pour %s: %w", employee.ID, err)
+		}
 		if _, err := statement.ExecContext(
 			source.ctx,
 			cnssNumber,
 			strings.TrimSpace(employee.FirstName+" "+employee.LastName),
 			employee.CIN,
 			employee.DaysWorked,
-			employee.GrossCentimes,
-			min(employee.GrossCentimes, monthlyCap),
+			declared,
+			min(declared, monthlyCap),
 		); err != nil {
 			return fmt.Errorf("indexation du salarié %s: %w", employee.ID, err)
 		}

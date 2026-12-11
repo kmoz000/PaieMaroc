@@ -1,0 +1,351 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { DefaultSageConfig, GetCompanySettings, SaveCompanySettings } from "../wailsjs/go/main/App";
+import { Input, Select, Toggle } from "./form-controls";
+
+export type SageAccount = { account: string; tiers: string };
+export type SageConfig = {
+  journalCode: string;
+  accountLength: number;
+  decimalComma: boolean;
+  includeHeader: boolean;
+  utf8: boolean;
+  netPerEmployee: boolean;
+  gross: SageAccount;
+  employerSocial: SageAccount;
+  netPay: SageAccount;
+  advances: SageAccount;
+  cnss: SageAccount;
+  amo: SageAccount;
+  cimr: SageAccount;
+  mutuelle: SageAccount;
+  incomeTax: SageAccount;
+  otherDeductions: SageAccount;
+};
+export type CompanySettings = {
+  name: string;
+  address: string;
+  city: string;
+  ice: string;
+  if: string;
+  rc: string;
+  patente: string;
+  affiliateCnss: string;
+  rib: string;
+  bankName: string;
+  participant: string;
+  sage: SageConfig;
+};
+
+type AccountKey =
+  | "gross"
+  | "employerSocial"
+  | "netPay"
+  | "advances"
+  | "cnss"
+  | "amo"
+  | "cimr"
+  | "mutuelle"
+  | "incomeTax"
+  | "otherDeductions";
+
+export const sageAccountRows: { key: AccountKey; label: string; side: string }[] = [
+  { key: "gross", label: "Rémunérations brutes", side: "Débit" },
+  { key: "employerSocial", label: "Charges sociales patronales", side: "Débit" },
+  { key: "netPay", label: "Net à payer (personnel)", side: "Crédit" },
+  { key: "advances", label: "Avances et acomptes", side: "Crédit" },
+  { key: "cnss", label: "CNSS (salarial + patronal)", side: "Crédit" },
+  { key: "amo", label: "AMO", side: "Crédit" },
+  { key: "cimr", label: "CIMR", side: "Crédit" },
+  { key: "mutuelle", label: "Mutuelle", side: "Crédit" },
+  { key: "incomeTax", label: "État – IR retenu à la source", side: "Crédit" },
+  { key: "otherDeductions", label: "Autres retenues", side: "Crédit" },
+];
+
+const blankAccount: SageAccount = { account: "", tiers: "" };
+const blankSage: SageConfig = {
+  journalCode: "OD",
+  accountLength: 8,
+  decimalComma: true,
+  includeHeader: false,
+  utf8: false,
+  netPerEmployee: false,
+  gross: blankAccount,
+  employerSocial: blankAccount,
+  netPay: blankAccount,
+  advances: blankAccount,
+  cnss: blankAccount,
+  amo: blankAccount,
+  cimr: blankAccount,
+  mutuelle: blankAccount,
+  incomeTax: blankAccount,
+  otherDeductions: blankAccount,
+};
+export const blankCompany: CompanySettings = {
+  name: "",
+  address: "",
+  city: "",
+  ice: "",
+  if: "",
+  rc: "",
+  patente: "",
+  affiliateCnss: "",
+  rib: "",
+  bankName: "",
+  participant: "",
+  sage: blankSage,
+};
+
+const digits = (value: string) => value.replace(/\s+/g, "");
+
+/** Returns field → message for invalid identity / Sage values (empty fields are allowed). */
+export function validateCompanySettings(settings: CompanySettings): Partial<Record<string, string>> {
+  const errors: Partial<Record<string, string>> = {};
+  const ice = digits(settings.ice);
+  if (ice && !/^\d{15}$/.test(ice)) errors.ice = "L’ICE comporte exactement 15 chiffres.";
+  const rib = digits(settings.rib);
+  if (rib && !/^\d{24}$/.test(rib)) errors.rib = "Le RIB comporte exactement 24 chiffres.";
+  const cnss = digits(settings.affiliateCnss);
+  if (cnss && !/^\d{7}$/.test(cnss)) errors.affiliateCnss = "Le n° d’affiliation CNSS comporte 7 chiffres.";
+  const fiscal = digits(settings.if);
+  if (fiscal && !/^\d{1,10}$/.test(fiscal)) errors.if = "L’identifiant fiscal ne contient que des chiffres.";
+  const journal = settings.sage.journalCode.trim();
+  if (!journal) errors.journalCode = "Code journal requis.";
+  else if (journal.length > 6) errors.journalCode = "6 caractères maximum.";
+  const len = settings.sage.accountLength;
+  if (!Number.isInteger(len) || len < 4 || len > 13) errors.accountLength = "Entre 4 et 13 caractères.";
+  for (const row of sageAccountRows) {
+    const account = settings.sage[row.key]?.account?.trim() ?? "";
+    if (account && !/^[0-9A-Za-z]+$/.test(account)) errors[`acc-${row.key}`] = "Lettres et chiffres uniquement.";
+    else if (account && Number.isInteger(len) && account.length > len) errors[`acc-${row.key}`] = `Plus long que ${len} caractères.`;
+  }
+  return errors;
+}
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+function normalize(raw: unknown): CompanySettings {
+  const value = (raw ?? {}) as Partial<CompanySettings>;
+  const sage = { ...blankSage, ...(value.sage ?? {}) } as SageConfig;
+  for (const row of sageAccountRows) sage[row.key] = { ...blankAccount, ...(sage[row.key] ?? {}) };
+  return { ...blankCompany, ...value, sage };
+}
+
+export default function CompanySettingsPage({
+  isAdmin,
+  notify,
+}: {
+  isAdmin: boolean;
+  notify: (message: string) => void;
+}) {
+  const [settings, setSettings] = useState<CompanySettings>(blankCompany);
+  const [loading, setLoading] = useState(isNative());
+  const [saving, setSaving] = useState(false);
+  const errors = validateCompanySettings(settings);
+  const hasErrors = Object.keys(errors).length > 0;
+
+  useEffect(() => {
+    if (!isNative()) return;
+    GetCompanySettings()
+      .then((value) => setSettings(normalize(value)))
+      .catch((error) => notify(String(error).replace(/^Error:\s*/, "")))
+      .finally(() => setLoading(false));
+  }, [notify]);
+
+  const set = <K extends keyof CompanySettings>(key: K) => (value: CompanySettings[K]) =>
+    setSettings((current) => ({ ...current, [key]: value }));
+  const setSage = <K extends keyof SageConfig>(key: K, value: SageConfig[K]) =>
+    setSettings((current) => ({ ...current, sage: { ...current.sage, [key]: value } }));
+  const setAccount = (key: AccountKey, field: keyof SageAccount, value: string) =>
+    setSettings((current) => ({
+      ...current,
+      sage: { ...current.sage, [key]: { ...current.sage[key], [field]: value } },
+    }));
+
+  async function resetAccounts() {
+    if (!isNative()) return;
+    try {
+      const defaults = normalize({ sage: await DefaultSageConfig() }).sage;
+      setSettings((current) => {
+        const sage = { ...current.sage };
+        for (const row of sageAccountRows) sage[row.key] = defaults[row.key];
+        return { ...current, sage };
+      });
+      notify("Comptes CGNC par défaut rétablis · pensez à enregistrer");
+    } catch (error) {
+      notify(String(error).replace(/^Error:\s*/, ""));
+    }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!isAdmin || hasErrors) return;
+    setSaving(true);
+    try {
+      const payload = {
+        ...settings,
+        ice: digits(settings.ice),
+        rib: digits(settings.rib),
+        affiliateCnss: digits(settings.affiliateCnss),
+        sage: { ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() },
+      };
+      if (isNative()) setSettings(normalize(await SaveCompanySettings(payload as never)));
+      notify("Paramètres société enregistrés");
+    } catch (error) {
+      notify(String(error).replace(/^Error:\s*/, ""));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading)
+    return (
+      <div className="panel loading">
+        <span className="spinner" />
+        Chargement des paramètres…
+      </div>
+    );
+
+  const ro = !isAdmin;
+  return (
+    <form className="settings-page" onSubmit={save} noValidate>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">CONFIGURATION</span>
+          <h1>Paramètres société</h1>
+          <p>Identité légale reprise sur les bulletins, attestations, déclarations et exports comptables.</p>
+        </div>
+        <div>
+          <button className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </div>
+      </div>
+      {ro && (
+        <div className="banner" role="note">
+          <div>
+            <strong>Lecture seule</strong>
+            <small>Seul un administrateur peut modifier les paramètres société.</small>
+          </div>
+        </div>
+      )}
+
+      <section className="panel settings-section">
+        <header>
+          <h2>Identité de l’entreprise</h2>
+          <p>Raison sociale, identifiants fiscaux et coordonnées bancaires.</p>
+        </header>
+        <fieldset disabled={ro} className="settings-grid">
+          <Input label="Raison sociale" value={settings.name} set={set("name")} />
+          <Input label="Adresse" value={settings.address} set={set("address")} />
+          <Input label="Ville" value={settings.city} set={set("city")} />
+          <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={17} error={errors.ice} />
+          <Input label="Identifiant fiscal (IF)" value={settings.if} set={set("if")} inputMode="numeric" error={errors.if} />
+          <Input label="Registre de commerce (RC)" value={settings.rc} set={set("rc")} />
+          <Input label="Patente / Taxe professionnelle" value={settings.patente} set={set("patente")} />
+          <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" error={errors.affiliateCnss} />
+          <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={30} error={errors.rib} />
+          <Input label="Banque" value={settings.bankName} set={set("bankName")} />
+          <Input label="Code participant (SIMT)" value={settings.participant} set={set("participant")} />
+        </fieldset>
+      </section>
+
+      <section className="panel settings-section">
+        <header>
+          <h2>Comptabilité Sage 100 i7</h2>
+          <p>Paramètres de l’écriture de paie exportée (journal OD de salaires).</p>
+        </header>
+        <fieldset disabled={ro} className="settings-grid">
+          <Input
+            label="Code journal"
+            value={settings.sage.journalCode}
+            set={(v) => setSage("journalCode", v)}
+            maxLength={6}
+            error={errors.journalCode}
+          />
+          <Input
+            label="Longueur des comptes"
+            hint="caractères"
+            type="number"
+            value={String(settings.sage.accountLength)}
+            set={(v) => setSage("accountLength", Number(v))}
+            error={errors.accountLength}
+          />
+          <Select label="Encodage" value={settings.sage.utf8 ? "utf8" : "ansi"} set={(v) => setSage("utf8", v === "utf8")}>
+            <option value="ansi">ANSI / Windows-1252 (recommandé)</option>
+            <option value="utf8">UTF-8</option>
+          </Select>
+          <Toggle label="Virgule décimale" hint="1234,56 au lieu de 1234.56" checked={settings.sage.decimalComma} set={(v) => setSage("decimalComma", v)} />
+          <Toggle label="Ligne d’en-tête" hint="Noms de colonnes en 1ʳᵉ ligne" checked={settings.sage.includeHeader} set={(v) => setSage("includeHeader", v)} />
+          <Toggle label="Net à payer par salarié" hint="Une ligne de crédit par collaborateur" checked={settings.sage.netPerEmployee} set={(v) => setSage("netPerEmployee", v)} />
+        </fieldset>
+
+        <div className="table-scroll">
+          <table className="settings-accounts">
+            <thead>
+              <tr>
+                <th scope="col">Rubrique</th>
+                <th scope="col">Sens</th>
+                <th scope="col">Compte général</th>
+                <th scope="col">Compte tiers</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sageAccountRows.map((row) => (
+                <tr key={row.key}>
+                  <th scope="row">{row.label}</th>
+                  <td>{row.side}</td>
+                  <td>
+                    <input
+                      aria-label={`Compte général · ${row.label}`}
+                      value={settings.sage[row.key].account}
+                      onChange={(e) => setAccount(row.key, "account", e.target.value)}
+                      disabled={ro}
+                      aria-invalid={Boolean(errors[`acc-${row.key}`])}
+                      title={errors[`acc-${row.key}`]}
+                    />
+                    {errors[`acc-${row.key}`] && <small className="field-error">{errors[`acc-${row.key}`]}</small>}
+                  </td>
+                  <td>
+                    <input
+                      aria-label={`Compte tiers · ${row.label}`}
+                      value={settings.sage[row.key].tiers}
+                      onChange={(e) => setAccount(row.key, "tiers", e.target.value)}
+                      disabled={ro}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="settings-actions">
+          <button type="button" className="button secondary" onClick={resetAccounts} disabled={ro}>
+            Rétablir les comptes CGNC par défaut
+          </button>
+        </div>
+
+        <aside className="settings-help" aria-label="Importer dans Sage 100 Comptabilité i7">
+          <h3>Importer l’écriture dans Sage 100 Comptabilité i7</h3>
+          <ol>
+            <li>
+              Dans Sage : <b>Fichier ▸ Import ▸ Format paramétrable</b>.
+            </li>
+            <li>
+              Créez une fois un format <code>.ema</code> : type <i>Délimité</i>, délimiteur de champ <code>;</code>, jeu de caractères <b>ANSI</b>
+              {settings.sage.includeHeader ? ", en ignorant la 1ʳᵉ ligne (en-tête)" : ""}.
+            </li>
+            <li>
+              Colonnes dans cet ordre :{" "}
+              <code>Journal;Date(JJMMAA);Pièce;Compte;Tiers;Section;Libellé;Sens;Montant;Débit;Crédit</code>
+            </li>
+            <li>
+              Exportez la paie depuis <b>Exports bancaires ▸ Sage 100 Compta i7</b>, puis sélectionnez ce format et le fichier produit.
+            </li>
+            <li>Contrôlez l’équilibre du journal {settings.sage.journalCode || "OD"} avant validation.</li>
+          </ol>
+        </aside>
+      </section>
+    </form>
+  );
+}

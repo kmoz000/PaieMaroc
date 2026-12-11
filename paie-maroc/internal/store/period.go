@@ -81,8 +81,9 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 	}
 	if input.CopyFrom != "" {
 		result, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
-			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
-		) SELECT ?, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, 0
+			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
+		) SELECT ?, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, 0,
+			COALESCE(json_remove(variables_json, '$.overtimeHours25', '$.overtimeHours50', '$.overtimeHours100'), '{}')
 			FROM payroll_entries WHERE period = ?`, input.Period, input.CopyFrom)
 		if err != nil {
 			return Period{}, fmt.Errorf("recopie de la paie: %w", err)
@@ -130,7 +131,8 @@ func (store *Store) ListPeriodEmployees(ctx context.Context, period, cursor, pre
 	}
 	prefix = strings.ToUpper(strings.TrimSpace(prefix))
 	query := `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes
+		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
+		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
 		WHERE pe.period = ? AND e.id > ?`
 	args := []any{period, cursor}
@@ -149,11 +151,14 @@ func (store *Store) ListPeriodEmployees(ctx context.Context, period, cursor, pre
 	items := make([]payroll.Employee, 0, limit)
 	for rows.Next() {
 		var employee payroll.Employee
+		var profileJSON, variablesJSON, snapshotJSON string
 		if err := rows.Scan(&employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN,
 			&employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
-			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes); err != nil {
+			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
+			&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
 			return Page{}, fmt.Errorf("décodage paie mensuelle: %w", err)
 		}
+		decodePeriodEmployee(&employee, period, profileJSON, variablesJSON, snapshotJSON)
 		items = append(items, employee)
 	}
 	if err := rows.Err(); err != nil {
@@ -179,7 +184,8 @@ func (store *Store) WalkPeriodEmployees(ctx context.Context, period string, yiel
 		return err
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes
+		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
+		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
 		WHERE pe.period = ? ORDER BY e.id`, period)
 	if err != nil {
@@ -191,13 +197,16 @@ func (store *Store) WalkPeriodEmployees(ctx context.Context, period string, yiel
 			return err
 		}
 		var employee payroll.Employee
+		var profileJSON, variablesJSON, snapshotJSON string
 		if err := rows.Scan(
 			&employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN,
 			&employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
 			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
+			&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON, &snapshotJSON,
 		); err != nil {
 			return fmt.Errorf("décodage de la période %s: %w", period, err)
 		}
+		decodePeriodEmployee(&employee, period, profileJSON, variablesJSON, snapshotJSON)
 		if err := yield(employee); err != nil {
 			return err
 		}
@@ -214,6 +223,8 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if issues := payroll.Validate(employee); len(issues) > 0 {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
+	employee.Period = period
+	employee = withComputedGross(employee)
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début enregistrement salarié: %w", err)
@@ -225,15 +236,19 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(employee)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
+		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
-		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
-	) VALUES (?, ?, ?, ?, ?, ?, ?)
+		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(period, employee_id) DO UPDATE SET
 		days_worked=excluded.days_worked, dependants=excluded.dependants,
 		gross_centimes=excluded.gross_centimes, exempt_centimes=excluded.exempt_centimes,
-		advance_centimes=excluded.advance_centimes, updated_at=CURRENT_TIMESTAMP`,
+		advance_centimes=excluded.advance_centimes, variables_json=excluded.variables_json,
+		updated_at=CURRENT_TIMESTAMP`,
 		period, employee.ID, employee.DaysWorked, employee.Dependants, employee.GrossCentimes,
-		employee.ExemptCentimes, employee.AdvanceCentimes); err != nil {
+		employee.ExemptCentimes, employee.AdvanceCentimes, encodeVariablesJSON(employee)); err != nil {
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
 	}
 	return tx.Commit()
@@ -249,24 +264,35 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes
+		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
+		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, period)
 	if err != nil {
 		return fmt.Errorf("contrôle de clôture: %w", err)
 	}
 	count := 0
+	snapshots := map[string]string{}
 	for rows.Next() {
 		var employee payroll.Employee
+		var profileJSON, variablesJSON, snapshotJSON string
 		if err := rows.Scan(&employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN,
 			&employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
-			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes); err != nil {
+			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
+			&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
 			rows.Close()
 			return fmt.Errorf("lecture de clôture: %w", err)
 		}
+		decodePeriodEmployee(&employee, period, profileJSON, variablesJSON, snapshotJSON)
 		if _, err := payroll.Calculate(employee); err != nil {
 			rows.Close()
 			return fmt.Errorf("clôture impossible pour %s: %w", employee.ID, err)
 		}
+		frozen, err := snapshotEmployeeJSON(employee)
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("instantané de clôture %s: %w", employee.ID, err)
+		}
+		snapshots[employee.ID] = frozen
 		count++
 	}
 	if err := rows.Close(); err != nil {
@@ -274,6 +300,12 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 	}
 	if count == 0 {
 		return errors.New("une paie vide ne peut pas être clôturée")
+	}
+	for employeeID, frozen := range snapshots {
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries SET snapshot_json = ? WHERE period = ? AND employee_id = ?`,
+			frozen, period, employeeID); err != nil {
+			return fmt.Errorf("instantané de clôture: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE payroll_periods SET status = 'closed',
 		closed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE period = ?`, period); err != nil {
@@ -290,6 +322,10 @@ func (store *Store) ReopenPeriod(ctx context.Context, period string) error {
 	}
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return errors.New("période clôturée introuvable")
+	}
+	// A reopened month is editable again: drop the frozen inputs so corrections apply.
+	if _, err := store.db.ExecContext(ctx, `UPDATE payroll_entries SET snapshot_json = '' WHERE period = ?`, period); err != nil {
+		return fmt.Errorf("réouverture de la période: %w", err)
 	}
 	return nil
 }

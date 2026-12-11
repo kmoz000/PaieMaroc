@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -56,12 +57,13 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	normalized := auth.NormalizeUsername(username)
 	var user auth.User
 	var hash string
-	var enabled int
+	var enabled, paused int
+	var allowedModulesJSON, siteIDsJSON string
 	var lastLogin sql.NullString
 	err := store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, password_hash, enabled,
-		created_at, last_login_at FROM users WHERE username = ?`, normalized).Scan(
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE username = ?`, normalized).Scan(
 		&user.ID, &user.Username, &user.DisplayName, &user.Role, &hash, &enabled,
-		&user.CreatedAt, &lastLogin,
+		&paused, &allowedModulesJSON, &siteIDsJSON, &user.CreatedAt, &lastLogin,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		auth.PerformDummyVerification(password)
@@ -73,7 +75,13 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	if !auth.VerifyPassword(hash, password) || enabled != 1 {
 		return auth.User{}, auth.ErrInvalidCredentials
 	}
+	if paused == 1 {
+		return auth.User{}, errors.New("compte mis en pause par l’administrateur")
+	}
 	user.Enabled = true
+	user.Paused = false
+	user.AllowedModules = decodeStringSlice(allowedModulesJSON, []string{"*"})
+	user.SiteIDs = decodeStringSlice(siteIDsJSON, []string{"*"})
 	user.LastLoginAt = lastLogin.String
 	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?`, user.ID); err != nil {
 		return auth.User{}, fmt.Errorf("mise à jour de la connexion: %w", err)
@@ -90,7 +98,7 @@ func (store *Store) ListUsers(ctx context.Context, actorID int64) ([]auth.User, 
 		return nil, err
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
-		created_at, last_login_at FROM users ORDER BY display_name, id`)
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users ORDER BY display_name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des utilisateurs: %w", err)
 	}
@@ -126,8 +134,18 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 	if err := store.requireAdmin(ctx, tx, actorID); err != nil {
 		return auth.User{}, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash)
-		VALUES (?, ?, ?, ?)`, validated.Username, validated.DisplayName, validated.Role, hash)
+	mods := input.AllowedModules
+	if len(mods) == 0 {
+		mods = []string{"*"}
+	}
+	sids := input.SiteIDs
+	if len(sids) == 0 {
+		sids = []string{"*"}
+	}
+	modsJSON, _ := json.Marshal(mods)
+	sidsJSON, _ := json.Marshal(sids)
+	result, err := tx.ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash, allowed_modules, site_ids)
+		VALUES (?, ?, ?, ?, ?, ?)`, validated.Username, validated.DisplayName, validated.Role, hash, string(modsJSON), string(sidsJSON))
 	if err != nil {
 		return auth.User{}, fmt.Errorf("création utilisateur: %w", err)
 	}
@@ -216,10 +234,64 @@ type databaseQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+func (store *Store) SetUserPaused(ctx context.Context, actorID, targetID int64, paused bool) error {
+	if actorID == targetID && paused {
+		return errors.New("vous ne pouvez pas mettre votre propre compte en pause")
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("début mise en pause: %w", err)
+	}
+	defer tx.Rollback()
+	if err := store.requireAdmin(ctx, tx, actorID); err != nil {
+		return err
+	}
+	val := 0
+	if paused {
+		val = 1
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE users SET paused = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, val, targetID)
+	if err != nil {
+		return fmt.Errorf("mise en pause du compte: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errors.New("utilisateur introuvable")
+	}
+	return tx.Commit()
+}
+
+func (store *Store) SetUserPermissions(ctx context.Context, actorID, targetID int64, allowedModules, siteIDs []string) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("début mise à jour permissions: %w", err)
+	}
+	defer tx.Rollback()
+	if err := store.requireAdmin(ctx, tx, actorID); err != nil {
+		return err
+	}
+	if len(allowedModules) == 0 {
+		allowedModules = []string{"*"}
+	}
+	if len(siteIDs) == 0 {
+		siteIDs = []string{"*"}
+	}
+	modRaw, _ := json.Marshal(allowedModules)
+	siteRaw, _ := json.Marshal(siteIDs)
+	res, err := tx.ExecContext(ctx, `UPDATE users SET allowed_modules = ?, site_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		string(modRaw), string(siteRaw), targetID)
+	if err != nil {
+		return fmt.Errorf("mise à jour des droits: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errors.New("utilisateur introuvable")
+	}
+	return tx.Commit()
+}
+
 func (store *Store) requireAdmin(ctx context.Context, query databaseQuerier, id int64) error {
 	var allowed bool
 	if err := query.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM users WHERE id = ? AND role = ? AND enabled = 1
+		SELECT 1 FROM users WHERE id = ? AND role = ? AND enabled = 1 AND paused = 0
 	)`, id, auth.RoleAdmin).Scan(&allowed); err != nil {
 		return fmt.Errorf("vérification administrateur: %w", err)
 	}
@@ -231,25 +303,38 @@ func (store *Store) requireAdmin(ctx context.Context, query databaseQuerier, id 
 
 func (store *Store) userByUsername(ctx context.Context, username string) (auth.User, error) {
 	return scanUser(store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, enabled,
-		created_at, last_login_at FROM users WHERE username = ?`, username))
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE username = ?`, username))
 }
 
 func (store *Store) userByID(ctx context.Context, query databaseQuerier, id int64) (auth.User, error) {
 	return scanUser(query.QueryRowContext(ctx, `SELECT id, username, display_name, role, enabled,
-		created_at, last_login_at FROM users WHERE id = ?`, id))
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE id = ?`, id))
 }
 
 func scanUser(row rowScanner) (auth.User, error) {
 	var user auth.User
-	var enabled int
+	var enabled, paused int
+	var allowedModulesJSON, siteIDsJSON string
 	var lastLogin sql.NullString
-	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &enabled, &user.CreatedAt, &lastLogin); err != nil {
+	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &enabled,
+		&paused, &allowedModulesJSON, &siteIDsJSON, &user.CreatedAt, &lastLogin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return auth.User{}, errors.New("utilisateur introuvable")
 		}
 		return auth.User{}, fmt.Errorf("décodage utilisateur: %w", err)
 	}
 	user.Enabled = enabled == 1
+	user.Paused = paused == 1
+	user.AllowedModules = decodeStringSlice(allowedModulesJSON, []string{"*"})
+	user.SiteIDs = decodeStringSlice(siteIDsJSON, []string{"*"})
 	user.LastLoginAt = lastLogin.String
 	return user, nil
+}
+
+func decodeStringSlice(raw string, fallback []string) []string {
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return fallback
+	}
+	return out
 }

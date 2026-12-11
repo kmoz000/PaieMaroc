@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import {
+  keyToNavetteCode,
+  navetteWeekday,
+  normalizeNavetteCode,
+  parseNavettePaste,
+  parseTsv,
+  summarizeNavetteDays,
+} from "./navette-grid";
+
+describe("normalizeNavetteCode", () => {
+  it("maps spreadsheet spellings case-insensitively", () => {
+    expect(normalizeNavetteCode("RECP")).toBe("RCP");
+    expect(normalizeNavetteCode("abs")).toBe("ABS");
+    expect(normalizeNavetteCode("MATERNITE")).toBe("MAT");
+    expect(normalizeNavetteCode("Maternité")).toBe("MAT");
+    expect(normalizeNavetteCode("CONGE NAISSANCE")).toBe("CN");
+    expect(normalizeNavetteCode("congé  naissance")).toBe("CN");
+    expect(normalizeNavetteCode(" p ")).toBe("P");
+    expect(normalizeNavetteCode("Repos")).toBe("REPO");
+    expect(normalizeNavetteCode("")).toBe("");
+  });
+
+  it("rejects unknown values", () => {
+    expect(normalizeNavetteCode("XYZ")).toBeNull();
+    expect(normalizeNavetteCode("12")).toBeNull();
+  });
+});
+
+describe("keyToNavetteCode", () => {
+  it("maps shortcut letters to codes", () => {
+    expect(keyToNavetteCode("p")).toBe("P");
+    expect(keyToNavetteCode("R")).toBe("REPO");
+    expect(keyToNavetteCode("c")).toBe("CGE");
+    expect(keyToNavetteCode("j")).toBe("JF");
+    expect(keyToNavetteCode("s")).toBe("CGS");
+    expect(keyToNavetteCode("m")).toBe("MAL");
+    expect(keyToNavetteCode("a")).toBe("ABS");
+    expect(keyToNavetteCode("k")).toBe("RCP");
+    expect(keyToNavetteCode("t")).toBe("MAT");
+    expect(keyToNavetteCode("n")).toBe("CN");
+  });
+
+  it("ignores other keys", () => {
+    expect(keyToNavetteCode("x")).toBeNull();
+    expect(keyToNavetteCode("ArrowUp")).toBeNull();
+    expect(keyToNavetteCode("1")).toBeNull();
+  });
+});
+
+describe("TSV paste", () => {
+  it("parses Excel clipboard with CRLF and trailing newline", () => {
+    expect(parseTsv("P\tREPO\r\nabs\t\r\n")).toEqual([
+      ["P", "REPO"],
+      ["abs", ""],
+    ]);
+  });
+
+  it("handles quoted cells", () => {
+    expect(parseTsv('"CONGE\tNAISSANCE"\tP')).toEqual([["CONGE\tNAISSANCE", "P"]]);
+  });
+
+  it("normalizes codes and reports unknown ones", () => {
+    expect(parseNavettePaste("p\tRECP\tMATERNITE\nCONGE NAISSANCE\t\tabs\n")).toEqual({
+      codes: [
+        ["P", "RCP", "MAT"],
+        ["CN", "", "ABS"],
+      ],
+      invalid: [],
+    });
+    expect(parseNavettePaste("P\tFOO").invalid).toEqual(["FOO"]);
+  });
+});
+
+describe("summarizeNavetteDays", () => {
+  it("counts paid days as P + CGE + JF + RCP + CN capped at 26", () => {
+    const counts = summarizeNavetteDays({ 1: "P", 2: "CGE", 3: "JF", 4: "RCP", 5: "CN", 6: "MAT", 7: "MAL", 8: "REPO", 9: "ABS" });
+    expect(counts.paidDays).toBe(5);
+    expect(counts.total).toBe(9);
+    const full: Record<number, string> = {};
+    for (let d = 1; d <= 31; d++) full[d] = "P";
+    expect(summarizeNavetteDays(full).paidDays).toBe(26);
+  });
+
+  it("computes French weekday abbreviations", () => {
+    expect(navetteWeekday("2026-12", 1)).toBe("MAR");
+    expect(navetteWeekday("2026-12", 6)).toBe("DIM");
+  });
+});

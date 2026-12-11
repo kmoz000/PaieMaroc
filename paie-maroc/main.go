@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -17,6 +18,16 @@ var assets embed.FS
 func main() {
 	app := NewApp()
 
+	// Standard menus give the webview the usual copy / paste / undo shortcuts
+	// (Cmd+C/V on macOS), used by text fields and the navette grid.
+	// Windows/Linux webviews handle Ctrl+C/V natively and the window is frameless there.
+	var appMenu *menu.Menu
+	if runtime.GOOS == "darwin" {
+		appMenu = menu.NewMenu()
+		appMenu.Append(menu.AppMenu())
+		appMenu.Append(menu.EditMenu())
+	}
+
 	err := wails.Run(&options.App{
 		Title:     "PaieMaroc — Paie, CNSS et virements",
 		Width:     1440,
@@ -24,6 +35,7 @@ func main() {
 		MinWidth:  1120,
 		MinHeight: 720,
 		Frameless: runtime.GOOS != "darwin",
+		Menu:      appMenu,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
