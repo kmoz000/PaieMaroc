@@ -1,0 +1,217 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  BackupDatabase,
+  ChooseBackupToRestore,
+  GetSystemPermissions,
+  LoadDemoData,
+  RequestSystemPermission,
+  RestoreDatabase,
+} from "../wailsjs/go/main/App";
+
+export type PermissionCheck = {
+  id: string;
+  label: string;
+  status: "ok" | "warning" | "missing" | "unknown" | string;
+  detail: string;
+  actionLabel?: string;
+  canRequest: boolean;
+};
+
+type BackupCandidate = { path: string; info: { employees: number; periods: number; lastMonth: string } };
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+const errorText = (reason: unknown) =>
+  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+
+export const statusLabel: Record<string, string> = {
+  ok: "Autorisé",
+  warning: "À vérifier",
+  missing: "Action requise",
+  unknown: "Inconnu",
+};
+
+/** Orders checks so blocking problems come first. */
+export function sortChecks(checks: PermissionCheck[]) {
+  const rank: Record<string, number> = { missing: 0, warning: 1, unknown: 2, ok: 3 };
+  return [...checks].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
+}
+
+export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
+  const [checks, setChecks] = useState<PermissionCheck[]>([]);
+  const [busy, setBusy] = useState<string>("");
+  const [message, setMessage] = useState("");
+
+  const refresh = useCallback(async () => {
+    if (!isNative()) return;
+    setBusy("refresh");
+    try {
+      setChecks(sortChecks((await GetSystemPermissions()) as PermissionCheck[]));
+      setMessage("");
+    } catch (reason) {
+      setMessage(errorText(reason));
+    } finally {
+      setBusy("");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function request(check: PermissionCheck) {
+    setBusy(check.id);
+    try {
+      const updated = (await RequestSystemPermission(check.id)) as PermissionCheck;
+      setChecks((current) => sortChecks(current.map((c) => (c.id === updated.id ? updated : c))));
+      setMessage(updated.status === "ok" ? `${updated.label} : autorisé.` : "Terminez l'opération dans la fenêtre du système, puis cliquez sur « Vérifier à nouveau ».");
+    } catch (reason) {
+      setMessage(errorText(reason));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const blocking = checks.filter((c) => c.status === "missing").length;
+  return (
+    <section className="panel settings-section" aria-labelledby="perm-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="perm-title">Autorisations système</h3>
+          <p>Pare-feu, réseau local, imprimantes et dossier de données utilisés par PaieMaroc sur cet ordinateur.</p>
+        </div>
+        <button type="button" className="button secondary" onClick={() => void refresh()} disabled={busy !== ""}>
+          {busy === "refresh" ? "Vérification…" : "Vérifier à nouveau"}
+        </button>
+      </header>
+      {blocking > 0 && <p className="settings-alert" role="status">{blocking} autorisation(s) requise(s) pour les pointeuses ou l'impression.</p>}
+      <ul className="perm-list">
+        {checks.map((check) => (
+          <li key={check.id} className={`perm-item perm-${check.status}`}>
+            <span className={`badge perm-badge perm-${check.status}`}>{statusLabel[check.status] ?? check.status}</span>
+            <div className="perm-text">
+              <strong>{check.label}</strong>
+              <small>{check.detail}</small>
+            </div>
+            {check.canRequest && check.actionLabel && (
+              <button
+                type="button"
+                className={`button ${check.status === "missing" ? "primary" : "secondary"}`}
+                disabled={!isAdmin || busy !== ""}
+                title={isAdmin ? undefined : "Réservé aux administrateurs"}
+                onClick={() => void request(check)}
+              >
+                {busy === check.id ? "En attente…" : check.actionLabel}
+              </button>
+            )}
+          </li>
+        ))}
+        {checks.length === 0 && <li className="perm-item">{isNative() ? "Chargement…" : "Disponible dans l'application de bureau."}</li>}
+      </ul>
+      {message && <p className="settings-message" role="status">{message}</p>}
+    </section>
+  );
+}
+
+export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRestored?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [candidate, setCandidate] = useState<BackupCandidate | null>(null);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+    } catch (reason) {
+      const text = errorText(reason);
+      if (!/annul/i.test(text)) setMessage(text);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel settings-section" aria-labelledby="backup-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="backup-title">Sauvegarde et restauration</h3>
+          <p>Copie complète de la base de paie (salariés, mois, pointages, paramètres). Conservez une sauvegarde après chaque clôture.</p>
+        </div>
+      </header>
+      <div className="settings-actions">
+        <button type="button" className="button primary" disabled={!isAdmin || busy}
+          onClick={() => void run(async () => setMessage(`Sauvegarde enregistrée : ${await BackupDatabase()}`))}>
+          Sauvegarder maintenant
+        </button>
+        <button type="button" className="button secondary" disabled={!isAdmin || busy}
+          onClick={() => void run(async () => setCandidate((await ChooseBackupToRestore()) as BackupCandidate))}>
+          Restaurer une sauvegarde…
+        </button>
+      </div>
+      {candidate && (
+        <div className="settings-confirm" role="alertdialog" aria-label="Confirmer la restauration">
+          <p>
+            <strong>Remplacer la base actuelle ?</strong> La sauvegarde contient {candidate.info.employees} salarié(s) et{" "}
+            {candidate.info.periods} mois (dernier : {candidate.info.lastMonth || "—"}). Une copie de sécurité de la base actuelle
+            est conservée ; vous devrez vous reconnecter.
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setCandidate(null)} disabled={busy}>Annuler</button>
+            <button type="button" className="button danger" disabled={busy}
+              onClick={() => void run(async () => {
+                const safety = await RestoreDatabase(candidate.path);
+                setCandidate(null);
+                setMessage(`Base restaurée. Copie de sécurité : ${safety}`);
+                onRestored?.();
+              })}>
+              Restaurer
+            </button>
+          </div>
+        </div>
+      )}
+      {message && <p className="settings-message" role="status">{message}</p>}
+    </section>
+  );
+}
+
+export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoaded?: () => void }) {
+  const [count, setCount] = useState(60);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  return (
+    <section className="panel settings-section" aria-labelledby="demo-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="demo-title">Données de démonstration</h3>
+          <p>Installe une société fictive complète (3 sites, 3 mois de paie, congés) sur une base vide, pour découvrir ou former.</p>
+        </div>
+      </header>
+      <div className="settings-actions">
+        <label className="field pm-control compact-control">
+          <span className="control-label">Nombre de salariés</span>
+          <span className="control-shell">
+            <input type="number" min={5} max={5000} value={count} onChange={(e) => setCount(Math.max(5, Math.min(5000, Number(e.target.value) || 5)))} />
+          </span>
+        </label>
+        <button type="button" className="button secondary" disabled={!isAdmin || busy}
+          onClick={async () => {
+            setBusy(true);
+            setMessage("");
+            try {
+              const result = (await LoadDemoData(count)) as { employees: number; periods: string[] };
+              setMessage(`${result.employees} salariés et ${result.periods.length} mois installés.`);
+              onLoaded?.();
+            } catch (reason) {
+              setMessage(errorText(reason));
+            } finally {
+              setBusy(false);
+            }
+          }}>
+          {busy ? "Installation…" : "Installer les données"}
+        </button>
+      </div>
+      {message && <p className="settings-message" role="status">{message}</p>}
+    </section>
+  );
+}

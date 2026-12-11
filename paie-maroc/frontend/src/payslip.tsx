@@ -83,16 +83,25 @@ const shortDate = (iso?: string) => {
   return `${d}/${m}/${y.slice(-2)}`;
 };
 
+/**
+ * "Salaire de base" of a calculated row: the prorated base for itemized pay,
+ * otherwise gross minus exempt amounts (which already include the non-taxable
+ * items) minus taxable items.
+ */
+export function baseSalaryCentimes(row: PayslipRow): number {
+  const e = row.employee;
+  return row.baseProrated && row.baseProrated > 0
+    ? row.baseProrated
+    : e.grossCentimes - e.exemptCentimes - (row.taxableGains ?? 0);
+}
+
 /** Builds the Sage-style rubric lines of a payslip from a calculated row. */
 export function payslipLines(row: PayslipRow): PayslipLine[] {
   const e = row.employee;
   const taxable = row.taxableGross ?? e.grossCentimes - e.exemptCentimes;
   const cnssBase = Math.min(taxable, CNSS_CAP);
   const lines: PayslipLine[] = [];
-  const base =
-    row.baseProrated && row.baseProrated > 0
-      ? row.baseProrated
-      : e.grossCentimes - e.exemptCentimes - (row.taxableGains ?? 0) - (row.exemptGains ?? 0);
+  const base = baseSalaryCentimes(row);
   lines.push({ code: "30", label: "Salaire de Base", number: e.daysWorked.toFixed(2), gain: base });
   const hours = [
     ["110", "Heures sup. 25 %", e.overtimeHours25],

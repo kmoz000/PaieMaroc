@@ -336,6 +336,14 @@ export default function SignaturePage({
     placements.find((item) => item.pageIndex === pageIndex) || null;
 
   return (
+    <>
+    <div className="page-title pm-solo-title">
+      <div>
+        <span className="eyebrow">DOCUMENTS · SIGNATURE</span>
+        <h1>Signer un document</h1>
+        <p>Ouvrez un PDF, un DOCX ou une image, placez la signature puis enregistrez ou imprimez au format A4.</p>
+      </div>
+    </div>
     <div className="signature-layout">
       <section className="panel signature-document-panel">
         <div className="signature-toolbar">
@@ -529,6 +537,7 @@ export default function SignaturePage({
         />
       )}
     </div>
+    </>
   );
 }
 

@@ -80,14 +80,14 @@ func validRequest(format exporter.Format) exporter.Request {
 		{
 			Employee: payroll.Employee{
 				ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CNSS: "168764721",
-				CIN: "AB123456", RIB: "011780000012345678901234", DaysWorked: 26, GrossCentimes: 700_000,
+				CIN: "AB123456", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 700_000,
 			},
 			NetPay: 621_500,
 		},
 		{
 			Employee: payroll.Employee{
 				ID: "EMP-002", FirstName: "Sara", LastName: "Bennani", CNSS: "213456785",
-				CIN: "BE654321", RIB: "022780000098765432109876", DaysWorked: 26, GrossCentimes: 700_000,
+				CIN: "BE654321", RIB: "022780000098765432109887", DaysWorked: 26, GrossCentimes: 700_000,
 			},
 			NetPay: 590_000,
 		},
@@ -95,11 +95,27 @@ func validRequest(format exporter.Format) exporter.Request {
 	return exporter.Request{
 		Format: format,
 		Company: exporter.Company{
-			Name: "Atlas Conseil", AffiliateCNSS: "1234567", RIB: "011780000000000000000123", Participant: "011",
+			Name: "Atlas Conseil", AffiliateCNSS: "1234567", RIB: "011780000000000000000150", Participant: "011",
 		},
 		Payroll:     payroll.BatchResult{Rows: rows, NetTotalCentimes: 1_211_500, GrossTotalCentimes: 1_400_000},
 		Period:      "2026-10",
 		ExecutionAt: time.Date(2026, 10, 10, 9, 15, 0, 0, time.UTC),
 		BatchNumber: 7,
+	}
+}
+
+func TestBankTransferSkipsZeroNetEmployees(t *testing.T) {
+	t.Parallel()
+	for _, format := range []exporter.Format{exporter.FormatSIMT500, exporter.FormatISO20022} {
+		request := validRequest(format)
+		request.Payroll.Rows[1].NetPay = 0 // advance = net
+		request.Payroll.NetTotalCentimes = request.Payroll.Rows[0].NetPay
+		file, err := exporter.Generate(request)
+		if err != nil {
+			t.Fatalf("%s: zero-net employee blocked the transfer file: %v", format, err)
+		}
+		if file.RecordCount != 1 || file.TotalCentimes != 621_500 {
+			t.Fatalf("%s: records=%d total=%d, want 1 / 621500", format, file.RecordCount, file.TotalCentimes)
+		}
 	}
 }

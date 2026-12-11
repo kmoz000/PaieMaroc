@@ -27,7 +27,8 @@ func livreLines() []livreLine {
 			if r.BaseProrated > 0 {
 				return r.BaseProrated
 			}
-			return r.Employee.GrossCentimes - r.Employee.ExemptCentimes - r.TaxableGains - r.ExemptGains
+			// Employee.ExemptCentimes already includes the exempt gain items.
+			return r.Employee.GrossCentimes - r.Employee.ExemptCentimes - r.TaxableGains
 		}, false, false},
 		{"100", "Heures supplémentaires", func(r payroll.Result) int64 { return r.OvertimePay }, false, false},
 		{"200", "Prime d'ancienneté", func(r payroll.Result) int64 { return r.SeniorityBonus }, false, false},

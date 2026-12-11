@@ -11,15 +11,28 @@ import (
 
 // SaveNavetteBulk saves many navette cells of one month in one transaction.
 func (app *App) SaveNavetteBulk(siteID, month string, entries []store.NavetteEntry) (int, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
 		return 0, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
+		if err := app.requireEmployeeSite(user, entry.EmployeeID); err != nil {
+			return 0, err
+		}
 	}
 	return app.store.SaveNavetteBulk(app.ctx, siteID, month, entries)
 }
 
 // FillNavetteDefaults fills empty days with REPO (rest day) or P.
 func (app *App) FillNavetteDefaults(siteID, month, employeeID string) (int, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return 0, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return 0, err
 	}
 	return app.store.FillNavetteDefaults(app.ctx, siteID, month, employeeID)
@@ -27,7 +40,11 @@ func (app *App) FillNavetteDefaults(siteID, month, employeeID string) (int, erro
 
 // ApplyNavetteToPeriod writes navette paid days into the draft payroll period.
 func (app *App) ApplyNavetteToPeriod(siteID, month string) (int, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return 0, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return 0, err
 	}
 	if _, err := app.requireModule("payroll"); err != nil {
@@ -38,7 +55,11 @@ func (app *App) ApplyNavetteToPeriod(siteID, month string) (int, error) {
 
 // ExportNavetteCSV returns the navette as CSV text (spreadsheet layout).
 func (app *App) ExportNavetteCSV(siteID, month string) (string, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return "", err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return "", err
 	}
 	return app.store.ExportNavetteCSV(app.ctx, siteID, month)
@@ -46,7 +67,11 @@ func (app *App) ExportNavetteCSV(siteID, month string) (string, error) {
 
 // ImportNavetteCSV imports CSV text into the month.
 func (app *App) ImportNavetteCSV(siteID, month, content string) (store.NavetteImportResult, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return store.NavetteImportResult{}, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return store.NavetteImportResult{}, err
 	}
 	return app.store.ImportNavetteCSV(app.ctx, siteID, month, content)
@@ -79,7 +104,11 @@ func (app *App) SaveNavetteCSVFile(siteID, month string) (string, error) {
 
 // OpenNavetteCSVFile asks for a CSV file and imports it into the month.
 func (app *App) OpenNavetteCSVFile(siteID, month string) (store.NavetteImportResult, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return store.NavetteImportResult{}, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return store.NavetteImportResult{}, err
 	}
 	path, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{

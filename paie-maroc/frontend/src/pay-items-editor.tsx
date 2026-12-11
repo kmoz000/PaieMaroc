@@ -38,9 +38,22 @@ export function withPayMode(employee: Employee, mode: PayMode): Employee {
   }
 }
 
+/**
+ * Parses an amount typed or pasted the way the app displays it ("8.589,02 MAD",
+ * "1 234,56", "1234.5"). Returns NaN for an unreadable amount so callers keep the
+ * previous value instead of silently storing 0; an empty field is 0.
+ */
 export const toCentimes = (value: string) => {
-  const parsed = Number(value.replace(/\s/g, "").replace(",", "."));
-  return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed * 100)) : 0;
+  let text = value.replace(/[\s\u00a0\u202f]/g, "").replace(/(MAD|DH)$/i, "");
+  if (text === "") return 0;
+  if (text.includes(",")) text = text.replace(/\./g, "").replace(",", "."); // fr-MA: "." groups thousands
+  else if ((text.match(/\./g) ?? []).length > 1) text = text.replace(/\./g, "");
+  if (!/^\d+(\.\d*)?$/.test(text)) return Number.NaN;
+  return Math.round(Number(text) * 100);
+};
+
+const ifReadable = (centimes: number, apply: (value: number) => void) => {
+  if (!Number.isNaN(centimes)) apply(centimes);
 };
 
 export const toHours = (value: string) => {
@@ -59,7 +72,7 @@ function Amount({ label, value, onChange, hint }: { label: string; value?: numbe
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
-        <input id={id} type="number" min={0} step={0.01} inputMode="decimal" value={madInput(value)} onChange={(e) => onChange(toCentimes(e.target.value))} />
+        <input id={id} type="number" min={0} step={0.01} inputMode="decimal" value={madInput(value)} onChange={(e) => ifReadable(toCentimes(e.target.value), onChange)} />
       </span>
     </label>
   );
@@ -165,7 +178,7 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
                   <td>
                     <input type="checkbox" aria-label="Imposable (CNSS + IR)" checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />
                   </td>
-                  <td><input aria-label="Montant" type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => patchItem(index, { amountCentimes: toCentimes(e.target.value) })} /></td>
+                  <td><input aria-label="Montant" type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => ifReadable(toCentimes(e.target.value), (amountCentimes) => patchItem(index, { amountCentimes }))} /></td>
                   <td><button type="button" className="button secondary" aria-label={`Supprimer ${item.label || "la rubrique"}`} onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</button></td>
                 </tr>
               ))}

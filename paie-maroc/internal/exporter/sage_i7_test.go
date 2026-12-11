@@ -21,13 +21,13 @@ func TestGenerateSage100BalancedCGNC(t *testing.T) {
 	employees := []payroll.Employee{
 		{
 			ID: "EMP-01", FirstName: "Majda", LastName: "Mrhaimimi", CIN: "AB123456",
-			CNSS: "168764721", RIB: "011780000012345678901234", DaysWorked: 26,
+			CNSS: "168764721", RIB: "011780000012345678901296", DaysWorked: 26,
 			Dependants: 1, GrossCentimes: 1_000_000, ExemptCentimes: 50_000,
 			AdvanceCentimes: 100_000, CIMRRateBP: 300, SiteID: "ODYSSEE-PARK",
 		},
 		{
 			ID: "EMP-02", FirstName: "Said", LastName: "Zarah", CIN: "BK654321",
-			CNSS: "123456789", RIB: "022780000098765432109876", DaysWorked: 26,
+			CNSS: "123456789", RIB: "022780000098765432109887", DaysWorked: 26,
 			Dependants: 0, GrossCentimes: 600_000, SiteID: "DEEP-CURL",
 		},
 	}
@@ -38,7 +38,7 @@ func TestGenerateSage100BalancedCGNC(t *testing.T) {
 
 	file, err := exporter.Generate(exporter.Request{
 		Format:      exporter.FormatSage100,
-		Company:     exporter.Company{Name: "RSC_MAROC", AffiliateCNSS: "6389401", RIB: "011780000000000000000123", Participant: "011"},
+		Company:     exporter.Company{Name: "RSC_MAROC", AffiliateCNSS: "6389401", RIB: "011780000000000000000150", Participant: "011"},
 		Payroll:     batch,
 		Period:      "2026-11",
 		ExecutionAt: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
@@ -83,7 +83,7 @@ func TestSage100ConfigurableAccountsAndNetPerEmployee(t *testing.T) {
 	t.Parallel()
 	employees := []payroll.Employee{{
 		ID: "00002", FirstName: "Said", LastName: "Zarah", CIN: "BK654321",
-		CNSS: "123456789", RIB: "022780000098765432109876", DaysWorked: 26,
+		CNSS: "123456789", RIB: "022780000098765432109887", DaysWorked: 26,
 		GrossCentimes: 600_000, Period: "2026-10",
 		MutuelleEmployeeCentimes: 5_000,
 		Items:                    []payroll.PayItem{{Label: "Prêt", Kind: payroll.ItemDeduction, AmountCentimes: 10_000}},
@@ -99,7 +99,7 @@ func TestSage100ConfigurableAccountsAndNetPerEmployee(t *testing.T) {
 	config.CNSS.Tiers = "CNSS"
 	file, err := exporter.Generate(exporter.Request{
 		Format: exporter.FormatSage100, Payroll: batch, Period: "2026-10",
-		Company:     exporter.Company{Name: "RSC_MAROC", AffiliateCNSS: "6389401", RIB: "011780000000000000000123", Participant: "011"},
+		Company:     exporter.Company{Name: "RSC_MAROC", AffiliateCNSS: "6389401", RIB: "011780000000000000000150", Participant: "011"},
 		ExecutionAt: time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC), Sage: config,
 	})
 	if err != nil {

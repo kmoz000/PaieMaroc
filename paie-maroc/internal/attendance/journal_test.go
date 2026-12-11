@@ -46,3 +46,17 @@ func TestValidateExportColumnsRejectsUnknownColumn(t *testing.T) {
 		t.Fatal("ValidateExportColumns() accepted an unknown column")
 	}
 }
+
+func TestNightShiftIsOneDayWithoutLatenessOrBreak(t *testing.T) {
+	t.Parallel()
+	punches := []attendance.Punch{
+		{EmployeeID: "E1", OccurredAt: "2026-10-05T22:00:00+01:00", Direction: attendance.DirectionEntry},
+		{EmployeeID: "E1", OccurredAt: "2026-10-06T06:00:00+01:00", Direction: attendance.DirectionExit},
+		{EmployeeID: "E1", OccurredAt: "2026-10-06T22:00:00+01:00", Direction: attendance.DirectionEntry},
+		{EmployeeID: "E1", OccurredAt: "2026-10-07T06:00:00+01:00", Direction: attendance.DirectionExit},
+	}
+	rows := attendance.SummarizePeriod(punches, nil, attendance.DefaultWorkPolicy())
+	if len(rows) != 1 || rows[0].DaysWorked != 2 || rows[0].WorkedMinutes != 960 || rows[0].LateMinutes != 0 || rows[0].AnomalyCount != 0 {
+		t.Fatalf("two night shifts = %+v", rows)
+	}
+}

@@ -27,7 +27,7 @@ type SignedDocumentResult struct {
 
 // GetPrinterState lists the printers and returns the persisted default.
 func (app *App) GetPrinterState() (PrinterState, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return PrinterState{}, err
 	}
 	settings, err := printing.LoadSettings(app.printingConfigPath)
@@ -47,7 +47,7 @@ func (app *App) GetPrinterState() (PrinterState, error) {
 
 // SetDefaultPrinter persists the printer chosen by the user.
 func (app *App) SetDefaultPrinter(name string) (PrinterState, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return PrinterState{}, err
 	}
 	name = strings.TrimSpace(name)
@@ -63,7 +63,7 @@ func (app *App) SetDefaultPrinter(name string) (PrinterState, error) {
 // PrintSignedDocument prints the signed document on the requested printer,
 // or on the stored default when none is given.
 func (app *App) PrintSignedDocument(request printing.Request) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return err
 	}
 	if strings.TrimSpace(request.Printer) == "" {
@@ -78,7 +78,7 @@ func (app *App) PrintSignedDocument(request printing.Request) error {
 
 // ListSignatureTemplates returns the reusable signature templates.
 func (app *App) ListSignatureTemplates() ([]signing.Template, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return nil, err
 	}
 	return signing.Load(app.signatureTemplatesPath)
@@ -86,7 +86,7 @@ func (app *App) ListSignatureTemplates() ([]signing.Template, error) {
 
 // SaveSignatureTemplate inserts or updates one reusable signature template.
 func (app *App) SaveSignatureTemplate(template signing.Template) (signing.Template, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return signing.Template{}, err
 	}
 	return signing.Save(app.signatureTemplatesPath, template)
@@ -94,7 +94,7 @@ func (app *App) SaveSignatureTemplate(template signing.Template) (signing.Templa
 
 // DeleteSignatureTemplate removes one reusable signature template.
 func (app *App) DeleteSignatureTemplate(id string) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return err
 	}
 	return signing.Delete(app.signatureTemplatesPath, id)
@@ -102,7 +102,7 @@ func (app *App) DeleteSignatureTemplate(id string) error {
 
 // SaveSignedDocument asks where to store the signed PDF and writes it.
 func (app *App) SaveSignedDocument(name string, contentBase64 string) (SignedDocumentResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesSignature...); err != nil {
 		return SignedDocumentResult{}, err
 	}
 	content, err := base64.StdEncoding.DecodeString(contentBase64)

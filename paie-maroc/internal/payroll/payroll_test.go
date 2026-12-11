@@ -104,7 +104,7 @@ func TestValidate(t *testing.T) {
 		},
 		{
 			name:      "too many dependants",
-			mutate:    func(employee *payroll.Employee) { employee.Dependants = 7 },
+			mutate:    func(employee *payroll.Employee) { employee.Dependants = 21 },
 			wantField: "dependants",
 		},
 		{
@@ -202,7 +202,7 @@ func validEmployee(gross int64) payroll.Employee {
 		LastName:       "Alaoui",
 		CIN:            "AB123456",
 		CNSS:           "168764721",
-		RIB:            "011780000012345678901234",
+		RIB:            "011780000012345678901296",
 		DaysWorked:     26,
 		Dependants:     0,
 		GrossCentimes:  gross,

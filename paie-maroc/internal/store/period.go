@@ -80,16 +80,26 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 		return Period{}, fmt.Errorf("création période: %w", err)
 	}
 	if input.CopyFrom != "" {
+		// Recurring amounts and pay items come from the source month; days worked
+		// restart from the master default (absences are monthly), and overtime,
+		// advances and the frozen pay terms are reset.
 		result, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
-		) SELECT ?, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, 0,
-			COALESCE(json_remove(variables_json, '$.overtimeHours25', '$.overtimeHours50', '$.overtimeHours100'), '{}')
-			FROM payroll_entries WHERE period = ?`, input.Period, input.CopyFrom)
+		) SELECT ?, pe.employee_id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
+			COALESCE(json_remove(pe.variables_json, '$.overtimeHours25', '$.overtimeHours50', '$.overtimeHours100', '$.pay'), '{}')
+			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, input.Period, input.CopyFrom)
 		if err != nil {
 			return Period{}, fmt.Errorf("recopie de la paie: %w", err)
 		}
 		if copied, _ := result.RowsAffected(); copied == 0 {
 			return Period{}, errors.New("la période source est vide ou introuvable")
+		}
+		// Employees created since the source month (new hires) start from their defaults.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
+			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
+		) SELECT ?, id, days_worked, dependants, gross_centimes, exempt_centimes, 0 FROM employees
+			WHERE id NOT IN (SELECT employee_id FROM payroll_entries WHERE period = ?)`, input.Period, input.CopyFrom); err != nil {
+			return Period{}, fmt.Errorf("ajout des nouveaux salariés: %w", err)
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
@@ -97,6 +107,9 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 		) SELECT ?, id, days_worked, dependants, gross_centimes, exempt_centimes, 0 FROM employees`, input.Period); err != nil {
 			return Period{}, fmt.Errorf("initialisation de la paie: %w", err)
 		}
+	}
+	if err := refreshPeriodEntries(ctx, tx, input.Period, true); err != nil {
+		return Period{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Period{}, fmt.Errorf("validation période: %w", err)
@@ -126,6 +139,11 @@ func (store *Store) GetPeriod(ctx context.Context, value string) (Period, error)
 }
 
 func (store *Store) ListPeriodEmployees(ctx context.Context, period, cursor, prefix string, limit int) (Page, error) {
+	return store.ListPeriodEmployeesInSites(ctx, period, cursor, prefix, limit, nil)
+}
+
+// ListPeriodEmployeesInSites is ListPeriodEmployees restricted to the given sites (nil = all).
+func (store *Store) ListPeriodEmployeesInSites(ctx context.Context, period, cursor, prefix string, limit int, sites []string) (Page, error) {
 	if limit <= 0 || limit > maxPageSize {
 		limit = 50
 	}
@@ -136,6 +154,9 @@ func (store *Store) ListPeriodEmployees(ctx context.Context, period, cursor, pre
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
 		WHERE pe.period = ? AND e.id > ?`
 	args := []any{period, cursor}
+	siteSQL, siteArgs := siteClause("e.site_id", sites)
+	query += siteSQL
+	args = append(args, siteArgs...)
 	if prefix != "" {
 		query += ` AND (e.id LIKE ? OR e.search_last_name LIKE ? OR e.cnss LIKE ?)`
 		needle := prefix + "%"
@@ -170,7 +191,8 @@ func (store *Store) ListPeriodEmployees(ctx context.Context, period, cursor, pre
 		items = items[:limit]
 	}
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM payroll_entries WHERE period = ?`, period).Scan(&total); err != nil {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
+		WHERE pe.period = ?`+siteSQL, append([]any{period}, siteArgs...)...).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("comptage paie mensuelle: %w", err)
 	}
 	return Page{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -233,10 +255,14 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if err := requireDraftPeriod(ctx, tx, period); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(employee)...); err != nil {
+	master, err := masterFromPeriodEmployee(ctx, tx, employee)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(master)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
+	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(master), strings.TrimSpace(master.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
@@ -246,6 +272,7 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		days_worked=excluded.days_worked, dependants=excluded.dependants,
 		gross_centimes=excluded.gross_centimes, exempt_centimes=excluded.exempt_centimes,
 		advance_centimes=excluded.advance_centimes, variables_json=excluded.variables_json,
+		snapshot_json='',
 		updated_at=CURRENT_TIMESTAMP`,
 		period, employee.ID, employee.DaysWorked, employee.Dependants, employee.GrossCentimes,
 		employee.ExemptCentimes, employee.AdvanceCentimes, encodeVariablesJSON(employee)); err != nil {
@@ -315,7 +342,12 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 }
 
 func (store *Store) ReopenPeriod(ctx context.Context, period string) error {
-	result, err := store.db.ExecContext(ctx, `UPDATE payroll_periods SET status = 'draft',
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("réouverture de la période: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE payroll_periods SET status = 'draft',
 		closed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE period = ? AND status = 'closed'`, period)
 	if err != nil {
 		return fmt.Errorf("réouverture de la période: %w", err)
@@ -323,19 +355,22 @@ func (store *Store) ReopenPeriod(ctx context.Context, period string) error {
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return errors.New("période clôturée introuvable")
 	}
-	// A reopened month is editable again: drop the frozen inputs so corrections apply.
-	if _, err := store.db.ExecContext(ctx, `UPDATE payroll_entries SET snapshot_json = '' WHERE period = ?`, period); err != nil {
-		return fmt.Errorf("réouverture de la période: %w", err)
-	}
-	return nil
+	// A reopened month keeps every employee's frozen pay as issued: later raises on the
+	// master record must not silently rewrite it. Only employees edited in this month
+	// (SavePeriodEmployee) lose their snapshot and are recalculated.
+	return tx.Commit()
 }
 
 func (store *Store) DeletePeriod(ctx context.Context, period string) error {
-	result, err := store.db.ExecContext(ctx, `DELETE FROM payroll_periods WHERE period = ?`, period)
+	// A closed month holds issued payslips and declarations: it must be reopened first.
+	result, err := store.db.ExecContext(ctx, `DELETE FROM payroll_periods WHERE period = ? AND status = 'draft'`, period)
 	if err != nil {
 		return fmt.Errorf("suppression de la période: %w", err)
 	}
 	if changed, _ := result.RowsAffected(); changed != 1 {
+		if err := requireDraftPeriod(ctx, store.db, period); err != nil {
+			return err
+		}
 		return errors.New("période introuvable")
 	}
 	return nil
@@ -351,6 +386,100 @@ func requireDraftPeriod(ctx context.Context, query databaseQuerier, period strin
 	}
 	if status != PeriodDraft {
 		return errors.New("rouvrez la période clôturée avant de la modifier")
+	}
+	return nil
+}
+
+// masterFromPeriodEmployee is the master record written by a month edit: identity,
+// profile and contractual pay terms follow the edit, but the month's own values
+// (days worked, advance, overtime/item-driven gross) stay out of the master so a
+// later month created from defaults does not inherit them.
+func masterFromPeriodEmployee(ctx context.Context, tx *sql.Tx, employee payroll.Employee) (payroll.Employee, error) {
+	master := employee
+	master.Items = nil
+	master.OvertimeHours25, master.OvertimeHours50, master.OvertimeHours100 = 0, 0, 0
+	var days int
+	var advance, gross, exempt int64
+	err := tx.QueryRowContext(ctx, `SELECT days_worked, advance_centimes, gross_centimes, exempt_centimes
+		FROM employees WHERE id = ?`, strings.TrimSpace(employee.ID)).Scan(&days, &advance, &gross, &exempt)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		master.DaysWorked, master.AdvanceCentimes = payroll.StandardMonthlyDays, 0
+	case err != nil:
+		return payroll.Employee{}, fmt.Errorf("lecture fiche salarié: %w", err)
+	default:
+		master.DaysWorked, master.AdvanceCentimes = days, advance
+	}
+	if master.Itemized() {
+		master = withComputedGross(master)
+	}
+	return master, nil
+}
+
+// refreshPeriodEntries stores, for every entry of a draft month, the contractual
+// pay terms it uses (taken from the master when missing, or always when refreeze
+// is set) and the calculated gross of itemized employees, so the period totals
+// (masse brute) match what the payroll calculation produces.
+// employeeIDs optionally limits the refresh to some employees.
+func refreshPeriodEntries(ctx context.Context, tx *sql.Tx, period string, refreeze bool, employeeIDs ...string) error {
+	query := `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
+		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
+		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json
+		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
+		WHERE pe.period = ? AND pe.snapshot_json = ''`
+	args := []any{period}
+	if len(employeeIDs) > 0 {
+		query += ` AND pe.employee_id IN (?` + strings.Repeat(",?", len(employeeIDs)-1) + `)`
+		for _, id := range employeeIDs {
+			args = append(args, strings.TrimSpace(id))
+		}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("mise à jour de la période: %w", err)
+	}
+	type update struct {
+		id, variables string
+		gross, exempt int64
+	}
+	var updates []update
+	for rows.Next() {
+		var employee payroll.Employee
+		var profileJSON, variablesJSON string
+		if err := rows.Scan(&employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN,
+			&employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
+			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
+			&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON); err != nil {
+			rows.Close()
+			return fmt.Errorf("mise à jour de la période: %w", err)
+		}
+		applyProfileJSON(&employee, profileJSON)
+		if refreeze {
+			master := employee
+			applyVariablesJSON(&employee, variablesJSON)
+			employee.BaseSalaryCentimes = master.BaseSalaryCentimes
+			employee.MutuelleEmployeeCentimes = master.MutuelleEmployeeCentimes
+			employee.MutuelleEmployerCentimes = master.MutuelleEmployerCentimes
+			employee.TargetNetCentimes = master.TargetNetCentimes
+			employee.CIMRRateBP = master.CIMRRateBP
+		} else {
+			applyVariablesJSON(&employee, variablesJSON)
+		}
+		employee.Period = period
+		employee = withComputedGross(employee)
+		updates = append(updates, update{employee.ID, encodeVariablesJSON(employee), employee.GrossCentimes, employee.ExemptCentimes})
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries SET variables_json = ?, gross_centimes = ?, exempt_centimes = ?
+			WHERE period = ? AND employee_id = ?`, u.variables, u.gross, u.exempt, period, u.id); err != nil {
+			return fmt.Errorf("mise à jour de la période: %w", err)
+		}
 	}
 	return nil
 }

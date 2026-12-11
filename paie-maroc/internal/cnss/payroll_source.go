@@ -177,7 +177,8 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker) (ImportStats, err
 			cnssNumber,
 			strings.TrimSpace(employee.FirstName+" "+employee.LastName),
 			employee.CIN,
-			employee.DaysWorked,
+			// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
+			min(max(employee.DaysWorked, 0), 26),
 			declared,
 			min(declared, monthlyCap),
 		); err != nil {

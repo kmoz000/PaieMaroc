@@ -184,6 +184,7 @@ func SummarizeDay(punches []Punch, policy WorkPolicy, holiday bool) DailySummary
 	result.EmployeeID, result.EmployeeName = punches[0].EmployeeID, punches[0].EmployeeName
 	result.Date = punches[0].OccurredAt[:10]
 	var entry time.Time
+	pairs := 0
 	for _, punch := range punches {
 		at, err := time.Parse(time.RFC3339, punch.OccurredAt)
 		if err != nil {
@@ -220,9 +221,24 @@ func SummarizeDay(punches []Punch, policy WorkPolicy, holiday bool) DailySummary
 		result.WorkedMinutes += int(at.Sub(entry) / time.Minute)
 		result.LastExit = punch.OccurredAt
 		entry = time.Time{}
+		pairs++
 	}
 	if !entry.IsZero() {
 		result.Anomalies = append(result.Anomalies, "Entrée sans sortie")
+	}
+	// A night shift starts after the day window (DayEnd): no lateness against
+	// DayStart and no day-time break deduction.
+	nightShift := false
+	if result.FirstEntry != "" {
+		first, _ := time.Parse(time.RFC3339, result.FirstEntry)
+		if dayEnd, err := time.ParseInLocation("2006-01-02 15:04", result.Date+" "+policy.DayEnd, first.Location()); err == nil {
+			nightShift = !first.Before(dayEnd)
+		}
+	}
+	// A single entry/exit day pair over 6 h means the break was not punched:
+	// deduct the policy's break (a punched break already shows as a gap).
+	if pairs == 1 && !nightShift && policy.BreakMinutes > 0 && result.WorkedMinutes > 360 {
+		result.WorkedMinutes = max(0, result.WorkedMinutes-policy.BreakMinutes)
 	}
 	if holiday {
 		result.HolidayMinutes = result.WorkedMinutes
@@ -233,7 +249,7 @@ func SummarizeDay(punches []Punch, policy WorkPolicy, holiday bool) DailySummary
 	if result.FirstEntry != "" {
 		first, _ := time.Parse(time.RFC3339, result.FirstEntry)
 		scheduled, err := time.ParseInLocation("2006-01-02 15:04", result.Date+" "+policy.DayStart, first.Location())
-		if err == nil && first.After(scheduled.Add(time.Duration(policy.GraceMinutes)*time.Minute)) {
+		if err == nil && !nightShift && first.After(scheduled.Add(time.Duration(policy.GraceMinutes)*time.Minute)) {
 			result.LateMinutes = int(first.Sub(scheduled) / time.Minute)
 		}
 	}
@@ -261,16 +277,47 @@ func SummarizePeriod(punches []Punch, holidays map[string]Holiday, policy WorkPo
 	}
 	byEmpDay := map[empDayKey][]Punch{}
 	empNames := map[string]string{}
+	sorted := make([]Punch, 0, len(punches))
 	for _, p := range punches {
 		if p.EmployeeID == "" || len(p.OccurredAt) < 10 {
 			continue
 		}
-		day := p.OccurredAt[:10]
-		k := empDayKey{empID: p.EmployeeID, date: day}
-		byEmpDay[k] = append(byEmpDay[k], p)
+		sorted = append(sorted, p)
 		if empNames[p.EmployeeID] == "" && p.EmployeeName != "" {
 			empNames[p.EmployeeID] = p.EmployeeName
 		}
+	}
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].EmployeeID != sorted[j].EmployeeID {
+			return sorted[i].EmployeeID < sorted[j].EmployeeID
+		}
+		return sorted[i].OccurredAt < sorted[j].OccurredAt
+	})
+	// A shift belongs to the day of its entry: an exit after midnight (night
+	// staff) closes the entry of the previous day when it is less than 16 h later.
+	type openShift struct {
+		day string
+		at  time.Time
+	}
+	open := map[string]openShift{}
+	for _, p := range sorted {
+		day := p.OccurredAt[:10]
+		at, err := time.Parse(time.RFC3339, p.OccurredAt)
+		shift, isOpen := open[p.EmployeeID]
+		isEntry := p.Direction == DirectionEntry || (p.Direction == DirectionUnknown && !isOpen)
+		switch {
+		case isEntry:
+			if err == nil {
+				open[p.EmployeeID] = openShift{day: day, at: at}
+			}
+		case isOpen:
+			if err == nil && at.After(shift.at) && at.Sub(shift.at) <= 16*time.Hour {
+				day = shift.day
+			}
+			delete(open, p.EmployeeID)
+		}
+		k := empDayKey{empID: p.EmployeeID, date: day}
+		byEmpDay[k] = append(byEmpDay[k], p)
 	}
 
 	agg := map[string]*PeriodSummaryRow{}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,10 @@ func (app *App) startup(ctx context.Context) {
 		return
 	}
 	appDir := filepath.Join(configDir, "PaieMaroc")
+	// PAIEMAROC_DATA_DIR isolates a sandbox (tests, demos, QA) from the real payroll database.
+	if override := strings.TrimSpace(os.Getenv("PAIEMAROC_DATA_DIR")); override != "" {
+		appDir = override
+	}
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		app.startupErr = fmt.Errorf("création du dossier de données: %w", err)
 		return
@@ -226,28 +231,44 @@ func (app *App) ResetUserPassword(id int64, password string) error {
 }
 
 func (app *App) ListEmployees(cursor, prefix string, limit int) (store.Page, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAuthenticated()
+	if err != nil {
 		return store.Page{}, err
 	}
-	return app.store.List(app.ctx, cursor, prefix, limit)
+	result, err := app.store.ListInSites(app.ctx, cursor, prefix, limit, allowedSites(user))
+	return redactEmployees(user, result), err
 }
 
 func (app *App) SaveEmployee(employee payroll.Employee) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesEmployeeEdit...)
+	if err != nil {
+		return err
+	}
+	if !siteAllowed(user, employee.SiteID) {
+		return errSiteRestricted
+	}
+	if err := app.requireEmployeeSite(user, employee.ID); err != nil {
+		return err
+	}
+	if err := checkEmployeeForSave("", employee); err != nil {
 		return err
 	}
 	return app.store.Upsert(app.ctx, employee)
 }
 
 func (app *App) DeleteEmployee(id string) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesEmployeeEdit...)
+	if err != nil {
+		return err
+	}
+	if err := app.requireEmployeeSite(user, id); err != nil {
 		return err
 	}
 	return app.store.Delete(app.ctx, id)
 }
 
 func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
 	path, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{
@@ -271,7 +292,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 }
 
 func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
 	path, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{
@@ -295,7 +316,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 }
 
 func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesPayrollCalc...); err != nil {
 		return payroll.BatchResult{}, err
 	}
 	result, issues := payroll.CalculateBatch(employees)
@@ -311,7 +332,7 @@ func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchRes
 }
 
 func (app *App) ValidatePayroll(employees []payroll.Employee) ([]payroll.ValidationIssue, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesPayrollCalc...); err != nil {
 		return nil, err
 	}
 	_, issues := payroll.CalculateBatch(employees)
@@ -319,7 +340,7 @@ func (app *App) ValidatePayroll(employees []payroll.Employee) ([]payroll.Validat
 }
 
 func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportPreview{}, err
 	}
 	file, err := app.generateExport(input)
@@ -337,7 +358,7 @@ func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 }
 
 func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportResult{}, err
 	}
 	file, err := app.generateExport(input)
@@ -379,7 +400,7 @@ func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 // SaveAllEmployeesExport streams the complete disk-backed payroll. SIMT500 is
 // returned as a ZIP and split at its five-digit record-count boundary.
 func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return exporter.StreamResult{}, err
 	}
 	executionAt, err := time.Parse("2006-01-02", input.ExecutionDate)
@@ -440,7 +461,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 // values already saved in the selected payroll period. A temporary on-disk
 // index keeps matching and entrant detection bounded for very large employers.
 func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return CNSSResult{}, err
 	}
 	period = strings.TrimSpace(period)
@@ -564,35 +585,49 @@ func (app *App) ready() error {
 }
 
 func (app *App) ListPeriods() ([]store.Period, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAuthenticated()
+	if err != nil {
 		return nil, err
 	}
-	return app.store.ListPeriods(app.ctx)
+	result, err := app.store.ListPeriods(app.ctx)
+	return redactPeriods(user, result), err
 }
 
 func (app *App) CreatePeriod(input store.CreatePeriodInput) (store.Period, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return store.Period{}, err
 	}
 	return app.store.CreatePeriod(app.ctx, input)
 }
 
 func (app *App) ListPeriodEmployees(period, cursor, prefix string, limit int) (store.Page, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAuthenticated()
+	if err != nil {
 		return store.Page{}, err
 	}
-	return app.store.ListPeriodEmployees(app.ctx, period, cursor, prefix, limit)
+	result, err := app.store.ListPeriodEmployeesInSites(app.ctx, period, cursor, prefix, limit, allowedSites(user))
+	return redactEmployees(user, result), err
 }
 
 func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesEmployeeEdit...)
+	if err != nil {
+		return err
+	}
+	if !siteAllowed(user, employee.SiteID) {
+		return errSiteRestricted
+	}
+	if err := app.requireEmployeeSite(user, employee.ID); err != nil {
+		return err
+	}
+	if err := checkEmployeeForSave(period, employee); err != nil {
 		return err
 	}
 	return app.store.SavePeriodEmployee(app.ctx, period, employee)
 }
 
 func (app *App) ClosePeriod(period string) error {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return err
 	}
 	return app.store.ClosePeriod(app.ctx, period)
@@ -617,7 +652,7 @@ func (app *App) AttendanceProfiles() []attendance.Profile {
 }
 
 func (app *App) GetPointerConnectivity() (pointerservice.Status, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return pointerservice.Status{}, err
 	}
 	if app.pointerManager == nil {
@@ -659,7 +694,7 @@ func (app *App) SavePointerConnectivity(config pointerservice.Config) (pointerse
 }
 
 func (app *App) TestPointerWireGuard(target string) (pointerservice.ConnectivityTestResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return pointerservice.ConnectivityTestResult{}, err
 	}
 	if app.pointerManager == nil {
@@ -671,7 +706,7 @@ func (app *App) TestPointerWireGuard(target string) (pointerservice.Connectivity
 }
 
 func (app *App) ListAttendanceDevices() ([]attendance.Device, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return nil, err
 	}
 	return app.store.ListAttendanceDevices(app.ctx)
@@ -724,7 +759,7 @@ func (app *App) LinkAttendanceEmployee(deviceID int64, employeeID, deviceUserID 
 }
 
 func (app *App) ListAttendancePunches(filter attendance.PunchFilter) (attendance.PunchPage, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return attendance.PunchPage{}, err
 	}
 	return app.store.ListAttendancePunches(app.ctx, filter)
@@ -753,7 +788,7 @@ func (app *App) SyncAttendanceDevice(deviceID int64) (attendance.SyncResult, err
 }
 
 func (app *App) ListAttendanceHolidays(month string) ([]attendance.Holiday, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return nil, err
 	}
 	return app.store.ListAttendanceHolidays(app.ctx, month)
@@ -774,7 +809,7 @@ func (app *App) DeleteAttendanceHoliday(date string) error {
 }
 
 func (app *App) GetAttendanceWorkPolicy() (attendance.WorkPolicy, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return attendance.WorkPolicy{}, err
 	}
 	return app.store.GetAttendanceWorkPolicy(app.ctx)
@@ -929,6 +964,13 @@ func (app *App) beginADMSImport(ctx context.Context, serial string) (pointerserv
 	if !device.Enabled || device.Protocol != attendance.ProtocolADMS {
 		return nil, errors.New("pointeuse PUSH / ADMS inconnue ou désactivée")
 	}
+	// When the device has a fixed IP, only that host may push for its serial.
+	if configured, err := netip.ParseAddr(strings.TrimSpace(device.Host)); err == nil {
+		remote, err := netip.ParseAddr(pointerservice.RemoteIPFromContext(ctx))
+		if err != nil || remote.Unmap() != configured.Unmap() {
+			return nil, errors.New("pointeuse PUSH / ADMS : adresse IP différente de celle configurée")
+		}
+	}
 	session, err := app.store.BeginAttendanceImport(ctx, device.ID)
 	if err != nil {
 		return nil, err
@@ -1008,7 +1050,7 @@ func safeAttendanceSpreadsheetCell(value string) string {
 // SummarizeAttendancePeriod aggregates attendance punches, overtime, late minutes,
 // and holiday work for a YYYY-MM month using the configured WorkPolicy.
 func (app *App) SummarizeAttendancePeriod(month string) ([]attendance.PeriodSummaryRow, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return nil, err
 	}
 	month = strings.TrimSpace(month)
@@ -1045,10 +1087,30 @@ func (app *App) SummarizeAttendancePeriod(month string) ([]attendance.PeriodSumm
 }
 
 func (app *App) ListEmployeeLeaves(employeeID string) ([]store.LeaveRecord, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesLeaves...)
+	if err != nil {
 		return nil, err
 	}
-	return app.store.ListLeaves(app.ctx, employeeID)
+	if err := app.requireEmployeeSite(user, employeeID); err != nil {
+		return nil, err
+	}
+	leaves, err := app.store.ListLeaves(app.ctx, employeeID)
+	if err != nil || allowedSites(user) == nil {
+		return leaves, err
+	}
+	visible := make([]store.LeaveRecord, 0, len(leaves))
+	allowed := map[string]bool{}
+	for _, leave := range leaves {
+		ok, seen := allowed[leave.EmployeeID]
+		if !seen {
+			ok = app.requireEmployeeSite(user, leave.EmployeeID) == nil
+			allowed[leave.EmployeeID] = ok
+		}
+		if ok {
+			visible = append(visible, leave)
+		}
+	}
+	return visible, nil
 }
 
 func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, error) {
@@ -1066,7 +1128,11 @@ func (app *App) DeleteEmployeeLeave(id int64) error {
 }
 
 func (app *App) GetLeaveBalance(employeeID, refDate string) (store.LeaveBalance, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesLeaves...)
+	if err != nil {
+		return store.LeaveBalance{}, err
+	}
+	if err := app.requireEmployeeSite(user, employeeID); err != nil {
 		return store.LeaveBalance{}, err
 	}
 	return app.store.GetLeaveBalance(app.ctx, employeeID, refDate)
@@ -1127,14 +1193,25 @@ func (app *App) requireAdmin() (auth.User, error) {
 
 // Navette Pointage (multi-site monthly attendance matrix)
 func (app *App) ListNavette(siteID, month string) ([]store.NavetteRow, error) {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return nil, err
+	}
+	if err := requireSiteScope(user, siteID); err != nil {
 		return nil, err
 	}
 	return app.store.ListNavette(app.ctx, siteID, month)
 }
 
 func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
-	if _, err := app.requireModule("attendance"); err != nil {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return err
+	}
+	if err := requireSiteScope(user, entry.SiteID); err != nil {
+		return err
+	}
+	if err := app.requireEmployeeSite(user, entry.EmployeeID); err != nil {
 		return err
 	}
 	return app.store.SaveNavetteEntry(app.ctx, entry)
@@ -1142,10 +1219,21 @@ func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
 
 // Multi-Site & Live Sync over WireGuard
 func (app *App) ListSites() ([]store.Site, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAuthenticated()
+	if err != nil {
 		return nil, err
 	}
-	return app.store.ListSites(app.ctx)
+	sites, err := app.store.ListSites(app.ctx)
+	if err != nil || allowedSites(user) == nil {
+		return sites, err
+	}
+	visible := make([]store.Site, 0, len(sites))
+	for _, site := range sites {
+		if siteAllowed(user, site.ID) {
+			visible = append(visible, site)
+		}
+	}
+	return visible, nil
 }
 
 func (app *App) SaveSite(site store.Site) (store.Site, error) {
@@ -1188,6 +1276,10 @@ func (app *App) SyncWithRemoteSite(siteID string) (string, error) {
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		endpoint = "http://" + endpoint
 	}
+	if err := checkSyncTransport(endpoint, site.UseWireGuard); err != nil {
+		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+err.Error())
+		return "", err
+	}
 	transport := &http.Transport{
 		DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 	}
@@ -1220,6 +1312,8 @@ func (app *App) SyncWithRemoteSite(siteID string) (string, error) {
 		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: décodage")
 		return "", err
 	}
+	// The remote is only trusted as the site we called, whatever it claims.
+	remoteSnap.OriginSiteID = site.ID
 	applied, err := app.store.ApplySyncSnapshot(app.ctx, remoteSnap)
 	if err != nil {
 		app.store.RecordSiteSyncStatus(app.ctx, site.ID, "error: "+err.Error())
@@ -1259,4 +1353,29 @@ func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) e
 		return err
 	}
 	return app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs)
+}
+
+// checkEmployeeForSave applies the save-time checks (plausibility, RIB key);
+// period is "" for the master record.
+func checkEmployeeForSave(period string, employee payroll.Employee) error {
+	employee.Period = period
+	if issues := payroll.ValidateForSave(employee); len(issues) > 0 {
+		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
+	}
+	return checkEmployeeRIBKey(employee)
+}
+
+// checkEmployeeRIBKey refuses at save time a RIB whose key the bank transfer
+// export (SIMT500 / ISO 20022) would reject on pay day.
+func checkEmployeeRIBKey(employee payroll.Employee) error {
+	digits := 0
+	for _, character := range employee.RIB {
+		if character >= '0' && character <= '9' {
+			digits++
+		}
+	}
+	if digits == 24 && !exporter.ValidRIB(employee.RIB) {
+		return errors.New("rib: La clé du RIB (2 derniers chiffres) est incorrecte : le virement serait rejeté par la banque.")
+	}
+	return nil
 }

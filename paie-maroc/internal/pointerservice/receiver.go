@@ -87,7 +87,11 @@ func (service *receiver) receiveAttendance(response http.ResponseWriter, request
 		http.Error(response, "Type de données non pris en charge", http.StatusBadRequest)
 		return
 	}
-	session, err := service.begin(request.Context(), serial)
+	ctx := request.Context()
+	if host, _, err := net.SplitHostPort(request.RemoteAddr); err == nil {
+		ctx = context.WithValue(ctx, remoteIPKey{}, host)
+	}
+	session, err := service.begin(ctx, serial)
 	if err != nil {
 		http.Error(response, "Pointeuse inconnue ou désactivée", http.StatusForbidden)
 		return
@@ -103,6 +107,15 @@ func (service *receiver) receiveAttendance(response http.ResponseWriter, request
 		return
 	}
 	fmt.Fprintf(response, "OK: %d\n", count)
+}
+
+type remoteIPKey struct{}
+
+// RemoteIPFromContext returns the IP of the pointeuse that pushed the request
+// (set by the ADMS receiver), so the importer can bind a serial to its device.
+func RemoteIPFromContext(ctx context.Context) string {
+	value, _ := ctx.Value(remoteIPKey{}).(string)
+	return value
 }
 
 func (service *receiver) remoteAllowed(remote string) bool {

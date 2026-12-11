@@ -19,7 +19,7 @@ func TestLeaveLifecycleAndMoroccanBalance(t *testing.T) {
 
 	if err := database.Upsert(ctx, payroll.Employee{
 		ID: "EMP-100", FirstName: "Salma", LastName: "Tazi", CIN: "AB123456",
-		CNSS: "123456789", RIB: "011780000012345678901234", DaysWorked: 26,
+		CNSS: "123456789", RIB: "011780000012345678901296", DaysWorked: 26,
 		GrossCentimes: 800_000, HireDate: "2020-01-01", JobTitle: "Comptable",
 	}); err != nil {
 		t.Fatalf("Upsert() error = %v", err)

@@ -339,7 +339,8 @@ type AnnualRow struct {
 	ProfessionalExpense int64 `json:"professionalExpense"`
 }
 
-// AnnualSummary aggregates every payroll month of a year per employee.
+// AnnualSummary aggregates the CLOSED payroll months of a year per employee: the
+// état 9421 declares salaries actually paid, and closing guarantees every row computes.
 func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow, error) {
 	if len(year) != 4 {
 		return nil, fmt.Errorf("année invalide: %q", year)
@@ -348,6 +349,7 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
 		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
+		JOIN payroll_periods pp ON pp.period = pe.period AND pp.status = 'closed'
 		WHERE pe.period >= ? AND pe.period <= ? ORDER BY e.id, pe.period`, year+"-01", year+"-12")
 	if err != nil {
 		return nil, fmt.Errorf("lecture état annuel: %w", err)

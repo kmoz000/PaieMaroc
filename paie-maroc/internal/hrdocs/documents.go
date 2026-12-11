@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ type Request struct {
 	MonthlyNet      int64            `json:"monthlyNet"`
 	STC             *STCInput        `json:"stc,omitempty"`
 	STCResult       *STCResult       `json:"stcResult,omitempty"`
+	Template        *Template        `json:"template,omitempty"`
 	SalaryReference string           `json:"salaryReference"`
 }
 
@@ -50,13 +52,6 @@ type Request struct {
 type Document struct {
 	Title string `json:"title"`
 	HTML  string `json:"html"`
-}
-
-var titles = map[string]string{
-	KindAttestationTravail: "Attestation de travail",
-	KindAttestationSalaire: "Attestation de salaire",
-	KindCertificatTravail:  "Certificat de travail",
-	KindSoldeToutCompte:    "Reçu pour solde de tout compte",
 }
 
 func frDate(value string) string {
@@ -95,9 +90,7 @@ func civility(gender string) string {
 	return "Monsieur"
 }
 
-var page = template.Must(template.New("doc").Funcs(template.FuncMap{
-	"date": frDate, "mad": mad, "civ": civility, "upper": strings.ToUpper,
-}).Parse(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>{{.Title}}</title>
+var page = template.Must(template.New("doc").Parse(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>{{.Title}}</title>
 <style>
 @page{size:A4;margin:22mm 20mm}
 body{font-family:Georgia,'Times New Roman',serif;color:#1b2a4a;font-size:12.5pt;line-height:1.65;margin:0}
@@ -114,41 +107,58 @@ tr.total td{font-weight:bold;background:#eef1f6}
 <div class="head"><div><h2>{{.C.Name}}</h2><small>{{.C.Address}}{{if .C.City}} — {{.C.City}}{{end}}</small></div>
 <div><small>{{if .C.ICE}}ICE : {{.C.ICE}}<br>{{end}}{{if .C.IF}}IF : {{.C.IF}}<br>{{end}}{{if .C.RC}}RC : {{.C.RC}}<br>{{end}}{{if .C.AffiliateCNSS}}CNSS : {{.C.AffiliateCNSS}}{{end}}</small></div></div>
 <h1>{{.Title}}</h1>
-{{with .R}}{{$e := .Employee}}
-{{if eq .Kind "attestation_travail"}}
-<p>Nous soussignés, <strong>{{$.C.Name}}</strong>, attestons que {{civ $e.Gender}} <strong>{{upper $e.LastName}} {{$e.FirstName}}</strong>, titulaire de la CIN n° <strong>{{$e.CIN}}</strong>{{if $e.CNSS}}, immatriculé(e) à la CNSS sous le n° <strong>{{$e.CNSS}}</strong>{{end}}, est employé(e) au sein de notre société depuis le <strong>{{date $e.HireDate}}</strong> en qualité de <strong>{{if $e.JobTitle}}{{$e.JobTitle}}{{else}}salarié(e){{end}}</strong>{{if $e.ContractType}} dans le cadre d'un contrat {{$e.ContractType}}{{end}}.</p>
-<p>La présente attestation est délivrée à l'intéressé(e), sur sa demande, pour servir et valoir ce que de droit.</p>
-{{else if eq .Kind "attestation_salaire"}}
-<p>Nous soussignés, <strong>{{$.C.Name}}</strong>, attestons que {{civ $e.Gender}} <strong>{{upper $e.LastName}} {{$e.FirstName}}</strong>, CIN n° <strong>{{$e.CIN}}</strong>, employé(e) depuis le <strong>{{date $e.HireDate}}</strong> en qualité de <strong>{{if $e.JobTitle}}{{$e.JobTitle}}{{else}}salarié(e){{end}}</strong>, perçoit une rémunération mensuelle {{if .SalaryReference}}({{.SalaryReference}}) {{end}}de :</p>
-<table><tr><th>Salaire brut mensuel</th><td class="n">{{mad .MonthlyGross}}</td></tr><tr><th>Salaire net mensuel</th><td class="n">{{mad .MonthlyNet}}</td></tr></table>
-<p>La présente attestation est délivrée à l'intéressé(e), sur sa demande, pour servir et valoir ce que de droit.</p>
-{{else if eq .Kind "certificat_travail"}}
-<p>Conformément à l'article 72 du Code du travail, nous soussignés, <strong>{{$.C.Name}}</strong>, certifions avoir employé {{civ $e.Gender}} <strong>{{upper $e.LastName}} {{$e.FirstName}}</strong>, CIN n° <strong>{{$e.CIN}}</strong>{{if $e.CNSS}}, CNSS n° <strong>{{$e.CNSS}}</strong>{{end}}, du <strong>{{date $e.HireDate}}</strong> au <strong>{{date .ExitDate}}</strong>, en qualité de <strong>{{if $e.JobTitle}}{{$e.JobTitle}}{{else}}salarié(e){{end}}</strong>.</p>
-<p>{{civ $e.Gender}} {{upper $e.LastName}} nous quitte libre de tout engagement envers notre société.</p>
-{{else if eq .Kind "solde_tout_compte"}}{{$s := .STCResult}}
-<p>Je soussigné(e) {{civ $e.Gender}} <strong>{{upper $e.LastName}} {{$e.FirstName}}</strong>, CIN n° <strong>{{$e.CIN}}</strong>, employé(e) du <strong>{{date $e.HireDate}}</strong> au <strong>{{date .ExitDate}}</strong> (ancienneté : {{$s.SeniorityYears}} an(s) et {{$s.SeniorityMonths}} mois), reconnais avoir reçu de <strong>{{$.C.Name}}</strong> la somme de <strong>{{mad $s.Total}}</strong> pour solde de tout compte, détaillée comme suit (article 73 du Code du travail) :</p>
-<table><tr><th>Élément</th><th>Montant</th></tr>
-<tr><td>Salaire du dernier mois (prorata)</td><td class="n">{{mad $s.LastSalary}}</td></tr>
-{{if $s.LeaveIndemnity}}<tr><td>Indemnité compensatrice de congés payés</td><td class="n">{{mad $s.LeaveIndemnity}}</td></tr>{{end}}
-{{if $s.NoticeIndemnity}}<tr><td>Indemnité compensatrice de préavis</td><td class="n">{{mad $s.NoticeIndemnity}}</td></tr>{{end}}
-{{if $s.SeveranceIndemnity}}<tr><td>Indemnité de licenciement (art. 53 — {{printf "%.0f" $s.SeveranceHours}} h)</td><td class="n">{{mad $s.SeveranceIndemnity}}</td></tr>{{end}}
-{{if $s.Other}}<tr><td>Autres sommes dues</td><td class="n">{{mad $s.Other}}</td></tr>{{end}}
-{{if $s.Advances}}<tr><td>Avances à déduire</td><td class="n">-{{mad $s.Advances}}</td></tr>{{end}}
-<tr class="total"><td>Total brut à percevoir</td><td class="n">{{mad $s.Total}}</td></tr></table>
-<p>Le présent reçu peut être dénoncé dans les soixante jours suivant sa signature. Montants bruts, sous réserve des retenues légales (CNSS, AMO, IR) applicables.</p>
-{{end}}
-<p>Fait à {{if $.C.City}}{{$.C.City}}{{else}}…………{{end}}, le {{date .IssueDate}}.</p>
-<div class="sign">{{if eq .Kind "solde_tout_compte"}}<div>Signature du salarié<br><small>(précédée de la mention « Pour solde de tout compte »)</small></div>{{else}}<div></div>{{end}}
-<div>Pour {{$.C.Name}}<br>{{.SignatoryName}}{{if .SignatoryTitle}}, {{.SignatoryTitle}}{{end}}<br><small>Signature et cachet</small></div></div>
-{{end}}
+{{.Body}}
+<p>Fait à {{if .C.City}}{{.C.City}}{{else}}…………{{end}}, le {{.IssueDate}}.</p>
+<div class="sign">{{if .EmployeeSigns}}<div>Signature du salarié<br><small>(précédée de la mention « Pour solde de tout compte »)</small></div>{{else}}<div></div>{{end}}
+<div>Pour {{.C.Name}}<br>{{.Signatory}}<br><small>Signature et cachet</small></div></div>
 <div class="foot">{{.C.Name}}{{if .C.ICE}} · ICE {{.C.ICE}}{{end}}{{if .C.AffiliateCNSS}} · CNSS {{.C.AffiliateCNSS}}{{end}}</div>
 </body></html>`))
 
-// Render produces the printable HTML document.
+func salaryTable(gross, net int64) string {
+	return `<table><tr><th>Salaire brut mensuel</th><td class="n">` + html.EscapeString(mad(gross)) +
+		`</td></tr><tr><th>Salaire net mensuel</th><td class="n">` + html.EscapeString(mad(net)) + `</td></tr></table>`
+}
+
+func stcTable(s STCResult) string {
+	var b strings.Builder
+	row := func(label string, value int64, negative bool) {
+		if value == 0 {
+			return
+		}
+		amount := mad(value)
+		if negative {
+			amount = "-" + amount
+		}
+		b.WriteString(`<tr><td>` + html.EscapeString(label) + `</td><td class="n">` + html.EscapeString(amount) + `</td></tr>`)
+	}
+	b.WriteString(`<table><tr><th>Élément</th><th>Montant</th></tr>`)
+	b.WriteString(`<tr><td>Salaire du dernier mois (prorata)</td><td class="n">` + html.EscapeString(mad(s.LastSalary)) + `</td></tr>`)
+	row("Indemnité compensatrice de congés payés", s.LeaveIndemnity, false)
+	row("Indemnité compensatrice de préavis", s.NoticeIndemnity, false)
+	row(fmt.Sprintf("Indemnité de licenciement (art. 53 — %.0f h)", s.SeveranceHours), s.SeveranceIndemnity, false)
+	row("Autres sommes dues", s.Other, false)
+	row("Avances à déduire", s.Advances, true)
+	b.WriteString(`<tr class="total"><td>Total brut à percevoir</td><td class="n">` + html.EscapeString(mad(s.Total)) + `</td></tr></table>`)
+	return b.String()
+}
+
+// Render produces the printable HTML document from request.Template, or from the
+// built-in template matching request.Kind.
 func Render(request Request) (Document, error) {
-	title, ok := titles[request.Kind]
-	if !ok {
+	tmpl := request.Template
+	if tmpl == nil {
+		for _, builtin := range DefaultTemplates() {
+			if builtin.ID == request.Kind {
+				copy := builtin
+				tmpl = &copy
+			}
+		}
+	}
+	if tmpl == nil {
 		return Document{}, fmt.Errorf("type de document inconnu: %q", request.Kind)
+	}
+	if err := ValidateTemplate(*tmpl); err != nil {
+		return Document{}, err
 	}
 	if strings.TrimSpace(request.Employee.LastName) == "" {
 		return Document{}, errors.New("salarié introuvable")
@@ -159,13 +169,13 @@ func Render(request Request) (Document, error) {
 	if strings.TrimSpace(request.IssueDate) == "" {
 		request.IssueDate = time.Now().Format("2006-01-02")
 	}
-	switch request.Kind {
-	case KindCertificatTravail, KindSoldeToutCompte:
-		if strings.TrimSpace(request.ExitDate) == "" {
-			return Document{}, errors.New("la date de sortie est obligatoire")
-		}
+	needsExit := tmpl.NeedsExitDate || strings.Contains(tmpl.Body, "{{date_sortie}}") || strings.Contains(tmpl.Body, "tableau_stc")
+	if needsExit && strings.TrimSpace(request.ExitDate) == "" {
+		return Document{}, errors.New("la date de sortie est obligatoire")
 	}
-	if request.Kind == KindSoldeToutCompte {
+	raw := map[string]string{"tableau_salaire": salaryTable(request.MonthlyGross, request.MonthlyNet)}
+	values := map[string]string{}
+	if strings.Contains(tmpl.Body, "tableau_stc") || strings.Contains(tmpl.Body, "stc.total") {
 		if request.STC == nil {
 			return Document{}, errors.New("les éléments du solde de tout compte sont obligatoires")
 		}
@@ -177,10 +187,50 @@ func Render(request Request) (Document, error) {
 			return Document{}, err
 		}
 		request.STCResult = &result
+		raw["tableau_stc"] = stcTable(result)
+		values["stc.total"] = mad(result.Total)
+		values["anciennete"] = fmt.Sprintf("%d an(s) et %d mois", result.SeniorityYears, result.SeniorityMonths)
+	}
+	e := request.Employee
+	orDots := func(v string) string {
+		if strings.TrimSpace(v) == "" {
+			return "…………"
+		}
+		return v
+	}
+	poste := e.JobTitle
+	if poste == "" {
+		poste = "salarié(e)"
+	}
+	signatory := request.SignatoryName
+	if request.SignatoryTitle != "" {
+		signatory += ", " + request.SignatoryTitle
+	}
+	for key, value := range map[string]string{
+		"civilite": civility(e.Gender), "salarie.nom": strings.ToUpper(e.LastName), "salarie.prenom": e.FirstName,
+		"salarie.matricule": e.ID, "salarie.cin": e.CIN, "salarie.cnss": orDots(e.CNSS), "salarie.poste": poste,
+		"salarie.departement": orDots(e.Department), "salarie.contrat": orDots(e.ContractType), "salarie.adresse": orDots(e.Address),
+		"salarie.date_naissance": orDots(frDate(e.BirthDate)), "date_embauche": orDots(frDate(e.HireDate)),
+		"date_sortie": orDots(frDate(request.ExitDate)), "salaire_brut": mad(request.MonthlyGross), "salaire_net": mad(request.MonthlyNet),
+		"societe.nom": request.Company.Name, "societe.adresse": orDots(request.Company.Address), "societe.ville": orDots(request.Company.City),
+		"societe.ice": orDots(request.Company.ICE), "societe.cnss": orDots(request.Company.AffiliateCNSS),
+		"date_document": frDate(request.IssueDate), "signataire": signatory,
+	} {
+		if _, set := values[key]; !set {
+			values[key] = value
+		}
+	}
+	if _, ok := values["anciennete"]; !ok {
+		values["anciennete"] = "…………"
 	}
 	var buf bytes.Buffer
-	if err := page.Execute(&buf, map[string]any{"Title": title, "C": request.Company, "R": request}); err != nil {
+	err := page.Execute(&buf, map[string]any{
+		"Title": tmpl.Title, "C": request.Company, "Body": template.HTML(renderBody(tmpl.Body, values, raw)),
+		"IssueDate": frDate(request.IssueDate), "Signatory": signatory,
+		"EmployeeSigns": strings.Contains(tmpl.Body, "tableau_stc"),
+	})
+	if err != nil {
 		return Document{}, fmt.Errorf("rendu du document: %w", err)
 	}
-	return Document{Title: title, HTML: buf.String()}, nil
+	return Document{Title: tmpl.Title, HTML: buf.String()}, nil
 }

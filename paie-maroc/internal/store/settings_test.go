@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -38,4 +39,39 @@ func TestCompanySettingsRoundTrip(t *testing.T) {
 		t.Fatal("expected ICE validation error")
 	}
 	_ = store.CompanySettings{}
+}
+
+func TestDocumentTemplatesLifecycle(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	list, err := database.ListDocumentTemplates(ctx)
+	if err != nil || len(list) != 4 {
+		t.Fatalf("defaults = %d / %v", len(list), err)
+	}
+	override := list[0]
+	override.Title = "Attestation de travail — modèle maison"
+	if _, err := database.SaveDocumentTemplate(ctx, override); err != nil {
+		t.Fatal(err)
+	}
+	custom := hrdocs.Template{ID: "avertissement", Title: "Avertissement", Body: "{{civilite}} {{salarie.nom}}, ..."}
+	if _, err := database.SaveDocumentTemplate(ctx, custom); err != nil {
+		t.Fatal(err)
+	}
+	bad := custom
+	bad.Body = "{{inconnu}}"
+	if _, err := database.SaveDocumentTemplate(ctx, bad); err == nil {
+		t.Fatal("unknown placeholder accepted")
+	}
+	list, _ = database.ListDocumentTemplates(ctx)
+	if len(list) != 5 || !list[0].Modified {
+		t.Fatalf("after save = %+v", list)
+	}
+	if err := database.DeleteDocumentTemplate(ctx, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	reset, _ := database.DocumentTemplate(ctx, list[0].ID)
+	if reset.Modified || reset.Title != "Attestation de travail" {
+		t.Fatalf("reset = %+v", reset)
+	}
 }

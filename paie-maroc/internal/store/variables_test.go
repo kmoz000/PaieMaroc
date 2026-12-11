@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -60,7 +61,7 @@ func TestPeriodVariablesSnapshotAndCopy(t *testing.T) {
 		t.Fatalf("copied period = %+v", got)
 	}
 
-	// Reopening drops the snapshot so the current master data applies again.
+	// Reopening keeps the issued pay; only an employee edited in the month is recalculated.
 	if err := database.ReopenPeriod(ctx, "2026-09"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +69,20 @@ func TestPeriodVariablesSnapshotAndCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if page.Items[0].BaseSalaryCentimes != 600_000 {
+		t.Fatalf("reopened period lost its issued pay: %+v", page.Items[0])
+	}
+	edited := page.Items[0]
+	edited.BaseSalaryCentimes = 900_000
+	if err := database.SavePeriodEmployee(ctx, "2026-09", edited); err != nil {
+		t.Fatal(err)
+	}
+	page, err = database.ListPeriodEmployees(ctx, "2026-09", "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if page.Items[0].BaseSalaryCentimes != 900_000 {
-		t.Fatalf("reopened period still frozen: %+v", page.Items[0])
+		t.Fatalf("edit in reopened period not applied: %+v", page.Items[0])
 	}
 }
 
@@ -136,5 +149,113 @@ func TestItemizedSaveUpdatesPeriodGross(t *testing.T) {
 	}
 	if period.GrossCentimes != 700_000 {
 		t.Fatalf("masse brute = %d, want 700000", period.GrossCentimes)
+	}
+}
+
+func TestExemptItemsDoNotCompoundAcrossSavesAndRefreshes(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	employee := validEmployee("EMP-010", "168764721")
+	employee.GrossCentimes, employee.BaseSalaryCentimes, employee.HireDate = 0, 500_000, ""
+	if err := database.Upsert(ctx, employee); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	employee.Items = []payroll.PayItem{{Label: "Transport", Kind: payroll.ItemGain, AmountCentimes: 30_000}}
+	for i := 0; i < 3; i++ {
+		page, err := database.ListPeriodEmployees(ctx, "2026-10", "", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := page.Items[0]
+		saved.Items = employee.Items
+		if err := database.SavePeriodEmployee(ctx, "2026-10", saved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.ClosePeriod(ctx, "2026-10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.ReopenPeriod(ctx, "2026-10"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := database.ListPeriodEmployees(ctx, "2026-10", "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := payroll.Calculate(page.Items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Employee.GrossCentimes != 530_000 {
+		t.Fatalf("gross after saves/reopen = %d, want 530000 (exempt items counted more than once)", result.Employee.GrossCentimes)
+	}
+	period, _ := database.GetPeriod(ctx, "2026-10")
+	if period.GrossCentimes != 530_000 {
+		t.Fatalf("masse brute = %d, want 530000", period.GrossCentimes)
+	}
+}
+
+func TestMasterRaiseReachesDraftMonthsOnly(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	employee := validEmployee("EMP-011", "168764721")
+	employee.GrossCentimes, employee.BaseSalaryCentimes = 0, 500_000
+	if err := database.Upsert(ctx, employee); err != nil {
+		t.Fatal(err)
+	}
+	for _, period := range []string{"2026-09", "2026-10"} {
+		if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: period}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.ClosePeriod(ctx, "2026-09"); err != nil {
+		t.Fatal(err)
+	}
+	employee.BaseSalaryCentimes = 600_000
+	if err := database.Upsert(ctx, employee); err != nil {
+		t.Fatal(err)
+	}
+	base := func(period string) int64 {
+		page, err := database.ListPeriodEmployees(ctx, period, "", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Items[0].BaseSalaryCentimes
+	}
+	if got := base("2026-10"); got != 600_000 {
+		t.Fatalf("draft month base = %d, want the master raise 600000", got)
+	}
+	if got := base("2026-09"); got != 500_000 {
+		t.Fatalf("closed month base = %d, want 500000", got)
+	}
+}
+
+func TestUpsertRefusesDuplicateIdentifiers(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	first := validEmployee("EMP-010", "168764721")
+	if err := database.Upsert(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for field, mutate := range map[string]func(e *payroll.Employee){
+		"cin":  func(e *payroll.Employee) { e.CIN = first.CIN },
+		"cnss": func(e *payroll.Employee) { e.CNSS = first.CNSS },
+		"rib":  func(e *payroll.Employee) { e.RIB = first.RIB },
+	} {
+		other := validEmployee("EMP-011", "213456785")
+		mutate(&other)
+		if err := database.Upsert(ctx, other); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("duplicate %s accepted (err=%v)", field, err)
+		}
+	}
+	// Saving the same employee again is not a duplicate.
+	if err := database.Upsert(ctx, first); err != nil {
+		t.Fatalf("re-save: %v", err)
 	}
 }

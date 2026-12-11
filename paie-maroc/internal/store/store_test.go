@@ -3,9 +3,11 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"hash/crc32"
 	"strings"
 	"testing"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
@@ -87,9 +89,31 @@ func TestImportCSVForPeriodUpdatesRegisterAndMonth(t *testing.T) {
 	}
 }
 
+// validEmployee returns a valid employee whose CIN and RIB are unique per id
+// (EMP-001 keeps the historical fixture values used by CSV tests).
 func validEmployee(id, cnss string) payroll.Employee {
+	cin, rib := "AB123456", "011780000012345678901296"
+	if id != "EMP-001" {
+		sum := crc32.ChecksumIEEE([]byte(id))
+		cin = fmt.Sprintf("AB%06d", sum%1_000_000)
+		first := fmt.Sprintf("011780%016d", sum)
+		key, _ := exporter.RIBKey(first)
+		rib = first + key
+	}
 	return payroll.Employee{
-		ID: id, FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: cnss,
-		RIB: "011780000012345678901234", DaysWorked: 26, GrossCentimes: 800_000,
+		ID: id, FirstName: "Amine", LastName: "Alaoui", CIN: cin, CNSS: cnss,
+		RIB: rib, DaysWorked: 26, GrossCentimes: 800_000,
+	}
+}
+
+func TestDeleteUnknownEmployeeReportsNotFound(t *testing.T) {
+	t.Parallel()
+	database, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	if err := database.Delete(context.Background(), "NOPE-404"); err == nil {
+		t.Fatal("Delete(unknown) = nil, want salarié introuvable")
 	}
 }

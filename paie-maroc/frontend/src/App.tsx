@@ -58,6 +58,7 @@ import {
   TestPointerWireGuard,
   ValidatePayroll,
 } from "../wailsjs/go/main/App";
+import { loadAllPages } from "./period-employees";
 import {
   Quit,
   WindowMinimise,
@@ -93,7 +94,7 @@ import "./App.css";
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
 const SignaturePage = lazy(() => import("./signature-page"));
 const DashboardScreen = lazy(() => import("./dashboard"));
-const CompanySettingsPage = lazy(() => import("./company-settings"));
+const CompanySettingsPage = lazy(() => import("./settings-hub"));
 const HRDocumentsPage = lazy(() => import("./hr-documents"));
 
 type User = {
@@ -613,6 +614,16 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
+function loadAllPeriodEmployees(period: string): Promise<Employee[]> {
+  return loadAllPages<Employee>(
+    async (cursor) =>
+      (await ListPeriodEmployees(period, cursor, "", 200)) as unknown as {
+        items: Employee[];
+        nextCursor: string;
+      },
+  );
+}
+
 function localCalc(employees: Employee[]): Batch {
   const pct = (v: number, r: number) => Math.round(v * r);
   const rows = employees.map((employee) => {
@@ -919,7 +930,28 @@ function AuthScreen({
   );
 }
 
+// Mirrors the Go module policy (app_access.go): screens allowed to run payroll calculations.
+const payrollCalcModules = ["employees", "payroll", "periods", "cnss", "exports", "hrdocs"];
+
+// Company-wide screens (dashboard, period lifecycle, declarations, exports) are
+// refused server-side for accounts limited to some sites.
+const allSitesModules = ["overview", "periods", "cnss", "exports"];
+
+function userLimitedToSites(user: User) {
+  const sites = user.siteIds;
+  return user.role !== "admin" && Boolean(sites?.length) && !sites!.includes("*");
+}
+
+function userHasModule(user: User, module: string) {
+  if (user.role === "admin") return true;
+  if (userLimitedToSites(user) && allSitesModules.includes(module)) return false;
+  const allowed = user.allowedModules;
+  if (!allowed || allowed.length === 0 || allowed.includes("*")) return true;
+  return allowed.includes(module);
+}
+
 function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const canCalculate = payrollCalcModules.some((module) => userHasModule(user, module));
   const [route, setRoute] = useState<Route>("overview"),
     [periods, setPeriods] = useState<Period[]>([]),
     [activePeriod, setActivePeriod] = useState(""),
@@ -942,7 +974,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         lastSyncStatus: "local",
       },
     ]),
-    [activeSiteId, setActiveSiteId] = useState("ALL"),
+    [activeSiteId, setActiveSiteId] = useState(() =>
+      userLimitedToSites(user) ? user.siteIds![0] : "ALL",
+    ),
     [editing, setEditing] = useState<Employee | null>(null),
     [periodDialog, setPeriodDialog] = useState(false),
     [refresh, setRefresh] = useState(0);
@@ -987,28 +1021,37 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       setBatch(blankBatch);
       return;
     }
+    // A period switch during a multi-page load must not publish the stale roster.
+    let cancelled = false;
     const load = async () => {
       const list = !isNative
         ? demoEmployees
-        : ((await ListPeriodEmployees(activePeriod, "", "", 200))
-            .items as Employee[]);
+        : await loadAllPeriodEmployees(activePeriod);
+      if (cancelled) return;
       setEmployees(list);
       if (!list.length) {
         setBatch(blankBatch);
         return;
       }
+      if (isNative && !canCalculate) {
+        setBatch(blankBatch);
+        return;
+      }
       try {
-        setBatch(
-          (isNative
-            ? await CalculatePayroll(list as never)
-            : localCalc(list)) as Batch,
-        );
+        const next = (isNative
+          ? await CalculatePayroll(list as never)
+          : localCalc(list)) as Batch;
+        if (!cancelled) setBatch(next);
       } catch (error) {
+        if (cancelled) return;
         setMessage(friendlyError(error));
         setBatch(localCalc(list));
       }
     };
-    load().catch((error) => setMessage(friendlyError(error)));
+    load().catch((error) => !cancelled && setMessage(friendlyError(error)));
+    return () => {
+      cancelled = true;
+    };
   }, [activePeriod, refresh]);
   async function saveEmployee(employee: Employee) {
     if (!activePeriod || !canEdit) {
@@ -1138,12 +1181,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     navSections[3].items.push(["access", "Accès & utilisateurs", "key"]);
   }
   navSections[3].items.push(["settings", "Paramètres société", "key"]);
-  const hasModuleAccess = (mod: Route) => {
-    if (user.role === "admin") return true;
-    const allowed = user.allowedModules;
-    if (!allowed || allowed.length === 0 || allowed.includes("*")) return true;
-    return allowed.includes(mod);
-  };
+  const hasModuleAccess = (mod: Route) => userHasModule(user, mod);
   const visibleSections = navSections
     .map((s) => ({ ...s, items: s.items.filter(([v]) => hasModuleAccess(v)) }))
     .filter((s) => s.items.length > 0);
@@ -1155,6 +1193,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         : employees.filter((e) => (e.siteId || "SITE-01") === activeSiteId),
     [employees, activeSiteId],
   );
+  const firstAllowedRoute = nav[0]?.[0];
+  const routeAllowed = nav.some((item) => item[0] === route);
+  useEffect(() => {
+    if (!routeAllowed && firstAllowedRoute) setRoute(firstAllowedRoute);
+  }, [routeAllowed, firstAllowedRoute]);
   const activeLabel = nav.find((item) => item[0] === route)?.[1] || "";
   const activeIndex = nav.findIndex((item) => item[0] === route) + 1;
 
@@ -1213,8 +1256,22 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="top-actions">
             <span className="save-status">
               <Icon name="check" size={12} />
-              Enregistré
+              <span className="save-status-text">Enregistré</span>
             </span>
+            {sites.length > 0 && (
+              <SelectField
+                label="Site actif"
+                value={activeSiteId}
+                set={setActiveSiteId}
+                compact
+                required={false}
+              >
+                <option value="ALL">Tous les sites ({sites.length})</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
+                ))}
+              </SelectField>
+            )}
             <SelectField
               label="Période active"
               value={activePeriod}
@@ -1240,22 +1297,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           </div>
         </header>
         <div className="workspace">
-          {sites.length > 0 && (
-            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <label style={{ fontSize: 11, letterSpacing: "0.06em", opacity: 0.75 }}>SITE ACTIF</label>
-              <select
-                value={activeSiteId}
-                onChange={(e) => setActiveSiteId(e.target.value)}
-                style={{ padding: "5px 10px", borderRadius: 8, fontSize: 12 }}
-                aria-label="Site actif"
-              >
-                <option value="ALL">Tous les sites ({sites.length})</option>
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
-                ))}
-              </select>
-            </div>
-          )}
           {loading ? (
             <div className="panel loading">
               <span className="spinner" />
@@ -1669,7 +1710,7 @@ function PayrollPage({
       ) : route === "exports" ? (
         <>
           <section className="panel export-panel">
-            <div>
+            <div className="export-head">
               <span className="action-icon">
                 <Icon name="send" />
               </span>
@@ -1678,7 +1719,7 @@ function PayrollPage({
                 <p>Choisissez le format confirmé par votre banque ou le bordereau de contrôle CNSS.</p>
               </div>
             </div>
-            <div className="format-picker">
+            <div className="format-picker" role="group" aria-label="Format d’export">
               {[
                 ["simt500", "SIMT 500", "TXT"],
                 ["csv", "CSV universel", "CSV"],
@@ -1689,15 +1730,17 @@ function PayrollPage({
               ].map((item) => (
                 <button
                   key={item[0]}
+                  type="button"
                   className={format === item[0] ? "selected" : ""}
+                  aria-pressed={format === item[0]}
                   onClick={() => setFormat(item[0])}
                 >
                   <small>{item[2]}</small>
-                  {item[1]}
+                  <span>{item[1]}</span>
                 </button>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <div className="export-actions">
               <button
                 className="button primary"
                 onClick={exportFile}
@@ -1739,7 +1782,7 @@ function PayrollPage({
             </div>
           </section>
           {showLivre && (
-            <section className="panel table-panel" style={{ marginTop: 16 }}>
+            <section className="panel table-panel livre-panel">
               <div className="panel-head">
                 <div>
                   <h2>Livre de paie MENSUEL · {active}</h2>
@@ -1752,91 +1795,91 @@ function PayrollPage({
                 </div>
               </div>
               <div className="table-scroll">
-                <table>
+                <table className="livre-table">
                   <thead>
                     <tr>
                       <th>RUBRIQUES</th>
                       {batch.rows.map((r) => (
-                        <th key={r.employee.id} style={{ textAlign: "right" }}>
+                        <th key={r.employee.id}>
                           <div>{r.employee.id}</div>
                           <small>{r.employee.lastName} {r.employee.firstName}</small>
                         </th>
                       ))}
-                      <th style={{ textAlign: "right" }}>Total</th>
+                      <th>Total</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
                       <td>10 · Jours travaillés</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{r.employee.daysWorked.toFixed(2)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{batch.rows.reduce((s, r) => s + r.employee.daysWorked, 0).toFixed(2)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{r.employee.daysWorked.toFixed(2)}</td>)}
+                      <td><strong>{batch.rows.reduce((s, r) => s + r.employee.daysWorked, 0).toFixed(2)}</strong></td>
                     </tr>
                     <tr>
                       <td>30 · Salaire de Base</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employee.grossCentimes - r.employee.exemptCentimes)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employee.grossCentimes - r.employee.exemptCentimes, 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employee.grossCentimes - r.employee.exemptCentimes)}</td>)}
+                      <td><strong>{money(batch.rows.reduce((s, r) => s + r.employee.grossCentimes - r.employee.exemptCentimes, 0))}</strong></td>
                     </tr>
                     <tr>
                       <td>5010 · Indemnité de Transport / Exonéré</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employee.exemptCentimes)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employee.exemptCentimes, 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employee.exemptCentimes)}</td>)}
+                      <td><strong>{money(batch.rows.reduce((s, r) => s + r.employee.exemptCentimes, 0))}</strong></td>
                     </tr>
-                    <tr style={{ background: "var(--surface-muted, #f6f7f5)" }}>
+                    <tr className="subtotal">
                       <td><strong>Total Brut</strong></td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.employee.grossCentimes)}</strong></td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.grossTotalCentimes)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}><strong>{money(r.employee.grossCentimes)}</strong></td>)}
+                      <td><strong>{money(batch.grossTotalCentimes)}</strong></td>
                     </tr>
                     <tr>
                       <td>7010 · Cotisation CNSS (4,48%)</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employeeCnss)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employeeCnss, 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employeeCnss)}</td>)}
+                      <td><strong>{money(batch.rows.reduce((s, r) => s + r.employeeCnss, 0))}</strong></td>
                     </tr>
                     <tr>
                       <td>7020 · Cotisation AMO (2,26%)</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employeeAmo)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + r.employeeAmo, 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employeeAmo)}</td>)}
+                      <td><strong>{money(batch.rows.reduce((s, r) => s + r.employeeAmo, 0))}</strong></td>
                     </tr>
                     <tr>
                       <td>7950 · Frais Professionnels</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.professionalExpense ?? 0)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.rows.reduce((s, r) => s + (r.professionalExpense ?? 0), 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.professionalExpense ?? 0)}</td>)}
+                      <td><strong>{money(batch.rows.reduce((s, r) => s + (r.professionalExpense ?? 0), 0))}</strong></td>
                     </tr>
                     <tr>
                       <td>8010 · Prélèvement IGR / IR Net</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.incomeTax)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.incomeTaxTotal)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.incomeTax)}</td>)}
+                      <td><strong>{money(batch.incomeTaxTotal)}</strong></td>
                     </tr>
                     <tr>
                       <td>9000 · Avance sur Salaire</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{r.employee.advanceCentimes > 0 ? `-${money(r.employee.advanceCentimes)}` : "0,00"}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>-{money(batch.rows.reduce((s, r) => s + r.employee.advanceCentimes, 0))}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{r.employee.advanceCentimes > 0 ? `-${money(r.employee.advanceCentimes)}` : "0,00"}</td>)}
+                      <td><strong>-{money(batch.rows.reduce((s, r) => s + r.employee.advanceCentimes, 0))}</strong></td>
                     </tr>
-                    <tr style={{ background: "var(--surface-muted, #f6f7f5)" }}>
+                    <tr className="subtotal">
                       <td><strong>90540 · Net à Payer</strong></td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.netPay)}</strong></td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.netTotalCentimes)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}><strong>{money(r.netPay)}</strong></td>)}
+                      <td><strong>{money(batch.netTotalCentimes)}</strong></td>
                     </tr>
                     <tr>
                       <td>Cotisations patronales sociales</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>{money(r.employerCost - r.employee.grossCentimes)}</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.employerChargesTotal)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employerCost - r.employee.grossCentimes)}</td>)}
+                      <td><strong>{money(batch.employerChargesTotal)}</strong></td>
                     </tr>
                     <tr>
                       <td>Congés acquis dans le mois</td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}>1,50</td>)}
-                      <td style={{ textAlign: "right" }}><strong>{(batch.rows.length * 1.5).toFixed(2)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>1,50</td>)}
+                      <td><strong>{(batch.rows.length * 1.5).toFixed(2)}</strong></td>
                     </tr>
                     <tr>
                       <td><strong>Coût total employeur</strong></td>
-                      {batch.rows.map((r) => <td key={r.employee.id} style={{ textAlign: "right" }}><strong>{money(r.employerCost)}</strong></td>)}
-                      <td style={{ textAlign: "right" }}><strong>{money(batch.employerCostCentimes)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}><strong>{money(r.employerCost)}</strong></td>)}
+                      <td><strong>{money(batch.employerCostCentimes)}</strong></td>
                     </tr>
                   </tbody>
                   <tfoot>
                     <tr>
                       <th>Nombre de salariés : {batch.rows.length}</th>
                       <th colSpan={batch.rows.length} />
-                      <th style={{ textAlign: "right" }}>ETP : {batch.rows.length.toFixed(2)}</th>
+                      <th>ETP : {batch.rows.length.toFixed(2)}</th>
                     </tr>
                   </tfoot>
                 </table>
@@ -1872,40 +1915,42 @@ function PayrollPage({
                 </button>
               </div>
             </div>
-            <div className="table-scroll">
-              <table>
+            <div className="table-scroll tall">
+              <table className="payroll-table">
                 <thead>
                   <tr>
                     <th>COLLABORATEUR</th>
-                    <th>JOURS</th>
-                    <th>BRUT</th>
-                    <th>RETENUES</th>
-                    <th>NET</th>
+                    <th className="num">JOURS</th>
+                    <th className="num">BRUT</th>
+                    <th className="num">RETENUES</th>
+                    <th className="num">NET</th>
                     <th>ÉTAT</th>
-                    <th />
+                    <th><span className="visually-hidden">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row.employee.id}>
                       <td>
-                        <b className="avatar">
-                          {initials(
-                            `${row.employee.firstName} ${row.employee.lastName}`,
-                          )}
-                        </b>
-                        <span>
-                          <strong>
-                            {row.employee.firstName} {row.employee.lastName}
-                          </strong>
-                          <small>
-                            {row.employee.id} · CNSS {row.employee.cnss}
-                          </small>
-                        </span>
+                        <div className="person-cell">
+                          <b className="avatar">
+                            {initials(
+                              `${row.employee.firstName} ${row.employee.lastName}`,
+                            )}
+                          </b>
+                          <span>
+                            <strong>
+                              {row.employee.firstName} {row.employee.lastName}
+                            </strong>
+                            <small>
+                              {row.employee.id} · CNSS {row.employee.cnss}
+                            </small>
+                          </span>
+                        </div>
                       </td>
-                      <td>{row.employee.daysWorked}</td>
-                      <td>{money(row.employee.grossCentimes)}</td>
-                      <td className="negative">
+                      <td className="num">{row.employee.daysWorked}</td>
+                      <td className="num">{money(row.employee.grossCentimes)}</td>
+                      <td className="num negative">
                         −{" "}
                         {money(
                           row.employeeCnss +
@@ -1914,17 +1959,16 @@ function PayrollPage({
                             row.employee.advanceCentimes,
                         )}
                       </td>
-                      <td>
+                      <td className="num">
                         <strong>{money(row.netPay)}</strong>
                       </td>
                       <td>
                         <em className="badge success">Prêt</em>
                       </td>
                       <td>
-                        <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                        <div className="row-actions">
                           <button
-                            className="button secondary"
-                            style={{ padding: "5px 9px", fontSize: 12 }}
+                            className="button secondary small"
                             onClick={() => setPayslipRow(row)}
                             title="Afficher et imprimer le bulletin de paie"
                           >
@@ -2086,6 +2130,12 @@ function PeriodsPage({
       </div>
       <section className="period-layout">
         <div className="panel period-list">
+          <div className="panel-head">
+            <div>
+              <h2>Historique des mois</h2>
+              <p>{periods.length} période(s) · sélectionnez un mois pour l’activer.</p>
+            </div>
+          </div>
           {periods.map((item) => (
             <button
               key={item.period}
@@ -2227,7 +2277,7 @@ function SitesPage({
 
   return (
     <>
-      <div className="page-title">
+      <div className="page-title pm-solo-title">
         <div>
           <span className="eyebrow">MULTI-SITES & WIREGUARD</span>
           <h1>Sites & Synchro Live</h1>
@@ -2267,7 +2317,7 @@ function SitesPage({
             </div>
           ))}
         </section>
-        <form className="panel invite-card" onSubmit={save}>
+        <form className="panel invite-card pm-side-form" onSubmit={save}>
           <span className="eyebrow">NOUVEAU SITE</span>
           <h2>Ajouter / modifier un site</h2>
           <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
@@ -2276,7 +2326,7 @@ function SitesPage({
           <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setDraft({ ...draft, cnssAffiliate })} placeholder="6389401" required={false} />
           <TextField label="Endpoint Synchro (WireGuard / LAN)" value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
           <TextField label="Jeton de synchro partagé" value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder="Secret inter-sites" required={false} />
-          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+          <label className="pm-check">
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
             Passer par le tunnel WireGuard
           </label>
@@ -2401,7 +2451,7 @@ function AccessPage({
 
   return (
     <>
-      <div className="page-title">
+      <div className="page-title pm-solo-title">
         <div>
           <span className="eyebrow">ADMINISTRATION</span>
           <h1>Accès & utilisateurs</h1>
@@ -2433,6 +2483,7 @@ function AccessPage({
                   @{user.username} · {roleName(user.role)}
                 </small>
               </span>
+              <div className="pm-row-actions">
               <em className={`badge ${user.enabled && !user.paused ? "success" : "neutral"}`}>
                 {!user.enabled ? "Désactivé" : user.paused ? "En pause" : "Actif"}
               </em>
@@ -2468,10 +2519,11 @@ function AccessPage({
               >
                 {user.enabled ? "Désactiver" : "Réactiver"}
               </button>
+              </div>
             </div>
           ))}
         </section>
-        <form className="panel invite-card" onSubmit={add}>
+        <form className="panel invite-card pm-side-form" onSubmit={add}>
           <span className="eyebrow">NOUVEL ACCÈS</span>
           <h2>Ajouter un utilisateur</h2>
           <p>
@@ -3030,13 +3082,13 @@ function AttendancePage({
       {view === "journal" && (
         <>
           {isAdmin && (
-            <section className="panel" style={{ padding: "14px 16px", marginBottom: 14, display: "grid", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <section className="panel att-quick">
+              <div className="att-quick-head">
                 <div>
                   <span className="eyebrow">POINTAGE MANUEL INTERACTIF</span>
-                  <strong style={{ display: "block", fontSize: 14 }}>Saisie rapide en 1 clic</strong>
+                  <strong>Saisie rapide en 1 clic</strong>
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <div className="att-actions">
                   <button
                     type="button"
                     className="button secondary"
@@ -3060,7 +3112,7 @@ function AttendancePage({
                   </button>
                 </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "2fr 1.2fr 0.9fr 1.5fr", gap: 10, alignItems: "end" }}>
+              <div className="att-quick-grid">
                 <SelectField label="Salarié" value={quickEmployeeId} set={setQuickEmployeeId} compact required={false}>
                   <option value="">Choisir un salarié…</option>
                   {employees.map((e) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName} ({e.id})</option>)}
@@ -3108,16 +3160,16 @@ function AttendancePage({
             </div>
             <div className="table-scroll">
               {journalMode === "grid" ? (
-                <div style={{ display: "grid", gap: 12, padding: "4px 0" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <button type="button" className="button secondary" style={{ padding: "5px 10px" }} onClick={() => shiftGridWeek(-7)}>← Semaine préc.</button>
-                      <strong style={{ fontSize: 13 }}>Semaine du {gridDays[0]} au {gridDays[6]}</strong>
-                      <button type="button" className="button secondary" style={{ padding: "5px 10px" }} onClick={() => shiftGridWeek(7)}>Semaine suiv. →</button>
+                <div className="att-week">
+                  <div className="att-week-nav">
+                    <div className="att-week-pager">
+                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(-7)}>← Semaine préc.</button>
+                      <strong>Semaine du {gridDays[0]} au {gridDays[6]}</strong>
+                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(7)}>Semaine suiv. →</button>
                     </div>
-                    <small style={{ color: "var(--muted)" }}>Cliquez sur une cellule pour pointer ou corriger le jour</small>
+                    <small>Cliquez sur une cellule pour pointer ou corriger le jour</small>
                   </div>
-                  <table>
+                  <table className="att-week-table">
                     <thead>
                       <tr>
                         <th>SALARIÉ</th>
@@ -3125,7 +3177,7 @@ function AttendancePage({
                           const isHol = holidays.some((h) => h.date === d);
                         
   return (
-                            <th key={d} style={{ textAlign: "center" }}>
+                            <th key={d} className="att-week-day">
                               {new Date(`${d}T12:00:00`).toLocaleDateString("fr-MA", { weekday: "short", day: "2-digit" })}
                               {isHol ? " ★" : ""}
                             </th>
@@ -3157,11 +3209,10 @@ function AttendancePage({
                             const isSelected = selectedCell?.employeeId === emp.id && selectedCell?.date === d;
                           
   return (
-                              <td key={d} style={{ textAlign: "center", padding: 4 }}>
+                              <td key={d} className="att-week-cell">
                                 <button
                                   type="button"
                                   className={`button ${isSelected ? "primary" : "secondary"}`}
-                                  style={{ width: "100%", padding: "6px 4px", fontSize: 12, justifyContent: "center" }}
                                   onClick={() => setSelectedCell(isSelected ? null : { employeeId: emp.id, date: d })}
                                 >
                                   {anom > 0 ? `⚠ ${formatMinutes(mins)}` : mins > 0 ? `✓ ${formatMinutes(mins)}` : onLeave ? "🏖 Congé" : "+"}
@@ -3174,13 +3225,13 @@ function AttendancePage({
                     </tbody>
                   </table>
                   {selectedCell && (
-                    <div className="panel" style={{ padding: 14, border: "1px solid var(--accent, #059669)", display: "grid", gap: 10 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div className="att-day-card">
+                      <div className="att-quick-head">
                         <div>
                           <span className="eyebrow">POINTAGE DU JOUR · {selectedCell.date}</span>
                           <strong>{employees.find((e) => e.id === selectedCell.employeeId)?.firstName} {employees.find((e) => e.id === selectedCell.employeeId)?.lastName}</strong>
                         </div>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <div className="att-actions">
                           {isAdmin && (
                             <>
                               <button type="button" className="button primary" onClick={() => quickFullDay(selectedCell.employeeId, selectedCell.date)}>
@@ -3197,12 +3248,12 @@ function AttendancePage({
                           <button type="button" className="button secondary" onClick={() => setSelectedCell(null)}>Fermer</button>
                         </div>
                       </div>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <div className="att-actions att-day-punches">
                         {page.items
                           .filter((p) => p.employeeId === selectedCell.employeeId && p.occurredAt.slice(0, 10) === selectedCell.date)
                           .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
                           .map((p) => (
-                            <span key={p.id} className="badge neutral" style={{ padding: "6px 10px" }}>
+                            <span key={p.id} className="badge neutral">
                               {p.direction === "entry" ? "Entrée" : p.direction === "exit" ? "Sortie" : "À qualifier"} · {p.occurredAt.slice(11, 16)} ({p.source})
                             </span>
                           ))}
@@ -3244,7 +3295,7 @@ function AttendancePage({
             <div className="panel-foot"><span>Tri du plus récent · données locales SQLite</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
           </section>
           {periodSummary.length > 0 && (
-            <section className="panel table-panel" style={{ marginTop: 14 }}>
+            <section className="panel table-panel att-summary">
               <div className="panel-head">
                 <div>
                   <h2>Synthèse mensuelle · {month}</h2>
@@ -3294,7 +3345,7 @@ function AttendancePage({
               </div>
             </div>
             {leaveBalance && (
-              <div className="attendance-metrics" style={{ marginBottom: 12 }}>
+              <div className="attendance-metrics att-leave-metrics">
                 <span><small>DROIT ANNUEL</small><strong>{leaveBalance.annualEntitlement} j</strong></span>
                 <span><small>ACQUIS À DATE</small><strong>{leaveBalance.accruedDays} j</strong></span>
                 <span><small>PRIS (PAYÉS)</small><strong>{leaveBalance.takenPaidDays} j</strong></span>
@@ -3339,7 +3390,7 @@ function AttendancePage({
               {leaves.length === 0 && <div className="empty-table">Aucun congé ou absence enregistré.</div>}
             </div>
           </section>
-          <form className="panel holiday-form" onSubmit={saveLeave}>
+          <form className="panel holiday-form pm-side-form" onSubmit={saveLeave}>
             <span className="eyebrow">NOUVELLE DEMANDE</span>
             <h2>Enregistrer un congé</h2>
             <SelectField
@@ -3410,7 +3461,7 @@ function AttendancePage({
               </article>
             ))}
           </section>
-          <form className="panel holiday-form" onSubmit={saveHoliday}>
+          <form className="panel holiday-form pm-side-form" onSubmit={saveHoliday}>
             <span className="eyebrow">RÈGLE EXCEPTIONNELLE</span><h2>Ajouter un jour spécial</h2>
             <DateField label="Date" value={holidayDraft.date} set={(date) => setHolidayDraft({ ...holidayDraft, date })} />
             <TextField label="Libellé" value={holidayDraft.name} set={(name) => setHolidayDraft({ ...holidayDraft, name })} placeholder="Ex. inventaire annuel" />
@@ -4260,7 +4311,7 @@ function EmployeeDialog({
       onMouseDown={close}
     >
       <form
-        className="dialog"
+        className="dialog employee-dialog"
         noValidate
         onMouseDown={(event) => event.stopPropagation()}
         onSubmit={async (event) => {
@@ -4308,7 +4359,7 @@ function EmployeeDialog({
           }
           close={close}
         />
-        <div className="form-grid two" style={{ maxHeight: "64vh", overflowY: "auto", paddingRight: 6 }}>
+        <div className="form-grid two employee-form-body">
           <TextField
             name="firstName"
             label="Prénom"
@@ -4625,7 +4676,7 @@ function EmployeeDialog({
             />
           </div>
           {employee.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) && (
-            <div className="span-two banner brand" style={{ marginTop: 4 }}>
+            <div className="span-two banner brand employee-seniority">
               <Icon name="check" />
               <div>
                 <strong>

@@ -260,7 +260,7 @@ export default function HRDocumentsPage({
 
   return (
     <div className="hrdocs">
-      <div className="page-title">
+      <div className="page-title pm-solo-title">
         <div>
           <span className="eyebrow">DOCUMENTS · RESSOURCES HUMAINES</span>
           <h1>Documents RH</h1>

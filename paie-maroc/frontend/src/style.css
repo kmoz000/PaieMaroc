@@ -6,7 +6,9 @@ html {
 }
 body {
   margin: 0;
-  min-width: 1080px;
+  /* No fixed min-width: with large system text the CSS viewport can be
+     narrower than the window, and html/body clip overflow (no scrollbar). */
+  min-width: 0;
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;

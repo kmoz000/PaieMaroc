@@ -68,6 +68,9 @@ func solveTargetNet(employee Employee) (Result, error) {
 	if r, err := try(high); err != nil || netBefore(r) < target {
 		return Result{}, errors.New("net cible inatteignable")
 	}
+	if r, err := try(low); err == nil && netBefore(r) > target {
+		return Result{}, errors.New("net cible inatteignable : les gains du mois dépassent déjà ce net")
+	}
 	for low < high {
 		mid := low + (high-low)/2
 		r, err := try(mid)

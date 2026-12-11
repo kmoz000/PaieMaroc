@@ -93,3 +93,22 @@ func TestADMSParserFlushesBoundedBatches(t *testing.T) {
 		t.Fatalf("count=%d imported=%d maxBatch=%d", count, imported, maxBatch)
 	}
 }
+
+func TestReceiverPassesPusherIPToImporter(t *testing.T) {
+	t.Parallel()
+	var seen string
+	handler, err := newReceiver([]string{"192.168.10.0/24"}, func(ctx context.Context, _ string) (PunchSession, error) {
+		seen = RemoteIPFromContext(ctx)
+		return &recordingSession{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "http://paie.local:8088/iclock/cdata?SN=MB10-TEST-01&table=ATTLOG",
+		strings.NewReader("42\t2026-10-11 08:15:00\t0\t15\t0\n"))
+	request.RemoteAddr = "192.168.10.42:4370"
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if seen != "192.168.10.42" {
+		t.Fatalf("importer saw remote IP %q, want 192.168.10.42", seen)
+	}
+}

@@ -290,6 +290,8 @@ jobs:
       - name: Créer les sommes SHA-256
         run: cd artifacts && sha256sum * | sort -k2 > SHA256SUMS.txt
       - name: Attester la provenance
+        # Provenance attestations are unavailable for user-owned private repositories.
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: artifacts/*

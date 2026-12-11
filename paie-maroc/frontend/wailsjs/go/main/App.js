@@ -10,8 +10,16 @@ export function AttendanceProfiles() {
   return window['go']['main']['App']['AttendanceProfiles']();
 }
 
+export function BackupDatabase() {
+  return window['go']['main']['App']['BackupDatabase']();
+}
+
 export function CalculatePayroll(arg1) {
   return window['go']['main']['App']['CalculatePayroll'](arg1);
+}
+
+export function ChooseBackupToRestore() {
+  return window['go']['main']['App']['ChooseBackupToRestore']();
 }
 
 export function ClosePeriod(arg1) {
@@ -40,6 +48,10 @@ export function DefaultSageConfig() {
 
 export function DeleteAttendanceHoliday(arg1) {
   return window['go']['main']['App']['DeleteAttendanceHoliday'](arg1);
+}
+
+export function DeleteDocumentTemplate(arg1) {
+  return window['go']['main']['App']['DeleteDocumentTemplate'](arg1);
 }
 
 export function DeleteEmployee(arg1) {
@@ -122,6 +134,10 @@ export function GetPrinterState() {
   return window['go']['main']['App']['GetPrinterState']();
 }
 
+export function GetSystemPermissions() {
+  return window['go']['main']['App']['GetSystemPermissions']();
+}
+
 export function ImportEmployeesCSV() {
   return window['go']['main']['App']['ImportEmployeesCSV']();
 }
@@ -158,6 +174,10 @@ export function ListAttendancePunches(arg1) {
   return window['go']['main']['App']['ListAttendancePunches'](arg1);
 }
 
+export function ListDocumentTemplates() {
+  return window['go']['main']['App']['ListDocumentTemplates']();
+}
+
 export function ListEmployeeLeaves(arg1) {
   return window['go']['main']['App']['ListEmployeeLeaves'](arg1);
 }
@@ -190,6 +210,10 @@ export function ListUsers() {
   return window['go']['main']['App']['ListUsers']();
 }
 
+export function LoadDemoData(arg1) {
+  return window['go']['main']['App']['LoadDemoData'](arg1);
+}
+
 export function Login(arg1, arg2) {
   return window['go']['main']['App']['Login'](arg1, arg2);
 }
@@ -206,6 +230,10 @@ export function PreviewExport(arg1) {
   return window['go']['main']['App']['PreviewExport'](arg1);
 }
 
+export function PreviewHRDocument(arg1, arg2) {
+  return window['go']['main']['App']['PreviewHRDocument'](arg1, arg2);
+}
+
 export function PrintSignedDocument(arg1) {
   return window['go']['main']['App']['PrintSignedDocument'](arg1);
 }
@@ -214,8 +242,16 @@ export function ReopenPeriod(arg1) {
   return window['go']['main']['App']['ReopenPeriod'](arg1);
 }
 
+export function RequestSystemPermission(arg1) {
+  return window['go']['main']['App']['RequestSystemPermission'](arg1);
+}
+
 export function ResetUserPassword(arg1, arg2) {
   return window['go']['main']['App']['ResetUserPassword'](arg1, arg2);
+}
+
+export function RestoreDatabase(arg1) {
+  return window['go']['main']['App']['RestoreDatabase'](arg1);
 }
 
 export function SaveAllEmployeesExport(arg1) {
@@ -248,6 +284,10 @@ export function SaveAttendanceWorkPolicy(arg1) {
 
 export function SaveCompanySettings(arg1) {
   return window['go']['main']['App']['SaveCompanySettings'](arg1);
+}
+
+export function SaveDocumentTemplate(arg1) {
+  return window['go']['main']['App']['SaveDocumentTemplate'](arg1);
 }
 
 export function SaveEmployee(arg1) {

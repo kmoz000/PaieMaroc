@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/unicode/norm"
 )
 
 const FormatSage100 Format = "sage100"
@@ -201,7 +202,7 @@ func generateSage100(request Request) (File, error) {
 			creditText = amount(credit)
 		}
 		return writer.Write([]string{
-			config.JournalCode, dateStr, pieceRef, config.account(target.Account), tiers, site,
+			config.JournalCode, dateStr, pieceRef, config.account(target.Account), safeSpreadsheetCell(tiers), safeSpreadsheetCell(site),
 			safeSpreadsheetCell(truncateRunes(label, sageLabelMax)), sens, amount(value), debitText, creditText,
 		})
 	}
@@ -241,7 +242,11 @@ func generateSage100(request Request) (File, error) {
 				if n.site != site {
 					continue
 				}
-				if err := writeLine(config.NetPay, n.id, site, "Net "+monthLabel+" "+n.name, 0, n.net); err != nil {
+				name := n.name
+				if !config.UTF8 && strings.TrimSpace(string(toWindows1252([]byte(name)))) == "" {
+					name = n.id // e.g. a name written only in Arabic script
+				}
+				if err := writeLine(config.NetPay, n.id, site, "Net "+monthLabel+" "+name, 0, n.net); err != nil {
 					return File{}, err
 				}
 			}
@@ -259,11 +264,7 @@ func generateSage100(request Request) (File, error) {
 	content := buf.Bytes()
 	mediaType := "text/plain; charset=utf-8"
 	if !config.UTF8 {
-		encoded, err := charmap.Windows1252.NewEncoder().Bytes(content)
-		if err != nil {
-			return File{}, fmt.Errorf("encodage ANSI Sage 100 (caractère non représentable): %w", err)
-		}
-		content = encoded
+		content = toWindows1252(content)
 		mediaType = "text/plain; charset=windows-1252"
 	}
 
@@ -279,4 +280,23 @@ func generateSage100(request Request) (File, error) {
 
 func formatAmountMAD(centimes int64) string {
 	return fmt.Sprintf("%.2f", float64(centimes)/100.0)
+}
+
+// toWindows1252 encodes UTF-8 text for Sage's ANSI import. A character outside
+// Windows-1252 falls back to its base letter (ğ→g, ș→s); one with no Latin base
+// (Arabic script, ł…) is dropped instead of aborting the whole OD.
+func toWindows1252(content []byte) []byte {
+	out := make([]byte, 0, len(content))
+	for _, r := range string(content) {
+		if b, ok := charmap.Windows1252.EncodeRune(r); ok {
+			out = append(out, b)
+			continue
+		}
+		for _, base := range norm.NFD.String(string(r)) {
+			if b, ok := charmap.Windows1252.EncodeRune(base); ok {
+				out = append(out, b)
+			}
+		}
+	}
+	return out
 }

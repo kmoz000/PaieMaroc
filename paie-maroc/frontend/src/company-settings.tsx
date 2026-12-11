@@ -235,19 +235,21 @@ export default function CompanySettingsPage({
           <h2>Identité de l’entreprise</h2>
           <p>Raison sociale, identifiants fiscaux et coordonnées bancaires.</p>
         </header>
-        <fieldset disabled={ro} className="settings-grid">
-          <Input label="Raison sociale" value={settings.name} set={set("name")} />
-          <Input label="Adresse" value={settings.address} set={set("address")} />
-          <Input label="Ville" value={settings.city} set={set("city")} />
-          <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={17} error={errors.ice} />
-          <Input label="Identifiant fiscal (IF)" value={settings.if} set={set("if")} inputMode="numeric" error={errors.if} />
-          <Input label="Registre de commerce (RC)" value={settings.rc} set={set("rc")} />
-          <Input label="Patente / Taxe professionnelle" value={settings.patente} set={set("patente")} />
-          <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" error={errors.affiliateCnss} />
-          <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={30} error={errors.rib} />
-          <Input label="Banque" value={settings.bankName} set={set("bankName")} />
-          <Input label="Code participant (SIMT)" value={settings.participant} set={set("participant")} />
-        </fieldset>
+        <div className="settings-body">
+          <fieldset disabled={ro} className="settings-grid">
+            <Input label="Raison sociale" value={settings.name} set={set("name")} />
+            <Input label="Adresse" value={settings.address} set={set("address")} />
+            <Input label="Ville" value={settings.city} set={set("city")} />
+            <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={17} error={errors.ice} />
+            <Input label="Identifiant fiscal (IF)" value={settings.if} set={set("if")} inputMode="numeric" error={errors.if} />
+            <Input label="Registre de commerce (RC)" value={settings.rc} set={set("rc")} />
+            <Input label="Patente / Taxe professionnelle" value={settings.patente} set={set("patente")} />
+            <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" error={errors.affiliateCnss} />
+            <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={30} error={errors.rib} />
+            <Input label="Banque" value={settings.bankName} set={set("bankName")} />
+            <Input label="Code participant (SIMT)" value={settings.participant} set={set("participant")} />
+          </fieldset>
+        </div>
       </section>
 
       <section className="panel settings-section">
@@ -255,96 +257,98 @@ export default function CompanySettingsPage({
           <h2>Comptabilité Sage 100 i7</h2>
           <p>Paramètres de l’écriture de paie exportée (journal OD de salaires).</p>
         </header>
-        <fieldset disabled={ro} className="settings-grid">
-          <Input
-            label="Code journal"
-            value={settings.sage.journalCode}
-            set={(v) => setSage("journalCode", v)}
-            maxLength={6}
-            error={errors.journalCode}
-          />
-          <Input
-            label="Longueur des comptes"
-            hint="caractères"
-            type="number"
-            value={String(settings.sage.accountLength)}
-            set={(v) => setSage("accountLength", Number(v))}
-            error={errors.accountLength}
-          />
-          <Select label="Encodage" value={settings.sage.utf8 ? "utf8" : "ansi"} set={(v) => setSage("utf8", v === "utf8")}>
-            <option value="ansi">ANSI / Windows-1252 (recommandé)</option>
-            <option value="utf8">UTF-8</option>
-          </Select>
-          <Toggle label="Virgule décimale" hint="1234,56 au lieu de 1234.56" checked={settings.sage.decimalComma} set={(v) => setSage("decimalComma", v)} />
-          <Toggle label="Ligne d’en-tête" hint="Noms de colonnes en 1ʳᵉ ligne" checked={settings.sage.includeHeader} set={(v) => setSage("includeHeader", v)} />
-          <Toggle label="Net à payer par salarié" hint="Une ligne de crédit par collaborateur" checked={settings.sage.netPerEmployee} set={(v) => setSage("netPerEmployee", v)} />
-        </fieldset>
+        <div className="settings-body">
+          <fieldset disabled={ro} className="settings-grid">
+            <Input
+              label="Code journal"
+              value={settings.sage.journalCode}
+              set={(v) => setSage("journalCode", v)}
+              maxLength={6}
+              error={errors.journalCode}
+            />
+            <Input
+              label="Longueur des comptes"
+              hint="caractères"
+              type="number"
+              value={String(settings.sage.accountLength)}
+              set={(v) => setSage("accountLength", Number(v))}
+              error={errors.accountLength}
+            />
+            <Select label="Encodage" value={settings.sage.utf8 ? "utf8" : "ansi"} set={(v) => setSage("utf8", v === "utf8")}>
+              <option value="ansi">ANSI / Windows-1252 (recommandé)</option>
+              <option value="utf8">UTF-8</option>
+            </Select>
+            <Toggle label="Virgule décimale" hint="1234,56 au lieu de 1234.56" checked={settings.sage.decimalComma} set={(v) => setSage("decimalComma", v)} />
+            <Toggle label="Ligne d’en-tête" hint="Noms de colonnes en 1ʳᵉ ligne" checked={settings.sage.includeHeader} set={(v) => setSage("includeHeader", v)} />
+            <Toggle label="Net à payer par salarié" hint="Une ligne de crédit par collaborateur" checked={settings.sage.netPerEmployee} set={(v) => setSage("netPerEmployee", v)} />
+          </fieldset>
 
-        <div className="table-scroll">
-          <table className="settings-accounts">
-            <thead>
-              <tr>
-                <th scope="col">Rubrique</th>
-                <th scope="col">Sens</th>
-                <th scope="col">Compte général</th>
-                <th scope="col">Compte tiers</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sageAccountRows.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">{row.label}</th>
-                  <td>{row.side}</td>
-                  <td>
-                    <input
-                      aria-label={`Compte général · ${row.label}`}
-                      value={settings.sage[row.key].account}
-                      onChange={(e) => setAccount(row.key, "account", e.target.value)}
-                      disabled={ro}
-                      aria-invalid={Boolean(errors[`acc-${row.key}`])}
-                      title={errors[`acc-${row.key}`]}
-                    />
-                    {errors[`acc-${row.key}`] && <small className="field-error">{errors[`acc-${row.key}`]}</small>}
-                  </td>
-                  <td>
-                    <input
-                      aria-label={`Compte tiers · ${row.label}`}
-                      value={settings.sage[row.key].tiers}
-                      onChange={(e) => setAccount(row.key, "tiers", e.target.value)}
-                      disabled={ro}
-                    />
-                  </td>
+          <div className="table-scroll">
+            <table className="settings-accounts">
+              <thead>
+                <tr>
+                  <th scope="col">Rubrique</th>
+                  <th scope="col">Sens</th>
+                  <th scope="col">Compte général</th>
+                  <th scope="col">Compte tiers</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="settings-actions">
-          <button type="button" className="button secondary" onClick={resetAccounts} disabled={ro}>
-            Rétablir les comptes CGNC par défaut
-          </button>
-        </div>
+              </thead>
+              <tbody>
+                {sageAccountRows.map((row) => (
+                  <tr key={row.key}>
+                    <th scope="row">{row.label}</th>
+                    <td>{row.side}</td>
+                    <td>
+                      <input
+                        aria-label={`Compte général · ${row.label}`}
+                        value={settings.sage[row.key].account}
+                        onChange={(e) => setAccount(row.key, "account", e.target.value)}
+                        disabled={ro}
+                        aria-invalid={Boolean(errors[`acc-${row.key}`])}
+                        title={errors[`acc-${row.key}`]}
+                      />
+                      {errors[`acc-${row.key}`] && <small className="field-error">{errors[`acc-${row.key}`]}</small>}
+                    </td>
+                    <td>
+                      <input
+                        aria-label={`Compte tiers · ${row.label}`}
+                        value={settings.sage[row.key].tiers}
+                        onChange={(e) => setAccount(row.key, "tiers", e.target.value)}
+                        disabled={ro}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={resetAccounts} disabled={ro}>
+              Rétablir les comptes CGNC par défaut
+            </button>
+          </div>
 
-        <aside className="settings-help" aria-label="Importer dans Sage 100 Comptabilité i7">
-          <h3>Importer l’écriture dans Sage 100 Comptabilité i7</h3>
-          <ol>
-            <li>
-              Dans Sage : <b>Fichier ▸ Import ▸ Format paramétrable</b>.
-            </li>
-            <li>
-              Créez une fois un format <code>.ema</code> : type <i>Délimité</i>, délimiteur de champ <code>;</code>, jeu de caractères <b>ANSI</b>
-              {settings.sage.includeHeader ? ", en ignorant la 1ʳᵉ ligne (en-tête)" : ""}.
-            </li>
-            <li>
-              Colonnes dans cet ordre :{" "}
-              <code>Journal;Date(JJMMAA);Pièce;Compte;Tiers;Section;Libellé;Sens;Montant;Débit;Crédit</code>
-            </li>
-            <li>
-              Exportez la paie depuis <b>Exports bancaires ▸ Sage 100 Compta i7</b>, puis sélectionnez ce format et le fichier produit.
-            </li>
-            <li>Contrôlez l’équilibre du journal {settings.sage.journalCode || "OD"} avant validation.</li>
-          </ol>
-        </aside>
+          <aside className="settings-help" aria-label="Importer dans Sage 100 Comptabilité i7">
+            <h3>Importer l’écriture dans Sage 100 Comptabilité i7</h3>
+            <ol>
+              <li>
+                Dans Sage : <b>Fichier ▸ Import ▸ Format paramétrable</b>.
+              </li>
+              <li>
+                Créez une fois un format <code>.ema</code> : type <i>Délimité</i>, délimiteur de champ <code>;</code>, jeu de caractères <b>ANSI</b>
+                {settings.sage.includeHeader ? ", en ignorant la 1ʳᵉ ligne (en-tête)" : ""}.
+              </li>
+              <li>
+                Colonnes dans cet ordre :{" "}
+                <code>Journal;Date(JJMMAA);Pièce;Compte;Tiers;Section;Libellé;Sens;Montant;Débit;Crédit</code>
+              </li>
+              <li>
+                Exportez la paie depuis <b>Exports bancaires ▸ Sage 100 Compta i7</b>, puis sélectionnez ce format et le fichier produit.
+              </li>
+              <li>Contrôlez l’équilibre du journal {settings.sage.journalCode || "OD"} avant validation.</li>
+            </ol>
+          </aside>
+        </div>
       </section>
     </form>
   );

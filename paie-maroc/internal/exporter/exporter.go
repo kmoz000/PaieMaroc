@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -56,6 +58,9 @@ type File struct {
 
 // Generate validates common data and dispatches to the selected format.
 func Generate(request Request) (File, error) {
+	if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
+		request = withoutZeroTransfers(request)
+	}
 	if err := validateRequest(request); err != nil {
 		return File{}, err
 	}
@@ -78,6 +83,22 @@ func Generate(request Request) (File, error) {
 	}
 }
 
+// withoutZeroTransfers drops employees with nothing to pay (advance = net) from a
+// bank transfer file; they add 0 to the control total, so the batch still matches.
+func withoutZeroTransfers(request Request) Request {
+	rows := make([]payroll.Result, 0, len(request.Payroll.Rows))
+	for _, row := range request.Payroll.Rows {
+		if row.NetPay != 0 {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == len(request.Payroll.Rows) {
+		return request
+	}
+	request.Payroll.Rows = rows
+	return request
+}
+
 func validateRequest(request Request) error {
 	if len(request.Payroll.Rows) == 0 {
 		return errors.New("aucun salarié à exporter")
@@ -95,12 +116,21 @@ func validateRequest(request Request) error {
 		return errors.New("le numéro de lot doit être compris entre 0 et 9999")
 	}
 
+	bankTransfer := request.Format == FormatSIMT500 || request.Format == FormatISO20022
+	if bankTransfer && !ValidRIB(request.Company.RIB) {
+		return errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
+	}
 	var total int64
 	for _, row := range request.Payroll.Rows {
 		if len(compactDigits(row.Employee.RIB)) != 24 {
 			return fmt.Errorf("RIB invalide pour %s", row.Employee.ID)
 		}
-		if row.NetPay <= 0 {
+		if bankTransfer && !ValidRIB(row.Employee.RIB) {
+			return fmt.Errorf("clé RIB incorrecte pour %s (%s) : la banque rejetterait le virement", row.Employee.ID, row.Employee.RIB)
+		}
+		// A zero net (advance = net) is a legitimate accounting line; only a bank
+		// transfer needs a strictly positive amount.
+		if row.NetPay < 0 || (bankTransfer && row.NetPay == 0) {
 			return fmt.Errorf("net à payer invalide pour %s", row.Employee.ID)
 		}
 		total += row.NetPay
@@ -141,7 +171,10 @@ func generateSIMT500(request Request) (File, error) {
 	lines := []string{header}
 	for index, row := range request.Payroll.Rows {
 		beneficiaryRIB := compactDigits(row.Employee.RIB)
-		beneficiaryName := row.Employee.FirstName + " " + row.Employee.LastName
+		beneficiaryName, err := simtBeneficiaryName(row.Employee)
+		if err != nil {
+			return File{}, err
+		}
 		reference := fmt.Sprintf("%s-%04d", request.Period, index+1)
 		line := strings.Join([]string{
 			"04",
@@ -256,17 +289,29 @@ type isoPaymentInfo struct {
 	ExecutionDate string        `xml:"ReqdExctnDt"`
 	Debtor        isoName       `xml:"Dbtr"`
 	DebtorAccount isoAccount    `xml:"DbtrAcct"`
+	DebtorAgent   isoAgent      `xml:"DbtrAgt"`
+	ChargeBearer  string        `xml:"ChrgBr"`
 	Transfers     []isoTransfer `xml:"CdtTrfTxInf"`
+}
+
+// isoAgent identifies the bank; Moroccan banks are identified by the RIB bank code
+// when no BIC is configured (FinInstnId/Othr/Id).
+type isoAgent struct {
+	Institution isoInstitution `xml:"FinInstnId"`
+}
+type isoInstitution struct {
+	Other isoGenericID `xml:"Othr"`
 }
 
 type isoName struct {
 	Name string `xml:"Nm"`
 }
 type isoAccount struct {
-	ID isoOtherID `xml:"Id"`
+	ID isoAccountID `xml:"Id"`
 }
-type isoOtherID struct {
-	Other isoGenericID `xml:"Othr"`
+type isoAccountID struct {
+	IBAN  string        `xml:"IBAN,omitempty"`
+	Other *isoGenericID `xml:"Othr,omitempty"`
 }
 type isoGenericID struct {
 	ID string `xml:"Id"`
@@ -278,6 +323,7 @@ type isoAmount struct {
 type isoTransfer struct {
 	PaymentID       isoPaymentID `xml:"PmtId"`
 	Amount          isoAmount    `xml:"Amt>InstdAmt"`
+	CreditorAgent   isoAgent     `xml:"CdtrAgt"`
 	Creditor        isoName      `xml:"Cdtr"`
 	CreditorAccount isoAccount   `xml:"CdtrAcct"`
 	Remittance      string       `xml:"RmtInf>Ustrd"`
@@ -296,7 +342,7 @@ func generateISO20022(request Request) (File, error) {
 				CreatedAt:       request.ExecutionAt.Format("2006-01-02T15:04:05"),
 				Transactions:    len(request.Payroll.Rows),
 				ControlSum:      total,
-				InitiatingParty: isoName{Name: request.Company.Name},
+				InitiatingParty: isoName{Name: truncateRunes(request.Company.Name, 70)},
 			},
 			PaymentInfo: isoPaymentInfo{
 				PaymentInfoID: "LOT-" + request.Period,
@@ -305,8 +351,10 @@ func generateISO20022(request Request) (File, error) {
 				Transactions:  len(request.Payroll.Rows),
 				ControlSum:    total,
 				ExecutionDate: request.ExecutionAt.Format("2006-01-02"),
-				Debtor:        isoName{Name: request.Company.Name},
+				Debtor:        isoName{Name: truncateRunes(request.Company.Name, 70)},
 				DebtorAccount: account(request.Company.RIB),
+				DebtorAgent:   bankAgent(request.Company.RIB),
+				ChargeBearer:  "SLEV",
 				Transfers:     []isoTransfer{},
 			},
 		},
@@ -317,7 +365,8 @@ func generateISO20022(request Request) (File, error) {
 			isoTransfer{
 				PaymentID:       isoPaymentID{EndToEndID: fmt.Sprintf("%s-%04d", request.Period, index+1)},
 				Amount:          isoAmount{Currency: "MAD", Value: formatMAD(row.NetPay)},
-				Creditor:        isoName{Name: row.Employee.FirstName + " " + row.Employee.LastName},
+				CreditorAgent:   bankAgent(row.Employee.RIB),
+				Creditor:        isoName{Name: truncateRunes(row.Employee.FirstName+" "+row.Employee.LastName, 70)},
 				CreditorAccount: account(row.Employee.RIB),
 				Remittance:      "SALAIRE " + request.Period,
 			},
@@ -355,11 +404,11 @@ func generateCNSSControl(request Request) (File, error) {
 			compactDigits(request.Company.AffiliateCNSS),
 			request.Period,
 			compactDigits(row.Employee.CNSS),
-			row.Employee.LastName,
-			row.Employee.FirstName,
-			row.Employee.CIN,
-			strconv.Itoa(row.Employee.DaysWorked),
-			formatMAD(row.Employee.GrossCentimes),
+			safeSpreadsheetCell(row.Employee.LastName),
+			safeSpreadsheetCell(row.Employee.FirstName),
+			safeSpreadsheetCell(row.Employee.CIN),
+			strconv.Itoa(min(max(row.Employee.DaysWorked, 0), 26)), // CNSS declares at most 26 days (same as the BDS)
+			formatMAD(row.TaxableGross),
 			"ACTIF",
 		}
 		if err := writer.Write(record); err != nil {
@@ -380,8 +429,24 @@ func generateCNSSControl(request Request) (File, error) {
 	}, nil
 }
 
+// account emits the Moroccan IBAN (MA + check digits + RIB) for a valid RIB,
+// otherwise the bare RIB as a proprietary identifier.
 func account(rib string) isoAccount {
-	return isoAccount{ID: isoOtherID{Other: isoGenericID{ID: compactDigits(rib)}}}
+	if ValidRIB(rib) {
+		if iban, err := MoroccanIBAN(rib); err == nil {
+			return isoAccount{ID: isoAccountID{IBAN: iban}}
+		}
+	}
+	return isoAccount{ID: isoAccountID{Other: &isoGenericID{ID: compactDigits(rib)}}}
+}
+
+func bankAgent(rib string) isoAgent {
+	digits := compactDigits(rib)
+	code := "NOTPROVIDED"
+	if len(digits) >= 3 {
+		code = digits[:3]
+	}
+	return isoAgent{Institution: isoInstitution{Other: isoGenericID{ID: code}}}
 }
 
 func fixedText(value string, width int) string {
@@ -400,15 +465,32 @@ func asciiText(value string) string {
 		"î", "I", "ï", "I", "ô", "O", "ö", "O", "ù", "U", "û", "U", "ü", "U",
 	)
 	value = strings.ToUpper(replacer.Replace(strings.TrimSpace(value)))
+	value = strings.NewReplacer("Œ", "OE", "Æ", "AE", "ß", "SS", "Ø", "O", "Ł", "L", "Đ", "D").Replace(value)
 	var builder strings.Builder
 	for _, character := range value {
 		if character >= 32 && character <= 126 && !unicode.IsControl(character) {
 			builder.WriteRune(character)
 			continue
 		}
+		// Latin letters with diacritics keep their base letter (Ñ→N, Ğ→G).
+		base := []rune(norm.NFD.String(string(character)))
+		if len(base) > 0 && base[0] >= 'A' && base[0] <= 'Z' {
+			builder.WriteRune(base[0])
+			continue
+		}
 		builder.WriteByte(' ')
 	}
 	return builder.String()
+}
+
+// simtBeneficiaryName is the beneficiary name of a SIMT500 detail line. Banks need
+// it in Latin characters: a name that transliterates to nothing is refused.
+func simtBeneficiaryName(employee payroll.Employee) (string, error) {
+	name := employee.FirstName + " " + employee.LastName
+	if strings.TrimSpace(asciiText(name)) == "" {
+		return "", fmt.Errorf("nom du bénéficiaire %s non représentable en caractères latins : saisissez le nom en lettres latines pour le virement", employee.ID)
+	}
+	return name, nil
 }
 
 func leftPadDigits(value string, width int) string {

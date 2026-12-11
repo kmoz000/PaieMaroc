@@ -69,7 +69,10 @@ func streamCSV(ctx context.Context, request StreamRequest, walk RowWalker, outpu
 	}
 	result := StreamResult{FileCount: 1, Contract: "CSV universel UTF-8, séparateur point-virgule"}
 	err := walk(ctx, func(row payroll.Result) error {
-		if row.NetPay <= 0 {
+		if row.NetPay == 0 {
+			return nil // nothing to transfer (advance = net)
+		}
+		if row.NetPay < 0 {
 			return fmt.Errorf("net à payer invalide pour %s", row.Employee.ID)
 		}
 		if err := writer.Write([]string{
@@ -129,6 +132,9 @@ func streamSIMTZip(ctx context.Context, request StreamRequest, walk RowWalker, o
 	}
 
 	err := walk(ctx, func(row payroll.Result) error {
+		if row.NetPay == 0 {
+			return nil // nothing to transfer (advance = net)
+		}
 		if current == nil || chunkCount == simtMaxRows {
 			if err := closeChunk(); err != nil {
 				return err
@@ -185,10 +191,20 @@ func simtDetail(request StreamRequest, row payroll.Result, sequence int) (string
 	if len(beneficiary) != 24 || row.NetPay <= 0 {
 		return "", fmt.Errorf("RIB ou net invalide pour %s", row.Employee.ID)
 	}
+	if !ValidRIB(issuer) {
+		return "", errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
+	}
+	if !ValidRIB(beneficiary) {
+		return "", fmt.Errorf("clé RIB incorrecte pour %s (%s) : la banque rejetterait le virement", row.Employee.ID, beneficiary)
+	}
+	beneficiaryName, err := simtBeneficiaryName(row.Employee)
+	if err != nil {
+		return "", err
+	}
 	reference := fmt.Sprintf("%s-%08d", request.Period, sequence)
 	line := "04" + "020" + issuer[:3] + beneficiary[:3] + issuer[3:6] + beneficiary[3:6] + strings.Repeat(" ", 26) +
 		"MAD2" + leftPadDigits(strconv.FormatInt(row.NetPay, 10), 16) + strings.Repeat(" ", 37) + "00" + strings.Repeat(" ", 34) + "1" +
-		fixedText(request.Company.Name, 35) + fixedText(row.Employee.FirstName+" "+row.Employee.LastName, 35) + issuer + beneficiary + "00000000" +
+		fixedText(request.Company.Name, 35) + fixedText(beneficiaryName, 35) + issuer + beneficiary + "00000000" +
 		fixedText("SALAIRE "+request.Period, 35) + fixedText("PAIE "+request.Period, 35) + strings.Repeat(" ", 140) + fixedText(reference, 24) + "MA" + "N"
 	if len(line) != 500 {
 		return "", errors.New("erreur interne de longueur SIMT500")

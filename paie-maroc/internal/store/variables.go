@@ -13,6 +13,28 @@ type periodVariables struct {
 	OvertimeHours50  float64           `json:"overtimeHours50,omitempty"`
 	OvertimeHours100 float64           `json:"overtimeHours100,omitempty"`
 	Items            []payroll.PayItem `json:"items,omitempty"`
+	// Pay freezes the contractual terms used by this month, so editing another
+	// month (which also updates the master record) never changes it. Absent in
+	// rows written before it existed: the master profile applies.
+	Pay *periodPay `json:"pay,omitempty"`
+}
+
+type periodPay struct {
+	BaseSalaryCentimes       int64 `json:"baseSalaryCentimes"`
+	MutuelleEmployeeCentimes int64 `json:"mutuelleEmployeeCentimes"`
+	MutuelleEmployerCentimes int64 `json:"mutuelleEmployerCentimes"`
+	TargetNetCentimes        int64 `json:"targetNetCentimes"`
+	CIMRRateBP               int   `json:"cimrRateBp"`
+}
+
+func payTerms(e payroll.Employee) *periodPay {
+	return &periodPay{
+		BaseSalaryCentimes:       e.BaseSalaryCentimes,
+		MutuelleEmployeeCentimes: e.MutuelleEmployeeCentimes,
+		MutuelleEmployerCentimes: e.MutuelleEmployerCentimes,
+		TargetNetCentimes:        e.TargetNetCentimes,
+		CIMRRateBP:               e.CIMRRateBP,
+	}
 }
 
 func encodeVariablesJSON(e payroll.Employee) string {
@@ -21,6 +43,7 @@ func encodeVariablesJSON(e payroll.Employee) string {
 		OvertimeHours50:  e.OvertimeHours50,
 		OvertimeHours100: e.OvertimeHours100,
 		Items:            e.Items,
+		Pay:              payTerms(e),
 	})
 	if err != nil {
 		return "{}"
@@ -40,6 +63,13 @@ func applyVariablesJSON(e *payroll.Employee, raw string) {
 	e.OvertimeHours50 = v.OvertimeHours50
 	e.OvertimeHours100 = v.OvertimeHours100
 	e.Items = v.Items
+	if v.Pay != nil {
+		e.BaseSalaryCentimes = v.Pay.BaseSalaryCentimes
+		e.MutuelleEmployeeCentimes = v.Pay.MutuelleEmployeeCentimes
+		e.MutuelleEmployerCentimes = v.Pay.MutuelleEmployerCentimes
+		e.TargetNetCentimes = v.Pay.TargetNetCentimes
+		e.CIMRRateBP = v.Pay.CIMRRateBP
+	}
 }
 
 // decodePeriodEmployee finalizes a row read from payroll_entries joined with employees.
@@ -68,14 +98,16 @@ func snapshotEmployeeJSON(e payroll.Employee) (string, error) {
 }
 
 // withComputedGross stores the calculated gross for itemized employees so period
-// totals (masse brute) and legacy readers see the real amount.
+// totals (masse brute) and legacy readers see the real amount. ExemptCentimes is
+// an input (extra exempt amount) to which the calculation adds the non-taxable
+// items: it must not be replaced by the computed total, or the items would be
+// counted again on the next read (and compound on every save).
 func withComputedGross(e payroll.Employee) payroll.Employee {
 	if !e.Itemized() {
 		return e
 	}
 	if result, err := payroll.Calculate(e); err == nil {
 		e.GrossCentimes = result.Employee.GrossCentimes
-		e.ExemptCentimes = result.Employee.ExemptCentimes
 		if e.TargetNetCentimes == 0 {
 			e.BaseSalaryCentimes = result.Employee.BaseSalaryCentimes
 		}

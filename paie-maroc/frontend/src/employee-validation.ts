@@ -95,10 +95,10 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
       "daysWorked",
       "Les jours travaillés doivent être compris entre 0 et 30.",
     );
-  if (employee.dependants < 0 || employee.dependants > 6)
+  if (employee.dependants < 0 || employee.dependants > 20)
     add(
       "dependants",
-      "Les personnes à charge doivent être comprises entre 0 et 6.",
+      "Les personnes à charge doivent être comprises entre 0 et 20 (réduction d’IR plafonnée à 6).",
     );
   if (
     !isItemized(employee) &&

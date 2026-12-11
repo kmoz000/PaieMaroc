@@ -19,11 +19,66 @@ type HRDocumentInput struct {
 	STC            *hrdocs.STCInput `json:"stc,omitempty"`
 }
 
-// GenerateHRDocument renders an attestation, certificat de travail or solde de tout compte as printable HTML.
+// GenerateHRDocument renders an HR document (built-in or custom template) as printable HTML.
 func (app *App) GenerateHRDocument(input HRDocumentInput) (hrdocs.Document, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesHRDocs...)
+	if err != nil {
 		return hrdocs.Document{}, err
 	}
+	if err := app.requireEmployeeSite(user, input.EmployeeID); err != nil {
+		return hrdocs.Document{}, err
+	}
+	template, err := app.store.DocumentTemplate(app.ctx, input.Kind)
+	if err != nil {
+		return hrdocs.Document{}, err
+	}
+	return app.renderHRDocument(input, template)
+}
+
+// PreviewHRDocument renders an unsaved template being edited.
+func (app *App) PreviewHRDocument(input HRDocumentInput, template hrdocs.Template) (hrdocs.Document, error) {
+	// Renders real employee data through an arbitrary template: HR documents only.
+	if _, err := app.requireAnyModule(modulesHRDocs...); err != nil {
+		return hrdocs.Document{}, err
+	}
+	return app.renderHRDocument(input, template)
+}
+
+// DocumentTemplateCatalog is what the template editor needs.
+type DocumentTemplateCatalog struct {
+	Templates    []hrdocs.Template    `json:"templates"`
+	Placeholders []hrdocs.Placeholder `json:"placeholders"`
+}
+
+// ListDocumentTemplates returns every HR document template and the usable placeholders.
+func (app *App) ListDocumentTemplates() (DocumentTemplateCatalog, error) {
+	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
+		return DocumentTemplateCatalog{}, err
+	}
+	templates, err := app.store.ListDocumentTemplates(app.ctx)
+	if err != nil {
+		return DocumentTemplateCatalog{}, err
+	}
+	return DocumentTemplateCatalog{Templates: templates, Placeholders: hrdocs.Placeholders()}, nil
+}
+
+// SaveDocumentTemplate saves a custom template or an edited built-in (administrators only).
+func (app *App) SaveDocumentTemplate(template hrdocs.Template) (hrdocs.Template, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return hrdocs.Template{}, err
+	}
+	return app.store.SaveDocumentTemplate(app.ctx, template)
+}
+
+// DeleteDocumentTemplate deletes a custom template or resets a built-in one.
+func (app *App) DeleteDocumentTemplate(id string) error {
+	if _, err := app.requireAdmin(); err != nil {
+		return err
+	}
+	return app.store.DeleteDocumentTemplate(app.ctx, id)
+}
+
+func (app *App) renderHRDocument(input HRDocumentInput, template hrdocs.Template) (hrdocs.Document, error) {
 	employee, err := app.store.GetEmployee(app.ctx, input.EmployeeID)
 	if err != nil {
 		return hrdocs.Document{}, err
@@ -64,12 +119,13 @@ func (app *App) GenerateHRDocument(input HRDocumentInput) (hrdocs.Document, erro
 			request.STC.RemainingLeaveDays = balance.RemainingDays
 		}
 	}
+	request.Template = &template
 	return hrdocs.Render(request)
 }
 
 // ComputeSTC previews the solde de tout compte amounts.
 func (app *App) ComputeSTC(input hrdocs.STCInput) (hrdocs.STCResult, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesHRDocs...); err != nil {
 		return hrdocs.STCResult{}, err
 	}
 	return hrdocs.ComputeSTC(input)

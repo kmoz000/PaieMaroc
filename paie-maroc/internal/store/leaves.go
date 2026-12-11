@@ -107,6 +107,10 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	if input.Days <= 0 || input.Days > 365 {
 		return LeaveRecord{}, errors.New("days: le nombre de jours doit être supérieur à 0")
 	}
+	if calendarDays := int(end.Sub(start).Hours()/24) + 1; input.Days > float64(calendarDays) {
+		return LeaveRecord{}, fmt.Errorf("days: %v jour(s) ne tiennent pas entre le %s et le %s (%d jour(s) calendaires)",
+			input.Days, input.StartDate, input.EndDate, calendarDays)
+	}
 	if input.Status == "" {
 		input.Status = "approved"
 	}
@@ -114,6 +118,17 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	case "pending", "approved", "rejected":
 	default:
 		return LeaveRecord{}, errors.New("status: statut invalide")
+	}
+	if input.Status != "rejected" {
+		var overlapping int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employee_leaves
+			WHERE employee_id = ? AND id <> ? AND status <> 'rejected' AND start_date <= ? AND end_date >= ?`,
+			input.EmployeeID, input.ID, input.EndDate, input.StartDate).Scan(&overlapping); err != nil {
+			return LeaveRecord{}, fmt.Errorf("contrôle des chevauchements: %w", err)
+		}
+		if overlapping > 0 {
+			return LeaveRecord{}, errors.New("startDate: ce congé chevauche une absence déjà enregistrée pour ce salarié")
+		}
 	}
 
 	if input.ID == 0 {

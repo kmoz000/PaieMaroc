@@ -57,6 +57,9 @@ func TestAnnualSummary(t *testing.T) {
 		if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: p}); err != nil {
 			t.Fatal(err)
 		}
+		if err := database.ClosePeriod(ctx, p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rows, err := database.AnnualSummary(ctx, "2026")
 	if err != nil {
@@ -64,5 +67,38 @@ func TestAnnualSummary(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Months != 2 || rows[0].Gross != 2*employee.GrossCentimes || rows[0].ProfessionalExpense <= 0 {
 		t.Fatalf("annual = %+v", rows)
+	}
+}
+
+func TestLoadDemoData(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	result, err := database.LoadDemoData(ctx, 30, nil)
+	if err != nil {
+		t.Fatalf("LoadDemoData: %v", err)
+	}
+	if result.Employees != 30 || len(result.Periods) != 3 || result.Sites != 3 || result.Leaves == 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	periods, err := database.ListPeriods(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := 0
+	for _, p := range periods {
+		if p.Status == "closed" {
+			closed++
+		}
+	}
+	if closed != 2 {
+		t.Fatalf("closed periods = %d", closed)
+	}
+	if _, err := database.LoadDemoData(ctx, 30, nil); err == nil {
+		t.Fatal("seeding a non-empty base must fail")
+	}
+	dashboard, err := database.Dashboard(ctx, 12)
+	if err != nil || dashboard.Headcount != 30 || len(dashboard.Trend) != 3 || dashboard.Trend[2].Errors != 0 {
+		t.Fatalf("dashboard after seed = %+v / %v", dashboard.Trend, err)
 	}
 }

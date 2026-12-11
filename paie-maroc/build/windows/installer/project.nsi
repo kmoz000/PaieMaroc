@@ -117,11 +117,17 @@ Section
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
 
+    ; Allow the ZKTeco PUSH/ADMS collector on private/domain networks only (never public Wi-Fi).
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PaieMaroc - Collecteur pointeuses"'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="PaieMaroc - Collecteur pointeuses" dir=in action=allow program="$INSTDIR\${PRODUCT_EXECUTABLE}" protocol=TCP profile=private,domain enable=yes'
+
     !insertmacro wails.writeUninstaller
 SectionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
+
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PaieMaroc - Collecteur pointeuses"'
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 

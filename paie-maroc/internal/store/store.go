@@ -78,11 +78,39 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	defer tx.Rollback()
+	if err := checkUniqueIdentifiers(ctx, tx, employee); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(employee)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	// A change of contractual terms on the master record applies to the months
+	// still in preparation; closed months keep their snapshot.
+	rows, err := tx.QueryContext(ctx, `SELECT pe.period FROM payroll_entries pe
+		JOIN payroll_periods p ON p.period = pe.period AND p.status = 'draft'
+		WHERE pe.employee_id = ?`, strings.TrimSpace(employee.ID))
+	if err != nil {
+		return fmt.Errorf("mise à jour des mois en préparation: %w", err)
+	}
+	var drafts []string
+	for rows.Next() {
+		var period string
+		if err := rows.Scan(&period); err != nil {
+			rows.Close()
+			return err
+		}
+		drafts = append(drafts, period)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, period := range drafts {
+		if err := refreshPeriodEntries(ctx, tx, period, true, employee.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -91,14 +119,38 @@ func (store *Store) Delete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("matricule vide")
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id); err != nil {
+	result, err := store.db.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id)
+	if err != nil {
 		return fmt.Errorf("suppression salarié: %w", err)
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return errors.New("salarié introuvable")
 	}
 	return nil
 }
 
 // List uses keyset pagination, so page cost stays stable as the table grows.
 func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) (Page, error) {
+	return store.ListInSites(ctx, cursor, prefix, limit, nil)
+}
+
+// siteClause restricts a query to the given sites (nil = every site).
+func siteClause(column string, sites []string) (string, []any) {
+	if sites == nil {
+		return "", nil
+	}
+	if len(sites) == 0 {
+		return " AND 0", nil
+	}
+	args := make([]any, len(sites))
+	for i, site := range sites {
+		args[i] = site
+	}
+	return " AND " + column + " IN (?" + strings.Repeat(",?", len(sites)-1) + ")", args
+}
+
+// ListInSites is List restricted to employees of the given sites (nil = all).
+func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limit int, sites []string) (Page, error) {
 	if limit <= 0 || limit > maxPageSize {
 		limit = 50
 	}
@@ -107,6 +159,9 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 		gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees WHERE id > ?`
 	args := []any{cursor}
+	siteSQL, siteArgs := siteClause("site_id", sites)
+	query += siteSQL
+	args = append(args, siteArgs...)
 	if prefix != "" {
 		query += ` AND (id LIKE ? OR search_last_name LIKE ? OR cnss LIKE ?)`
 		needle := prefix + "%"
@@ -157,7 +212,7 @@ func (store *Store) List(ctx context.Context, cursor, prefix string, limit int) 
 		items = items[:limit]
 	}
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&total); err != nil {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees WHERE 1`+siteSQL, siteArgs...).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("comptage salariés: %w", err)
 	}
 	return Page{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -207,7 +262,7 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 	startedAt := time.Now()
 	buffered := bufio.NewReaderSize(reader, 64*1024)
 	csvReader := csv.NewReader(buffered)
-	csvReader.Comma = ';'
+	csvReader.Comma = employeeCSVDelimiter(buffered)
 	csvReader.ReuseRecord = true
 	csvReader.FieldsPerRecord = -1
 
@@ -284,8 +339,9 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 // register and the selected draft month in bounded transactions.
 func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
-	csvReader := csv.NewReader(bufio.NewReaderSize(reader, 64*1024))
-	csvReader.Comma = ';'
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	csvReader := csv.NewReader(buffered)
+	csvReader.Comma = employeeCSVDelimiter(buffered)
 	csvReader.ReuseRecord = true
 	csvReader.FieldsPerRecord = -1
 	header, err := csvReader.Read()
@@ -682,10 +738,38 @@ func (stats *ImportStats) addError(message string) {
 	}
 }
 
+// employeeCSVDelimiter picks ";" (Excel FR), "," or tab from the header line
+// without consuming it.
+func employeeCSVDelimiter(reader *bufio.Reader) rune {
+	sample, _ := reader.Peek(4096)
+	line := string(sample)
+	if end := strings.IndexAny(line, "\r\n"); end >= 0 {
+		line = line[:end]
+	}
+	best, bestCount := ';', strings.Count(line, ";")
+	for _, candidate := range []rune{',', '\t'} {
+		if count := strings.Count(line, string(candidate)); count > bestCount {
+			best, bestCount = candidate, count
+		}
+	}
+	return best
+}
+
+// csvColumnKey turns a human header ("Personnes à charge", "Prénom",
+// "Salaire brut MAD") into the technical key ("personnes_a_charge", …).
+func csvColumnKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\uFEFF")))
+	name = strings.NewReplacer("é", "e", "è", "e", "ê", "e", "ë", "e", "à", "a", "â", "a", "î", "i", "ï", "i",
+		"ô", "o", "ù", "u", "û", "u", "ç", "c", "°", "").Replace(name)
+	return strings.Join(strings.FieldsFunc(name, func(r rune) bool {
+		return r == ' ' || r == '_' || r == '-' || r == '\'' || r == '.'
+	}), "_")
+}
+
 func mapColumns(header []string) (map[string]int, error) {
 	columns := make(map[string]int, len(header))
 	for index, name := range header {
-		columns[strings.ToLower(strings.TrimSpace(name))] = index
+		columns[csvColumnKey(name)] = index
 	}
 	required := []string{"matricule", "prenom", "nom", "cin", "cnss", "rib", "jours", "personnes_a_charge", "salaire_brut_mad"}
 	for _, name := range required {
@@ -743,7 +827,12 @@ func parseOptionalMAD(value string) (int64, error) {
 }
 
 func parseMAD(value string) (int64, error) {
-	normalized := strings.ReplaceAll(strings.TrimSpace(value), ",", ".")
+	// Thousand separators as the app displays them: "9 000,00", "9.000,00".
+	value = strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "").Replace(strings.TrimSpace(value))
+	if strings.Contains(value, ",") {
+		value = strings.ReplaceAll(value, ".", "")
+	}
+	normalized := strings.ReplaceAll(value, ",", ".")
 	parts := strings.Split(normalized, ".")
 	if len(parts) > 2 || parts[0] == "" {
 		return 0, errors.New("montant invalide")
@@ -760,6 +849,9 @@ func parseMAD(value string) (int64, error) {
 		}
 		if len(fraction) != 2 {
 			return 0, errors.New("deux décimales maximum")
+		}
+		if fraction[0] < '0' || fraction[0] > '9' || fraction[1] < '0' || fraction[1] > '9' {
+			return 0, errors.New("montant invalide") // "5,-5" or "5,+5"
 		}
 		centimes, err = strconv.ParseInt(fraction, 10, 64)
 		if err != nil {
@@ -857,10 +949,8 @@ func applyProfileJSON(e *payroll.Employee, raw string) {
 const profileOverwriteSQL = `UPDATE employees SET profile_json = ? WHERE id = ?`
 
 func employeeArgs(employee payroll.Employee) []any {
+	// An empty site keeps the existing employee's site (upsertSQL); new rows get SITE-01.
 	siteID := strings.TrimSpace(employee.SiteID)
-	if siteID == "" {
-		siteID = "SITE-01"
-	}
 	return []any{
 		employee.ID, employee.FirstName, employee.LastName, strings.ToUpper(employee.LastName), employee.CIN,
 		digits(employee.CNSS), digits(employee.RIB), employee.DaysWorked, employee.Dependants,
@@ -883,7 +973,7 @@ func digits(value string) string {
 const upsertSQL = `INSERT INTO employees (
 	id, first_name, last_name, search_last_name, cin, cnss, rib, days_worked, dependants,
 	gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(NULLIF(?15, ''), 'SITE-01'), ?16)
 ON CONFLICT(id) DO UPDATE SET
 	first_name=excluded.first_name,
 	last_name=excluded.last_name,
@@ -898,7 +988,7 @@ ON CONFLICT(id) DO UPDATE SET
 	advance_centimes=excluded.advance_centimes,
 	hire_date=CASE WHEN excluded.hire_date <> '' THEN excluded.hire_date ELSE employees.hire_date END,
 	job_title=CASE WHEN excluded.job_title <> '' THEN excluded.job_title ELSE employees.job_title END,
-	site_id=CASE WHEN excluded.site_id <> '' THEN excluded.site_id ELSE employees.site_id END,
+	site_id=CASE WHEN ?15 <> '' THEN ?15 ELSE employees.site_id END,
 	profile_json=CASE WHEN excluded.profile_json <> '{}' THEN excluded.profile_json ELSE employees.profile_json END,
 	updated_at=CURRENT_TIMESTAMP`
 
@@ -912,3 +1002,35 @@ ON CONFLICT(period, employee_id) DO UPDATE SET
 	exempt_centimes=excluded.exempt_centimes,
 	advance_centimes=excluded.advance_centimes,
 	updated_at=CURRENT_TIMESTAMP`
+
+// checkUniqueIdentifiers refuses a CIN, CNSS number or RIB already used by another
+// employee: exports and CNSS declarations would otherwise be rejected later.
+func checkUniqueIdentifiers(ctx context.Context, tx *sql.Tx, employee payroll.Employee) error {
+	id := strings.TrimSpace(employee.ID)
+	checks := []struct {
+		column, value, label string
+	}{
+		{"cin", strings.ToUpper(strings.ReplaceAll(employee.CIN, " ", "")), "Ce CIN"},
+		{"cnss", strings.TrimSpace(employee.CNSS), "Ce numéro CNSS"},
+		{"rib", strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, employee.RIB), "Ce RIB"},
+	}
+	for _, check := range checks {
+		if check.value == "" {
+			continue
+		}
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM employees WHERE `+check.column+` = ? AND id <> ? LIMIT 1`, check.value, id).Scan(&owner)
+		if err == nil {
+			return fmt.Errorf("%s: %s est déjà utilisé par le salarié %s", check.column, check.label, owner)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("contrôle d'unicité: %w", err)
+		}
+	}
+	return nil
+}

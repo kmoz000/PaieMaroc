@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -157,8 +159,9 @@ func Validate(employee Employee) []ValidationIssue {
 	if employee.DaysWorked < 0 || employee.DaysWorked > 30 {
 		add("daysWorked", "Le nombre de jours doit être compris entre 0 et 30.")
 	}
-	if employee.Dependants < 0 || employee.Dependants > 6 {
-		add("dependants", "Le nombre de personnes à charge doit être compris entre 0 et 6.")
+	// The IR relief is capped at 6 dependants (CGI art. 74) but a household may have more.
+	if employee.Dependants < 0 || employee.Dependants > 20 {
+		add("dependants", "Le nombre de personnes à charge doit être compris entre 0 et 20 (réduction d'IR plafonnée à 6).")
 	}
 	if employee.Itemized() {
 		if employee.ExemptCentimes < 0 {
@@ -193,6 +196,42 @@ func Validate(employee Employee) []ValidationIssue {
 	return issues
 }
 
+// ValidateForSave adds data-entry plausibility checks to Validate. They are only
+// applied when an employee is saved, never when an existing payroll is
+// calculated: control characters or oversized names, a worker hired under 15
+// (Code du travail art. 143), and a hire date after the paid month (when Period
+// is set).
+func ValidateForSave(employee Employee) []ValidationIssue {
+	issues := Validate(employee)
+	add := func(field, message string) {
+		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message})
+	}
+	for field, value := range map[string]string{
+		"firstName": employee.FirstName, "lastName": employee.LastName, "jobTitle": employee.JobTitle,
+	} {
+		if utf8.RuneCountInString(value) > 80 {
+			add(field, "80 caractères maximum.")
+		}
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			add(field, "Caractères de contrôle interdits.")
+		}
+	}
+	hire, hireErr := time.Parse("2006-01-02", strings.TrimSpace(employee.HireDate))
+	birth, birthErr := time.Parse("2006-01-02", strings.TrimSpace(employee.BirthDate))
+	if birthErr == nil && birth.Year() < 1900 {
+		add("birthDate", "Date de naissance invraisemblable.")
+	}
+	if hireErr == nil && birthErr == nil && hire.Before(birth.AddDate(15, 0, 0)) {
+		add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).")
+	}
+	if hireErr == nil && len(employee.Period) == 7 {
+		if month, err := time.Parse("2006-01", employee.Period); err == nil && !hire.Before(month.AddDate(0, 1, 0)) {
+			add("hireDate", "La date d'embauche est postérieure au mois de paie.")
+		}
+	}
+	return issues
+}
+
 // Calculate returns the monthly payroll result using the MA-2026 ruleset.
 func Calculate(employee Employee) (Result, error) {
 	if issues := Validate(employee); len(issues) > 0 {
@@ -223,13 +262,14 @@ func calculate(employee Employee) (Result, error) {
 	if employee.CIMRRateBP > 0 {
 		employeeCIMR = percentage(taxableGross, int64(employee.CIMRRateBP))
 		// Standard Moroccan CIMR employer share is 1.3x employee share (e.g., 3% / 3.9% or 6% / 7.8%).
-		employerCIMR = percentage(taxableGross, int64(employee.CIMRRateBP)*13/10)
+		// Employer share = 1.3 × employee rate, without truncating the rate (3.75% → 4.875%).
+		employerCIMR = roundDiv(taxableGross*int64(employee.CIMRRateBP)*13, 100_000)
 	}
 	mutuelleEmployee := employee.MutuelleEmployeeCentimes
 	mutuelleEmployer := employee.MutuelleEmployerCentimes
-	professionalExpense := monthlyProfessionalExpense(taxableGross)
+	professionalExpense := monthlyProfessionalExpense(taxableGross, refDate.Year())
 	netTaxable := max(int64(0), taxableGross-employeeCNSS-employeeAMO-employeeCIMR-mutuelleEmployee-professionalExpense)
-	incomeTaxAnnual := annualIncomeTax(netTaxable * 12)
+	incomeTaxAnnual := annualIncomeTax(netTaxable*12, refDate.Year())
 	// CGI art. 74: per-dependant reduction (year-dependent), capped at 6 dependants.
 	familyReliefAnnual := int64(min(employee.Dependants, 6)) * familyReliefPerDependantAnnual(refDate.Year())
 	incomeTax := max(int64(0), roundDiv(incomeTaxAnnual-familyReliefAnnual, 12))
@@ -341,7 +381,24 @@ func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 	return result, issues
 }
 
-func annualIncomeTax(taxableAnnual int64) int64 {
+func annualIncomeTax(taxableAnnual int64, year int) int64 {
+	if year <= 2024 {
+		// Barème in force from 2010 to 2024 (before LF 2025).
+		switch {
+		case taxableAnnual <= 3_000_000:
+			return 0
+		case taxableAnnual <= 5_000_000:
+			return percentage(taxableAnnual, 1_000) - 300_000
+		case taxableAnnual <= 6_000_000:
+			return percentage(taxableAnnual, 2_000) - 800_000
+		case taxableAnnual <= 8_000_000:
+			return percentage(taxableAnnual, 3_000) - 1_400_000
+		case taxableAnnual <= 18_000_000:
+			return percentage(taxableAnnual, 3_400) - 1_720_000
+		default:
+			return percentage(taxableAnnual, 3_800) - 2_440_000
+		}
+	}
 	switch {
 	case taxableAnnual <= 4_000_000:
 		return 0
@@ -358,8 +415,12 @@ func annualIncomeTax(taxableAnnual int64) int64 {
 	}
 }
 
-func monthlyProfessionalExpense(taxableGross int64) int64 {
+func monthlyProfessionalExpense(taxableGross int64, year int) int64 {
 	annualGross := taxableGross * 12
+	if year <= 2022 {
+		// Before LF 2023: 20 % capped at 30 000 MAD a year.
+		return roundDiv(min(percentage(annualGross, 2_000), 3_000_000), 12)
+	}
 	rateBasisPoints := int64(3_500)
 	if annualGross > 7_800_000 {
 		rateBasisPoints = 2_500
@@ -407,10 +468,18 @@ func SeniorityYears(hireDate, refDate string) int {
 		return 0
 	}
 	years := ref.Year() - hire.Year()
-	if ref.Month() < hire.Month() || (ref.Month() == hire.Month() && ref.Day() < hire.Day()) {
+	hireDay := hire.Day()
+	if hire.Month() == time.February && hireDay == 29 && !isLeapYear(ref.Year()) {
+		hireDay = 28 // a 29 February hire completes its year on 28 February in common years
+	}
+	if ref.Month() < hire.Month() || (ref.Month() == hire.Month() && ref.Day() < hireDay) {
 		years--
 	}
 	return max(0, years)
+}
+
+func isLeapYear(year int) bool {
+	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
 // SeniorityRateBasisPoints returns the Moroccan Code du travail Art. 350 seniority bonus rate in basis points.

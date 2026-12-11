@@ -40,7 +40,7 @@ func TestAppEmployeeLifecycleThroughWailsBoundary(t *testing.T) {
 
 	employee := payroll.Employee{
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
-		CNSS: "123456789", RIB: "011780000012345678901234", DaysWorked: 26,
+		CNSS: "123456789", RIB: "011780000012345678901296", DaysWorked: 26,
 		Dependants: 1, GrossCentimes: 800_000,
 	}
 	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
@@ -102,8 +102,8 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 		t.Fatal(err)
 	}
 	employees := []payroll.Employee{
-		{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764721", RIB: "011780000012345678901234", DaysWorked: 26, GrossCentimes: 800_000},
-		{ID: "EMP-0002", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", RIB: "022780000098765432109876", DaysWorked: 20, GrossCentimes: 500_000},
+		{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764721", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000},
+		{ID: "EMP-0002", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", RIB: "022780000098765432109887", DaysWorked: 20, GrossCentimes: 500_000},
 	}
 	for _, employee := range employees {
 		if err := app.SavePeriodEmployee("2026-10", employee); err != nil {

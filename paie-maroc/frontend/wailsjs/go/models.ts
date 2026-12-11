@@ -523,6 +523,22 @@ export namespace hrdocs {
 	        this.html = source["html"];
 	    }
 	}
+	export class Placeholder {
+	    key: string;
+	    label: string;
+	    example: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Placeholder(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.label = source["label"];
+	        this.example = source["example"];
+	    }
+	}
 	export class STCInput {
 	    hireDate: string;
 	    exitDate: string;
@@ -583,6 +599,28 @@ export namespace hrdocs {
 	        this.other = source["other"];
 	        this.advances = source["advances"];
 	        this.total = source["total"];
+	    }
+	}
+	export class Template {
+	    id: string;
+	    title: string;
+	    body: string;
+	    needsExitDate: boolean;
+	    builtin: boolean;
+	    modified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Template(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.body = source["body"];
+	        this.needsExitDate = source["needsExitDate"];
+	        this.builtin = source["builtin"];
+	        this.modified = source["modified"];
 	    }
 	}
 
@@ -670,6 +708,38 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class BackupCandidate {
+	    path: string;
+	    info: store.BackupInfo;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupCandidate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.info = this.convertValues(source["info"], store.BackupInfo);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class CNSSResult {
 	    path: string;
 	    imported: number;
@@ -693,6 +763,38 @@ export namespace main {
 	        this.grossCentimes = source["grossCentimes"];
 	        this.cappedCentimes = source["cappedCentimes"];
 	    }
+	}
+	export class DocumentTemplateCatalog {
+	    templates: hrdocs.Template[];
+	    placeholders: hrdocs.Placeholder[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DocumentTemplateCatalog(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.templates = this.convertValues(source["templates"], hrdocs.Template);
+	        this.placeholders = this.convertValues(source["placeholders"], hrdocs.Placeholder);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ExportInput {
 	    format: string;
@@ -898,6 +1000,33 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
+	    }
+	}
+
+}
+
+export namespace osperm {
+	
+	export class Check {
+	    id: string;
+	    label: string;
+	    status: string;
+	    detail: string;
+	    actionLabel?: string;
+	    canRequest: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Check(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.status = source["status"];
+	        this.detail = source["detail"];
+	        this.actionLabel = source["actionLabel"];
+	        this.canRequest = source["canRequest"];
 	    }
 	}
 
@@ -1542,6 +1671,22 @@ export namespace store {
 	        this.professionalExpense = source["professionalExpense"];
 	    }
 	}
+	export class BackupInfo {
+	    employees: number;
+	    periods: number;
+	    lastMonth: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employees = source["employees"];
+	        this.periods = source["periods"];
+	        this.lastMonth = source["lastMonth"];
+	    }
+	}
 	export class Bucket {
 	    label: string;
 	    count: number;
@@ -1749,6 +1894,24 @@ export namespace store {
 		    }
 		    return a;
 		}
+	}
+	export class DemoSeedResult {
+	    employees: number;
+	    periods: string[];
+	    sites: number;
+	    leaves: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DemoSeedResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employees = source["employees"];
+	        this.periods = source["periods"];
+	        this.sites = source["sites"];
+	        this.leaves = source["leaves"];
+	    }
 	}
 	export class ImportStats {
 	    imported: number;

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,11 +190,34 @@ func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (i
 	}
 	defer tx.Rollback()
 
+	// A remote site is only trusted for its own employees: an employee that
+	// already belongs locally to another site (identity, RIB, salary) is never
+	// overwritten, and new employees are attached to the origin site.
+	origin := strings.TrimSpace(snap.OriginSiteID)
+	if origin == "" {
+		return 0, errors.New("instantané de synchronisation sans site d'origine")
+	}
+	siteOf := func(employeeID string) (string, bool, error) {
+		var site string
+		err := tx.QueryRowContext(ctx, `SELECT site_id FROM employees WHERE id = ?`, strings.TrimSpace(employeeID)).Scan(&site)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return site, err == nil, err
+	}
 	applied := 0
 	for _, emp := range snap.Employees {
 		if issues := payroll.Validate(emp); len(issues) > 0 {
 			continue
 		}
+		local, exists, err := siteOf(emp.ID)
+		if err != nil {
+			return applied, err
+		}
+		if exists && local != origin {
+			continue
+		}
+		emp.SiteID = origin
 		if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(emp)...); err != nil {
 			return applied, err
 		}
@@ -206,6 +230,12 @@ func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (i
 		if n.Code == "" {
 			continue
 		}
+		if local, exists, err := siteOf(n.EmployeeID); err != nil {
+			return applied, err
+		} else if !exists || local != origin {
+			continue
+		}
+		n.SiteID = origin
 		if _, err := tx.ExecContext(ctx, `INSERT INTO navette_entries (site_id, month, employee_id, day, code)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(month, employee_id, day) DO UPDATE SET

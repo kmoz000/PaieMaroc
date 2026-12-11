@@ -16,7 +16,7 @@ import (
 
 // GetCompanySettings returns the employer identity and Sage accounting mapping.
 func (app *App) GetCompanySettings() (store.CompanySettings, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModule(modulesCompany...); err != nil {
 		return store.CompanySettings{}, err
 	}
 	return app.store.GetCompanySettings(app.ctx)
@@ -37,7 +37,7 @@ func (app *App) DefaultSageConfig() exporter.SageConfig {
 
 // GetDashboard returns workforce distributions and payroll trends for the last months.
 func (app *App) GetDashboard(months int) (store.Dashboard, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesDashboard...); err != nil {
 		return store.Dashboard{}, err
 	}
 	return app.store.Dashboard(app.ctx, months)
@@ -45,7 +45,11 @@ func (app *App) GetDashboard(months int) (store.Dashboard, error) {
 
 // GetEmployeeCumuls returns year-to-date payroll totals for a payslip.
 func (app *App) GetEmployeeCumuls(period, employeeID string) (store.Cumuls, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	user, err := app.requireAnyModule(modulesEmployeeData...)
+	if err != nil {
+		return store.Cumuls{}, err
+	}
+	if err := app.requireEmployeeSite(user, employeeID); err != nil {
 		return store.Cumuls{}, err
 	}
 	return app.store.EmployeeCumuls(app.ctx, period, employeeID)
@@ -64,7 +68,7 @@ func (app *App) sageConfig() exporter.SageConfig {
 
 // GetAnnualSummary returns the yearly per-employee totals (basis of the état 9421).
 func (app *App) GetAnnualSummary(year string) ([]store.AnnualRow, error) {
-	if _, err := app.requireAuthenticated(); err != nil {
+	if _, err := app.requireAnyModuleAllSites(modulesEmployeeData...); err != nil {
 		return nil, err
 	}
 	return app.store.AnnualSummary(app.ctx, year)
@@ -79,23 +83,8 @@ func (app *App) SaveAnnualSummary(year string) (string, error) {
 	if len(rows) == 0 {
 		return "", errors.New("aucune paie enregistrée pour cette année")
 	}
-	var buf bytes.Buffer
-	buf.Write([]byte{0xEF, 0xBB, 0xBF})
-	writer := csv.NewWriter(&buf)
-	writer.Comma = ';'
-	writer.UseCRLF = true
-	amount := func(c int64) string { return strings.Replace(fmt.Sprintf("%.2f", float64(c)/100), ".", ",", 1) }
-	_ = writer.Write([]string{"Matricule", "Nom", "Prénom", "CIN", "N° CNSS", "Adresse", "Mois", "Jours",
-		"Salaire brut", "Éléments exonérés", "Base CNSS", "Cotisations salariales", "Frais professionnels",
-		"Net imposable", "Réduction charges de famille", "IR retenu", "Net payé", "Charges patronales"})
-	for _, r := range rows {
-		_ = writer.Write([]string{r.EmployeeID, r.LastName, r.FirstName, r.CIN, r.CNSS, r.Address,
-			fmt.Sprint(r.Months), fmt.Sprint(r.DaysWorked), amount(r.Gross), amount(r.Exempt), amount(r.CNSSBase),
-			amount(r.EmployeeSocial), amount(r.ProfessionalExpense), amount(r.NetTaxable), amount(r.FamilyRelief),
-			amount(r.IncomeTax), amount(r.NetPay), amount(r.EmployerCharges)})
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
+	content, err := buildAnnualSummaryCSV(rows)
+	if err != nil {
 		return "", err
 	}
 	path, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
@@ -108,8 +97,43 @@ func (app *App) SaveAnnualSummary(year string) (string, error) {
 	if path == "" {
 		return "", errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+	if err := os.WriteFile(path, content, 0o600); err != nil {
 		return "", fmt.Errorf("écriture de l'état annuel: %w", err)
 	}
 	return path, nil
+}
+
+// LoadDemoData seeds an empty database with a realistic demo company (administrators only).
+func (app *App) LoadDemoData(employeeCount int) (store.DemoSeedResult, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return store.DemoSeedResult{}, err
+	}
+	return app.store.LoadDemoData(app.ctx, employeeCount, nil)
+}
+
+// buildAnnualSummaryCSV renders the annual statement for Excel (BOM, ";"); free
+// text cells are neutralised against spreadsheet formulas.
+func buildAnnualSummaryCSV(rows []store.AnnualRow) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+	writer := csv.NewWriter(&buf)
+	writer.Comma = ';'
+	writer.UseCRLF = true
+	amount := func(c int64) string { return strings.Replace(fmt.Sprintf("%.2f", float64(c)/100), ".", ",", 1) }
+	_ = writer.Write([]string{"Matricule", "Nom", "Prénom", "CIN", "N° CNSS", "Adresse", "Mois", "Jours",
+		"Salaire brut", "Éléments exonérés", "Base CNSS", "Cotisations salariales", "Frais professionnels",
+		"Net imposable", "Réduction charges de famille", "IR retenu", "Net payé", "Charges patronales"})
+	for _, r := range rows {
+		_ = writer.Write([]string{safeAttendanceSpreadsheetCell(r.EmployeeID), safeAttendanceSpreadsheetCell(r.LastName),
+			safeAttendanceSpreadsheetCell(r.FirstName), safeAttendanceSpreadsheetCell(r.CIN),
+			safeAttendanceSpreadsheetCell(r.CNSS), safeAttendanceSpreadsheetCell(r.Address),
+			fmt.Sprint(r.Months), fmt.Sprint(r.DaysWorked), amount(r.Gross), amount(r.Exempt), amount(r.CNSSBase),
+			amount(r.EmployeeSocial), amount(r.ProfessionalExpense), amount(r.NetTaxable), amount(r.FamilyRelief),
+			amount(r.IncomeTax), amount(r.NetPay), amount(r.EmployerCharges)})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

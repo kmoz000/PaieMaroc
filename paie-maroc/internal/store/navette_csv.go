@@ -51,7 +51,7 @@ func BuildNavetteCSV(siteName, month string, rows []NavetteRow) (string, error) 
 	writer.UseCRLF = true
 
 	title := strings.TrimSpace(strings.ToUpper(siteName) + " " + navetteMonthNames[monthIndex-1] + " " + month[:4])
-	records := [][]string{line(title), line(append([]string{"LEGENDE"}, navetteLegend...)...)}
+	records := [][]string{line(safeNavetteCell(title)), line(append([]string{"LEGENDE"}, navetteLegend...)...)}
 	weekdays := line("", "")
 	header := line("NOM & PRENOM", "JR Repos")
 	for day := 1; day <= lastDay; day++ {
@@ -65,7 +65,7 @@ func BuildNavetteCSV(siteName, month string, rows []NavetteRow) (string, error) 
 	totals := NavetteCounts{}
 	for _, row := range rows {
 		counts := SummarizeNavetteDays(row.Days)
-		record := line(row.EmployeeName, row.RestDay)
+		record := line(safeNavetteCell(row.EmployeeName), safeNavetteCell(row.RestDay))
 		for day := 1; day <= lastDay; day++ {
 			record[1+day] = row.Days[day]
 		}
@@ -91,6 +91,16 @@ func BuildNavetteCSV(siteName, month string, rows []NavetteRow) (string, error) 
 		return "", err
 	}
 	return buffer.String(), nil
+}
+
+// safeNavetteCell neutralises spreadsheet formulas in free-text cells (names, site
+// title): the navette is meant to be opened in Excel.
+func safeNavetteCell(value string) string {
+	trimmed := strings.TrimLeft(value, " \t\r\n")
+	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + value
+	}
+	return value
 }
 
 func countCells(counts NavetteCounts, employeeID string) []string {
@@ -126,7 +136,10 @@ func ParseNavetteCSV(content string, lastDay int) ([]NavetteCSVRow, error) {
 	}
 	headerIndex := -1
 	for i, record := range records {
-		if len(record) > 0 && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(record[0])), "NOM") {
+		// The header starts with "NOM…" and also carries the day columns: a site
+		// title such as "NOMAD RIAD OCTOBRE 2026" must not be taken for it.
+		if len(record) > 0 && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(record[0])), "NOM") &&
+			hasDayColumn(record[1:]) {
 			headerIndex = i
 			break
 		}
@@ -298,6 +311,15 @@ func employeeNameKeys(ctx context.Context, tx *sql.Tx, employeeID string) ([]str
 func containsString(values []string, target string) bool {
 	for _, value := range values {
 		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDayColumn(cells []string) bool {
+	for _, cell := range cells {
+		if day, err := strconv.Atoi(strings.TrimSpace(cell)); err == nil && day >= 1 && day <= 31 {
 			return true
 		}
 	}
