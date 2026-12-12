@@ -174,7 +174,9 @@ func ExtractTree(r io.Reader, rootName, dest string) error {
 			}
 		case tar.TypeSymlink:
 			resolved := path.Join(path.Dir(path.Join(rootName, rel)), header.Linkname)
-			if path.IsAbs(header.Linkname) || (resolved != rootName && !strings.HasPrefix(resolved, rootName+"/")) {
+			// Archive links always use "/"; a backslash or drive letter would be
+			// read as one opaque name here but as a path on Windows.
+			if path.IsAbs(header.Linkname) || strings.ContainsAny(header.Linkname, "\\:") || (resolved != rootName && !strings.HasPrefix(resolved, rootName+"/")) {
 				return fmt.Errorf("lien symbolique hors du paquet: %s -> %s", header.Name, header.Linkname)
 			}
 			if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {

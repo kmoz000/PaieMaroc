@@ -318,7 +318,7 @@ func extractTxz(archive, target string) error {
 				return closeErr
 			}
 		case tar.TypeSymlink:
-			if filepath.IsAbs(header.Linkname) || strings.Contains(header.Linkname, "..") {
+			if filepath.IsAbs(header.Linkname) || strings.HasPrefix(header.Linkname, "/") || strings.ContainsAny(header.Linkname, "\\:") || strings.Contains(header.Linkname, "..") {
 				return fmt.Errorf("lien symbolique refusé: %s", header.Name)
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
