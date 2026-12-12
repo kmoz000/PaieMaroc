@@ -455,11 +455,22 @@ func (server *Server) ensureDatabase(ctx context.Context, name string) error {
 	return err
 }
 
+// run captures output through a temporary file rather than a pipe: pg_ctl
+// start leaves the postmaster holding inherited handles, and on Windows a pipe
+// would keep Wait blocked for as long as the server runs.
 func (server *Server) run(ctx context.Context, name string, args ...string) (string, error) {
+	output, err := os.CreateTemp("", "paiemaroc-pg-*.log")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(output.Name())
+	defer output.Close()
 	command := exec.CommandContext(ctx, name, args...)
 	hideWindow(command)
-	out, err := command.CombinedOutput()
-	return string(out), err
+	command.Stdout, command.Stderr = output, output
+	runErr := command.Run()
+	raw, _ := os.ReadFile(output.Name())
+	return string(raw), runErr
 }
 
 func (server *Server) logTail() string {

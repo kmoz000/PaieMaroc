@@ -210,7 +210,9 @@ func TestExtractTreeRefusesEscapes(t *testing.T) {
 	dir := t.TempDir()
 	evil := filepath.Join(dir, "evil.app")
 	os.MkdirAll(evil, 0o755)
-	os.Symlink("../../outside", filepath.Join(evil, "link"))
+	if err := os.Symlink("../../outside", filepath.Join(evil, "link")); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
 	var archive bytes.Buffer
 	if err := WriteTree(evil, "PaieMaroc.app", &archive); err != nil {
 		t.Fatal(err)

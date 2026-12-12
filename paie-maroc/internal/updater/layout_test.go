@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -34,7 +35,8 @@ func TestDetectLayout(t *testing.T) {
 		{"windows arm64", filepath.Join(winDir, "PaieMaroc.exe"), "windows", "arm64", ModeDisabled, ""},
 		{"linux deb", "/usr/bin/paie-maroc", "linux", "amd64", ModeNotice, ""},
 	}
-	if os.Geteuid() != 0 {
+	// Directory permission bits are not enforced on Windows.
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		cases = append(cases, struct {
 			name, exe, goos, goarch string
 			mode                    Mode
