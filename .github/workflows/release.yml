@@ -4,6 +4,19 @@ on:
   push:
     tags:
       - "v*.*.*"
+  # Manual run: dry_run (default) builds and tests everything, MSIX included,
+  # without creating the GitHub release or uploading anything to R2. A
+  # non-dry run publishes only when started on a v*.*.* tag.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Construire sans publier (ni release GitHub ni R2)"
+        type: boolean
+        default: true
+      version:
+        description: "Version x.y.z des paquets lors d'un essai depuis une branche"
+        type: string
+        default: "0.0.1"
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,6 +28,10 @@ permissions:
   attestations: write
 
 env:
+  # Tag of the release: the pushed tag, or v<inputs.version> for a manual
+  # run from a branch. Tag pushes behave exactly as before.
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', inputs.version) }}
+  PUBLISH: ${{ github.event_name == 'push' || (github.ref_type == 'tag' && !inputs.dry_run) }}
   WAILS_VERSION: v2.15.0
   NODE_OPTIONS: --max-old-space-size=4096
 
@@ -52,9 +69,9 @@ jobs:
       - name: Valider la version
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag invalide: $GITHUB_REF_NAME (format attendu: v1.2.3)" >&2
+            echo "Tag invalide: $RELEASE_TAG (format attendu: v1.2.3)" >&2
             exit 1
           fi
 
@@ -142,12 +159,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $version = $env:RELEASE_TAG.TrimStart('v')
           wails build -clean -trimpath -nsis -installscope user -ldflags "-X main.version=$version" -o PaieMaroc.exe
           $installers = @(Get-ChildItem build/bin/*-installer.exe)
           if ($installers.Count -ne 1) { throw "Installateur NSIS introuvable ou ambigu." }
           $installer = $installers[0]
-          Rename-Item $installer.FullName "PaieMaroc-$env:GITHUB_REF_NAME-Windows-x64-SELF-SIGNED-Setup.exe"
+          Rename-Item $installer.FullName "PaieMaroc-$env:RELEASE_TAG-Windows-x64-SELF-SIGNED-Setup.exe"
           # The exe signed by NSIS (ephemeral certificate, cannot be rebuilt)
           # is the update payload and the base of future patches: keep it.
           & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" (Resolve-Path build/bin/PaieMaroc.exe).Path -VerifyOnly
@@ -212,6 +229,160 @@ jobs:
             throw "L'exécutable existe encore après désinstallation."
           }
 
+      # MSIX (managed / silent deployment, updated by Windows App Installer).
+      # Signed with the stable self-signed certificate; skipped without it.
+      - name: Préparer le certificat MSIX
+        id: msix
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSIX_CERT_PFX_B64: ${{ secrets.MSIX_CERT_PFX_B64 }}
+          MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:MSIX_CERT_PFX_B64) -or [string]::IsNullOrEmpty($env:MSIX_CERT_PASSWORD)) {
+            Write-Host "::notice::Secrets MSIX_CERT_PFX_B64 / MSIX_CERT_PASSWORD absents : paquet MSIX ignoré."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+          $publicCer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\PaieMaroc.cer'
+          if (-not (Test-Path $publicCer -PathType Leaf)) {
+            throw "build/windows/PaieMaroc.cer est absent du dépôt : il doit être publié avec les paquets."
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'paie-maroc-msix.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_CERT_PFX_B64))
+          $signer = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MSIX_CERT_PASSWORD)
+          $public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCer)
+          if ($signer.Thumbprint -ne $public.Thumbprint) {
+            throw "PaieMaroc.cer ne correspond pas au certificat MSIX_CERT_PFX_B64 ($($public.Thumbprint) / $($signer.Thumbprint))."
+          }
+          if (-not $signer.HasPrivateKey) { throw "Le PFX MSIX ne contient pas de clé privée." }
+          if ($signer.NotAfter -lt (Get-Date).AddDays(30)) {
+            Write-Host "::warning::Le certificat MSIX expire le $($signer.NotAfter.ToString('yyyy-MM-dd'))."
+          }
+          Write-Host "Éditeur MSIX : $($signer.Subject)"
+          "PAIEMAROC_MSIX_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PAIEMAROC_MSIX_PUBLISHER=$($signer.Subject)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Construire et signer le paquet MSIX
+        if: runner.os == 'Windows' && steps.msix.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          function Find-SdkTool([string] $name) {
+            $tool = Get-ChildItem $kits -Recurse -Filter $name -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq 'x64' -and $_.Directory.Parent.Name -match '^10\.' } |
+              Sort-Object { [version] $_.Directory.Parent.Name } -Descending |
+              Select-Object -First 1
+            if ($null -eq $tool) { throw "$name introuvable dans le SDK Windows." }
+            Write-Host "$name : $($tool.FullName)"
+            return $tool.FullName
+          }
+          $makeappx = Find-SdkTool 'makeappx.exe'
+          $makepri = Find-SdkTool 'makepri.exe'
+          $signtool = Find-SdkTool 'signtool.exe'
+
+          # Package layout: the exact signed exe of this build (= update
+          # payload), the bundled PostgreSQL archive next to it (FindArchive
+          # reads it in place; extraction goes to ProgramData), the assets.
+          $layout = Join-Path $env:RUNNER_TEMP 'msix-layout'
+          Remove-Item $layout -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path (Join-Path $layout 'postgres') | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe') (Join-Path $layout 'PaieMaroc.exe')
+          Copy-Item $env:PAIEMAROC_PG_ARCHIVE (Join-Path $layout 'postgres\postgres-windows-x86_64.txz')
+          Copy-Item build/windows/msix/Assets (Join-Path $layout 'Assets') -Recurse
+          $publisher = [System.Security.SecurityElement]::Escape($env:PAIEMAROC_MSIX_PUBLISHER)
+          $manifest = (Get-Content build/windows/msix/AppxManifest.xml -Raw -Encoding UTF8).
+            Replace('__VERSION__', "$version.0").Replace('__PUBLISHER__', $publisher)
+          [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
+
+          # resources.pri resolves the qualified assets (targetsize-44_altform-unplated).
+          $priconfig = Join-Path $env:RUNNER_TEMP 'priconfig.xml'
+          & $makepri createconfig /cf $priconfig /dq fr-FR /pv 10.0.0 /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri createconfig a échoué." }
+          & $makepri new /pr $layout /cf $priconfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri new a échoué." }
+
+          $out = Join-Path $env:RUNNER_TEMP 'msix-out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $msix = Join-Path $out "PaieMaroc-$env:RELEASE_TAG-Windows-x64.msix"
+          & $makeappx pack /d $layout /p $msix /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack a échoué." }
+
+          $signed = $false
+          for ($attempt = 1; $attempt -le 5 -and -not $signed; $attempt++) {
+            & $signtool sign /fd SHA256 /f $env:PAIEMAROC_MSIX_PFX /p $env:MSIX_CERT_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 $msix
+            if ($LASTEXITCODE -eq 0) { $signed = $true } else {
+              Write-Host "Signature MSIX échouée (tentative $attempt/5), nouvel essai dans 15 s…"
+              Start-Sleep -Seconds 15
+            }
+          }
+          if (-not $signed) { throw "Impossible de signer le paquet MSIX." }
+          "PAIEMAROC_MSIX=$msix" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Vérifier et tester le paquet MSIX
+        if: runner.os == 'Windows' && steps.msix.outputs.enabled == 'true'
+        # Windows PowerShell: the Appx module is native there.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signtool = (Get-ChildItem $kits -Recurse -Filter signtool.exe |
+            Where-Object { $_.Directory.Name -eq 'x64' -and $_.Directory.Parent.Name -match '^10\.' } |
+            Sort-Object { [version] $_.Directory.Parent.Name } -Descending | Select-Object -First 1).FullName
+          $cer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\PaieMaroc.cer'
+          $thumbprint = ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)).Thumbprint
+          # signtool /pa needs a trusted root: trust the self-signed
+          # certificate as a root only for this check (ephemeral runner).
+          $root = Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root
+          try {
+            # Windows PowerShell turns native stderr into errors under 'Stop'.
+            $ErrorActionPreference = 'Continue'
+            $verification = @(& $signtool verify /pa /v $env:PAIEMAROC_MSIX 2>&1)
+            $verifyExitCode = $LASTEXITCODE
+          } finally {
+            $ErrorActionPreference = 'Stop'
+            Remove-Item -Path "Cert:\LocalMachine\Root\$($root.Thumbprint)" -Force
+          }
+          $verification | ForEach-Object { Write-Host $_ }
+          if ($verifyExitCode -ne 0) { throw "signtool verify /pa a échoué." }
+          if ((($verification -join '') -replace '\s', '') -notmatch [regex]::Escape($thumbprint)) {
+            throw "Le paquet MSIX n'est pas signé par PaieMaroc.cer ($thumbprint)."
+          }
+
+          # The IT trust step from the README (TrustedPeople only), then a real install.
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+
+          Add-AppxPackage -Path $env:PAIEMAROC_MSIX
+          $package = Get-AppxPackage -Name 'PaieMaroc*' | Select-Object -First 1
+          if ($null -eq $package) { throw "Le paquet MSIX n'est pas installé." }
+          Write-Host "Installé : $($package.PackageFullName) → $($package.InstallLocation)"
+          $expected = $env:RELEASE_TAG.TrimStart('v') + '.0'
+          if ($package.Version -ne $expected) { throw "Version installée $($package.Version), attendue $expected." }
+          $exe = Join-Path $package.InstallLocation 'PaieMaroc.exe'
+          if (-not (Test-Path $exe -PathType Leaf)) { throw "Exécutable absent du paquet : $exe" }
+          $payload = Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $payload).Hash) {
+            throw "L'exécutable du paquet MSIX diffère de celui du programme d'installation."
+          }
+          $pg = Join-Path $package.InstallLocation 'postgres\postgres-windows-x86_64.txz'
+          if (-not (Test-Path $pg -PathType Leaf)) { throw "PostgreSQL embarqué absent du paquet : $pg" }
+          Remove-AppxPackage -Package $package.PackageFullName
+          if (Get-AppxPackage -Name 'PaieMaroc*') { throw "Le paquet MSIX est encore installé après suppression." }
+
+      - name: Supprimer le certificat MSIX
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'paie-maroc-msix.pfx'
+          if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          Remove-Item (Join-Path $env:RUNNER_TEMP 'msix-layout') -Recurse -Force -ErrorAction SilentlyContinue
+
       - name: Supprimer le certificat Windows éphémère
         if: runner.os == 'Windows'
         shell: pwsh
@@ -228,7 +399,7 @@ jobs:
 
       - name: Compiler macOS universel
         if: runner.os == 'macOS'
-        run: wails build -clean -trimpath -platform darwin/universal -ldflags "-X main.version=${GITHUB_REF_NAME#v}" -o PaieMaroc
+        run: wails build -clean -trimpath -platform darwin/universal -ldflags "-X main.version=${RELEASE_TAG#v}" -o PaieMaroc
 
       - name: Auto-signer et emballer macOS
         if: runner.os == 'macOS'
@@ -240,7 +411,7 @@ jobs:
           rm -rf frontend/node_modules 2>/dev/null || true
           df -h /
           app="build/bin/PaieMaroc.app"
-          dmg="build/bin/PaieMaroc-${GITHUB_REF_NAME}-macOS-universal-SELF-SIGNED.dmg"
+          dmg="build/bin/PaieMaroc-${RELEASE_TAG}-macOS-universal-SELF-SIGNED.dmg"
           staging="$RUNNER_TEMP/paie-maroc-dmg"
           mkdir -p "$app/Contents/Resources/postgres"
           cp "build/postgres/${{ matrix.pg_archive }}" "$app/Contents/Resources/postgres/"
@@ -273,12 +444,12 @@ jobs:
 
       - name: Compiler Linux
         if: runner.os == 'Linux'
-        run: wails build -clean -trimpath -tags webkit2_41 -ldflags "-X main.version=${GITHUB_REF_NAME#v}" -o paie-maroc
+        run: wails build -clean -trimpath -tags webkit2_41 -ldflags "-X main.version=${RELEASE_TAG#v}" -o paie-maroc
       - name: Construire le paquet Debian
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           package="$RUNNER_TEMP/paie-maroc-package"
           mkdir -p "$package/DEBIAN" "$package/usr/bin" "$package/usr/share/applications" "$package/usr/share/icons/hicolor/512x512/apps"
           cp packaging/linux/control "$package/DEBIAN/control"
@@ -288,8 +459,8 @@ jobs:
           cp "build/postgres/${{ matrix.pg_archive }}" "$package/usr/lib/paie-maroc/postgres/"
           cp packaging/linux/paie-maroc.desktop "$package/usr/share/applications/paie-maroc.desktop"
           cp build/appicon.png "$package/usr/share/icons/hicolor/512x512/apps/paie-maroc.png"
-          dpkg-deb --build --root-owner-group "$package" "build/bin/PaieMaroc-${GITHUB_REF_NAME}-Linux-amd64.deb"
-          dpkg-deb --info "build/bin/PaieMaroc-${GITHUB_REF_NAME}-Linux-amd64.deb"
+          dpkg-deb --build --root-owner-group "$package" "build/bin/PaieMaroc-${RELEASE_TAG}-Linux-amd64.deb"
+          dpkg-deb --info "build/bin/PaieMaroc-${RELEASE_TAG}-Linux-amd64.deb"
           rm build/bin/paie-maroc
 
       - uses: actions/upload-artifact@v7
@@ -304,6 +475,15 @@ jobs:
         with:
           name: update-${{ matrix.artifact }}
           path: ${{ runner.temp }}/update-payload/*
+          if-no-files-found: error
+          retention-days: 7
+
+      # Separate artifact: the GitHub release assets stay exactly as before.
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows' && steps.msix.outputs.enabled == 'true'
+        with:
+          name: windows-msix
+          path: ${{ runner.temp }}/msix-out/*
           if-no-files-found: error
           retention-days: 7
 
@@ -350,11 +530,12 @@ jobs:
         run: cd artifacts && sha256sum * | sort -k2 > SHA256SUMS.txt
       - name: Attester la provenance
         # Provenance attestations are unavailable for user-owned private repositories.
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && env.PUBLISH == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: artifacts/*
       - name: Publier la version
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -368,12 +549,12 @@ jobs:
           Cette release contient l'installateur Windows x64, le DMG macOS
           universel et le paquet Debian x64.
           EOF
-          gh release create "${GITHUB_REF_NAME}" artifacts/* \
+          gh release create "${RELEASE_TAG}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --prerelease \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --title "PaieMaroc ${GITHUB_REF_NAME} · auto-signée"
+            --title "PaieMaroc ${RELEASE_TAG} · auto-signée"
 
   updates:
     name: Publier la mise à jour automatique (R2)
@@ -397,7 +578,10 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         shell: bash
         run: |
-          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
+          if [ "$PUBLISH" != "true" ]; then
+            echo "::notice::Essai (dry run) : publication des mises à jour ignorée."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Secrets R2_* ou UPDATE_SIGNING_KEY absents : publication des mises à jour ignorée."
@@ -424,7 +608,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           payloads="$RUNNER_TEMP/payloads"
           previous="$RUNNER_TEMP/previous"
           dist="$RUNNER_TEMP/dist"
@@ -459,14 +643,14 @@ jobs:
           : > "$notes"
           # Annotated tag message = release notes (French); a lightweight tag
           # would only give the English commit message.
-          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
-            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/-----BEGIN/,$d' > "$notes"
+          if [ "$(git cat-file -t "$RELEASE_TAG")" = "tag" ]; then
+            git tag -l --format='%(contents)' "$RELEASE_TAG" | sed '/-----BEGIN/,$d' > "$notes"
           fi
           if ! grep -q '[^[:space:]]' "$notes"; then
             echo "PaieMaroc $version : corrections et améliorations." > "$notes"
           fi
           "$mkupdate" manifest -version "$version" -notes-file "$notes" -entries "$dist/entries" \
-            -download-page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            -download-page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" \
             -out "$RUNNER_TEMP/manifest.unsigned.json"
           rm -rf "$dist/entries" "$previous"
 
@@ -481,7 +665,7 @@ jobs:
           "$RUNNER_TEMP/mkupdate" sign -in "$RUNNER_TEMP/manifest.unsigned.json" -out "$dist/stable/manifest.json"
           # Fails when the secret does not match the key compiled into the app.
           "$RUNNER_TEMP/mkupdate" verify -in "$dist/stable/manifest.json"
-          cp "$dist/stable/manifest.json" "$dist/releases/${GITHUB_REF_NAME#v}/manifest.json"
+          cp "$dist/stable/manifest.json" "$dist/releases/${RELEASE_TAG#v}/manifest.json"
 
       - name: Envoyer vers R2
         if: steps.gate.outputs.enabled == 'true'
@@ -503,3 +687,179 @@ jobs:
           aws s3 cp "$dist/stable/manifest.json" "s3://$UPDATE_BUCKET/stable/manifest.json" \
             --endpoint-url "$R2_ENDPOINT" --no-progress \
             --cache-control "no-cache" --content-type "application/json"
+
+  downloads:
+    name: Publier les téléchargements (get.valorisystems.com/paie-rh)
+    # After the GitHub release, like the updater. Same R2 bucket, key prefix
+    # paie-rh/, served by a second custom domain.
+    needs: [build, release]
+    runs-on: ubuntu-24.04
+    env:
+      DOWNLOAD_BASE_URL: https://get.valorisystems.com/paie-rh
+      UPDATE_BUCKET: paiemaroc-updates
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: paie-maroc/build/windows/PaieMaroc.cer
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-amd64
+          path: ${{ runner.temp }}/in/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-universal
+          path: ${{ runner.temp }}/in/macos
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-amd64
+          path: ${{ runner.temp }}/in/linux
+      - uses: actions/download-artifact@v8
+        # Absent when the MSIX secrets are not configured.
+        continue-on-error: true
+        with:
+          name: windows-msix
+          path: ${{ runner.temp }}/in/msix
+
+      - name: Préparer latest/ et la copie versionnée
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          tree="$RUNNER_TEMP/paie-rh"
+          versioned="$tree/v$version"
+          latest="$tree/latest"
+          in="$RUNNER_TEMP/in"
+          mkdir -p "$versioned" "$latest"
+          shopt -s nullglob
+          take() { # take <destination name> <glob…>: exactly one match
+            local name="$1"; shift
+            local matches=("$@")
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "Un seul fichier attendu pour $name, trouvé ${#matches[@]}." >&2
+              exit 1
+            fi
+            cp "${matches[0]}" "$versioned/$name"
+          }
+          take PaieMaroc-Windows-x64-Setup.exe "$in"/windows/*-Windows-x64-SELF-SIGNED-Setup.exe
+          take PaieMaroc-macOS-universal.dmg "$in"/macos/*-macOS-universal-SELF-SIGNED.dmg
+          take PaieMaroc-Linux-amd64.deb "$in"/linux/*-Linux-amd64.deb
+          cp paie-maroc/build/windows/PaieMaroc.cer "$versioned/PaieMaroc.cer"
+          msix=("$in"/msix/*-Windows-x64.msix)
+          if [ "${#msix[@]}" -eq 1 ]; then
+            cp "${msix[0]}" "$versioned/PaieMaroc-Windows-x64.msix"
+          else
+            echo "::notice::Pas de paquet MSIX dans cette version : PaieMaroc.appinstaller non généré."
+          fi
+          sums() { # sums <dir>: SHA256SUMS.txt of every other file in dir
+            (cd "$1" && sha256sum -- * | grep -v ' SHA256SUMS.txt$' | sort -k2 > "$RUNNER_TEMP/sums.txt")
+            mv "$RUNNER_TEMP/sums.txt" "$1/SHA256SUMS.txt"
+          }
+          sums "$versioned"
+          cp "$versioned"/* "$latest/"
+
+          if [ -f "$versioned/PaieMaroc-Windows-x64.msix" ]; then
+            # Identity read from the signed package itself, so the
+            # .appinstaller can never drift from it. MainPackage points to the
+            # immutable versioned URL; the .appinstaller lives in latest/.
+            unzip -p "$versioned/PaieMaroc-Windows-x64.msix" AppxManifest.xml > "$RUNNER_TEMP/AppxManifest.xml"
+            python3 -I - "$RUNNER_TEMP/AppxManifest.xml" "$latest/PaieMaroc.appinstaller" \
+              "$DOWNLOAD_BASE_URL/latest/PaieMaroc.appinstaller" \
+              "$DOWNLOAD_BASE_URL/v$version/PaieMaroc-Windows-x64.msix" "$version.0" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from xml.sax.saxutils import quoteattr
+
+          manifest, out, self_uri, msix_uri, expected = sys.argv[1:]
+          ns = {"m": "http://schemas.microsoft.com/appx/manifest/foundation/windows10"}
+          identity = ET.parse(manifest).getroot().find("m:Identity", ns)
+          name, publisher = identity.get("Name"), identity.get("Publisher")
+          version, arch = identity.get("Version"), identity.get("ProcessorArchitecture")
+          if version != expected:
+              sys.exit(f"Version MSIX {version}, attendue {expected}")
+          q = quoteattr
+          xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version={q(version)} Uri={q(self_uri)}>
+            <MainPackage Name={q(name)} Publisher={q(publisher)} Version={q(version)} ProcessorArchitecture={q(arch)} Uri={q(msix_uri)} />
+            <UpdateSettings>
+              <OnLaunch HoursBetweenUpdateChecks="0" ShowPrompt="false" />
+              <AutomaticBackgroundTask />
+              <ForceUpdateFromAnyVersion>false</ForceUpdateFromAnyVersion>
+            </UpdateSettings>
+          </AppInstaller>
+          """
+          ET.fromstring(xml.encode())
+          open(out, "w", encoding="utf-8").write(xml)
+          print(xml)
+          PY
+            sums "$latest"
+          fi
+          find "$tree" -type f -printf '%P %s\n' | sort
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paie-rh-downloads
+          path: ${{ runner.temp }}/paie-rh
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Vérifier la configuration de publication
+        id: gate
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        shell: bash
+        run: |
+          if [ "$PUBLISH" != "true" ]; then
+            echo "::notice::Essai (dry run) : téléchargements non publiés (voir l'artefact paie-rh-downloads)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secrets R2_* absents : publication des téléchargements ignorée."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Envoyer vers R2 (paie-rh/)
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          tree="$RUNNER_TEMP/paie-rh"
+          content_type() {
+            case "$1" in
+              *.msix) echo "application/msix" ;;
+              *.appinstaller) echo "application/appinstaller" ;;
+              *.cer) echo "application/pkix-cert" ;;
+              *.exe) echo "application/vnd.microsoft.portable-executable" ;;
+              *.dmg) echo "application/x-apple-diskimage" ;;
+              *.deb) echo "application/vnd.debian.binary-package" ;;
+              *.txt) echo "text/plain; charset=utf-8" ;;
+              *) echo "application/octet-stream" ;;
+            esac
+          }
+          put() { # put <file> <key> <cache-control>
+            aws s3 cp "$1" "s3://$UPDATE_BUCKET/$2" --endpoint-url "$R2_ENDPOINT" --no-progress \
+              --cache-control "$3" --content-type "$(content_type "$1")"
+          }
+          # Immutable versioned copies first, then latest/ (the .appinstaller,
+          # which points to the versioned package, last of all).
+          for file in "$tree/v$version"/*; do
+            put "$file" "paie-rh/v$version/$(basename "$file")" "public, max-age=31536000, immutable"
+          done
+          for file in "$tree/latest"/*; do
+            [ "$(basename "$file")" = "PaieMaroc.appinstaller" ] && continue
+            put "$file" "paie-rh/latest/$(basename "$file")" "public, max-age=300"
+          done
+          if [ -f "$tree/latest/PaieMaroc.appinstaller" ]; then
+            put "$tree/latest/PaieMaroc.appinstaller" "paie-rh/latest/PaieMaroc.appinstaller" "public, max-age=300"
+          fi

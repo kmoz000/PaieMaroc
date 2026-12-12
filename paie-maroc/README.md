@@ -39,3 +39,53 @@ Les versions publiées (`-ldflags "-X main.version=x.y.z"`, posé par `release.y
 - **Application** : téléchargement en arrière-plan, préparation à côté de l’installation (`PaieMaroc.exe.new`, `PaieMaroc.app.new` vérifié par `codesign`), bandeau « Mise à jour prête — redémarrer ». Le remplacement se fait au redémarrage, en premier dans `main()`; la version précédente est gardée en `.old`. Avant la première ouverture de la base, la nouvelle version sauvegarde la base intacte dans `<données>/sauvegardes-mises-a-jour/`. Si elle n’atteint pas l’état sain (base ouverte + interface chargée) en deux démarrages, l’ancienne version est restaurée et la version fautive n’est plus proposée.
 - **Avis seulement** : Linux (.deb), dossier non modifiable, macOS lancé depuis le DMG ou via App Translocation.
 - **Publication** : job `updates` de `release.yml` avec `go run ./scripts/mkupdate` (`release`, `manifest`, `sign`, `verify`); secrets `UPDATE_SIGNING_KEY` (graine ed25519 base64), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`. Sans ces secrets le job est ignoré. `go run ./scripts/mkupdate keygen` génère une nouvelle paire de clés.
+- **Installation silencieuse des mises à jour** : réglage « Installer les mises à jour automatiquement » (Paramètres › Mises à jour, désactivé par défaut). La mise à jour reste téléchargée, vérifiée (signature + SHA-256), installée au démarrage suivant avec sauvegarde et retour arrière automatiques ; seul le bandeau de redémarrage disparaît. Stratégie IT prioritaire : `HKLM\Software\Policies\PaieMaroc`, DWORD `SilentUpdates` (`1` = imposé, `0` = interdit), sinon la même valeur sous `HKCU`, sinon la variable `PAIEMAROC_SILENT_UPDATES=1|0` (tests). Paramètres affiche alors la stratégie qui contrôle le réglage. Préférence stockée dans `<données>/updates/preferences.json`.
+- **Paquet MSIX** : l’updater intégré est inactif (détection `GetCurrentPackageFullName`) ; Windows App Installer installe les nouvelles versions, Paramètres l’indique avec la version installée.
+
+## Déploiement silencieux (IT)
+
+Téléchargements (noms stables, cache 5 min) : `https://get.valorisystems.com/paie-rh/latest/` — `PaieMaroc-Windows-x64.msix`, `PaieMaroc.appinstaller`, `PaieMaroc-Windows-x64-Setup.exe`, `PaieMaroc-macOS-universal.dmg`, `PaieMaroc-Linux-amd64.deb`, `PaieMaroc.cer`, `SHA256SUMS.txt`. Copies immuables : `https://get.valorisystems.com/paie-rh/vX.Y.Z/` (mêmes noms, sans `.appinstaller`).
+
+Prérequis Windows : WebView2 Runtime (intégré à Windows 11 ; à déployer sur Windows 10, le paquet MSIX ne l’installe pas). MSIX : Windows 10 1903 (build 18362) ou plus récent.
+
+**1. Faire confiance au certificat** (auto-signé, sujet `CN=PaieMaroc, O=PaieMaroc, E=karim@radex.ma, C=MA`, valable 5 ans), une fois par poste, en administrateur — requis pour le MSIX :
+
+```powershell
+certutil -addstore TrustedPeople PaieMaroc.cer
+# ou : Import-Certificate -FilePath PaieMaroc.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+```
+
+**2a. MSIX (recommandé en parc géré)** — mises à jour silencieuses par Windows : à chaque lancement et en tâche de fond toutes les 8 h, sans invite, uniquement vers une version supérieure.
+
+```powershell
+# Utilisateur courant, avec mises à jour automatiques :
+Add-AppxPackage -AppInstallerFile https://get.valorisystems.com/paie-rh/latest/PaieMaroc.appinstaller
+# Tous les utilisateurs (provisionné, administrateur ; installé à la prochaine ouverture de session) :
+Add-AppxProvisionedPackage -Online -PackagePath .\PaieMaroc-Windows-x64.msix -SkipLicense
+# Désinstallation (les données restent dans %APPDATA%\PaieMaroc et %ProgramData%\PaieMaroc) :
+Get-AppxPackage PaieMaroc | Remove-AppxPackage
+```
+
+Un paquet provisionné depuis le fichier `.msix` ne suit pas l’`.appinstaller` : redéployez chaque version, ou lancez `Add-AppxPackage -AppInstallerFile …` par utilisateur (script d’ouverture de session) pour activer la mise à jour automatique.
+
+Intune : le profil « Certificat approuvé » ne propose pas le magasin TrustedPeople (seulement Root/Intermediate) ; importer `PaieMaroc.cer` par un script de plateforme PowerShell exécuté en contexte système (`certutil -addstore TrustedPeople PaieMaroc.cer`), puis publier `PaieMaroc-Windows-x64.msix` comme application métier (*Application métier Windows* / LOB), contexte appareil ou utilisateur. Variante avec mises à jour automatiques : script PowerShell de plateforme exécutant `Add-AppxPackage -AppInstallerFile …` dans le contexte utilisateur. Le premier démarrage demande une fois l’élévation UAC pour enregistrer le service `PaieMarocDB`.
+
+**2b. Installateur .exe (NSIS, par utilisateur, sans droits administrateur)** :
+
+```bat
+:: cmd.exe — installation par défaut dans %LOCALAPPDATA%\Programs\PaieMaroc
+PaieMaroc-Windows-x64-Setup.exe /S
+PaieMaroc-Windows-x64-Setup.exe /S /D=C:\Users\Public\PaieMaroc
+:: /D= toujours en dernier, sans guillemets ; le dossier doit rester modifiable par l'utilisateur (mises à jour)
+"%LOCALAPPDATA%\Programs\PaieMaroc\uninstall.exe" /S
+```
+
+Mises à jour : updater intégré (correctifs signés, remplacement au redémarrage, retour arrière). Pour les installer sans invite sur tout le parc :
+
+```powershell
+reg add HKLM\Software\Policies\PaieMaroc /v SilentUpdates /t REG_DWORD /d 1 /f
+```
+
+N’installez pas les deux variantes sur un même poste : elles partagent les mêmes données.
+
+**Publication** : job `downloads` de `release.yml` (bucket R2 `paiemaroc-updates`, préfixe `paie-rh/` ; copies versionnées en premier, `latest/` ensuite, `.appinstaller` en dernier). Le MSIX est construit et signé sous Windows avec `MSIX_CERT_PFX_B64` / `MSIX_CERT_PASSWORD` (sans eux : ignoré) ; l’éditeur (`Publisher`) est lu dans le certificat. Essai sans publication : `gh workflow run release.yml --ref <branche> -f dry_run=true` (artefacts `windows-msix` et `paie-rh-downloads`).

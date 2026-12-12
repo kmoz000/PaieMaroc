@@ -386,6 +386,10 @@ export function SetDefaultPrinter(arg1) {
   return window['go']['main']['App']['SetDefaultPrinter'](arg1);
 }
 
+export function SetSilentUpdates(arg1) {
+  return window['go']['main']['App']['SetSilentUpdates'](arg1);
+}
+
 export function SetUserEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetUserEnabled'](arg1, arg2);
 }

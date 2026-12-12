@@ -252,8 +252,14 @@ func FindArchive() string {
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Dir(exe)
-	name := ArchiveName(runtime.GOOS, runtime.GOARCH)
+	return findArchiveNear(filepath.Dir(exe), ArchiveName(runtime.GOOS, runtime.GOARCH))
+}
+
+// findArchiveNear looks for the bundled archive relative to the executable's
+// folder: postgres\ next to the exe (NSIS install, and the MSIX package
+// folder under WindowsApps, read-only — extraction goes to ProgramData),
+// Contents/Resources/postgres in a macOS bundle, the Debian location.
+func findArchiveNear(dir, name string) string {
 	for _, candidate := range []string{
 		filepath.Join(dir, "postgres", name),
 		filepath.Join(dir, "..", "Resources", "postgres", name),

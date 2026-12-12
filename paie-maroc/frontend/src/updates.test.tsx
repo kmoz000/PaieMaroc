@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { describeUpdate, formatCheckDate, UpdateBannerView, type UpdateStatus } from "./updates";
+import { describeUpdate, formatCheckDate, isManagedByWindows, UpdateBannerView, UpdatesPanelView, type UpdateStatus } from "./updates";
 
 const base: UpdateStatus = { enabled: true, currentVersion: "1.0.0", mode: "swap", state: "idle" };
 
@@ -41,5 +41,53 @@ describe("updates", () => {
     );
     expect(screen.getByText(/1\.1\.0 n’a pas démarré correctement/)).toBeTruthy();
     expect(screen.getByText(/avant\.paiebak/)).toBeTruthy();
+  });
+});
+
+describe("silent updates and MSIX", () => {
+  const noop = () => undefined;
+
+  it("hides the restart banner when updates install silently, but keeps the rollback notice", () => {
+    const ready: UpdateStatus = { ...base, state: "ready", availableVersion: "1.1.0", silentUpdates: true };
+    const { rerender } = render(<UpdateBannerView status={ready} busy={false} error="" onRestart={noop} onLater={noop} />);
+    expect(screen.queryByText("Mise à jour prête — redémarrer")).toBeNull();
+    expect(describeUpdate(ready)).toContain("automatiquement au prochain démarrage");
+    rerender(
+      <UpdateBannerView status={{ ...base, silentUpdates: true, rolledBackFrom: "1.1.0" }} busy={false} error="" onRestart={noop} onLater={noop} />,
+    );
+    expect(screen.getByText(/n’a pas démarré correctement/)).toBeTruthy();
+  });
+
+  it("toggles the user setting", () => {
+    const onSilent = vi.fn();
+    render(<UpdatesPanelView status={base} busy={false} message="" onCheck={noop} onSilent={onSilent} onRestart={noop} />);
+    const box = screen.getByLabelText("Installer les mises à jour automatiquement") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(onSilent).toHaveBeenCalledWith(true);
+  });
+
+  it("shows when an IT policy controls the setting", () => {
+    render(
+      <UpdatesPanelView status={{ ...base, silentUpdates: true, silentUpdatesPolicy: "stratégie machine (HKLM)" }}
+        busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />,
+    );
+    const box = screen.getByLabelText("Installer les mises à jour automatiquement") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(true);
+    expect(screen.getByText(/imposé par votre service informatique \(stratégie machine \(HKLM\)\)/)).toBeTruthy();
+  });
+
+  it("leaves MSIX updates to Windows", () => {
+    const managed: UpdateStatus = {
+      ...base, enabled: false, mode: "managed", state: "disabled", currentVersion: "1.2.3",
+      reason: "Mises à jour gérées par Windows (App Installer) : PaieMaroc est installé en paquet MSIX.",
+    };
+    expect(isManagedByWindows(managed)).toBe(true);
+    render(<UpdatesPanelView status={managed} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);
+    expect(screen.getByText(/gérées par Windows/)).toBeTruthy();
+    expect(screen.getByText("1.2.3")).toBeTruthy();
+    expect(screen.queryByText("Rechercher maintenant")).toBeNull();
+    expect(screen.queryByLabelText("Installer les mises à jour automatiquement")).toBeNull();
   });
 });

@@ -205,6 +205,8 @@ export function SaveSite(arg1:store.Site):Promise<store.Site>;
 
 export function SetDefaultPrinter(arg1:string):Promise<main.PrinterState>;
 
+export function SetSilentUpdates(arg1:boolean):Promise<updater.Status>;
+
 export function SetUserEnabled(arg1:number,arg2:boolean):Promise<void>;
 
 export function SetUserPaused(arg1:number,arg2:boolean):Promise<void>;

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-const version = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
+const version = (process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
 if (!/^\d+\.\d+\.\d+$/.test(version)) {
   throw new Error(`Version de release invalide: ${version || "absente"}`);
 }

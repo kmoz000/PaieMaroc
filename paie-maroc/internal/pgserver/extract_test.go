@@ -65,3 +65,27 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 		}
 	}
 }
+
+// The MSIX package folder (read-only, under WindowsApps) has the same
+// layout as the NSIS install: postgres\<archive> next to PaieMaroc.exe.
+func TestFindArchiveInPackageLayout(t *testing.T) {
+	pkg := filepath.Join(t.TempDir(), "WindowsApps", "PaieMaroc_1.2.3.0_x64__abc")
+	name := ArchiveName("windows", "amd64")
+	if got := findArchiveNear(pkg, name); got != "" {
+		t.Fatalf("archive found in an empty package: %s", got)
+	}
+	archive := filepath.Join(pkg, "postgres", name)
+	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, []byte("txz"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(archive), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Dir(archive), 0o755) })
+	if got := findArchiveNear(pkg, name); got != archive {
+		t.Fatalf("findArchiveNear = %q, want %q", got, archive)
+	}
+}

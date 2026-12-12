@@ -2455,6 +2455,8 @@ export namespace updater {
 	    rolledBackFrom?: string;
 	    rolledBackTo?: string;
 	    backupPath?: string;
+	    silentUpdates: boolean;
+	    silentUpdatesPolicy?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
@@ -2476,6 +2478,8 @@ export namespace updater {
 	        this.rolledBackFrom = source["rolledBackFrom"];
 	        this.rolledBackTo = source["rolledBackTo"];
 	        this.backupPath = source["backupPath"];
+	        this.silentUpdates = source["silentUpdates"];
+	        this.silentUpdatesPolicy = source["silentUpdatesPolicy"];
 	    }
 	}
 

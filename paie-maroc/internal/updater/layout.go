@@ -13,7 +13,19 @@ const (
 	ModeDisabled Mode = "disabled" // dev build, no key, unknown platform
 	ModeNotice   Mode = "notice"   // tell the user, never download
 	ModeSwap     Mode = "swap"     // download, stage, swap on restart
+	// ModeManaged: another system installs updates (MSIX package updated by
+	// Windows App Installer). The updater never contacts the server.
+	ModeManaged Mode = "managed"
 )
+
+// ManagedReason is shown in Paramètres when Windows updates the package.
+const ManagedReason = "Mises à jour gérées par Windows (App Installer) : PaieMaroc est installé en paquet MSIX."
+
+// ManagedLayout is the layout of an MSIX installation: the package folder
+// is read-only and Windows App Installer applies new versions.
+func ManagedLayout(platformKey string) Layout {
+	return Layout{Mode: ModeManaged, Reason: ManagedReason, PlatformKey: platformKey}
+}
 
 // Layout describes the installed application.
 type Layout struct {

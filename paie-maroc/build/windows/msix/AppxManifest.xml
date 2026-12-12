@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX manifest template. release.yml replaces __VERSION__ (x.y.z.0) and
+  __PUBLISHER__ (subject of the signing certificate, read from the PFX so the
+  two always match). Identity Name and Publisher are permanent: changing
+  either makes a different package family that cannot update this one.
+
+  MinVersion 10.0.18362.0 (Windows 10 1903): the desktop6 write-virtualization
+  switches need it. With virtualization disabled, %APPDATA% and %ProgramData%
+  are the real folders, shared with the NSIS installation, and payroll data
+  survives uninstalling the package.
+
+  Child order follows the schema (Package: Identity, Properties, Resources,
+  Dependencies, Capabilities, Extensions, Applications).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  IgnorableNamespaces="uap rescap desktop2 desktop6">
+
+  <Identity
+    Name="PaieMaroc"
+    Publisher="__PUBLISHER__"
+    Version="__VERSION__"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>PaieMaroc</DisplayName>
+    <PublisherDisplayName>PaieMaroc</PublisherDisplayName>
+    <Description>Paie et déclarations sociales pour les équipes RH au Maroc</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+  </Properties>
+
+  <Resources>
+    <Resource Language="fr-FR" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="internetClientServer" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Extensions>
+    <!-- Same rule as the NSIS installer: inbound TCP to PaieMaroc.exe on
+         private and domain networks, any port (the ZKTeco/ADMS collector
+         port is configurable, 8088 by default). -->
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="PaieMaroc.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
+
+  <Applications>
+    <Application Id="PaieMaroc" Executable="PaieMaroc.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="PaieMaroc"
+        Description="Paie et déclarations sociales pour les équipes RH au Maroc"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+</Package>

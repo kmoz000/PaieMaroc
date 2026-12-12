@@ -57,11 +57,13 @@ func currentLayout() updater.Layout {
 	if version == updater.DevVersion {
 		return updater.Layout{Mode: updater.ModeDisabled}
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return updater.Layout{Mode: updater.ModeDisabled, Reason: "Exécutable introuvable."}
-	}
-	return updater.DetectLayout(exe, goruntime.GOOS, goruntime.GOARCH)
+	return resolveLayout(runningAsPackage, updater.PlatformWindows, func() updater.Layout {
+		exe, err := os.Executable()
+		if err != nil {
+			return updater.Layout{Mode: updater.ModeDisabled, Reason: "Exécutable introuvable."}
+		}
+		return updater.DetectLayout(exe, goruntime.GOOS, goruntime.GOARCH)
+	})
 }
 
 // applyUpdateAtLaunch runs first in main(), before anything opens the
@@ -140,6 +142,7 @@ func (app *App) updateService() *updater.Service {
 			BaseURL:   updater.DefaultBaseURL,
 			PublicKey: updater.PublicKey,
 			System:    updater.OSSystem(),
+			Policies:  updater.DefaultPolicySources(),
 		})
 	})
 	return updates.service
@@ -157,6 +160,13 @@ func (app *App) CheckForUpdates() updater.Status {
 		ctx = context.Background()
 	}
 	return app.updateService().Check(ctx)
+}
+
+// SetSilentUpdates stores "Installer les mises à jour automatiquement":
+// a ready update is installed at the next start without the banner prompt.
+// Refused when an IT policy (registry or PAIEMAROC_SILENT_UPDATES) forces it.
+func (app *App) SetSilentUpdates(enabled bool) (updater.Status, error) {
+	return app.updateService().SetSilentUpdates(enabled)
 }
 
 // DismissUpdateNotice hides the automatic-rollback notice permanently.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckForUpdates, DismissUpdateNotice, GetUpdateStatus, RestartToUpdate } from "../wailsjs/go/main/App";
+import { CheckForUpdates, DismissUpdateNotice, GetUpdateStatus, RestartToUpdate, SetSilentUpdates } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
 
 export type UpdateStatus = {
@@ -17,7 +17,12 @@ export type UpdateStatus = {
   rolledBackFrom?: string;
   rolledBackTo?: string;
   backupPath?: string;
+  silentUpdates?: boolean;
+  silentUpdatesPolicy?: string;
 };
+
+/** MSIX installs: Windows App Installer updates the package, not PaieMaroc. */
+export const isManagedByWindows = (status: UpdateStatus) => status.mode === "managed";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -26,6 +31,7 @@ const errorText = (reason: unknown) =>
 
 /** Human-readable state line for the settings section. */
 export function describeUpdate(status: UpdateStatus): string {
+  if (isManagedByWindows(status)) return status.reason || "Mises à jour gérées par Windows (App Installer).";
   if (!status.enabled) return status.reason || "Mises à jour automatiques désactivées.";
   switch (status.state) {
     case "checking":
@@ -33,7 +39,9 @@ export function describeUpdate(status: UpdateStatus): string {
     case "downloading":
       return `Téléchargement de la version ${status.availableVersion} en arrière-plan…`;
     case "ready":
-      return `Version ${status.availableVersion} prête : elle sera installée au prochain redémarrage.`;
+      return status.silentUpdates
+        ? `Version ${status.availableVersion} prête : elle sera installée automatiquement au prochain démarrage.`
+        : `Version ${status.availableVersion} prête : elle sera installée au prochain redémarrage.`;
     case "available":
       return `Version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
     case "uptodate":
@@ -102,7 +110,8 @@ export function UpdateBannerView({
       </div>
     );
   }
-  if (status.state !== "ready") return null;
+  // Silent updates: no prompt, the swap happens at the next start.
+  if (status.state !== "ready" || status.silentUpdates) return null;
   return (
     <div className="banner update-banner" role="status">
       <div>
@@ -152,6 +161,17 @@ export function UpdatesPanel() {
   const [status, setStatus] = useUpdateStatus();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const setSilent = useCallback(async (enabled: boolean) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      setStatus((await SetSilentUpdates(enabled)) as UpdateStatus);
+    } catch (reason) {
+      setMessage(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }, [setStatus]);
   const check = useCallback(async () => {
     setBusy(true);
     setMessage("");
@@ -163,14 +183,35 @@ export function UpdatesPanel() {
       setBusy(false);
     }
   }, [setStatus]);
+  return <UpdatesPanelView status={status} busy={busy} message={message} onCheck={() => void check()}
+    onSilent={(enabled) => void setSilent(enabled)}
+    onRestart={() => { setBusy(true); RestartToUpdate().catch((reason) => { setMessage(errorText(reason)); setBusy(false); }); }} />;
+}
+
+export function UpdatesPanelView({
+  status,
+  busy,
+  message,
+  onCheck,
+  onSilent,
+  onRestart,
+}: {
+  status: UpdateStatus | null;
+  busy: boolean;
+  message: string;
+  onCheck: () => void;
+  onSilent: (enabled: boolean) => void;
+  onRestart: () => void;
+}) {
+  const managed = status ? isManagedByWindows(status) : false;
   return (
     <section className="panel settings-section" aria-labelledby="updates-title">
       <header className="settings-section-head">
         <div>
           <h3 id="updates-title">Mises à jour</h3>
           <p>
-            Version installée : <strong>{status?.currentVersion ?? "—"}</strong> · Dernière recherche :{" "}
-            {formatCheckDate(status?.lastCheck)}
+            Version installée : <strong>{status?.currentVersion ?? "—"}</strong>
+            {!managed && <> · Dernière recherche : {formatCheckDate(status?.lastCheck)}</>}
           </p>
         </div>
       </header>
@@ -180,16 +221,31 @@ export function UpdatesPanel() {
       )}
       <div className="settings-actions">
         {status?.state === "ready" && (
-          <button type="button" className="button primary" disabled={busy}
-            onClick={() => { setBusy(true); RestartToUpdate().catch((reason) => { setMessage(errorText(reason)); setBusy(false); }); }}>
+          <button type="button" className="button primary" disabled={busy} onClick={onRestart}>
             Redémarrer maintenant
           </button>
         )}
-        <button type="button" className="button secondary" disabled={busy || !status?.enabled || status.state === "checking" || status.state === "downloading"}
-          onClick={() => void check()}>
-          Rechercher maintenant
-        </button>
+        {!managed && (
+          <button type="button" className="button secondary" disabled={busy || !status?.enabled || status.state === "checking" || status.state === "downloading"}
+            onClick={onCheck}>
+            Rechercher maintenant
+          </button>
+        )}
       </div>
+      {status && !managed && (
+        <>
+          <label className="pm-check">
+            <input type="checkbox" checked={Boolean(status.silentUpdates)} disabled={busy || Boolean(status.silentUpdatesPolicy)}
+              onChange={(event) => onSilent(event.target.checked)} />
+            Installer les mises à jour automatiquement
+          </label>
+          <p className="settings-message">
+            {status.silentUpdatesPolicy
+              ? `Réglage imposé par votre service informatique (${status.silentUpdatesPolicy}).`
+              : "Une mise à jour téléchargée et vérifiée est installée au prochain démarrage, sans demande ; la version précédente reste restaurable automatiquement."}
+          </p>
+        </>
+      )}
       {message && <p className="settings-message" role="alert">{message}</p>}
     </section>
   );

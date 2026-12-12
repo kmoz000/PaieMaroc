@@ -31,6 +31,9 @@ type Config struct {
 	PublicKey string
 	System    System
 	HTTP      *http.Client // tests
+	// Policies are the IT overrides of the silent-update preference, in
+	// precedence order (DefaultPolicySources in the application).
+	Policies []PolicySource
 }
 
 // Status is what the interface shows.
@@ -49,6 +52,11 @@ type Status struct {
 	RolledBackFrom   string `json:"rolledBackFrom,omitempty"`
 	RolledBackTo     string `json:"rolledBackTo,omitempty"`
 	BackupPath       string `json:"backupPath,omitempty"`
+	// SilentUpdates installs a ready update at the next start without the
+	// banner prompt. SilentUpdatesPolicy names the IT policy forcing it
+	// ("" = the user's choice in Paramètres).
+	SilentUpdates       bool   `json:"silentUpdates"`
+	SilentUpdatesPolicy string `json:"silentUpdatesPolicy,omitempty"`
 }
 
 // Service checks for, downloads and stages updates in the background.
@@ -65,8 +73,14 @@ type Service struct {
 // NewService never fails: problems disable the updater with a reason.
 func NewService(cfg Config) *Service {
 	s := &Service{cfg: cfg, status: Status{CurrentVersion: cfg.Version, Mode: cfg.Layout.Mode, Reason: cfg.Layout.Reason, State: "disabled"}}
+	setSilent(&s.status, s.resolveSilent())
 	disable := func(reason string) *Service {
 		s.status.Enabled, s.status.Mode, s.status.Reason = false, ModeDisabled, reason
+		return s
+	}
+	if cfg.Layout.Mode == ModeManaged {
+		// Windows App Installer updates the package: never download or swap.
+		s.status.Reason = cfg.Layout.Reason
 		return s
 	}
 	if cfg.Version == DevVersion || cfg.Version == "" {
@@ -106,6 +120,32 @@ func NewService(cfg Config) *Service {
 		}
 	}
 	return s
+}
+
+func (s *Service) resolveSilent() SilentSetting {
+	return ResolveSilent(LoadPreferences(s.cfg.StateDir).SilentUpdates, s.cfg.Policies)
+}
+
+// ErrSilentPolicy is returned when an IT policy forces the setting.
+var ErrSilentPolicy = errors.New("réglage imposé par la stratégie de votre service informatique")
+
+// SetSilentUpdates stores the user's choice ("Installer les mises à jour
+// automatiquement"). Refused when a policy forces the value.
+func (s *Service) SetSilentUpdates(enabled bool) (Status, error) {
+	if current := s.resolveSilent(); current.Policy != "" {
+		s.update(func(st *Status) { setSilent(st, current) })
+		return s.Status(), ErrSilentPolicy
+	}
+	if err := SavePreferences(s.cfg.StateDir, Preferences{SilentUpdates: enabled}); err != nil {
+		return s.Status(), err
+	}
+	setting := s.resolveSilent()
+	s.update(func(st *Status) { setSilent(st, setting) })
+	return s.Status(), nil
+}
+
+func setSilent(st *Status, setting SilentSetting) {
+	st.SilentUpdates, st.SilentUpdatesPolicy = setting.Enabled, setting.Policy
 }
 
 // OnChange registers a callback for status changes (interface events).
