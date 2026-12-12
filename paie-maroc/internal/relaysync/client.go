@@ -70,6 +70,8 @@ type RoomState struct {
 	Members  []Member     `json:"members"`
 	// Owner-signed policy statements (absent on relays older than policies).
 	Policies []Policy `json:"policies"`
+	// The whole owner policy chain, oldest first (absent on older relays).
+	PolicyChain []PolicyStatement `json:"policyChain"`
 }
 
 // KeyWrap is one wrapped content key.
@@ -313,12 +315,42 @@ type Policy struct {
 	Sig   string `json:"sig"`
 }
 
+// PolicyStatement is an owner-signed statement of the policy chain
+// (PAIE-POLICY-v2, PROTOCOL.md §4). Admitted is the sorted snapshot of
+// admin-admitted members taken when ownerOnlyAdmit is turned on (empty for
+// "0").
+type PolicyStatement struct {
+	V        int      `json:"v"`
+	Seq      int64    `json:"seq"`
+	Prev     string   `json:"prev"`
+	Name     string   `json:"name"`
+	Value    string   `json:"value"`
+	TS       int64    `json:"ts"`
+	Admitted []string `json:"admitted"`
+	Sig      string   `json:"sig"`
+}
+
+// Canonical is the signed form of the statement.
+func (statement PolicyStatement) Canonical(room string) string {
+	return CanonicalPolicyV2(room, statement.Seq, statement.Prev, statement.Name, statement.Value, statement.TS, AdmittedHash(statement.Admitted))
+}
+
+// Hash links the next statement to this one.
+func (statement PolicyStatement) Hash(room string) string {
+	return PolicyHash(statement.Canonical(room))
+}
+
 // PolicyOwnerOnlyAdmit: "1" when only the owner may admit new instances.
 const PolicyOwnerOnlyAdmit = "ownerOnlyAdmit"
 
 // SetPolicy publishes an owner-signed policy statement.
 func (client *Client) SetPolicy(ctx context.Context, policy Policy) error {
 	return client.do(ctx, http.MethodPost, client.roomPath("/policy"), nil, policy, nil)
+}
+
+// AppendPolicy publishes the next statement of the owner policy chain.
+func (client *Client) AppendPolicy(ctx context.Context, statement PolicyStatement) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/policy"), nil, statement, nil)
 }
 
 // AdmitRequest is the body of POST /members/<kid>/admit.

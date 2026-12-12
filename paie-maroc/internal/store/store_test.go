@@ -192,3 +192,76 @@ func TestLegacyWrongCNSSKeyStillListsAndCalculates(t *testing.T) {
 		t.Fatalf("legacy CNSS key blocks the payroll: %+v", issues)
 	}
 }
+
+func TestImportCSVRejectsWrongCNSSKey(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	header := "matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad"
+	body := strings.Join([]string{header,
+		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901296;26;0;8000",
+		"EMP-002;Sara;Bennani;AB654321;168764721;011780000012345678901296;26;0;8000",
+		"EMP-003;Omar;Tazi;AB111111;999999999;011780000012345678901296;26;0;8000",
+		"EMP-004;Nora;Fassi;AB222222;;011780000012345678901296;26;0;8000",
+	}, "\n")
+	imports := map[string]func() (store.ImportStats, error){
+		"register": func() (store.ImportStats, error) { return database.ImportCSV(ctx, strings.NewReader(body)) },
+		"period": func() (store.ImportStats, error) {
+			return database.ImportCSVForPeriod(ctx, "2026-10", strings.NewReader(body))
+		},
+	}
+	for name, run := range imports {
+		stats, err := run()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if stats.Imported != 3 || stats.Rejected != 1 || len(stats.Errors) != 1 ||
+			!strings.HasPrefix(stats.Errors[0], "ligne 3: cnss: La clé du numéro CNSS est invalide") {
+			t.Fatalf("%s: stats = %+v", name, stats)
+		}
+	}
+	if _, err := database.GetEmployee(ctx, "EMP-002"); err == nil {
+		t.Fatal("EMP-002 with a wrong CNSS key was imported")
+	}
+}
+
+func TestDeleteSiteRefusesSiteWithEmployees(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	if _, err := database.SaveSite(ctx, store.Site{ID: "SITE-02", Name: "Agadir", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"EMP-001", "EMP-002"} {
+		employee := validEmployee(id, "")
+		employee.SiteID = "SITE-02"
+		if err := database.Upsert(ctx, employee); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := database.DeleteSite(ctx, "site-02")
+	var refused *store.SiteHasEmployeesError
+	if !errors.As(err, &refused) || refused.Count != 2 ||
+		err.Error() != "Ce site a encore 2 salarié(s) : déplacez-les ou supprimez-les d'abord." {
+		t.Fatalf("DeleteSite() error = %v", err)
+	}
+	if _, err := database.SiteByID(ctx, "SITE-02"); err != nil {
+		t.Fatalf("site deleted despite its employees: %v", err)
+	}
+	for _, id := range []string{"EMP-001", "EMP-002"} {
+		employee := validEmployee(id, "")
+		employee.SiteID = "SITE-01"
+		if err := database.Upsert(ctx, employee); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.DeleteSite(ctx, "SITE-02"); err != nil {
+		t.Fatalf("DeleteSite() after moving employees: %v", err)
+	}
+	if _, err := database.SiteByID(ctx, "SITE-02"); err == nil {
+		t.Fatal("empty site not deleted")
+	}
+}

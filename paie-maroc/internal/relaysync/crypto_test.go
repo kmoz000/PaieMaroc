@@ -54,6 +54,15 @@ type vectors struct {
 	RevokeSig    string `json:"revokeSig"`
 	PolicyCanon  string `json:"policyCanonical"`
 	PolicySig    string `json:"policySig"`
+	// Policy chain v2: an "on" statement with a two-member snapshot linked
+	// to the v1 statement above, then an "off" with an empty snapshot.
+	PolicyV2OnCanon   string `json:"policyV2OnCanonical"`
+	PolicyV2OnSig     string `json:"policyV2OnSig"`
+	PolicyV2OnHash    string `json:"policyV2OnHash"`
+	PolicyV2OffCanon  string `json:"policyV2OffCanonical"`
+	PolicyV2OffSig    string `json:"policyV2OffSig"`
+	PolicyV2EmptyHash string `json:"policyV2EmptyAdmittedHash"`
+	PolicyV1LinkHash  string `json:"policyV1Hash"`
 	// Known answer for the hybrid KEM: Wrap was produced once by WrapKey
 	// (randomised) and must keep unwrapping to WrapKey with the fixed seeds.
 	Wrap       string `json:"wrap"`
@@ -89,6 +98,16 @@ func computeVectors(t *testing.T) vectors {
 	v.RevokeSig = SignRevocation(identity, room, v.Kid, 41, 1765500000003)
 	v.PolicyCanon = CanonicalPolicy(room, PolicyOwnerOnlyAdmit, "1", 1765500000004)
 	v.PolicySig = B64(identity.Sign(v.PolicyCanon))
+	v.PolicyV1LinkHash = PolicyHash(v.PolicyCanon)
+	on := PolicyStatement{V: 2, Seq: 1, Prev: v.PolicyV1LinkHash, Name: PolicyOwnerOnlyAdmit, Value: "1", TS: 1765500000005,
+		Admitted: []string{"0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"}}
+	v.PolicyV2OnCanon = on.Canonical(room)
+	v.PolicyV2OnSig = B64(identity.Sign(v.PolicyV2OnCanon))
+	v.PolicyV2OnHash = on.Hash(room)
+	off := PolicyStatement{V: 2, Seq: 2, Prev: v.PolicyV2OnHash, Name: PolicyOwnerOnlyAdmit, Value: "0", TS: 1765500000006, Admitted: []string{}}
+	v.PolicyV2OffCanon = off.Canonical(room)
+	v.PolicyV2OffSig = B64(identity.Sign(v.PolicyV2OffCanon))
+	v.PolicyV2EmptyHash = AdmittedHash(nil)
 	return v
 }
 

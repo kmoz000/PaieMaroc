@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { b64, canonicalPolicy, roomIdOf } from "../src/crypto";
+import { admittedHash, b64, canonicalPolicy, canonicalPolicyV2, policyHash, roomIdOf } from "../src/crypto";
 import {
   GENESIS, TestMember, addMember, admit, call, createRoom, createToken, expectedHash, join, makeEvent, operator, postEvent,
   registerBody, revoke,
@@ -170,6 +170,48 @@ describe("join and admission", () => {
     expect((await body(await admit(room, admin, joiner))).error).toBe("owner_only_admission");
     expect((await policy(room.owner, "0", ts + 1)).status).toBe(200);
     expect((await admit(room, admin, joiner)).status).toBe(200);
+  });
+
+  it("keeps the whole v2 policy chain, linked to the v1 statement, with the admitted snapshot", async () => {
+    const room = await createRoom();
+    const admin = await addMember(room, "admin");
+    const byAdmin = await addMember(room, "paie", "*", admin);
+    const legacyTs = Date.now() - 1000;
+    const legacy = canonicalPolicy(room.id, "ownerOnlyAdmit", "1", legacyTs);
+    expect((await call(room.owner, "POST", `/v1/rooms/${room.id}/policy`, {
+      body: { name: "ownerOnlyAdmit", value: "1", ts: legacyTs, sig: await room.owner.sign(legacy) },
+    })).status).toBe(200);
+    const statement = async (seq: number, prev: string, value: string, ts: number, admitted: string[], signer = room.owner) => {
+      const canonical = canonicalPolicyV2(room.id, seq, prev, "ownerOnlyAdmit", value, ts, await admittedHash(admitted));
+      return { canonical, body: { v: 2, seq, prev, name: "ownerOnlyAdmit", value, ts, admitted, sig: await signer.sign(canonical) } };
+    };
+    const post = (by: TestMember, b: Json) => call(by, "POST", `/v1/rooms/${room.id}/policy`, { body: b });
+    const now = Date.now();
+    // The first v2 statement links to the v1 one.
+    const off = await statement(1, await policyHash(legacy), "0", now, []);
+    expect((await post(admin, off.body)).status).toBe(403);
+    expect((await post(room.owner, (await statement(1, GENESIS, "0", now, [])).body)).status).toBe(409);
+    expect((await post(room.owner, (await statement(1, await policyHash(legacy), "0", now, [], admin)).body)).status).toBe(400);
+    expect((await post(room.owner, (await statement(1, await policyHash(legacy), "0", now, [byAdmin.kid])).body)).status).toBe(400);
+    expect((await post(room.owner, off.body)).status).toBe(200);
+    // v1 is frozen now; replays and gaps are refused.
+    expect((await call(room.owner, "POST", `/v1/rooms/${room.id}/policy`, {
+      body: { name: "ownerOnlyAdmit", value: "1", ts: now + 1, sig: await room.owner.sign(canonicalPolicy(room.id, "ownerOnlyAdmit", "1", now + 1)) },
+    })).status).toBe(409);
+    expect((await post(room.owner, off.body)).status).toBe(409);
+    const offHash = await policyHash(off.canonical);
+    expect((await post(room.owner, (await statement(3, offHash, "1", now + 1, [byAdmin.kid])).body)).status).toBe(409);
+    // "On" must snapshot exactly the admin-admitted members.
+    expect((await body(await post(room.owner, (await statement(2, offHash, "1", now + 1, [])).body))).error).toBe("policy_snapshot");
+    const on = await statement(2, offHash, "1", now + 1, [byAdmin.kid]);
+    expect((await post(room.owner, on.body)).status).toBe(200);
+    const token = await createToken(room, admin, { role: "paie", sites: "*" });
+    const { joiner } = await join(room, token);
+    expect((await body(await admit(room, admin, joiner))).error).toBe("owner_only_admission");
+
+    const state = await body(await call(admin, "GET", `/v1/rooms/${room.id}/state`));
+    expect(state.policies).toMatchObject([{ name: "ownerOnlyAdmit", value: "1", ts: legacyTs }]);
+    expect(state.policyChain).toEqual([off.body, on.body]);
   });
 
   it("refuses a second join by the same instance", async () => {

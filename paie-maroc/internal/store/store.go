@@ -860,6 +860,11 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	if issues := payroll.Validate(employee); len(issues) > 0 {
 		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
+	// Same key check as a manual save (payroll.ValidateForSave): an import
+	// must not let in a number the employee form would refuse.
+	if payroll.HasInvalidCNSSKey(employee.CNSS) {
+		return payroll.Employee{}, fmt.Errorf("cnss: %s", payroll.CNSSKeyMessage)
+	}
 	return employee, nil
 }
 

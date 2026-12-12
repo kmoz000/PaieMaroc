@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -209,7 +210,7 @@ func (engine *Engine) syncStatusFromConfig() {
 	engine.status.Role = cfg.Role
 	engine.status.Sites = cfg.Sites
 	engine.status.IsOwner = cfg.Role == RoleOwner
-	engine.status.OwnerOnlyAdmit = cfg.Policies[PolicyOwnerOnlyAdmit].Value == "1"
+	engine.status.OwnerOnlyAdmit = engine.ownerOnlyAdmit()
 	engine.status.DailyBackup = cfg.DailyBackup
 	engine.status.LastBackupAt = cfg.LastBackupAt
 	if !cfg.Enabled {
@@ -528,10 +529,22 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	if engine.mergePolicies(roster, state.Policies) {
 		changed = true
 	}
-	if len(engine.cfg.OwnerOnlyWindows) > 0 {
+	chainChanged, err := engine.mergePolicyChain(roster, state.PolicyChain)
+	if err != nil {
+		// Hidden, rolled back or forged statements: the relay is not
+		// trusted; the local chain stays enforced.
+		engine.recordError(err)
+		return err
+	}
+	changed = changed || chainChanged
+	if len(engine.cfg.OwnerOnlyWindows) > 0 || len(engine.cfg.PolicyChain) > 0 {
 		// Second pass: claims an admin issued while only the owner admits.
-		if roster, err = VerifyRosterWithPolicy(state.Room, state.Salt, state.OwnerKid, state.Members, engine.cfg.OwnerOnlyWindows); err != nil {
+		policy := AdmissionPolicy{Windows: engine.cfg.OwnerOnlyWindows, Chain: engine.cfg.PolicyChain}
+		if roster, err = VerifyRosterWithAdmission(state.Room, state.Salt, state.OwnerKid, state.Members, policy); err != nil {
 			return err
+		}
+		for kid, after := range engine.cfg.Revoked {
+			roster.Revoked[kid] = after
 		}
 	}
 	engine.roster, engine.members, engine.head = roster, state.Members, state.Head.Seq
@@ -971,7 +984,9 @@ func (engine *Engine) admitOne(ctx context.Context, member Member, token TokenIn
 		}
 		return fmt.Errorf("demande d'adhésion %s refusée : preuve d'invitation invalide", member.Kid)
 	}
-	iat := engine.now().UnixMilli()
+	// Never date a claim at or before the newest policy statement known: a
+	// claim issued after an "off" must be seen as such despite clock skew.
+	iat := max(engine.now().UnixMilli(), engine.latestPolicyTS()+1)
 	request := AdmitRequest{
 		Role: member.Role, Sites: member.Sites, IAT: iat,
 		ClaimSig: B64(SignClaim(engine.identity, room, member.Kid, member.Role, member.Sites, keys, iat)),
@@ -1012,6 +1027,9 @@ func (engine *Engine) mergePolicies(roster Roster, policies []Policy) bool {
 		if known, ok := engine.cfg.Policies[policy.Name]; ok && known.TS >= policy.TS {
 			continue
 		}
+		if len(engine.cfg.PolicyChain) > 0 && policy.TS >= engine.cfg.PolicyChain[0].TS {
+			continue // v1 is frozen once the v2 chain started
+		}
 		engine.recordPolicy(policy)
 		changed = true
 	}
@@ -1038,7 +1056,126 @@ func (engine *Engine) recordPolicy(policy Policy) {
 }
 
 func (engine *Engine) ownerOnlyAdmit() bool {
+	if statement, ok := engine.latestPolicyStatement(PolicyOwnerOnlyAdmit); ok {
+		return statement.Value == "1"
+	}
 	return engine.cfg.Policies[PolicyOwnerOnlyAdmit].Value == "1"
+}
+
+func (engine *Engine) latestPolicyStatement(name string) (PolicyStatement, bool) {
+	chain := engine.cfg.PolicyChain
+	for index := len(chain) - 1; index >= 0; index-- {
+		if chain[index].Name == name {
+			return chain[index], true
+		}
+	}
+	return PolicyStatement{}, false
+}
+
+// latestPolicyTS is the newest owner policy timestamp known (v1 or v2).
+func (engine *Engine) latestPolicyTS() int64 {
+	latest := engine.cfg.Policies[PolicyOwnerOnlyAdmit].TS
+	if chain := engine.cfg.PolicyChain; len(chain) > 0 && chain[len(chain)-1].TS > latest {
+		latest = chain[len(chain)-1].TS
+	}
+	return latest
+}
+
+var (
+	errPolicyRollback = errors.New("le relais a retiré des règles de groupe déjà vues : relais non fiable")
+	errPolicyChain    = errors.New("chaîne des règles de groupe invalide : relais non fiable")
+)
+
+// policyChainStart is the prev of the first v2 statement: the hash of the
+// last v1 statement known (the migration link) or GenesisHash.
+func (engine *Engine) policyChainStart(room string) string {
+	if legacy, ok := engine.cfg.Policies[PolicyOwnerOnlyAdmit]; ok {
+		return PolicyHash(CanonicalPolicy(room, legacy.Name, legacy.Value, legacy.TS))
+	}
+	return GenesisHash
+}
+
+// verifyPolicyStatement checks one statement against the owner key and the
+// statement it must follow (prevHash, prevTS).
+func verifyPolicyStatement(room string, owner PublicKeys, statement PolicyStatement, seq int64, prevHash string, prevTS int64) error {
+	sig, err := UnB64(statement.Sig)
+	switch {
+	case statement.V != 2 || statement.Seq != seq || statement.Prev != prevHash || statement.TS <= prevTS:
+		return fmt.Errorf("%w (règle n° %d : lacune ou ordre incohérent)", errPolicyChain, seq)
+	case statement.Name != PolicyOwnerOnlyAdmit || (statement.Value != "0" && statement.Value != "1"):
+		return fmt.Errorf("%w (règle n° %d inconnue)", errPolicyChain, seq)
+	case statement.Value == "0" && len(statement.Admitted) > 0,
+		!slices.IsSorted(statement.Admitted) || len(slices.Compact(slices.Clone(statement.Admitted))) != len(statement.Admitted):
+		return fmt.Errorf("%w (règle n° %d : liste des membres invalide)", errPolicyChain, seq)
+	case err != nil || !Verify(owner.Sig, statement.Canonical(room), sig):
+		return fmt.Errorf("%w (règle n° %d : signature du propriétaire invalide)", errPolicyChain, seq)
+	}
+	return nil
+}
+
+// mergePolicyChain verifies the relay's policy chain from the room owner and
+// adopts its new statements. The locally known chain must be a prefix of it:
+// a shorter chain (statement hidden or rolled back), a different statement at
+// a known position (fork) or a gap is an error. It reports a change.
+func (engine *Engine) mergePolicyChain(roster Roster, chain []PolicyStatement) (bool, error) {
+	room := roster.Room
+	local := engine.cfg.PolicyChain
+	if len(chain) < len(local) {
+		return false, fmt.Errorf("%w (%d règle(s) publiée(s), %d connue(s))", errPolicyRollback, len(chain), len(local))
+	}
+	owner, ok := roster.KeysOf(roster.OwnerKid)
+	if !ok {
+		return false, errPolicyChain
+	}
+	prevHash, prevTS := engine.policyChainStart(room), engine.cfg.Policies[PolicyOwnerOnlyAdmit].TS
+	for index, statement := range chain {
+		if index < len(local) {
+			if statement.Hash(room) != local[index].Hash(room) || statement.Sig != local[index].Sig {
+				return false, fmt.Errorf("%w (règle n° %d remplacée)", errPolicyRollback, index+1)
+			}
+		} else if err := verifyPolicyStatement(room, owner, statement, int64(index+1), prevHash, prevTS); err != nil {
+			return false, err
+		}
+		prevHash, prevTS = statement.Hash(room), statement.TS
+	}
+	if len(chain) == len(local) {
+		return false, nil
+	}
+	for _, statement := range chain[len(local):] {
+		engine.recordPolicyStatement(statement)
+	}
+	return true, nil
+}
+
+// recordPolicyStatement appends a verified v2 statement; the first one closes
+// a still open legacy v1 window (the chain takes over from there).
+func (engine *Engine) recordPolicyStatement(statement PolicyStatement) {
+	statement.Admitted = slices.Clone(statement.Admitted)
+	if statement.Admitted == nil {
+		statement.Admitted = []string{}
+	}
+	if len(engine.cfg.PolicyChain) == 0 {
+		if windows := engine.cfg.OwnerOnlyWindows; len(windows) > 0 && windows[len(windows)-1].To == 0 {
+			windows[len(windows)-1].To = statement.TS
+		}
+	}
+	engine.cfg.PolicyChain = append(engine.cfg.PolicyChain, statement)
+}
+
+// admittedSnapshot is the sorted set of members admitted by a non-owner the
+// relay lists as active or revoked: the members an "on" statement keeps valid.
+// Revoked ones stay listed so their events before the revocation still verify;
+// listing a member never makes an invalid claim valid.
+func (engine *Engine) admittedSnapshot() []string {
+	kids := []string{}
+	for _, member := range engine.members {
+		if member.Issuer != "" && member.Issuer != engine.cfg.OwnerKid &&
+			(member.Status == StatusActive || member.Status == StatusRevoked) {
+			kids = append(kids, member.Kid)
+		}
+	}
+	slices.Sort(kids)
+	return slices.Compact(kids)
 }
 
 // SetOwnerOnlyAdmit sets the owner-signed policy "only the owner admits new
@@ -1054,21 +1191,46 @@ func (engine *Engine) SetOwnerOnlyAdmit(ctx context.Context, on bool) error {
 	if on {
 		value = "1"
 	}
-	ts := engine.now().UnixMilli()
-	if known, ok := engine.cfg.Policies[PolicyOwnerOnlyAdmit]; ok && ts <= known.TS {
-		ts = known.TS + 1
+	// Sign on the relay's current chain head and member list; a statement or
+	// an admission racing this one makes the relay answer 409, then retry
+	// once on fresh state.
+	var statement PolicyStatement
+	for attempt := 0; ; attempt++ {
+		if err := engine.refresh(ctx); err != nil && !errors.Is(err, errPending) {
+			return err
+		}
+		statement = engine.nextPolicyStatement(value)
+		err := engine.client.AppendPolicy(ctx, statement)
+		if err == nil {
+			break
+		}
+		if attempt > 0 || !(IsAPIError(err, "stale_policy") || IsAPIError(err, "policy_snapshot")) {
+			return err
+		}
 	}
-	policy := Policy{Name: PolicyOwnerOnlyAdmit, Value: value, TS: ts}
-	policy.Sig = B64(engine.identity.Sign(CanonicalPolicy(engine.cfg.Room, policy.Name, value, ts)))
-	if err := engine.client.SetPolicy(ctx, policy); err != nil {
-		return err
-	}
-	engine.recordPolicy(policy)
+	engine.recordPolicyStatement(statement)
 	if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
 		return err
 	}
 	engine.syncStatusFromConfig()
 	return nil
+}
+
+// nextPolicyStatement signs the statement following the local chain.
+func (engine *Engine) nextPolicyStatement(value string) PolicyStatement {
+	room := engine.cfg.Room
+	chain := engine.cfg.PolicyChain
+	prev := engine.policyChainStart(room)
+	if len(chain) > 0 {
+		prev = chain[len(chain)-1].Hash(room)
+	}
+	statement := PolicyStatement{V: 2, Seq: int64(len(chain) + 1), Prev: prev, Name: PolicyOwnerOnlyAdmit, Value: value,
+		TS: max(engine.now().UnixMilli(), engine.latestPolicyTS()+1), Admitted: []string{}}
+	if value == "1" {
+		statement.Admitted = engine.admittedSnapshot()
+	}
+	statement.Sig = B64(engine.identity.Sign(statement.Canonical(room)))
+	return statement
 }
 
 // IssueToken creates a join token (shown once) for a new twin instance.

@@ -43,6 +43,11 @@ type Config struct {
 	// OwnerOnlyWindows records, from the verified statements seen, when only
 	// the owner could admit; admin-issued claims dated inside are refused.
 	OwnerOnlyWindows []AdmitWindow `json:"ownerOnlyWindows,omitempty"`
+	// PolicyChain is the sticky copy of the verified owner policy chain
+	// (PAIE-POLICY-v2): the relay must keep publishing it as a prefix of
+	// what it serves, so it can neither hide nor roll back a statement
+	// once seen.
+	PolicyChain []PolicyStatement `json:"policyChain,omitempty"`
 	// DailyBackup enables the automatic daily upload of an encrypted backup
 	// (premium service; local setting, default off).
 	DailyBackup bool `json:"dailyBackup,omitempty"`

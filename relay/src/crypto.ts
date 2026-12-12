@@ -119,6 +119,23 @@ export function canonicalRevocation(room: string, kid: string, revoker: string, 
   return ["PAIE-REVOKE-v1", room, kid, revoker, String(afterSeq), String(ts)].join("\n");
 }
 
+/** Owner policy chain statement (PROTOCOL.md §4): PAIE-POLICY-v2 with seq, prev hash and the admitted snapshot hash. */
+export function canonicalPolicyV2(
+  room: string, seq: number, prev: string, name: string, value: string, ts: number, admittedHash: string,
+): string {
+  return ["PAIE-POLICY-v2", room, String(seq), prev, name, value, String(ts), admittedHash].join("\n");
+}
+
+/** SHA-256 (hex) of the sorted, unique kids joined by "\n". */
+export async function admittedHash(kids: string[]): Promise<string> {
+  return sha256Hex(utf8(kids.join("\n")));
+}
+
+/** Chain hash of a canonical policy statement (v1 or v2). */
+export async function policyHash(canonical: string): Promise<string> {
+  return sha256Hex(utf8(canonical));
+}
+
 /** Owner-signed group policy (PROTOCOL.md §4): name is "ownerOnlyAdmit", value "1" or "0". */
 export function canonicalPolicy(room: string, name: string, value: string, ts: number): string {
   return ["PAIE-POLICY-v1", room, name, value, String(ts)].join("\n");

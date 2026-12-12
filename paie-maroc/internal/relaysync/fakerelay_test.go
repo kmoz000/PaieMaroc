@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,8 +50,12 @@ type fakeRelay struct {
 	acceptRevoked  bool // let revoked members post (malicious relay)
 	fakeEpoch      int64
 
-	policies        map[string]Policy
-	hidePolicies    bool // serve /state without policy statements (malicious relay)
+	policies     map[string]Policy
+	hidePolicies bool // serve /state without policy statements (malicious relay)
+	policyChain  []PolicyStatement
+	// chainView, when set, replaces the chain served by /state (a relay
+	// hiding, dropping or rewriting statements).
+	chainView       func([]PolicyStatement) []PolicyStatement
 	ignoreOwnerOnly bool // accept an admin's admit despite ownerOnlyAdmit (malicious relay)
 	backupEnabled   bool
 	backups         map[string][]byte
@@ -216,13 +221,20 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 				policies = append(policies, policy)
 			}
 		}
+		chain := slices.Clone(relay.policyChain)
+		if relay.hidePolicies {
+			chain = nil
+		}
+		if relay.chainView != nil {
+			chain = relay.chainView(chain)
+		}
 		var used int64
 		for _, data := range relay.backups {
 			used += int64(len(data))
 		}
 		return RoomState{Room: relay.room, OwnerKid: relay.ownerKid, Salt: relay.salt, Label: relay.label, Epoch: epoch,
 			Head: relay.head, Settings: RoomSettings{RateLimitBps: 102400, TokenMaxUses: 3, BackupEnabled: relay.backupEnabled,
-				BackupQuotaBytes: 1 << 30, BackupUsedBytes: used}, Me: *caller, Members: members, Policies: policies}, nil
+				BackupQuotaBytes: 1 << 30, BackupUsedBytes: used}, Me: *caller, Members: members, Policies: policies, PolicyChain: chain}, nil
 	case rest == "keys" && r.Method == http.MethodGet:
 		return map[string]any{"wraps": relay.wraps[caller.Kid]}, nil
 	}
@@ -266,12 +278,22 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 	}
 	switch {
 	case rest == "policy" && r.Method == http.MethodPost:
+		var probe struct {
+			V int `json:"v"`
+		}
+		_ = json.Unmarshal(body, &probe)
+		if probe.V == 2 {
+			return relay.appendPolicy(caller, body)
+		}
 		var policy Policy
 		_ = json.Unmarshal(body, &policy)
 		sig, _ := UnB64(policy.Sig)
 		sigPub, _ := UnB64(caller.SigPub)
 		if caller.Kid != relay.ownerKid || !Verify(sigPub, CanonicalPolicy(relay.room, policy.Name, policy.Value, policy.TS), sig) {
 			return nil, fail(403, "forbidden")
+		}
+		if len(relay.policyChain) > 0 {
+			return nil, fail(409, "policy_v2")
 		}
 		if known, ok := relay.policies[policy.Name]; ok && known.TS >= policy.TS {
 			return nil, fail(409, "stale_policy")
@@ -365,7 +387,7 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		if !isAdmin {
 			return nil, fail(403, "forbidden")
 		}
-		if m[2] == "admit" && relay.policies[PolicyOwnerOnlyAdmit].Value == "1" && caller.Kid != relay.ownerKid && !relay.ignoreOwnerOnly {
+		if m[2] == "admit" && relay.ownerOnlyAdmit() && caller.Kid != relay.ownerKid && !relay.ignoreOwnerOnly {
 			return nil, fail(403, "owner_only_admission")
 		}
 		target := relay.members[m[1]]
@@ -469,4 +491,50 @@ func (relay *fakeRelay) websocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func (relay *fakeRelay) ownerOnlyAdmit() bool {
+	if chain := relay.policyChain; len(chain) > 0 {
+		return chain[len(chain)-1].Value == "1"
+	}
+	return relay.policies[PolicyOwnerOnlyAdmit].Value == "1"
+}
+
+// appendPolicy mirrors relay/src/room.ts: owner-signed, next seq, linked to
+// the head (or to the last v1 statement), newer ts, and for "1" a snapshot
+// equal to the admin-admitted members the relay lists.
+func (relay *fakeRelay) appendPolicy(caller *Member, body []byte) (any, *relayError) {
+	var statement PolicyStatement
+	if err := json.Unmarshal(body, &statement); err != nil {
+		return nil, fail(400, "bad_request")
+	}
+	sig, _ := UnB64(statement.Sig)
+	sigPub, _ := UnB64(caller.SigPub)
+	if caller.Kid != relay.ownerKid || !Verify(sigPub, statement.Canonical(relay.room), sig) {
+		return nil, fail(403, "forbidden")
+	}
+	prev, prevTS := GenesisHash, int64(0)
+	if legacy, ok := relay.policies[PolicyOwnerOnlyAdmit]; ok {
+		prev, prevTS = PolicyHash(CanonicalPolicy(relay.room, legacy.Name, legacy.Value, legacy.TS)), legacy.TS
+	}
+	if n := len(relay.policyChain); n > 0 {
+		prev, prevTS = relay.policyChain[n-1].Hash(relay.room), relay.policyChain[n-1].TS
+	}
+	if statement.Seq != int64(len(relay.policyChain)+1) || statement.Prev != prev || statement.TS <= prevTS {
+		return nil, fail(409, "stale_policy")
+	}
+	want := []string{}
+	if statement.Value == "1" {
+		for _, member := range relay.members {
+			if member.Issuer != "" && member.Issuer != relay.ownerKid && (member.Status == StatusActive || member.Status == StatusRevoked) {
+				want = append(want, member.Kid)
+			}
+		}
+		slices.Sort(want)
+	}
+	if !slices.Equal(want, statement.Admitted) && !(len(want) == 0 && len(statement.Admitted) == 0) {
+		return nil, fail(409, "policy_snapshot")
+	}
+	relay.policyChain = append(relay.policyChain, statement)
+	return statement, nil
 }

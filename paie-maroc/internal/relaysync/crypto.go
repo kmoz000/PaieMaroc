@@ -218,6 +218,21 @@ func CanonicalPolicy(room, name, value string, ts int64) string {
 	return lines("PAIE-POLICY-v1", room, name, value, itoa(ts))
 }
 
+// CanonicalPolicyV2 is the signed form of an owner policy statement of the
+// policy chain (PROTOCOL.md §4): seq counts from 1, prev is the hash of the
+// previous statement (or of the last v1 statement, or GenesisHash), and
+// admittedHash covers the snapshot of admin-admitted members (AdmittedHash).
+func CanonicalPolicyV2(room string, seq int64, prev, name, value string, ts int64, admittedHash string) string {
+	return lines("PAIE-POLICY-v2", room, itoa(seq), prev, name, value, itoa(ts), admittedHash)
+}
+
+// AdmittedHash is the SHA-256 (hex) of the sorted, unique kids joined by "\n"
+// (the hash of the empty string for an empty snapshot).
+func AdmittedHash(kids []string) string { return HexSHA256([]byte(strings.Join(kids, "\n"))) }
+
+// PolicyHash is the chain hash of a canonical policy statement (v1 or v2).
+func PolicyHash(canonical string) string { return HexSHA256([]byte(canonical)) }
+
 // CanonicalWrapSig is the signed form of a key wrap.
 func CanonicalWrapSig(room string, epoch int64, recipient string, wrap []byte) string {
 	return lines("PAIE-WRAPSIG-v1", room, itoa(epoch), recipient, HexSHA256(wrap))

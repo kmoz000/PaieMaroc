@@ -107,23 +107,84 @@ it in a local sticky record (a relay cannot later "un-revoke"), reject that
 member's later events and any key wrap it signs, and refuse to rotate the key
 while the relay still lists a locally revoked member as active.
 
-**Owner policies.** The owner may sign group policy statements:
+**Owner policies.** The owner signs group policy statements. Version 2 (the
+current format) is a hash chain:
 
 ```
-policy = "PAIE-POLICY-v1\n" room "\n" name "\n" value "\n" ts
+policy2      = "PAIE-POLICY-v2\n" room "\n" seq "\n" prev "\n" name "\n" value "\n" ts "\n" admittedHash
+admittedHash = hex(SHA-256(join(sorted unique admitted kids, "\n")))   ; SHA-256("") when empty
+hash(stmt)   = hex(SHA-256(policy2))
 ```
 
-`POST /policy {name, value, ts, sig}` is accepted only from the room owner
-(`kid == ownerKid`), with `|now − ts| ≤ 300 s` and `ts` greater than the stored
-statement of that name (`409 stale_policy` otherwise). `/state` publishes them
-as `policies: [{name, value, ts, sig}]` (absent = default) and a `settings`
-message is broadcast. Clients verify each statement against the owner key
-pinned by the room id and keep the newest verified one per name in their
-identity file, so a relay can neither forge nor roll back a policy.
+`seq` counts from 1 and grows by one; `prev` is the hash of the previous
+statement. The first v2 statement links to the group's last v1 statement
+(`hex(SHA-256(policy1))`, see migration below) or, if there never was one, to
+64 zeros. `ts` is strictly greater than the previous statement's (v1 or v2).
+For `ownerOnlyAdmit` = `1`, `admitted` is the snapshot of every member whose
+claim was issued by someone other than the owner (`issuer != ownerKid`) and
+that the relay lists as `active` or `revoked` when the owner turns the policy
+on (revoked ones stay listed so their events before the revocation still
+verify; being listed never makes an invalid claim valid). For `0`,
+`admitted` is empty.
+
+`POST /policy {v: 2, seq, prev, name, value, ts, admitted, sig}` is accepted
+only from the room owner, with `|now − ts| ≤ 300 s`, the signature valid, and
+`seq`/`prev`/`ts` following the stored head (`409 stale_policy` otherwise).
+For `1` the relay also requires `admitted` to equal its own list of
+admin-admitted members (`409 policy_snapshot`): an admission racing the
+toggle forces the owner client to refresh and re-sign. A room keeps at most
+200 statements (`409 policy_chain_full`). `/state` publishes the **whole**
+chain, oldest first, as `policyChain: [{v, seq, prev, name, value, ts,
+admitted, sig}]`, and the frozen v1 statements as `policies` (below); a
+`settings` message is broadcast.
+
+Clients verify the chain from the owner key pinned by the room id (signature,
+contiguous `seq`, `prev` links, increasing `ts`, sorted snapshot, empty
+snapshot for `0`) and keep it in their identity file. The chain the relay
+serves must extend the local one: a shorter chain (statement hidden or
+rolled back), a different statement at a known position, a gap or an
+unverifiable statement stops the sync with an error ("relais non fiable")
+and the local chain stays enforced.
 
 | name | values | default | effect |
 | --- | --- | --- | --- |
-| `ownerOnlyAdmit` | `1` / `0` | `0` | `1`: only the owner admits pending members. The relay answers `403 owner_only_admission` to an admin's `admit`; admin clients leave joiners pending (they do not reject them) until the owner is online. Members admitted earlier stay valid. Clients also refuse (as unverifiable, like any invalid claim) a claim issued by a non-owner whose `iat` falls inside an owner-only window `(on.ts + 5 min, off.ts)` built from the verified statements they have seen (kept in the identity file), so a relay that hides the policy from an admin and accepts its admission cannot bring a member in. The 5-minute margin tolerates owner/admin clock skew for an admission racing the policy; `iat` is set by the signing admin, so this protects against a compromised relay, not a compromised admin key. A client that was offline across an on→off pair never learns that window (the relay only publishes the latest statement). |
+| `ownerOnlyAdmit` | `1` / `0` | `0` | `1`: only the owner admits pending members. The relay answers `403 owner_only_admission` to an admin's `admit`; admin clients leave joiners pending (they do not reject them) until the owner is online. |
+
+**Admission rule.** For every `1` statement *S* of the chain, a claim issued
+by a non-owner is valid only if its kid is in *S*'s snapshot, or its `iat` is
+after the next statement of the chain (the period was closed when it was
+issued). While *S* is the latest statement, `iat` does not matter: only the
+snapshot counts, so a backdated `iat` never brings a member in. After an
+`off`, admin claims dated after it are valid again; a claim issued during an
+owner-only period stays invalid unless it was in that period's snapshot,
+even once listed in a later snapshot. Clients refuse a failing claim as
+unverifiable, like any invalid claim. To survive clock skew, an admin client
+never dates a claim at or before the newest policy statement it knows.
+
+**Version 1 (legacy, frozen).**
+
+```
+policy1 = "PAIE-POLICY-v1\n" room "\n" name "\n" value "\n" ts
+```
+
+`POST /policy {name, value, ts, sig}` (no `v`) is accepted while the room has
+no v2 statement, with `ts` greater than the stored one; only the latest v1
+statement per name is stored and published as `policies: [{name, value, ts,
+sig}]`. Clients keep the newest verified one and its owner-only windows
+`(on.ts + 5 min, off.ts)`, and refuse non-owner claims whose `iat` falls
+inside a window (this does not stop a backdated `iat`, and a client offline
+across an on→off pair never learns that window; v2 closes both gaps).
+
+**Migration v1 → v2.** Nothing is rewritten: the next toggle by an updated
+owner client signs a v2 statement with `seq = 1` and `prev` = hash of the
+room's v1 statement. From then on the relay refuses v1 statements
+(`409 policy_v2`) and keeps publishing the last v1 statement so fresh
+clients verify the link. Clients keep the v1 windows they recorded (closing a
+still open one at the first v2 statement's `ts`) and apply the v2 rule from
+there. The relay must be updated before any owner client signs v2. Instances
+still running a v1-only version keep their last v1 view (the relay still
+enforces the current value on `admit`), so every instance of a group should
+be updated.
 
 (Decision: the brief asked for owner-signed claims; admin-issued claims for
 `paie`/`lecteur` are allowed so a site admin can onboard a twin while the
@@ -283,7 +344,7 @@ All bodies are JSON (≤ 512 KiB) except backups (≤ 32 MiB each, within the ro
 | `POST /v1/rooms/<room>/events` | active member | append (body = event without `author`/`hash`) |
 | `GET /v1/rooms/<room>/events?after=N&limit=L` | active member | `{events,head,more}`; `L ≤ 500`, ≤ 1 MiB per page |
 | `GET /v1/rooms/<room>/ws` | active member | WebSocket push (hibernating) |
-| `POST /v1/rooms/<room>/policy` | owner | owner-signed policy statement (§4) |
+| `POST /v1/rooms/<room>/policy` | owner | owner-signed policy statement: next v2 chain statement, or legacy v1 before the chain starts (§4) |
 | `PUT /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | encrypted snapshot (octet-stream); `403 backup_disabled` unless enabled |
 | `GET /v1/rooms/<room>/backups[/<name>]` | active member | list / download |
 | `DELETE /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | delete |
@@ -354,6 +415,22 @@ members, keep a revoked member "active" in its own view until the next
 rekey (after the rekey the revoked member no longer has the key), and see
 traffic patterns. Clients detect a forked or rewritten history because the
 chain no longer links to their cursor.
+
+Owner policies (§4): the relay cannot forge, reorder or alter a statement,
+and cannot hide or roll back one a client has already seen (the local chain
+must be a prefix of what it serves; gaps break the `prev` links). It **can**
+withhold the newest statements from a client that has never seen them: gaps
+and rollbacks are detected, freshness is not (there is no owner-signed
+"latest" proof while the owner is offline). Such a client may then accept a
+member an admin admitted under owner-only until it sees the chain, and an
+admin client kept unaware may still admit (the honest relay refuses it).
+A stolen admin key cannot bring a member in while owner-only is on, nor
+afterwards with a backdated `iat`: only the owner-signed snapshot decides.
+It can still admit `paie`/`lecteur` members while the policy is off, as any
+admin can; a claim it signs during an owner-only period with a *future*
+`iat` (accepted only by a colluding relay) becomes valid once the owner turns
+the policy off at an earlier time, which gives nothing the same key could not
+do legitimately after the "off".
 
 Out of scope: a compromised member PC (it holds the content key), and the
 operator token (protect it like a root credential; it only changes settings

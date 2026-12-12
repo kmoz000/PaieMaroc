@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-  b64, canonicalClaim, canonicalEvent, canonicalPolicy, canonicalRequest, canonicalRevocation, canonicalWrapSig, eventHash, keysHash, kidOf, roomIdOf,
+  admittedHash, b64, canonicalClaim, canonicalEvent, canonicalPolicy, canonicalPolicyV2, canonicalRequest, policyHash, canonicalRevocation, canonicalWrapSig, eventHash, keysHash, kidOf, roomIdOf,
   sha256Hex, timingSafeEqual, unb64, verifyEd25519,
 } from "./crypto";
 import {
@@ -96,7 +96,12 @@ CREATE TABLE IF NOT EXISTS backups (
   name TEXT PRIMARY KEY, size INTEGER NOT NULL, created_at INTEGER NOT NULL, created_by TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS policy (
   name TEXT PRIMARY KEY, value TEXT NOT NULL, ts INTEGER NOT NULL, sig TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS policy_chain (
+  seq INTEGER PRIMARY KEY, prev TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, ts INTEGER NOT NULL,
+  admitted TEXT NOT NULL, sig TEXT NOT NULL, hash TEXT NOT NULL);
 `;
+
+const GENESIS_POLICY = "0".repeat(64);
 
 /** Owner-signed group policies and their defaults (absent = default). */
 const POLICIES: Record<string, string> = { ownerOnlyAdmit: "0" };
@@ -392,6 +397,7 @@ export class RoomDO extends DurableObject<Env> {
       room: room.id, ownerKid: room.owner_kid, salt: room.salt, label: room.label, epoch: room.epoch,
       head: { seq: room.head_seq, hash: room.head_hash }, settings: this.settingsView(room),
       me: { kid: me.kid, role: me.role, sites: me.sites, status: me.status }, members, policies: this.policies(),
+      policyChain: this.policyChain(),
     });
   }
 
@@ -440,14 +446,43 @@ export class RoomDO extends DurableObject<Env> {
 
   // ----------------------------------------------------------- policies
 
+  /** The latest statement of the v2 chain wins; v1 rows are frozen once the chain started. */
   private policyValue(name: string): string {
+    const head = this.sql.exec("SELECT value FROM policy_chain WHERE name = ? ORDER BY seq DESC LIMIT 1", name).toArray()[0];
+    if (head) return String(head.value);
     const row = this.sql.exec("SELECT value FROM policy WHERE name = ?", name).toArray()[0];
     return row ? String(row.value) : POLICIES[name]!;
   }
 
-  /** Signed policy statements, so clients verify them against the owner key. */
+  /** Signed v1 policy statements, so clients verify them against the owner key. */
   private policies() {
     return this.sql.exec("SELECT name, value, ts, sig FROM policy ORDER BY name").toArray();
+  }
+
+  /** The whole v2 policy chain, oldest first: clients detect gaps and rollbacks. */
+  private policyChain() {
+    return this.sql.exec("SELECT seq, prev, name, value, ts, admitted, sig FROM policy_chain ORDER BY seq").toArray().map((row) => ({
+      v: 2, seq: Number(row.seq), prev: String(row.prev), name: String(row.name), value: String(row.value), ts: Number(row.ts),
+      admitted: JSON.parse(String(row.admitted)) as string[], sig: String(row.sig),
+    }));
+  }
+
+  /** Members admitted by someone other than the owner, as an "on" statement must snapshot them. */
+  private adminAdmitted(room: RoomRow): string[] {
+    return this.sql
+      .exec("SELECT kid FROM members WHERE issuer <> '' AND issuer <> ? AND status IN ('active', 'revoked') ORDER BY kid", room.owner_kid)
+      .toArray()
+      .map((row) => String(row.kid));
+  }
+
+  /** Where the next v2 statement must link: chain head, else the v1 statement (migration), else genesis. */
+  private async policyLink(room: RoomRow): Promise<{ seq: number; prev: string; ts: number }> {
+    const head = this.sql.exec("SELECT seq, ts, hash FROM policy_chain ORDER BY seq DESC LIMIT 1").toArray()[0];
+    if (head) return { seq: Number(head.seq) + 1, prev: String(head.hash), ts: Number(head.ts) };
+    const legacy = this.sql.exec("SELECT name, value, ts FROM policy WHERE name = 'ownerOnlyAdmit'").toArray()[0];
+    if (!legacy) return { seq: 1, prev: GENESIS_POLICY, ts: 0 };
+    const canonical = canonicalPolicy(room.id, String(legacy.name), String(legacy.value), Number(legacy.ts));
+    return { seq: 1, prev: await policyHash(canonical), ts: Number(legacy.ts) };
   }
 
   /** "Seul le propriétaire peut admettre de nouvelles instances". */
@@ -461,6 +496,10 @@ export class RoomDO extends DurableObject<Env> {
     if (caller.kid !== room.owner_kid) throw new HttpError(403, "forbidden", "réservé au propriétaire du groupe");
     const input = parseJSON(body);
     if (!isObject(input)) throw badRequest("corps invalide");
+    if (input.v === 2) return this.appendPolicy(room, caller, input);
+    if (this.sql.exec("SELECT 1 FROM policy_chain LIMIT 1").toArray().length) {
+      throw new HttpError(409, "policy_v2", "le groupe utilise la chaîne de règles v2 : mettez à jour l'application");
+    }
     const { name, value, ts } = input;
     const sig = unb64(String(input.sig ?? ""));
     if (typeof name !== "string" || !(name in POLICIES) || (value !== "0" && value !== "1") || !isInt(ts, 0, 1e15) || !sig) {
@@ -471,11 +510,59 @@ export class RoomDO extends DurableObject<Env> {
       throw badRequest("signature de règle invalide");
     }
     // Synchronous from here: statements only move forward in time.
+    if (this.sql.exec("SELECT 1 FROM policy_chain LIMIT 1").toArray().length) {
+      throw new HttpError(409, "policy_v2", "le groupe utilise la chaîne de règles v2 : mettez à jour l'application");
+    }
     const previous = this.sql.exec("SELECT ts FROM policy WHERE name = ?", name).toArray()[0];
     if (previous && Number(previous.ts) >= ts) throw new HttpError(409, "stale_policy", "règle plus récente déjà enregistrée");
     this.sql.exec("INSERT OR REPLACE INTO policy VALUES (?, ?, ?, ?)", name, value, ts, b64(sig));
     this.broadcast({ t: "settings" });
     return json({ name, value, ts });
+  }
+
+  /**
+   * PAIE-POLICY-v2: the next statement of the owner policy chain. It must
+   * follow the stored head (seq + 1, prev = head hash, newer ts) and an "on"
+   * statement must snapshot exactly the members admitted by an admin, so an
+   * admission racing the toggle forces the owner to re-sign.
+   */
+  private async appendPolicy(room: RoomRow, caller: MemberRow, input: Record<string, unknown>): Promise<Response> {
+    const { seq, prev, name, value, ts, admitted } = input;
+    const sig = unb64(String(input.sig ?? ""));
+    if (
+      !isInt(seq, 1, 1e9) || typeof prev !== "string" || !HASH_RE.test(prev) || typeof name !== "string" || !(name in POLICIES) ||
+      (value !== "0" && value !== "1") || !isInt(ts, 0, 1e15) || !sig || !Array.isArray(admitted) ||
+      admitted.length > LIMITS.policyAdmitted ||
+      !admitted.every((kid, i) => typeof kid === "string" && KID_RE.test(kid) && (i === 0 || admitted[i - 1] < kid)) ||
+      (value === "0" && admitted.length > 0)
+    ) {
+      throw badRequest("règle de groupe invalide");
+    }
+    const kids = admitted as string[];
+    if (Math.abs(Date.now() - ts) > LIMITS.clockSkewMs) throw badRequest("horodatage hors délai");
+    const canonical = canonicalPolicyV2(room.id, seq, prev, name, value, ts, await admittedHash(kids));
+    if (!(await verifyEd25519(unb64(caller.sig_pub)!, canonical, sig))) throw badRequest("signature de règle invalide");
+    const hash = await policyHash(canonical);
+    const link = await this.policyLink(room);
+    // Synchronous from here: re-read the link (chain length and, for the
+    // first statement, the v1 row it was hashed from); the chain grows by one.
+    const fresh = this.sql.exec("SELECT count(*) AS n FROM policy_chain").toArray()[0];
+    const legacy = this.sql.exec("SELECT ts FROM policy WHERE name = 'ownerOnlyAdmit'").toArray()[0];
+    if (link.seq === 1 && Number(legacy?.ts ?? 0) !== link.ts) {
+      throw new HttpError(409, "stale_policy", "la règle ne suit pas la dernière règle enregistrée");
+    }
+    if (Number(fresh?.n ?? 0) >= LIMITS.policyStatements) {
+      throw new HttpError(409, "policy_chain_full", "nombre maximal de changements de règle atteint");
+    }
+    if (Number(fresh?.n ?? 0) + 1 !== link.seq || seq !== link.seq || prev !== link.prev || ts <= link.ts) {
+      throw new HttpError(409, "stale_policy", "la règle ne suit pas la dernière règle enregistrée");
+    }
+    if (value === "1" && this.adminAdmitted(room).join(",") !== kids.join(",")) {
+      throw new HttpError(409, "policy_snapshot", "la liste des membres admis a changé : réessayez");
+    }
+    this.sql.exec("INSERT INTO policy_chain VALUES (?, ?, ?, ?, ?, ?, ?, ?)", seq, prev, name, value, ts, JSON.stringify(kids), b64(sig), hash);
+    this.broadcast({ t: "settings" });
+    return json({ seq, name, value, ts });
   }
 
   private async revoke(room: RoomRow, caller: MemberRow, kid: string, body: Uint8Array): Promise<Response> {

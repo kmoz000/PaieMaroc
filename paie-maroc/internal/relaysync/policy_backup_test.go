@@ -33,23 +33,35 @@ func TestOwnerOnlyAdmissionPolicy(t *testing.T) {
 	if status != StatusPending {
 		t.Fatalf("joiner %s while the owner alone admits", status)
 	}
-	// A relay forging or rolling back the statement is ignored.
-	relay.mu.Lock()
-	forged := relay.policies[PolicyOwnerOnlyAdmit]
-	forged.Value, forged.TS = "0", forged.TS+5
-	relay.policies[PolicyOwnerOnlyAdmit] = forged
-	relay.mu.Unlock()
-	admin.sync(t)
-	if !admin.engine.Status(ctx).OwnerOnlyAdmit {
-		t.Fatal("forged policy accepted")
+	// A relay forging or rolling back the statement is detected, and the
+	// known statement stays enforced.
+	tampered := map[string]func([]PolicyStatement) []PolicyStatement{
+		"forged": func(chain []PolicyStatement) []PolicyStatement {
+			forged := chain[len(chain)-1]
+			forged.Value, forged.Admitted = "0", []string{}
+			return append(chain[:len(chain)-1], forged)
+		},
+		"forged next": func(chain []PolicyStatement) []PolicyStatement {
+			last := chain[len(chain)-1]
+			return append(chain, PolicyStatement{V: 2, Seq: last.Seq + 1, Prev: last.Hash(relay.room), Name: PolicyOwnerOnlyAdmit,
+				Value: "0", TS: last.TS + 5, Admitted: []string{}, Sig: last.Sig})
+		},
+		"hidden": func([]PolicyStatement) []PolicyStatement { return nil },
+	}
+	for name, view := range tampered {
+		relay.mu.Lock()
+		relay.chainView = view
+		relay.mu.Unlock()
+		if err := admin.engine.SyncOnce(ctx); !errors.Is(err, errPolicyRollback) && !errors.Is(err, errPolicyChain) {
+			t.Fatalf("%s policy: %v", name, err)
+		}
+		if !admin.engine.Status(ctx).OwnerOnlyAdmit {
+			t.Fatalf("%s policy accepted", name)
+		}
 	}
 	relay.mu.Lock()
-	delete(relay.policies, PolicyOwnerOnlyAdmit)
+	relay.chainView = nil
 	relay.mu.Unlock()
-	admin.sync(t)
-	if !admin.engine.Status(ctx).OwnerOnlyAdmit {
-		t.Fatal("hidden policy rolled back")
-	}
 	owner.sync(t) // the owner admits
 	if err := joiner.engine.SyncOnce(ctx); err != nil {
 		t.Fatalf("joiner not admitted by the owner: %v", err)

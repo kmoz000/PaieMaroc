@@ -2209,7 +2209,7 @@ function PeriodsPage({
   );
 }
 
-function SitesPage({
+export function SitesPage({
   sites,
   reload,
   notify,

@@ -283,4 +283,36 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].Reason != "Oubli de badge" || !strings.Contains(history[0].ChangedBy, "Admin Paie") {
 		t.Fatalf("twin audit trail %+v %v", history, err)
 	}
+
+	// A remote site delete never orphans the twin's employees: the twin keeps
+	// the site and its employee and reports the refusal as a sync error.
+	if _, err := ownerDB.SaveSite(ctx, store.Site{ID: "SITE-04", Name: "Fès", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindSiteSave, "SITE-04", SiteData{ID: "SITE-04", Name: "Fès", Enabled: true})
+	sync()
+	local := payroll.Employee{ID: "EMP-0040", FirstName: "Rachid", LastName: "Amrani", CIN: "AB654321", CNSS: "",
+		RIB: "011780000099999999999903", DaysWorked: 26, GrossCentimes: 700_000, SiteID: "SITE-04"}
+	if err := twinDB.Upsert(ctx, local); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerDB.DeleteSite(ctx, "SITE-04"); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindSiteDelete, "SITE-04", SiteDelete{ID: "SITE-04"})
+	if err := owner.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := twin.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := twin.Status(ctx); !strings.Contains(status.LastError, "Ce site a encore 1 salarié(s)") {
+		t.Fatalf("refused remote site delete not reported: %+v", status)
+	}
+	if _, err := twinDB.SiteByID(ctx, "SITE-04"); err != nil {
+		t.Fatalf("twin site deleted under its employee: %v", err)
+	}
+	if got, err := twinDB.GetEmployee(ctx, "EMP-0040"); err != nil || got.SiteID != "SITE-04" {
+		t.Fatalf("twin employee %+v %v", got, err)
+	}
 }

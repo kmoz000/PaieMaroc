@@ -3,6 +3,7 @@ package relaysync
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Member statuses.
@@ -138,10 +139,54 @@ func admittedDuringOwnerOnly(member Member, ownerKid string, windows []AdmitWind
 	return false
 }
 
+// AdmissionPolicy is the owner-only admission history a roster is checked
+// against: legacy v1 windows and the verified v2 policy chain.
+type AdmissionPolicy struct {
+	Windows []AdmitWindow
+	Chain   []PolicyStatement
+}
+
+// refusedByOwnerOnly reports whether a claim issued by a non-owner breaks the
+// owner-only admission policy. For every v2 "on" statement, a non-owner claim
+// must be listed in that statement's snapshot unless its iat is after the
+// next statement of the chain (the period was closed when it was issued);
+// while the period is still open, iat does not matter. A backdated iat
+// therefore never helps: the snapshot, not the date, decides.
+func refusedByOwnerOnly(member Member, ownerKid string, policy AdmissionPolicy) bool {
+	if member.Issuer == ownerKid {
+		return false
+	}
+	if admittedDuringOwnerOnly(member, ownerKid, policy.Windows) {
+		return true
+	}
+	for index, statement := range policy.Chain {
+		if statement.Name != PolicyOwnerOnlyAdmit || statement.Value != "1" || slices.Contains(statement.Admitted, member.Kid) {
+			continue
+		}
+		var closedAt int64
+		for _, next := range policy.Chain[index+1:] {
+			if next.Name == statement.Name {
+				closedAt = next.TS
+				break
+			}
+		}
+		if closedAt == 0 || member.IAT <= closedAt {
+			return true
+		}
+	}
+	return false
+}
+
 // VerifyRosterWithPolicy is VerifyRoster that also refuses claims issued by
-// an admin while only the owner could admit (windows), so a relay that
-// accepts such an admission anyway cannot bring a member in.
+// an admin while only the owner could admit (legacy v1 windows).
 func VerifyRosterWithPolicy(room, salt, ownerKid string, members []Member, windows []AdmitWindow) (Roster, error) {
+	return VerifyRosterWithAdmission(room, salt, ownerKid, members, AdmissionPolicy{Windows: windows})
+}
+
+// VerifyRosterWithAdmission is VerifyRoster that also refuses non-owner
+// claims breaking the owner-only admission policy, so a relay (or a stolen
+// admin key) cannot bring a member in while only the owner admits.
+func VerifyRosterWithAdmission(room, salt, ownerKid string, members []Member, policy AdmissionPolicy) (Roster, error) {
 	saltBytes, err := UnB64(salt)
 	if err != nil {
 		return Roster{}, errors.New("relaysync: sel de salle invalide")
@@ -178,7 +223,7 @@ func VerifyRosterWithPolicy(room, salt, ownerKid string, members []Member, windo
 				continue
 			}
 			keys, err := member.Keys()
-			if err != nil || admittedDuringOwnerOnly(member, ownerKid, windows) || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
+			if err != nil || refusedByOwnerOnly(member, ownerKid, policy) || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
 				!verifyClaim(room, member, keys, roster.keys[member.Issuer].Sig) {
 				delete(pending, kid)
 				continue

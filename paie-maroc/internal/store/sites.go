@@ -142,8 +142,36 @@ func (store *Store) DeleteSite(ctx context.Context, id string) error {
 	if id == "" || id == "SITE-01" {
 		return errors.New("le site principal ne peut pas être supprimé")
 	}
-	_, err := store.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id)
-	return err
+	// The employee check is part of the DELETE itself (no separate count
+	// first). There is no foreign key, so an employee inserted concurrently
+	// in another transaction can still slip in; this is not a hard guarantee.
+	result, err := store.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM employees WHERE upper(trim(site_id)) = ?)`, id, id)
+	if err != nil {
+		return fmt.Errorf("suppression site: %w", err)
+	}
+	if deleted, err := result.RowsAffected(); err == nil && deleted > 0 {
+		return nil
+	}
+	var remaining int
+	if err := store.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM employees WHERE upper(trim(site_id)) = ?`, id).Scan(&remaining); err != nil {
+		return fmt.Errorf("suppression site: %w", err)
+	}
+	if remaining > 0 {
+		return &SiteHasEmployeesError{SiteID: id, Count: remaining}
+	}
+	return nil
+}
+
+// SiteHasEmployeesError refuses deleting a site that employees still belong to.
+type SiteHasEmployeesError struct {
+	SiteID string
+	Count  int
+}
+
+func (err *SiteHasEmployeesError) Error() string {
+	return fmt.Sprintf("Ce site a encore %d salarié(s) : déplacez-les ou supprimez-les d'abord.", err.Count)
 }
 
 func (store *Store) RecordSiteSyncStatus(ctx context.Context, id, status string) {

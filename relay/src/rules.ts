@@ -22,6 +22,10 @@ export const LIMITS = {
   pendingMembers: 20,
   activeTokens: 50,
   members: 200,
+  /** Owner policy chain statements kept per room (owner toggles; bounds /state). */
+  policyStatements: 200,
+  /** Kids in one "on" snapshot (revoked members are listed too, so above `members`). */
+  policyAdmitted: 2000,
   defaultTokenTtlS: 72 * 3600,
   maxTokenTtlS: 30 * 24 * 3600,
   minTokenTtlS: 60,

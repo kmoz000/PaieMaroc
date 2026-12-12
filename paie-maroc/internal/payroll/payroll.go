@@ -231,10 +231,22 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	}
 	// The CNSS key is checked at save only: an employee saved before this check
 	// with a wrong key must still load and calculate, and be correctable.
-	if cnss := compactDigits(employee.CNSS); len(cnss) == 9 && digitsOnly.MatchString(cnss) && !ValidCNSSNumber(cnss) {
-		add("cnss", "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation.")
+	if HasInvalidCNSSKey(employee.CNSS) {
+		add("cnss", CNSSKeyMessage)
 	}
 	return issues
+}
+
+// CNSSKeyMessage is the error reported for a CNSS number with a wrong key, at
+// manual save and at CSV import alike.
+const CNSSKeyMessage = "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation."
+
+// HasInvalidCNSSKey reports whether value is a well-formed 9-digit CNSS number
+// whose key (last digit) is wrong. Empty or malformed values are left to
+// Validate; 999999999 is accepted.
+func HasInvalidCNSSKey(value string) bool {
+	cnss := compactDigits(value)
+	return len(cnss) == 9 && digitsOnly.MatchString(cnss) && !ValidCNSSNumber(cnss)
 }
 
 // ValidCNSSNumber reports whether a 9-digit CNSS immatriculation number carries
