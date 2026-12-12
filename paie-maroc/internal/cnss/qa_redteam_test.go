@@ -18,7 +18,7 @@ import (
 // CNSS declaration instead of being declared with the 26-day CNSS maximum.
 func TestQA_F19_ThirtyDaysBlocksBDS(t *testing.T) {
 	employees := []payroll.Employee{{ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456",
-		CNSS: "168764721", RIB: "011780000012345678901296", DaysWorked: 30, GrossCentimes: 300_000, Period: "2026-10"}}
+		CNSS: "168764720", RIB: "011780000012345678901296", DaysWorked: 30, GrossCentimes: 300_000, Period: "2026-10"}}
 	if _, err := payroll.Calculate(employees[0]); err != nil {
 		t.Fatalf("payroll itself rejects 30 days: %v", err)
 	}

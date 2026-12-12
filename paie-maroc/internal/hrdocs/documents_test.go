@@ -11,7 +11,7 @@ import (
 func TestRenderDocuments(t *testing.T) {
 	t.Parallel()
 	employee := payroll.Employee{ID: "00085", FirstName: "Majda", LastName: "Mrhaimimi", CIN: "JM53498",
-		Gender: "F", HireDate: "2019-01-01", JobTitle: "Comptable", CNSS: "123453123"}
+		Gender: "F", HireDate: "2019-01-01", JobTitle: "Comptable", CNSS: "123453128"}
 	company := hrdocs.Company{Name: "RSC_MAROC", City: "Agadir", AffiliateCNSS: "6389401"}
 	for _, kind := range []string{hrdocs.KindAttestationTravail, hrdocs.KindAttestationSalaire, hrdocs.KindCertificatTravail, hrdocs.KindSoldeToutCompte} {
 		request := hrdocs.Request{Kind: kind, Company: company, Employee: employee, IssueDate: "2026-12-11",

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Local end-to-end suite: build once, run the specs, always tear down.
+# Usage: e2e/run.sh [spec-file-filter]       (see e2e/README.md)
+set -uo pipefail
+
+E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$E2E_DIR/.." && pwd)"
+TMP="${TMPDIR:-/tmp}"
+TMP="${TMP%/}"
+export PAIEMAROC_PG_BIN="${PAIEMAROC_PG_BIN:-$TMP/pgbin/x/bin}"
+export GOCACHE="${E2E_GOCACHE:-$TMP/paie-gocache-e2e}"
+if [ "${1:-}" = "--cleanup" ]; then
+  # Leftovers of a run killed with SIGKILL (no trap): processes then clusters.
+  for run in "$TMP"/paie-e2e-run.*; do
+    [ -d "$run" ] || continue
+    for pidfile in "$run"/pids/*.pid; do
+      [ -f "$pidfile" ] && { pkill -TERM -P "$(cat "$pidfile")" 2>/dev/null; kill -TERM "$(cat "$pidfile")" 2>/dev/null; }
+    done
+    [ -f "$run/pgdata.list" ] && while read -r pgdata; do
+      [ -f "$pgdata/postmaster.pid" ] && "$PAIEMAROC_PG_BIN/pg_ctl" -D "$pgdata" -m fast -w -t 30 stop >/dev/null 2>&1
+    done < "$run/pgdata.list"
+    echo "e2e: cleaned $run"; rm -rf "$run"
+  done
+  exit 0
+fi
+KEEP="${E2E_KEEP:-0}"         # 1: keep the run dir (logs, screenshots) on success
+REUSE="${E2E_REUSE_BUILD:-}"   # dir of a previous build (bin/, dist/) to skip building
+
+export E2E_RUN_DIR="$(mktemp -d "$TMP/paie-e2e-run.XXXXXX")"
+BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"
+export E2E_BIN="$BUILD_DIR/bin/PaieMaroc"
+export E2E_ASSETS="$BUILD_DIR/dist"
+export E2E_UPDATESERVER="$BUILD_DIR/bin/updateserver"
+STATUS=1
+
+cleanup() {
+  # Kill every process the specs recorded (apps, wrangler, update server),
+  # then stop every PostgreSQL cluster they created.
+  for pidfile in "$E2E_RUN_DIR"/pids/*.pid; do
+    [ -f "$pidfile" ] || continue
+    pid="$(cat "$pidfile")"
+    kill -TERM "$pid" 2>/dev/null && sleep 1 && kill -KILL "$pid" 2>/dev/null
+    # wrangler/workerd children
+    pkill -TERM -P "$pid" 2>/dev/null
+  done
+  if [ -f "$E2E_RUN_DIR/pgdata.list" ]; then
+    while read -r pgdata; do
+      [ -f "$pgdata/postmaster.pid" ] && "$PAIEMAROC_PG_BIN/pg_ctl" -D "$pgdata" -m fast -w -t 30 stop >/dev/null 2>&1
+    done < "$E2E_RUN_DIR/pgdata.list"
+  fi
+  if [ "$STATUS" -ne 0 ] || [ "$KEEP" = "1" ]; then
+    echo "e2e: run dir kept for inspection: $E2E_RUN_DIR (screenshots/, */app.log)"
+    # Drop the heavy parts, keep logs and screenshots.
+    rm -rf "$E2E_RUN_DIR/build" "$E2E_RUN_DIR"/*/data/postgres "$E2E_RUN_DIR"/*/app/PaieMaroc.app
+  else
+    rm -rf "$E2E_RUN_DIR"
+  fi
+  [ -z "$REUSE" ] && rm -rf "$GOCACHE"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+[ -x "$PAIEMAROC_PG_BIN/pg_ctl" ] || { echo "e2e: PostgreSQL binaries not found in $PAIEMAROC_PG_BIN (set PAIEMAROC_PG_BIN)"; exit 1; }
+swap_mb="$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/' | cut -d. -f1)"
+if [ "${swap_mb:-0}" -gt 2500 ]; then
+  echo "e2e: swap used ${swap_mb} MB > 2.5 GB, try again later"; exit 1
+fi
+
+if [ -z "$REUSE" ]; then
+  echo "e2e: building frontend and app (-tags dev,e2e) into $BUILD_DIR"
+  mkdir -p "$BUILD_DIR/bin"
+  (cd "$ROOT/frontend" && npx tsc && npx vite build --logLevel warn --outDir "$E2E_ASSETS" --emptyOutDir) || exit 1
+  # main.go embeds frontend/dist under every tag; the e2e binary serves <build>/dist
+  # instead, so a placeholder is enough when the tree has no frontend build.
+  placeholder=""
+  if [ ! -d "$ROOT/frontend/dist" ]; then
+    placeholder="$ROOT/frontend/dist"
+    mkdir -p "$placeholder" && echo '<!doctype html><title>e2e</title>' > "$placeholder/index.html"
+  fi
+  (cd "$ROOT" && CGO_CFLAGS="-mmacosx-version-min=10.13" \
+    CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=10.13" \
+    go build -tags dev,e2e -ldflags "-X main.version=1.0.0" -o "$E2E_BIN" . 2>&1 | grep -v "ld: warning" )
+  [ -n "$placeholder" ] && rm -rf "$placeholder"
+  [ -x "$E2E_BIN" ] || exit 1
+  (cd "$ROOT" && go build -o "$E2E_UPDATESERVER" ./e2e/updateserver) || exit 1
+fi
+(cd "$E2E_DIR" && [ -d node_modules/playwright-core ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund) || exit 1
+(cd "$E2E_DIR/../../relay" && [ -d node_modules/wrangler ] || npm ci --no-audit --no-fund) || exit 1
+
+started=$(date +%s)
+specs=("$E2E_DIR"/specs/*${1:-}*.test.mjs)
+(cd "$E2E_DIR" && node --test --test-concurrency=1 --test-reporter=spec "${specs[@]}")
+STATUS=$?
+echo "e2e: finished in $(( $(date +%s) - started ))s (status $STATUS)"
+exit $STATUS

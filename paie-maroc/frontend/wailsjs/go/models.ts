@@ -1050,7 +1050,62 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class RelayBackupItem {
+	    name: string;
+	    size: number;
+	    createdAt: number;
+	    createdBy: string;
+	    automatic: boolean;
 	
+	    static createFrom(source: any = {}) {
+	        return new RelayBackupItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.createdAt = source["createdAt"];
+	        this.createdBy = source["createdBy"];
+	        this.automatic = source["automatic"];
+	    }
+	}
+	export class RelayBackupListView {
+	    backups: RelayBackupItem[];
+	    usedBytes: number;
+	    quotaBytes: number;
+	    canManage: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayBackupListView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.backups = this.convertValues(source["backups"], RelayBackupItem);
+	        this.usedBytes = source["usedBytes"];
+	        this.quotaBytes = source["quotaBytes"];
+	        this.canManage = source["canManage"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RelayCreateInput {
 	    relayUrl: string;
 	    groupLabel: string;
@@ -1145,6 +1200,20 @@ export namespace main {
 	        this.isSelf = source["isSelf"];
 	    }
 	}
+	export class RelayRestoreResult {
+	    path: string;
+	    safetyPath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayRestoreResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.safetyPath = source["safetyPath"];
+	    }
+	}
 	export class RelayStatusView {
 	    configured: boolean;
 	    enabled: boolean;
@@ -1168,6 +1237,11 @@ export namespace main {
 	    rateLimitBps: number;
 	    tokenMaxUses: number;
 	    backupEnabled: boolean;
+	    backupQuotaBytes: number;
+	    backupUsedBytes: number;
+	    ownerOnlyAdmit: boolean;
+	    dailyBackup: boolean;
+	    lastBackupAt: string;
 	    defaultRelayUrl: string;
 	    contactEmail: string;
 	
@@ -1199,10 +1273,16 @@ export namespace main {
 	        this.rateLimitBps = source["rateLimitBps"];
 	        this.tokenMaxUses = source["tokenMaxUses"];
 	        this.backupEnabled = source["backupEnabled"];
+	        this.backupQuotaBytes = source["backupQuotaBytes"];
+	        this.backupUsedBytes = source["backupUsedBytes"];
+	        this.ownerOnlyAdmit = source["ownerOnlyAdmit"];
+	        this.dailyBackup = source["dailyBackup"];
+	        this.lastBackupAt = source["lastBackupAt"];
 	        this.defaultRelayUrl = source["defaultRelayUrl"];
 	        this.contactEmail = source["contactEmail"];
 	    }
 	}
+	
 	export class SignedDocumentResult {
 	    path: string;
 	
@@ -1212,6 +1292,22 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	    }
+	}
+	export class UpgradeBackupNotice {
+	    version: string;
+	    fromVersion: string;
+	    path: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpgradeBackupNotice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.fromVersion = source["fromVersion"];
 	        this.path = source["path"];
 	    }
 	}

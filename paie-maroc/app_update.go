@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -87,27 +89,143 @@ func applyUpdateAtLaunch() bool {
 }
 
 // backupBeforeUpgrade dumps the database, as the previous version left it,
-// the first time a freshly updated version starts. Opening the store would
-// migrate the schema; without this copy a rollback would leave the old code
-// on a newer schema with no way back.
+// the first time a new version opens it. Opening the store would migrate the
+// schema; without this copy a rollback would leave the old code on a newer
+// schema with no way back. Our updater flags its own installs; installs it
+// does not see (MSIX via App Installer, a manual reinstall) are detected by
+// the version marker of the database (see versionUpgradeBackup).
 func backupBeforeUpgrade(ctx context.Context, appDir, dsn string) error {
-	stateDir := filepath.Join(appDir, "updates")
-	if !updater.PendingBackup(stateDir, version) {
+	return versionUpgradeBackup(ctx, appDir, version, dsn, store.BackupBeforeUpgrade, time.Now)
+}
+
+// upgradeMarkerName records the last application version that opened the
+// database, in <data dir>/updates.
+const (
+	upgradeMarkerName = "database-version.json"
+	upgradeNoticeName = "upgrade-backup-notice.json"
+)
+
+type upgradeMarker struct {
+	Version string    `json:"version"`
+	At      time.Time `json:"at"`
+}
+
+// UpgradeBackupNotice is shown once after a version change backed up the
+// database outside our updater (e.g. an MSIX update).
+type UpgradeBackupNotice struct {
+	Version     string `json:"version"`
+	FromVersion string `json:"fromVersion"`
+	Path        string `json:"path"`
+}
+
+type backupFunc func(ctx context.Context, dsn, path string) (bool, error)
+
+// versionUpgradeBackup takes the pre-upgrade backup once per version, before
+// the store's first write. It is idempotent per version: the marker is
+// written only after a successful backup, and a backup already taken by our
+// updater for this version is not repeated.
+func versionUpgradeBackup(ctx context.Context, appDir, current, dsn string, backup backupFunc, now func() time.Time) error {
+	if current == updater.DevVersion {
 		return nil
 	}
-	dir := filepath.Join(appDir, "sauvegardes-mises-a-jour")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	stateDir := filepath.Join(appDir, "updates")
+	markerPath := filepath.Join(stateDir, upgradeMarkerName)
+	var marker upgradeMarker
+	if data, err := os.ReadFile(markerPath); err == nil {
+		_ = json.Unmarshal(data, &marker)
+	}
+	takeBackup := func() (string, error) {
+		dir := filepath.Join(appDir, "sauvegardes-mises-a-jour")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		path := filepath.Join(dir, fmt.Sprintf("PaieMaroc-avant-%s-%s%s", current, now().Format("20060102-150405"), store.BackupExtension))
+		written, err := backup(ctx, dsn, path)
+		if err != nil {
+			return "", fmt.Errorf("sauvegarde avant mise à jour impossible, base non modifiée: %w", err)
+		}
+		if !written {
+			return "", nil
+		}
+		return path, nil
+	}
+	switch {
+	case updater.PendingBackup(stateDir, current):
+		// Installed by our updater: its own journal records the backup.
+		path, err := takeBackup()
+		if err != nil {
+			return err
+		}
+		if err := updater.MarkBackupDone(stateDir, current, path); err != nil {
+			return err
+		}
+	case marker.Version == current:
+		return nil
+	case updaterBackedUp(stateDir, current):
+		// Our updater already took the backup for this version.
+	default:
+		path, err := takeBackup()
+		if err != nil {
+			return err
+		}
+		if path != "" {
+			notice := UpgradeBackupNotice{Version: current, FromVersion: marker.Version, Path: path}
+			if err := writeJSONFile(filepath.Join(stateDir, upgradeNoticeName), notice); err != nil {
+				log.Println("mise à jour: avis de sauvegarde:", err)
+			}
+		}
+	}
+	return writeJSONFile(markerPath, upgradeMarker{Version: current, At: now().UTC()})
+}
+
+func updaterBackedUp(stateDir, current string) bool {
+	state, err := updater.LoadState(stateDir)
+	return err == nil && state.Applied != nil && state.Applied.Version == current && state.Applied.BackupDone
+}
+
+func writeJSONFile(path string, value any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("PaieMaroc-avant-%s-%s%s", version, time.Now().Format("20060102-150405"), store.BackupExtension))
-	written, err := store.BackupBeforeUpgrade(ctx, dsn, path)
+	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return fmt.Errorf("sauvegarde avant mise à jour impossible, base non modifiée: %w", err)
+		return err
 	}
-	if !written {
-		path = ""
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
 	}
-	return updater.MarkBackupDone(stateDir, version, path)
+	return os.Rename(tmp, path)
+}
+
+// GetUpgradeBackupNotice returns the one-time notice of a backup taken
+// because the application version changed outside our updater (nil if none).
+func (app *App) GetUpgradeBackupNotice() (*UpgradeBackupNotice, error) {
+	dir, err := updateStateDir()
+	if err != nil {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, upgradeNoticeName))
+	if err != nil {
+		return nil, nil
+	}
+	var notice UpgradeBackupNotice
+	if err := json.Unmarshal(data, &notice); err != nil || notice.Path == "" {
+		return nil, nil
+	}
+	return &notice, nil
+}
+
+// DismissUpgradeBackupNotice forgets the notice once shown.
+func (app *App) DismissUpgradeBackupNotice() error {
+	dir, err := updateStateDir()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, upgradeNoticeName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // domReady marks a freshly applied update healthy (database open and
@@ -139,8 +257,8 @@ func (app *App) updateService() *updater.Service {
 			Version:   version,
 			Layout:    currentLayout(),
 			StateDir:  stateDir,
-			BaseURL:   updater.DefaultBaseURL,
-			PublicKey: updater.PublicKey,
+			BaseURL:   updateBaseURL(),
+			PublicKey: updatePublicKey(),
 			System:    updater.OSSystem(),
 			Policies:  updater.DefaultPolicySources(),
 		})

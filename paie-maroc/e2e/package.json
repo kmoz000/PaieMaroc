@@ -1,0 +1,12 @@
+{
+  "name": "paie-maroc-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Local full-stack end-to-end suite (see README.md)",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --test-reporter=spec specs/"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.0"
+  }
+}

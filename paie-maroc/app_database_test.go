@@ -32,7 +32,7 @@ func writeSmallLegacyBase(t *testing.T, path string, extra ...string) {
 		`CREATE TABLE payroll_entries (period TEXT NOT NULL, employee_id TEXT NOT NULL, days_worked INTEGER NOT NULL,
 			dependants INTEGER NOT NULL, gross_centimes INTEGER NOT NULL, exempt_centimes INTEGER NOT NULL,
 			advance_centimes INTEGER NOT NULL, PRIMARY KEY(period, employee_id)) STRICT`,
-		`INSERT INTO employees VALUES ('EMP-001', 'Amine', 'Alaoui', 'ALAOUI', 'AB123456', '168764721',
+		`INSERT INTO employees VALUES ('EMP-001', 'Amine', 'Alaoui', 'ALAOUI', 'AB123456', '168764720',
 			'011780000012345678901296', 26, 1, 812345, 0, 0)`,
 		`INSERT INTO payroll_periods (period) VALUES ('2026-10')`,
 		`INSERT INTO payroll_entries VALUES ('2026-10', 'EMP-001', 26, 1, 812345, 0, 0)`,

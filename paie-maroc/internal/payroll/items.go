@@ -118,6 +118,19 @@ func hundredths(hours float64) int64 {
 
 // compose builds gross pay from rubrics. For non-itemized employees it only
 // collects pay items on top of the typed gross amount.
+// ComposedGross returns the gross pay the engine computes for one month (typed
+// gross plus pay items, or base salary, overtime, seniority and items), without
+// validating the employee. ok is false for the net → brut mode, whose base
+// salary is solved by Calculate: callers then use the gross stored at save.
+func ComposedGross(employee Employee) (gross int64, ok bool) {
+	if employee.TargetNetCentimes > 0 {
+		return 0, false
+	}
+	refDate := employee.PeriodReferenceDate().Format("2006-01-02")
+	rate := SeniorityRateBasisPoints(SeniorityYears(employee.HireDate, refDate))
+	return compose(employee, rate).Gross, true
+}
+
 func compose(employee Employee, seniorityRateBP int) Composition {
 	var c Composition
 	for _, item := range employee.Items {

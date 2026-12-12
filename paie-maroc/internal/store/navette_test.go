@@ -52,7 +52,7 @@ func TestSaveNavetteBulkAndFillDefaults(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	seedNavetteEmployee(t, database, "EMP-001", "168764721", "JEU")
+	seedNavetteEmployee(t, database, "EMP-001", "168764720", "JEU")
 
 	saved, err := database.SaveNavetteBulk(ctx, "ALL", "2026-12", []store.NavetteEntry{
 		{EmployeeID: "EMP-001", Day: 1, Code: "cge"},
@@ -101,7 +101,7 @@ func TestApplyNavetteToPeriod(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	seedNavetteEmployee(t, database, "EMP-001", "168764721", "DIM")
+	seedNavetteEmployee(t, database, "EMP-001", "168764720", "DIM")
 	seedNavetteEmployee(t, database, "EMP-002", "168764722", "DIM")
 	if _, err := database.ApplyNavetteToPeriod(ctx, "", "2026-09"); err == nil {
 		t.Fatal("applied to a missing period")
@@ -149,7 +149,7 @@ func TestNavetteCSVRoundTrip(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	seedNavetteEmployee(t, database, "EMP-001", "168764721", "DIM")
+	seedNavetteEmployee(t, database, "EMP-001", "168764720", "DIM")
 	if _, err := database.SaveNavetteBulk(ctx, "", "2026-02", []store.NavetteEntry{
 		{EmployeeID: "EMP-001", Day: 1, Code: "REPO"},
 		{EmployeeID: "EMP-001", Day: 2, Code: "P"},
@@ -198,7 +198,7 @@ func TestApplyNavetteToReopenedPeriodUpdatesFrozenRow(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	seedNavetteEmployee(t, database, "EMP-001", "168764721", "DIM")
+	seedNavetteEmployee(t, database, "EMP-001", "168764720", "DIM")
 	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-09"}); err != nil {
 		t.Fatal(err)
 	}

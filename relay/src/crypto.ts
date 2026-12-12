@@ -119,6 +119,11 @@ export function canonicalRevocation(room: string, kid: string, revoker: string, 
   return ["PAIE-REVOKE-v1", room, kid, revoker, String(afterSeq), String(ts)].join("\n");
 }
 
+/** Owner-signed group policy (PROTOCOL.md §4): name is "ownerOnlyAdmit", value "1" or "0". */
+export function canonicalPolicy(room: string, name: string, value: string, ts: number): string {
+  return ["PAIE-POLICY-v1", room, name, value, String(ts)].join("\n");
+}
+
 export function canonicalWrapSig(room: string, epoch: number, recipient: string, wrapHash: string): string {
   return ["PAIE-WRAPSIG-v1", room, String(epoch), recipient, wrapHash].join("\n");
 }

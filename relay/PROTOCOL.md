@@ -65,9 +65,14 @@ Roles: `owner`, `admin`, `paie` (payroll manager), `lecteur` (read only).
 
 | scope | allowed roles | change kinds |
 | --- | --- | --- |
-| `settings` | owner, admin | `settings.save`, `site.save` |
-| `payroll` | owner, admin, paie | `employee.save`, `employee.delete`, `period.create`, `period_employee.save` |
-| `attendance` | owner, admin, paie | `navette.save` |
+| `settings` | owner, admin | `settings.save`, `site.save`, `site.delete` |
+| `payroll` | owner, admin, paie | `employee.save`, `employee.delete`, `period.create`, `period_employee.save`, `period.snapshots`, `period.close`, `period.reopen`, `period.delete`, `leave.save`, `leave.delete` |
+| `attendance` | owner, admin, paie | `navette.save`, `punch.batch`, `punch.correct` |
+
+The relay only sees the scope; kinds and sites are inside the ciphertext and
+are checked by every client (§8). Clients older than a kind skip it as
+unknown, so every instance of a group must run a version that knows the kinds
+in use.
 
 A member's role is carried by a **claim** signed by its issuer:
 
@@ -101,6 +106,24 @@ a revocation only if the statement verifies against a verified revoker, keep
 it in a local sticky record (a relay cannot later "un-revoke"), reject that
 member's later events and any key wrap it signs, and refuse to rotate the key
 while the relay still lists a locally revoked member as active.
+
+**Owner policies.** The owner may sign group policy statements:
+
+```
+policy = "PAIE-POLICY-v1\n" room "\n" name "\n" value "\n" ts
+```
+
+`POST /policy {name, value, ts, sig}` is accepted only from the room owner
+(`kid == ownerKid`), with `|now − ts| ≤ 300 s` and `ts` greater than the stored
+statement of that name (`409 stale_policy` otherwise). `/state` publishes them
+as `policies: [{name, value, ts, sig}]` (absent = default) and a `settings`
+message is broadcast. Clients verify each statement against the owner key
+pinned by the room id and keep the newest verified one per name in their
+identity file, so a relay can neither forge nor roll back a policy.
+
+| name | values | default | effect |
+| --- | --- | --- | --- |
+| `ownerOnlyAdmit` | `1` / `0` | `0` | `1`: only the owner admits pending members. The relay answers `403 owner_only_admission` to an admin's `admit`; admin clients leave joiners pending (they do not reject them) until the owner is online. Members admitted earlier stay valid. Clients also refuse (as unverifiable, like any invalid claim) a claim issued by a non-owner whose `iat` falls inside an owner-only window `(on.ts + 5 min, off.ts)` built from the verified statements they have seen (kept in the identity file), so a relay that hides the policy from an admin and accepts its admission cannot bring a member in. The 5-minute margin tolerates owner/admin clock skew for an admission racing the policy; `iat` is set by the signing admin, so this protects against a compromised relay, not a compromised admin key. A client that was offline across an on→off pair never learns that window (the relay only publishes the latest statement). |
 
 (Decision: the brief asked for owner-signed claims; admin-issued claims for
 `paie`/`lecteur` are allowed so a site admin can onboard a twin while the
@@ -196,7 +219,29 @@ Plaintext (JSON):
 ```
 
 Every change is an idempotent upsert/delete keyed by its entity id; one event
-carries changes of a single scope.
+carries changes of a single scope. Rows whose local key is a database
+sequence (leaves, punches, punch corrections) carry a group-wide `syncId`
+(random UUID; for punches read from a device with a serial number,
+`"d-" + hex(H("PAIE-PUNCH-v1\n" serial "\n" deviceUser "\n" externalId "\n" occurredAt))[0:32]`
+so two instances reading the same device agree).
+
+Change data and rules (sites are derived from the data and the local records,
+never trusted from the header):
+
+| kind | data | rule |
+| --- | --- | --- |
+| `site.delete` | `{id}` | site within the author's sites; `SITE-01` is never deleted |
+| `period.snapshots` | `{closeId, period, snapshots: {employeeId: snapshotJSON}}` | all-sites author; staged until the matching `period.close` |
+| `period.close` | `{closeId, period, closedAt, count, digest}` | all-sites author; applied atomically only if the staged snapshots of `closeId` number `count` and `digest = hex(H(Σ id 0x00 snapshot 0x0a))` over sorted ids. The month then holds exactly those employees with those frozen pays (snapshot JSON written verbatim, entry columns from the snapshot) and `closed_at = closedAt`, whatever its local state, so a closed month is identical on every instance. Snapshots are chunked (≈ 96 KiB per change) to fit events. |
+| `period.reopen` / `period.delete` | `{period}` | all-sites author; no-op when already reopened / absent; deleting a closed month is refused, as locally |
+| `leave.save` / `leave.delete` | `{syncId, employeeId, leaveType, startDate, endDate, days, status, note}` / `{syncId}` | employee (new and current) within the author's sites; the local overlap check is not applied (chain order decides) |
+| `punch.batch` | `{punches: [{syncId, employeeId, deviceUserId, externalId, occurredAt, direction, verification, source, note, edited}]}` | ≤ 400 punches per change, grouped by employee site; unlinked punches stay local; device ids are local and not carried |
+| `punch.correct` | `{punch, change: {syncId, action, reason, changedBy, beforeJson, afterJson, changedAt}}` | the audit record is kept, attributed to `changedBy (instance label)` |
+
+Volume: large outboxes (device punches, month closes) are sent as events of
+at most 160 KiB, in steps of about 1 MiB per sync round, and pace themselves
+on the relay's `429 Retry-After` (100 KB/s per instance by default); the
+retry budget restarts whenever the chain cursor advances.
 
 **Contract (relay):** an event is appended only if the author is an *active*
 member, the room is not suspended, `scope` is allowed for the author's role,
@@ -238,6 +283,7 @@ All bodies are JSON (≤ 512 KiB) except backups (≤ 32 MiB each, within the ro
 | `POST /v1/rooms/<room>/events` | active member | append (body = event without `author`/`hash`) |
 | `GET /v1/rooms/<room>/events?after=N&limit=L` | active member | `{events,head,more}`; `L ≤ 500`, ≤ 1 MiB per page |
 | `GET /v1/rooms/<room>/ws` | active member | WebSocket push (hibernating) |
+| `POST /v1/rooms/<room>/policy` | owner | owner-signed policy statement (§4) |
 | `PUT /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | encrypted snapshot (octet-stream); `403 backup_disabled` unless enabled |
 | `GET /v1/rooms/<room>/backups[/<name>]` | active member | list / download |
 | `DELETE /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | delete |
@@ -268,7 +314,31 @@ WebSocket messages (server → client, JSON): `{"t":"hello","head":{seq,hash},"e
 (answered `pong` without waking the object). A revoked member's sockets are
 closed with code 4003.
 
-## 10. Threat model
+Backups (client format). A backup is the application's logical dump
+(`.paiebak`) sealed with the newest group content key:
+
+```
+blob = "PAIEBKP1" || uint32be(epoch) || nonce[12] || AES-256-GCM(K_epoch, nonce, paiebak, aad)
+aad  = "PAIE-BACKUP-v1\n" room "\n" name "\n" epoch
+```
+
+The name is bound in the AAD (a relay renaming objects is detected); members
+keep every epoch key, so backups made before a rekey still open. Restoring
+goes through the application's restore path (safety copy of the current
+data first). Optional daily upload from one PC (local setting, default off);
+the 7 newest automatic backups (`auto-` prefix) are kept, manual ones are
+never deleted automatically.
+
+## 10. Leaving a group
+
+"Quitter / réinitialiser la synchronisation" deletes the local identity file
+(keys, content keys, membership) and the applied-chain cursor and outbox of
+the room. The relay is not told: the old kid stays listed (and, if revoked,
+stays revoked) until an administrator revokes it. The PC can then join with a
+new token as a new member. Resetting the owner PC leaves the group without an
+owner (no new admins, no policy changes).
+
+## 11. Threat model
 
 The relay **sees**: room ids, member kids, public keys, labels, roles and site
 lists (needed to enforce the contract), event sizes, timestamps, scopes, IP

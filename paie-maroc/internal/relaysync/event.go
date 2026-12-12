@@ -32,6 +32,16 @@ const (
 	KindPeriodCreate       = "period.create"
 	KindPeriodEmployeeSave = "period_employee.save"
 	KindNavetteSave        = "navette.save"
+	// Added with protocol content v1 (same scopes; older clients skip them).
+	KindSiteDelete      = "site.delete"
+	KindPeriodSnapshots = "period.snapshots"
+	KindPeriodClose     = "period.close"
+	KindPeriodReopen    = "period.reopen"
+	KindPeriodDelete    = "period.delete"
+	KindLeaveSave       = "leave.save"
+	KindLeaveDelete     = "leave.delete"
+	KindPunchBatch      = "punch.batch"
+	KindPunchCorrect    = "punch.correct"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -45,6 +55,15 @@ var kindScope = map[string]string{
 	KindPeriodCreate:       ScopePayroll,
 	KindPeriodEmployeeSave: ScopePayroll,
 	KindNavetteSave:        ScopeAttendance,
+	KindSiteDelete:         ScopeSettings,
+	KindPeriodSnapshots:    ScopePayroll,
+	KindPeriodClose:        ScopePayroll,
+	KindPeriodReopen:       ScopePayroll,
+	KindPeriodDelete:       ScopePayroll,
+	KindLeaveSave:          ScopePayroll,
+	KindLeaveDelete:        ScopePayroll,
+	KindPunchBatch:         ScopeAttendance,
+	KindPunchCorrect:       ScopeAttendance,
 }
 
 // ScopeOf returns the scope of a change kind ("" when unknown).

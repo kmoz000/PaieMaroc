@@ -11,7 +11,7 @@ import (
 func TestPayrollSourceInfersExistingEmployeesAndEntrants(t *testing.T) {
 	t.Parallel()
 	employees := []payroll.Employee{
-		{ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764721", DaysWorked: 26, GrossCentimes: 800_000},
+		{ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764720", DaysWorked: 26, GrossCentimes: 800_000},
 		{ID: "EMP-002", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", DaysWorked: 20, GrossCentimes: 500_000},
 	}
 	source, stats, err := OpenPayrollSource(context.Background(), t.TempDir()+"/cnss.db", employeeWalker(employees))
@@ -22,7 +22,7 @@ func TestPayrollSourceInfersExistingEmployeesAndEntrants(t *testing.T) {
 	if stats.Imported != 2 {
 		t.Fatalf("Imported = %d, want 2", stats.Imported)
 	}
-	existing, found, err := source.Existing("168764721")
+	existing, found, err := source.Existing("168764720")
 	if err != nil || !found || existing.GrossCentimes != 800_000 {
 		t.Fatalf("Existing() = %+v, %v, %v", existing, found, err)
 	}
@@ -41,15 +41,15 @@ func TestPayrollSourceInfersExistingEmployeesAndEntrants(t *testing.T) {
 func TestPayrollSourceRejectsDuplicateCNSSDuringMatching(t *testing.T) {
 	t.Parallel()
 	employees := []payroll.Employee{
-		{ID: "EMP-001", CNSS: "168764721"},
-		{ID: "EMP-002", CNSS: "168764721"},
+		{ID: "EMP-001", CNSS: "168764720"},
+		{ID: "EMP-002", CNSS: "168764720"},
 	}
 	source, _, err := OpenPayrollSource(context.Background(), t.TempDir()+"/cnss.db", employeeWalker(employees))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	_, _, err = source.Existing("168764721")
+	_, _, err = source.Existing("168764720")
 	if err == nil || !strings.Contains(err.Error(), "plusieurs salariés") {
 		t.Fatalf("Existing() error = %v", err)
 	}

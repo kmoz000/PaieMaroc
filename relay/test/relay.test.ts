@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { b64, roomIdOf } from "../src/crypto";
+import { b64, canonicalPolicy, roomIdOf } from "../src/crypto";
 import {
   GENESIS, TestMember, addMember, admit, call, createRoom, createToken, expectedHash, join, makeEvent, operator, postEvent,
   registerBody, revoke,
@@ -147,6 +147,29 @@ describe("join and admission", () => {
     const state = await body(await call(joiner, "GET", `/v1/rooms/${room.id}/state`));
     const me = state.members.find((m: Json) => m.kid === joiner.kid);
     expect(me).toMatchObject({ status: "active", role: "paie", sites: "SITE-02", issuer: room.owner.kid });
+  });
+
+  it("lets only the owner admit when the owner-signed policy says so", async () => {
+    const room = await createRoom();
+    const admin = await addMember(room, "admin");
+    const policy = async (by: TestMember, value: string, ts = Date.now(), signer = by) =>
+      call(by, "POST", `/v1/rooms/${room.id}/policy`, {
+        body: { name: "ownerOnlyAdmit", value, ts, sig: await signer.sign(canonicalPolicy(room.id, "ownerOnlyAdmit", value, ts)) },
+      });
+    expect((await body(await call(admin, "GET", `/v1/rooms/${room.id}/state`))).policies).toEqual([]);
+    expect((await policy(admin, "1")).status).toBe(403);
+    expect((await policy(room.owner, "1", Date.now(), admin)).status).toBe(400);
+    const ts = Date.now();
+    expect((await policy(room.owner, "1", ts)).status).toBe(200);
+    expect((await policy(room.owner, "0", ts)).status).toBe(409);
+    const state = await body(await call(admin, "GET", `/v1/rooms/${room.id}/state`));
+    expect(state.policies).toMatchObject([{ name: "ownerOnlyAdmit", value: "1", ts }]);
+
+    const token = await createToken(room, admin, { role: "paie", sites: "*" });
+    const { joiner } = await join(room, token);
+    expect((await body(await admit(room, admin, joiner))).error).toBe("owner_only_admission");
+    expect((await policy(room.owner, "0", ts + 1)).status).toBe(200);
+    expect((await admit(room, admin, joiner)).status).toBe(200);
   });
 
   it("refuses a second join by the same instance", async () => {

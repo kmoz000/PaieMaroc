@@ -42,7 +42,7 @@ func qaPeriodEmployee(t *testing.T, database *store.Store, period, id string) pa
 func TestQA_F11_PeriodEditLeaksIntoOtherDraftMonths(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.GrossCentimes = 0
 	e.BaseSalaryCentimes = 500_000
 	e.MutuelleEmployeeCentimes = 10_000
@@ -72,7 +72,7 @@ func TestQA_F11_PeriodEditLeaksIntoOtherDraftMonths(t *testing.T) {
 func TestQA_F12_ReopenRecomputesWholeMonthFromCurrentMaster(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	a := validEmployee("EMP-001", "168764721")
+	a := validEmployee("EMP-001", "168764720")
 	a.GrossCentimes, a.BaseSalaryCentimes = 0, 500_000
 	b := validEmployee("EMP-002", "213456785")
 	b.RIB = "022780000098765432109887"
@@ -111,7 +111,7 @@ func TestQA_F12_ReopenRecomputesWholeMonthFromCurrentMaster(t *testing.T) {
 func TestQA_F17_NewMonthInheritsPreviousAbsences(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.GrossCentimes, e.BaseSalaryCentimes = 0, 500_000
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestQA_F17_NewMonthInheritsPreviousAbsences(t *testing.T) {
 func TestQA_F18_PeriodGrossDiffersFromComputedGross(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.GrossCentimes, e.BaseSalaryCentimes = 0, 500_000
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestQA_F20_BackupOntoLiveDatabaseLosesLaterWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	backup := t.TempDir() + "/paie-maroc" + store.BackupExtension
@@ -221,7 +221,7 @@ func TestQA_F20_RestoreFromLivePathTruncatesDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -270,7 +270,7 @@ func TestQA_F21_NavetteCSVFormulaInjection(t *testing.T) {
 func TestQA_F24_DeleteClosedPeriod(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-08"}); err != nil {
@@ -289,7 +289,7 @@ func TestQA_F24_DeleteClosedPeriod(t *testing.T) {
 func TestQA_F25_AnnualSummaryDraftsAndAbort(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
 	}
@@ -326,13 +326,13 @@ func TestQA_F25_AnnualSummaryDraftsAndAbort(t *testing.T) {
 func TestQA_F26_CSVReimportMovesEmployeesToSite01(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.SiteID = "AGADIR"
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
 	}
 	csvBody := "matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad\n" +
-		"EMP-001;Amine;Alaoui;AB123456;168764721;011780000012345678901296;26;0;9000,00\n"
+		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901296;26;0;9000,00\n"
 	if _, err := database.ImportCSV(ctx, strings.NewReader(csvBody)); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestQA_F26_CSVReimportMovesEmployeesToSite01(t *testing.T) {
 func TestQA_F27_LeaveDaysAndOverlapUnchecked(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.HireDate = "2020-01-01"
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestQA_F31_SyncSnapshotTrustAndTokenLeak(t *testing.T) {
 	if _, err := database.SaveSite(ctx, store.Site{ID: "AGADIR", Name: "Agadir", SyncEndpoint: "10.0.0.2:8080", SyncToken: "secret-agadir-token", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	hq := validEmployee("EMP-001", "168764721")
+	hq := validEmployee("EMP-001", "168764720")
 	hq.SiteID = "SIEGE"
 	if err := database.Upsert(ctx, hq); err != nil {
 		t.Fatal(err)
@@ -410,7 +410,7 @@ func TestQA_F31_SyncSnapshotTrustAndTokenLeak(t *testing.T) {
 func TestQA_F32_ExemptItemsDoubleCountedAfterSave(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	e := validEmployee("EMP-001", "168764721")
+	e := validEmployee("EMP-001", "168764720")
 	e.GrossCentimes, e.BaseSalaryCentimes = 0, 500_000
 	if err := database.Upsert(ctx, e); err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func TestQA_LargeDashboardTiming(t *testing.T) {
 func TestQA_F36_CopiedMonthCarriesAbsencesAndDropsNewHires(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
-	a := validEmployee("EMP-001", "168764721")
+	a := validEmployee("EMP-001", "168764720")
 	if err := database.Upsert(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -544,9 +544,9 @@ func TestQA_F42_EmployeeCSVDialects(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
 	for name, body := range map[string]string{
-		"comma":    "matricule,prenom,nom,cin,cnss,rib,jours,personnes_a_charge,salaire_brut_mad\nE2,A,B,AB123456,168764721,011780000012345678901296,26,0,9000.00\n",
-		"accents":  "Matricule;Prénom;Nom;CIN;CNSS;RIB;Jours;Personnes à charge;Salaire brut MAD\r\nE3;A;B;AB123456;168764721;011780000012345678901296;26;0;9000,00\r\n",
-		"fr-space": "matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad\nE4;A;B;AB123456;168764721;011780000012345678901296;26;0;9 000,00\n",
+		"comma":    "matricule,prenom,nom,cin,cnss,rib,jours,personnes_a_charge,salaire_brut_mad\nE2,A,B,AB123456,168764720,011780000012345678901296,26,0,9000.00\n",
+		"accents":  "Matricule;Prénom;Nom;CIN;CNSS;RIB;Jours;Personnes à charge;Salaire brut MAD\r\nE3;A;B;AB123456;168764720;011780000012345678901296;26;0;9000,00\r\n",
+		"fr-space": "matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad\nE4;A;B;AB123456;168764720;011780000012345678901296;26;0;9 000,00\n",
 	} {
 		stats, err := database.ImportCSV(ctx, strings.NewReader(body))
 		if err != nil || stats.Imported != 1 {

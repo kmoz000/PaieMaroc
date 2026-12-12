@@ -1,0 +1,30 @@
+//go:build !e2e
+
+package main
+
+import (
+	"context"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// Production hooks. The end-to-end suite (paie-maroc/e2e) builds with the
+// "e2e" tag, which swaps these for e2e_hooks_on.go; release builds never
+// contain the overrides.
+
+func updateBaseURL() string   { return updater.DefaultBaseURL }
+func updatePublicKey() string { return updater.PublicKey }
+
+// postgresPort 0 keeps pgserver.DefaultPort.
+func postgresPort() int { return 0 }
+
+func startHidden() bool { return false }
+
+func saveFileDialog(ctx context.Context, options runtime.SaveDialogOptions) (string, error) {
+	return runtime.SaveFileDialog(ctx, options)
+}
+
+func openFileDialog(ctx context.Context, options runtime.OpenDialogOptions) (string, error) {
+	return runtime.OpenFileDialog(ctx, options)
+}

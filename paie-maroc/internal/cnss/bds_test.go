@@ -34,7 +34,7 @@ func TestGenerateWithEntrant(t *testing.T) {
 	preEstablished := testPreEstablished()
 	source := memorySource{
 		existing: map[string]cnss.Declaration{
-			"168764721": {Days: 26, GrossCentimes: 800_000, CappedGrossCentimes: 600_000},
+			"168764720": {Days: 26, GrossCentimes: 800_000, CappedGrossCentimes: 600_000},
 		},
 		entrants: []cnss.Declaration{
 			{CNSS: "000000000", FullName: "SARA BENNANI", CIN: "BE123456", Days: 20, GrossCentimes: 500_000, CappedGrossCentimes: 500_000},
@@ -79,7 +79,7 @@ func TestGenerateLeaverReversesFamilyAllowance(t *testing.T) {
 	t.Parallel()
 
 	source := memorySource{existing: map[string]cnss.Declaration{
-		"168764721": {Situation: "SO"},
+		"168764720": {Situation: "SO"},
 	}}
 	var output bytes.Buffer
 	_, err := cnss.Generate(strings.NewReader(testPreEstablished()), &output, source)
@@ -96,7 +96,7 @@ func TestGenerateRejectsSummaryOverflow(t *testing.T) {
 	t.Parallel()
 	source := memorySource{
 		existing: map[string]cnss.Declaration{
-			"168764721": {Days: 26, GrossCentimes: 10_000_000_000_000, CappedGrossCentimes: 600_000},
+			"168764720": {Days: 26, GrossCentimes: 10_000_000_000_000, CappedGrossCentimes: 600_000},
 		},
 	}
 	var output bytes.Buffer
@@ -109,7 +109,7 @@ func TestGenerateRejectsSummaryOverflow(t *testing.T) {
 func TestGenerateForPeriodRejectsAnotherMonth(t *testing.T) {
 	t.Parallel()
 	source := memorySource{existing: map[string]cnss.Declaration{
-		"168764721": {Days: 26, GrossCentimes: 800_000, CappedGrossCentimes: 600_000},
+		"168764720": {Days: 26, GrossCentimes: 800_000, CappedGrossCentimes: 600_000},
 	}}
 	var output bytes.Buffer
 	_, err := cnss.GenerateForPeriod(strings.NewReader(testPreEstablished()), &output, source, "202611")
@@ -122,10 +122,10 @@ func testPreEstablished() string {
 	a00 := "A00" + "00000000000001" + "A0" + strings.Repeat(" ", 241)
 	a01 := "A01" + "1773341" + "202610" + fixed("ATLAS CONSEIL", 40) + fixed("SERVICES", 40) +
 		fixed("1 RUE ATLAS", 120) + fixed("CASABLANCA", 20) + fixed("20000", 6) + "01" + "20261001" + "20261110"
-	a02Prefix := "A02" + "1773341" + "202610" + "168764721" + fixed("AMINE ALAOUI", 60) + "02" + "030000" + "000000" + "030000"
+	a02Prefix := "A02" + "1773341" + "202610" + "168764720" + fixed("AMINE ALAOUI", 60) + "02" + "030000" + "000000" + "030000"
 	a02 := a02Prefix + strings.Repeat(" ", 155)
 	a03 := "A03" + "1773341" + "202610" + "000001" + "000002" + "000000030000" + "000000000000" +
-		"000000030000" + fmt.Sprintf("%015d", 168764721) + strings.Repeat(" ", 181)
+		"000000030000" + fmt.Sprintf("%015d", 168764720) + strings.Repeat(" ", 181)
 	return strings.Join([]string{a00, a01, a02, a03}, "\n") + "\n"
 }
 

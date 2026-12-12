@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckForUpdates, DismissUpdateNotice, GetUpdateStatus, RestartToUpdate, SetSilentUpdates } from "../wailsjs/go/main/App";
+import {
+  CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateStatus, GetUpgradeBackupNotice, RestartToUpdate, SetSilentUpdates,
+} from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
 
 export type UpdateStatus = {
@@ -123,6 +125,50 @@ export function UpdateBannerView({
         <button type="button" className="button primary" onClick={onRestart} disabled={busy}>Redémarrer maintenant</button>
       </div>
     </div>
+  );
+}
+
+export type UpgradeBackupNotice = { version: string; fromVersion: string; path: string };
+
+export function UpgradeBackupNoticeView({ notice, onClose }: { notice: UpgradeBackupNotice; onClose: () => void }) {
+  return (
+    <div className="banner update-banner" role="status">
+      <div>
+        <strong>
+          PaieMaroc {notice.version} : les données ont été sauvegardées avant leur première ouverture
+          {notice.fromVersion ? ` (version précédente ${notice.fromVersion})` : ""}.
+        </strong>
+        <small>Sauvegarde : {notice.path}</small>
+      </div>
+      <div className="update-banner-actions">
+        <button type="button" className="button secondary" onClick={onClose}>Fermer</button>
+      </div>
+    </div>
+  );
+}
+
+/** One-time notice of the backup taken when the version changed outside the updater (MSIX). */
+export function UpgradeBackupNoticeBanner() {
+  const [notice, setNotice] = useState<UpgradeBackupNotice | null>(null);
+  useEffect(() => {
+    if (!isNative()) return;
+    let active = true;
+    GetUpgradeBackupNotice()
+      .then((value) => active && value && setNotice(value as UpgradeBackupNotice))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!notice) return null;
+  return (
+    <UpgradeBackupNoticeView
+      notice={notice}
+      onClose={() => {
+        setNotice(null);
+        void DismissUpgradeBackupNotice().catch(() => undefined);
+      }}
+    />
   );
 }
 

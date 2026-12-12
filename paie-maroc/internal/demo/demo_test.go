@@ -33,6 +33,9 @@ func TestDemoDatasetIsValidAndDeterministic(t *testing.T) {
 		if !cnss.MatchString(e.CNSS) {
 			t.Errorf("%s: bad CNSS %q", e.ID, e.CNSS)
 		}
+		if e.CNSS != "" && !validCNSSKey(e.CNSS) {
+			t.Errorf("%s: CNSS %s has a wrong check digit (e-BDS would reject the entrant)", e.ID, e.CNSS)
+		}
 		switch {
 		case e.TargetNetCentimes > 0:
 			modes["net"]++
@@ -47,5 +50,42 @@ func TestDemoDatasetIsValidAndDeterministic(t *testing.T) {
 	}
 	if !exporter.ValidRIB(demo.Company().RIB) {
 		t.Fatal("company RIB key invalid")
+	}
+}
+
+// validCNSSKey mirrors internal/cnss validCheckNumber for 9-digit numbers.
+func validCNSSKey(value string) bool {
+	sum := 0
+	for i := 0; i < 8; i++ {
+		sum += int(value[i]-'0') * (1 + i%2)
+	}
+	return int(value[8]-'0') == (10-sum%10)%10
+}
+
+// The store refuses duplicate CNSS numbers: LoadDemoData accepts up to 5000 employees.
+func TestDemoCNSSNumbersAreUniqueAndKeyed(t *testing.T) {
+	t.Parallel()
+	seen := map[string]string{}
+	for _, e := range demo.Employees(5000) {
+		if e.CNSS == "" {
+			continue
+		}
+		if !validCNSSKey(e.CNSS) {
+			t.Fatalf("%s: CNSS %s has a wrong check digit", e.ID, e.CNSS)
+		}
+		if other, ok := seen[e.CNSS]; ok {
+			t.Fatalf("CNSS %s used by %s and %s", e.CNSS, other, e.ID)
+		}
+		seen[e.CNSS] = e.ID
+	}
+}
+
+// The pre-established e-BDS file is refused when the affiliate key is wrong
+// (internal/cnss A01 check): the demo company must carry a keyed number.
+func TestDemoCompanyAffiliateHasValidKey(t *testing.T) {
+	t.Parallel()
+	affiliate := demo.Company().AffiliateCNSS
+	if len(affiliate) != 7 || !payroll.ValidCheckNumber(affiliate) {
+		t.Fatalf("demo affiliate %q has a wrong CNSS key", affiliate)
 	}
 }

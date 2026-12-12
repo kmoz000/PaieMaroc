@@ -1,0 +1,72 @@
+//go:build e2e
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// Test-only hooks, compiled only with `-tags e2e` (paie-maroc/e2e). They let
+// the end-to-end suite run several hidden instances side by side, answer file
+// dialogs without a human, and point the updater at a local fake server
+// signed with a throwaway key. Unset variables fall back to inert values: the
+// updater never reaches the real bucket from an e2e build.
+
+const e2eNoUpdateServer = "http://127.0.0.1:9/" // discard port: always refused
+
+func updateBaseURL() string {
+	if value := strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_UPDATE_URL")); value != "" {
+		return value
+	}
+	return e2eNoUpdateServer
+}
+
+func updatePublicKey() string { return strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_UPDATE_PUBKEY")) }
+
+func postgresPort() int {
+	port, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_PG_PORT")))
+	return port
+}
+
+func startHidden() bool { return os.Getenv("PAIEMAROC_E2E_SHOW_WINDOW") != "1" }
+
+// e2eDialogAnswer pops <PAIEMAROC_E2E_DIALOG_DIR>/<name> (one path written by
+// the test before calling a binding). Missing file = no prepared answer.
+func e2eDialogAnswer(name string) (string, bool) {
+	dir := os.Getenv("PAIEMAROC_E2E_DIALOG_DIR")
+	if dir == "" {
+		return "", false
+	}
+	file := filepath.Join(dir, name)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", false
+	}
+	_ = os.Remove(file)
+	return strings.TrimSpace(string(data)), true
+}
+
+// saveFileDialog answers with the prepared path, else <dialog dir>/<default
+// file name>; without a dialog dir it behaves like a cancelled dialog.
+func saveFileDialog(_ context.Context, options runtime.SaveDialogOptions) (string, error) {
+	if path, ok := e2eDialogAnswer("next-save"); ok {
+		return path, nil
+	}
+	dir := os.Getenv("PAIEMAROC_E2E_DIALOG_DIR")
+	if dir == "" || options.DefaultFilename == "" {
+		return "", nil
+	}
+	return filepath.Join(dir, filepath.Base(options.DefaultFilename)), nil
+}
+
+// openFileDialog answers with the prepared path, else cancels.
+func openFileDialog(_ context.Context, _ runtime.OpenDialogOptions) (string, error) {
+	path, _ := e2eDialogAnswer("next-open")
+	return path, nil
+}

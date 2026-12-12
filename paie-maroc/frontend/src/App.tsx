@@ -88,7 +88,7 @@ import { PayItemsEditor } from "./pay-items-editor";
 import { PayslipWithData } from "./payslip";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
-import { UpdateBanner } from "./updates";
+import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import "./App.css";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
@@ -368,7 +368,7 @@ const demoEmployees: Employee[] = [
     firstName: "Lina",
     lastName: "Benjelloun",
     cin: "BE152487",
-    cnss: "168764721",
+    cnss: "168764720",
     rib: "011780000012345678901234",
     daysWorked: 26,
     dependants: 2,
@@ -383,7 +383,7 @@ const demoEmployees: Employee[] = [
     firstName: "Yassine",
     lastName: "El Mansouri",
     cin: "BK652143",
-    cnss: "123456789",
+    cnss: "123456784",
     rib: "022780000098765432109876",
     daysWorked: 26,
     dependants: 1,
@@ -398,7 +398,7 @@ const demoEmployees: Employee[] = [
     firstName: "Salma",
     lastName: "Alaoui",
     cin: "AB782145",
-    cnss: "987654321",
+    cnss: "987654326",
     rib: "007780000055555555555555",
     daysWorked: 24,
     dependants: 0,
@@ -965,7 +965,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         id: "SITE-01",
         name: "Siège principal",
         address: "",
-        cnssAffiliate: "6389401",
+        cnssAffiliate: "6389408",
         rib: "",
         isLocal: true,
         syncEndpoint: "",
@@ -1233,7 +1233,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             <Icon name="lock" />
             <span>
               <strong>Coffre de paie local</strong>
-              <small>SQLite · cet appareil</small>
+              <small>PostgreSQL · cet appareil</small>
             </span>
             <em>LOCAL</em>
           </div>
@@ -1298,6 +1298,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           </div>
         </header>
         <UpdateBanner />
+        <UpgradeBackupNoticeBanner />
         <div className="workspace">
           {loading ? (
             <div className="panel loading">
@@ -1383,7 +1384,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <footer className="statusbar">
             <span>
               <Icon name="database" size={14} />
-              SQLite WAL · pagination bornée · calcul Go
+              PostgreSQL · pagination bornée · calcul Go
             </span>
             <strong>{message}</strong>
           </footer>
@@ -2325,7 +2326,7 @@ function SitesPage({
           <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
           <TextField label="Nom du site" value={draft.name} set={(name) => setDraft({ ...draft, name })} placeholder="Odyssée Park (Artus)" />
           <TextField label="Adresse" value={draft.address} set={(address) => setDraft({ ...draft, address })} placeholder="Agadir / Casablanca" required={false} />
-          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setDraft({ ...draft, cnssAffiliate })} placeholder="6389401" required={false} />
+          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setDraft({ ...draft, cnssAffiliate })} placeholder="6389408" required={false} />
           <TextField label="Endpoint Synchro (WireGuard / LAN)" value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
           <TextField label="Jeton de synchro partagé" value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder="Secret inter-sites" required={false} />
           <label className="pm-check">
@@ -3294,7 +3295,7 @@ function AttendancePage({
                 </table>
               )}
             </div>
-            <div className="panel-foot"><span>Tri du plus récent · données locales SQLite</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
+            <div className="panel-foot"><span>Tri du plus récent · données locales PostgreSQL</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
           </section>
           {periodSummary.length > 0 && (
             <section className="panel table-panel att-summary">
@@ -5067,7 +5068,7 @@ function CNSSWorkbench({
               <strong>Période enregistrée</strong>
               <small>
                 {period.employeeCount.toLocaleString("fr")} salarié(s) · données
-                SQLite du mois
+                PostgreSQL du mois
               </small>
             </span>
             <em>{readiness.canGenerate ? "PRÊT" : "À CORRIGER"}</em>

@@ -17,7 +17,7 @@ import (
 
 func qaEmployee(id, first, last string) payroll.Employee {
 	return payroll.Employee{
-		ID: id, FirstName: first, LastName: last, CIN: "AB123456", CNSS: "168764721",
+		ID: id, FirstName: first, LastName: last, CIN: "AB123456", CNSS: "168764720",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 500_000, Period: "2026-10",
 	}
 }

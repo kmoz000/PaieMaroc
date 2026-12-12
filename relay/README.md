@@ -6,8 +6,9 @@ crypto and threat model are in [PROTOCOL.md](PROTOCOL.md).
 
 * `src/index.ts`: edge router, operator API (`/v1/operator/*`) and the operator page (`/operator`).
 * `src/room.ts`: `RoomDO`, one SQLite-backed Durable Object per room. It holds the
-  event chain, members, join tokens (hashes only), key wraps, nonces, rate
-  buckets and WebSocket push (hibernation API).
+  event chain, members, join tokens (hashes only), key wraps, owner-signed
+  group policies (e.g. owner-only admission), nonces, rate buckets and
+  WebSocket push (hibernation API).
 * `migrations/`: D1 room registry and analytics mirror.
 * R2 bucket `BACKUPS`: premium encrypted snapshots, disabled per room by default.
 
@@ -86,6 +87,10 @@ curl -H "Authorization: Bearer $OPERATOR_TOKEN" $R/v1/operator/settings
 # register_per_ip_day (5), join_per_ip_hour (60, join + token creation)
 curl -X PATCH -H "Authorization: Bearer $OPERATOR_TOKEN" $R/v1/operator/settings -d '{"registrations_open":false}'
 ```
+
+Premium backups are uploaded by the desktop app already encrypted with the
+group content key (format in PROTOCOL.md §9); the operator only enables them
+and sets the quota.
 
 The operator sees metadata only (rooms, members, roles, sites, volumes,
 last-seen). Payroll content is end-to-end encrypted and never readable here.

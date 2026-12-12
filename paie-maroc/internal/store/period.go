@@ -54,7 +54,61 @@ func (store *Store) ListPeriods(ctx context.Context) ([]Period, error) {
 		period.ClosedAt = closedAt.String
 		periods = append(periods, period)
 	}
-	return periods, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	totals, err := store.periodGrossTotals(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range periods {
+		periods[i].GrossCentimes = totals[periods[i].Period]
+	}
+	return periods, nil
+}
+
+// periodGrossTotals returns the masse brute of each period (or of one period)
+// as computed by the payroll engine. The gross_centimes column cannot be summed
+// directly: for gross-entered employees it holds the typed gross, to which the
+// engine adds the month's pay items.
+func (store *Store) periodGrossTotals(ctx context.Context, period string) (map[string]int64, error) {
+	query := `SELECT pe.period, e.id, e.hire_date, pe.days_worked, pe.gross_centimes, pe.exempt_centimes,
+		e.profile_json, pe.variables_json, pe.snapshot_json
+		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id`
+	args := []any{}
+	if period != "" {
+		query += ` WHERE pe.period = ?`
+		args = append(args, period)
+	}
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
+	}
+	defer rows.Close()
+	totals := map[string]int64{}
+	for rows.Next() {
+		var month, profileJSON, variablesJSON, snapshotJSON string
+		var employee payroll.Employee
+		if err := rows.Scan(&month, &employee.ID, &employee.HireDate, &employee.DaysWorked,
+			&employee.GrossCentimes, &employee.ExemptCentimes, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
+			return nil, fmt.Errorf("calcul de la masse brute: %w", err)
+		}
+		decodePeriodEmployee(&employee, month, profileJSON, variablesJSON, snapshotJSON)
+		totals[month] += engineGross(employee)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
+	}
+	return totals, nil
+}
+
+// engineGross is the gross the payroll engine pays for one period entry. In the
+// net → brut mode the gross solved at save (withComputedGross) is used.
+func engineGross(employee payroll.Employee) int64 {
+	if gross, ok := payroll.ComposedGross(employee); ok {
+		return gross
+	}
+	return employee.GrossCentimes
 }
 
 // CreatePeriod snapshots the employee payroll inputs. CopyFrom carries the
@@ -77,6 +131,12 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_periods (period, copied_from) VALUES (?, NULLIF(?, ''))`, input.Period, input.CopyFrom); err != nil {
+		if isUniqueViolation(err) {
+			return Period{}, fmt.Errorf("la période %s existe déjà", input.Period)
+		}
+		if isForeignKeyViolation(err) {
+			return Period{}, fmt.Errorf("la période source %s n'existe pas", input.CopyFrom)
+		}
 		return Period{}, fmt.Errorf("création période: %w", err)
 	}
 	if input.CopyFrom != "" {
@@ -135,6 +195,11 @@ func (store *Store) GetPeriod(ctx context.Context, value string) (Period, error)
 	}
 	period.CopiedFrom = copiedFrom.String
 	period.ClosedAt = closedAt.String
+	totals, err := store.periodGrossTotals(ctx, period.Period)
+	if err != nil {
+		return Period{}, err
+	}
+	period.GrossCentimes = totals[period.Period]
 	return period, nil
 }
 
@@ -202,8 +267,12 @@ func (store *Store) ListPeriodEmployeesInSites(ctx context.Context, period, curs
 // period. The callback must not retain rows indefinitely so very large payrolls
 // remain bounded by the database cursor rather than available memory.
 func (store *Store) WalkPeriodEmployees(ctx context.Context, period string, yield func(payroll.Employee) error) error {
-	if _, err := store.GetPeriod(ctx, period); err != nil {
-		return err
+	var exists bool
+	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll_periods WHERE period = ?)`, period).Scan(&exists); err != nil {
+		return fmt.Errorf("lecture période: %w", err)
+	}
+	if !exists {
+		return errors.New("période introuvable")
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
 		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,

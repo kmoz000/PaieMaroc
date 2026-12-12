@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  RelayBackupDelete,
+  RelayBackupList,
+  RelayBackupRestore,
+  RelayBackupUpload,
   RelayCreateGroup,
   RelayIssueJoinToken,
   RelayJoin,
   RelayMembers,
+  RelayReset,
   RelayRevokeMember,
+  RelaySetDailyBackup,
   RelaySetEnabled,
+  RelaySetOwnerOnlyAdmit,
   RelayStatus,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL, ClipboardSetText } from "../wailsjs/runtime/runtime";
@@ -31,8 +38,29 @@ export type RelayStatusInfo = {
   lastError: string;
   lastSyncAt: string;
   tokenMaxUses: number;
+  backupEnabled?: boolean;
+  backupQuotaBytes?: number;
+  backupUsedBytes?: number;
+  ownerOnlyAdmit?: boolean;
+  dailyBackup?: boolean;
+  lastBackupAt?: string;
   defaultRelayUrl: string;
   contactEmail: string;
+};
+
+export type RelayBackup = {
+  name: string;
+  size: number;
+  createdAt: number;
+  createdBy: string;
+  automatic: boolean;
+};
+
+export type RelayBackupListInfo = {
+  backups: RelayBackup[];
+  usedBytes: number;
+  quotaBytes: number;
+  canManage: boolean;
 };
 
 export type RelayMember = {
@@ -91,6 +119,17 @@ export function contactURL(email: string): string {
 }
 
 const formatTime = (ms: number) => (ms ? new Date(ms).toLocaleString("fr-MA") : "—");
+
+export function formatBytes(bytes: number): string {
+  if (!bytes) return "0 o";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} Mo`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace(".", ",")} Go`;
+}
+
+/** Owner, or administrator of all sites: may upload and delete backups (relay rule). */
+export const canManageBackups = (status: Pick<RelayStatusInfo, "role" | "sites">) =>
+  status.role === "owner" || (status.role === "admin" && status.sites === "*");
 
 export function DeployOwnRelayButton({ email }: { email: string }) {
   return (
@@ -168,6 +207,19 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
         <RelayInviteSection status={status} />
       )}
+      {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
+        <RelayAdmissionSection
+          status={status}
+          busy={busy}
+          onChange={(on) => run("admission", async () => {
+            await RelaySetOwnerOnlyAdmit(on);
+            return on
+              ? "Seul le propriétaire admet désormais les nouvelles instances."
+              : "Les administrateurs peuvent de nouveau admettre les nouvelles instances.";
+          })}
+        />
+      )}
+      {status.configured && status.state !== "pending" && status.state !== "revoked" && <RelayBackupSection status={status} onStatus={() => void refresh(false)} />}
       {status.configured && status.state !== "pending" && (
         <RelayMembersSection
           members={members}
@@ -179,8 +231,251 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
           })}
         />
       )}
+      {status.configured && (
+        <RelayResetSection
+          status={status}
+          busy={busy}
+          onReset={() => run("reset", async () => {
+            await RelayReset();
+            setMembers([]);
+            return "Synchronisation réinitialisée sur ce poste. Vous pouvez rejoindre un groupe avec un nouveau jeton.";
+          })}
+        />
+      )}
       {message && <p className="settings-message" role="status">{message}</p>}
     </div>
+  );
+}
+
+export function RelayAdmissionSection({ status, busy, onChange }: {
+  status: RelayStatusInfo;
+  busy: string;
+  onChange: (on: boolean) => void;
+}) {
+  const on = Boolean(status.ownerOnlyAdmit);
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-admission-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-admission-title">Admission des nouvelles instances</h3>
+          <p>
+            Par défaut, le propriétaire et les administrateurs admettent les nouveaux postes, ce qui permet d'ajouter un jumeau quand le poste principal est éteint.
+            Activée, cette règle est signée par le propriétaire et appliquée par le relais et par chaque instance.
+          </p>
+        </div>
+      </header>
+      {status.isOwner ? (
+        <label className="pm-check">
+          <input type="checkbox" checked={on} disabled={busy !== ""} onChange={(e) => onChange(e.target.checked)} />
+          <span>Seul le propriétaire peut admettre de nouvelles instances</span>
+        </label>
+      ) : (
+        <p className="muted" role="status">
+          {on
+            ? "Seul le propriétaire admet les nouvelles instances : les demandes restent en attente jusqu'à sa prochaine connexion."
+            : "Les administrateurs peuvent admettre les nouvelles instances. Seul le propriétaire peut changer cette règle."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function RelayBackupSectionView({
+  status, list, busy, error, onUpload, onRestore, onDelete, onDaily,
+}: {
+  status: RelayStatusInfo;
+  list: RelayBackupListInfo | null;
+  busy: string;
+  error: string;
+  onUpload: () => void;
+  onRestore: (backup: RelayBackup) => void;
+  onDelete: (backup: RelayBackup) => void;
+  onDaily: (on: boolean) => void;
+}) {
+  const [confirm, setConfirm] = useState<{ action: "restore" | "delete"; backup: RelayBackup } | null>(null);
+  const manage = canManageBackups(status);
+  if (!status.backupEnabled) {
+    return (
+      <section className="panel settings-section" aria-labelledby="relay-backup-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="relay-backup-title">Sauvegardes chiffrées sur le relais</h3>
+            <p>Service premium non activé pour ce groupe. Une fois activé par l'opérateur du relais, une sauvegarde complète peut être déposée sur le relais, chiffrée avec la clé du groupe (illisible par le relais), puis restaurée sur n'importe quel poste du groupe.</p>
+          </div>
+          <span className="badge neutral">Non activé</span>
+        </header>
+        <div className="settings-actions">
+          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent("Activer les sauvegardes chiffrées PaieMaroc")}`)}>
+            Demander l'activation
+          </button>
+        </div>
+      </section>
+    );
+  }
+  const used = list?.usedBytes ?? status.backupUsedBytes ?? 0;
+  const quota = list?.quotaBytes ?? status.backupQuotaBytes ?? 0;
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-backup-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-backup-title">Sauvegardes chiffrées sur le relais</h3>
+          <p>Sauvegarde complète de la base, chiffrée avec la clé du groupe : le relais ne peut pas la lire. La restauration remplace toutes les données de ce poste après une copie de sécurité locale.</p>
+        </div>
+        <span className="badge success">Activé</span>
+      </header>
+      <dl className="settings-facts">
+        <dt>Espace utilisé</dt><dd>{formatBytes(used)} / {formatBytes(quota)}</dd>
+        <dt>Dernier envoi depuis ce poste</dt><dd>{status.lastBackupAt ? new Date(status.lastBackupAt).toLocaleString("fr-MA") : "—"}</dd>
+      </dl>
+      {manage ? (
+        <>
+          <label className="pm-check">
+            <input type="checkbox" checked={Boolean(status.dailyBackup)} disabled={busy !== ""} onChange={(e) => onDaily(e.target.checked)} />
+            <span>Envoyer automatiquement une sauvegarde chaque jour depuis ce poste (les 7 dernières sont conservées)</span>
+          </label>
+          <div className="settings-actions">
+            <button type="button" className="button primary" disabled={busy !== ""} onClick={onUpload}>
+              {busy === "upload" ? "Envoi…" : "Sauvegarder maintenant"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">L'envoi et la suppression sont réservés au propriétaire et aux administrateurs de tous les sites.</p>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr><th>Sauvegarde</th><th>Date</th><th>Taille</th><th /></tr>
+          </thead>
+          <tbody>
+            {(list?.backups ?? []).map((backup) => (
+              <tr key={backup.name}>
+                <td><code>{backup.name}</code>{backup.automatic && " (automatique)"}</td>
+                <td>{formatTime(backup.createdAt)}</td>
+                <td>{formatBytes(backup.size)}</td>
+                <td className="settings-actions">
+                  <button type="button" className="button secondary" disabled={busy !== ""} onClick={() => setConfirm({ action: "restore", backup })}>Restaurer</button>
+                  {manage && <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm({ action: "delete", backup })}>Supprimer</button>}
+                </td>
+              </tr>
+            ))}
+            {list && list.backups.length === 0 && <tr><td colSpan={4} className="muted">Aucune sauvegarde sur le relais.</td></tr>}
+            {!list && <tr><td colSpan={4} className="muted">Chargement…</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {confirm && (
+        <div className="settings-confirm" role="alertdialog" aria-label={confirm.action === "restore" ? "Confirmer la restauration" : "Confirmer la suppression"}>
+          <p>
+            {confirm.action === "restore"
+              ? `Restaurer « ${confirm.backup.name} » ? Toutes les données de ce poste seront remplacées (une copie de sécurité est écrite d'abord) et vous devrez vous reconnecter.`
+              : `Supprimer définitivement « ${confirm.backup.name} » du relais ?`}
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setConfirm(null)}>Annuler</button>
+            <button type="button" className="button danger" onClick={() => {
+              if (confirm.action === "restore") onRestore(confirm.backup);
+              else onDelete(confirm.backup);
+              setConfirm(null);
+            }}>
+              {confirm.action === "restore" ? "Restaurer" : "Supprimer"}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function RelayBackupSection({ status, onStatus }: { status: RelayStatusInfo; onStatus: () => void }) {
+  const [list, setList] = useState<RelayBackupListInfo | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const enabled = Boolean(status.backupEnabled);
+  const load = useCallback(async () => {
+    if (!enabled) return;
+    try {
+      setList((await RelayBackupList()) as unknown as RelayBackupListInfo);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }, [enabled]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const act = async (name: string, action: () => Promise<string | void>) => {
+    setBusy(name);
+    setError("");
+    try {
+      const text = await action();
+      if (text) setError(text);
+      await load();
+      onStatus();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <RelayBackupSectionView
+      status={status}
+      list={list}
+      busy={busy}
+      error={error}
+      onUpload={() => void act("upload", async () => {
+        const item = await RelayBackupUpload();
+        return `Sauvegarde ${item.name} envoyée (${formatBytes(item.size)}).`;
+      })}
+      onRestore={(backup) => void act("restore", async () => {
+        const result = await RelayBackupRestore(backup.name);
+        window.setTimeout(() => window.location.reload(), 2500);
+        return `Données restaurées depuis ${backup.name}. Copie de sécurité des données précédentes : ${result.safetyPath}. Reconnexion…`;
+      })}
+      onDelete={(backup) => void act("delete", async () => {
+        await RelayBackupDelete(backup.name);
+      })}
+      onDaily={(on) => void act("daily", async () => {
+        await RelaySetDailyBackup(on);
+      })}
+    />
+  );
+}
+
+export function RelayResetSection({ status, busy, onReset }: { status: RelayStatusInfo; busy: string; onReset: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-reset-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-reset-title">Quitter / réinitialiser la synchronisation</h3>
+          <p>
+            {status.state === "revoked"
+              ? "Ce poste a été retiré du groupe. Réinitialisez la synchronisation pour pouvoir le rejoindre avec un nouveau jeton (il y sera un nouveau membre)."
+              : "Efface l'identité de synchronisation de ce poste (clés, appartenance au groupe) et l'état local de la chaîne. Les données de paie restent sur ce poste."}
+          </p>
+        </div>
+      </header>
+      <div className="settings-actions">
+        <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm(true)}>
+          Quitter / réinitialiser la synchronisation
+        </button>
+      </div>
+      {confirm && (
+        <div className="settings-confirm" role="alertdialog" aria-label="Confirmer la réinitialisation">
+          <p>
+            Réinitialiser la synchronisation sur ce poste ? Les {status.pending} modification(s) pas encore envoyée(s) seront perdues pour le groupe.
+            {status.isOwner && " Ce poste est le propriétaire du groupe : sans lui, plus personne ne pourra nommer d'administrateur ni changer les règles du groupe."}
+            {status.state !== "revoked" && " L'ancienne identité reste listée dans le groupe tant qu'un administrateur ne l'a pas révoquée."}
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setConfirm(false)}>Annuler</button>
+            <button type="button" className="button danger" onClick={() => { setConfirm(false); onReset(); }}>Réinitialiser</button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

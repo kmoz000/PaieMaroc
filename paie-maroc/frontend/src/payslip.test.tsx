@@ -4,7 +4,7 @@ import { PayslipSheet, payslipLines, periodBounds, type PayslipRow } from "./pay
 
 const row: PayslipRow = {
   employee: {
-    id: "00085", firstName: "Majda", lastName: "Mrhaimimi", cin: "JM53498", cnss: "123453123",
+    id: "00085", firstName: "Majda", lastName: "Mrhaimimi", cin: "JM53498", cnss: "123453128",
     rib: "123456789012345678901234", daysWorked: 26, dependants: 0, grossCentimes: 167_788,
     exemptCentimes: 14_500, advanceCentimes: 0, gender: "F",
   },

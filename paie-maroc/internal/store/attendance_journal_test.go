@@ -13,7 +13,7 @@ func TestAttendanceJournalImportIsIdempotentAndReconcilesLinks(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	device, err := database.SaveAttendanceDevice(ctx, attendance.Device{
@@ -135,7 +135,7 @@ func TestAttendanceCorrectionCreatesAuditHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	created, err := database.SaveAttendancePunch(ctx, admin.ID, attendance.PunchInput{

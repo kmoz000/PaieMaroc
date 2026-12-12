@@ -11,7 +11,7 @@ func TestDashboardAndCumuls(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-001", "168764721")
+	employee := validEmployee("EMP-001", "168764720")
 	employee.Gender = "F"
 	employee.BirthDate = "1990-05-01"
 	if err := database.Upsert(ctx, employee); err != nil {
@@ -49,7 +49,7 @@ func TestAnnualSummary(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-009", "168764721")
+	employee := validEmployee("EMP-009", "168764720")
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
 	}

@@ -147,6 +147,9 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO users (username, display_name, role, password_hash, allowed_modules, site_ids)
 		VALUES (?, ?, ?, ?, ?, ?) RETURNING id`, validated.Username, validated.DisplayName, validated.Role, hash, string(modsJSON), string(sidsJSON)).Scan(&id)
+	if isUniqueViolation(err) {
+		return auth.User{}, fmt.Errorf("l'identifiant %s est déjà utilisé", validated.Username)
+	}
 	if err != nil {
 		return auth.User{}, fmt.Errorf("création utilisateur: %w", err)
 	}

@@ -63,7 +63,7 @@ func Company() CompanyInfo {
 	return CompanyInfo{
 		Name: "ATLAS HOSPITALITY SARL", Address: "45, boulevard Mohammed V, 3e étage", City: "Casablanca",
 		ICE: "002345678000091", IF: "40123456", RC: "512347", Patente: "35712345",
-		AffiliateCNSS: "6389401", RIB: RIB("007", "780", 1234567890123), BankName: "Attijariwafa bank", Participant: "007",
+		AffiliateCNSS: "6389408", RIB: RIB("007", "780", 1234567890123), BankName: "Attijariwafa bank", Participant: "007",
 	}
 }
 
@@ -73,6 +73,7 @@ func Company() CompanyInfo {
 func Employees(n int) []payroll.Employee {
 	r := rand.New(rand.NewPCG(2026, 10))
 	out := make([]payroll.Employee, 0, n)
+	usedCNSS := make(map[int]bool, n)
 	for i := 0; i < n; i++ {
 		female := r.IntN(2) == 0
 		first := firstNamesM[r.IntN(len(firstNamesM))]
@@ -97,7 +98,7 @@ func Employees(n int) []payroll.Employee {
 			FirstName:     first,
 			LastName:      lastNames[r.IntN(len(lastNames))],
 			CIN:           fmt.Sprintf("%s%d", cinPrefixes[r.IntN(len(cinPrefixes))], 100000+r.IntN(899999)),
-			CNSS:          fmt.Sprintf("%09d", 100000000+r.IntN(899999999)),
+			CNSS:          cnssNumber(uniqueCNSSBase(usedCNSS, r.IntN(89999999))),
 			RIB:           RIB(b.code, cityCodes[r.IntN(len(cityCodes))], int64(1_000_000_000+r.IntN(8_999_999_999))),
 			DaysWorked:    26,
 			Dependants:    dependants,
@@ -174,4 +175,25 @@ func ForPeriod(employees []payroll.Employee, period string) []payroll.Employee {
 		out[i] = e
 	}
 	return out
+}
+
+// uniqueCNSSBase maps a draw to an unused 8-digit base (linear probing, no
+// extra draw): CNSS numbers are unique in the store.
+func uniqueCNSSBase(used map[int]bool, draw int) int {
+	for used[draw] {
+		draw = (draw + 1) % 89999999
+	}
+	used[draw] = true
+	return 10000000 + draw
+}
+
+// cnssNumber appends the CNSS check digit (weights 1,2,1,2… on the first eight
+// digits, as verified by internal/cnss) so demo entrants pass the e-BDS checks.
+func cnssNumber(first8 int) string {
+	digits := fmt.Sprintf("%08d", first8)
+	sum := 0
+	for i, c := range digits {
+		sum += int(c-'0') * (1 + i%2)
+	}
+	return fmt.Sprintf("%s%d", digits, (10-sum%10)%10)
 }

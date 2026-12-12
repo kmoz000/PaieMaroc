@@ -8,6 +8,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
 const (
@@ -419,24 +421,10 @@ func validCNSS(value string) bool {
 	return len(value) == 9 && validCheckNumber(value)
 }
 
+// validCheckNumber checks the key of an affiliate or immatriculation number
+// (shared with the employee save-time check).
 func validCheckNumber(value string) bool {
-	if len(value) < 2 || !digits(value) {
-		return false
-	}
-	values := make([]int, len(value))
-	for index, character := range value {
-		values[index] = int(character - '0')
-	}
-	sum := 0
-	for index := 0; index < len(values)-1; index++ {
-		weight := 1
-		if index%2 == 1 {
-			weight = 2
-		}
-		sum += values[index] * weight
-	}
-	check := (10 - sum%10) % 10
-	return check == values[len(values)-1]
+	return payroll.ValidCheckNumber(value)
 }
 
 func situationRank(situation string) int64 {

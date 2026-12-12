@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres
+.PHONY: dev test lint build clean postgres e2e e2e-clean
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
 # (`make postgres` downloads it once, SHA-256 checked).
@@ -28,3 +28,14 @@ build: postgres
 clean:
 	go clean -testcache
 	rm -rf build/bin frontend/dist
+
+# Local end-to-end suite (this Mac only): builds a -tags dev,e2e binary into a
+# temp dir, runs e2e/specs with fresh PostgreSQL clusters, the relay Worker
+# (wrangler dev --local) and a fake update server, then tears everything down.
+# PAIEMAROC_PG_BIN must point to PostgreSQL 17 binaries (see e2e/README.md).
+e2e:
+	./e2e/run.sh $(SPEC)
+
+# Stops processes / clusters left by an e2e run killed with SIGKILL.
+e2e-clean:
+	./e2e/run.sh --cleanup

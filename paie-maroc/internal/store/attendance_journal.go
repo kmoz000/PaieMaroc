@@ -246,8 +246,8 @@ func attendancePunchByID(ctx context.Context, query rowQuerier, id int64) (atten
 
 func (store *Store) ListAttendancePunchChanges(ctx context.Context, punchID int64) ([]attendance.PunchChange, error) {
 	rows, err := store.db.QueryContext(ctx, `SELECT c.id, c.punch_id, c.action, c.reason,
-		u.display_name, c.before_json, c.after_json, c.changed_at
-		FROM attendance_punch_changes c JOIN users u ON u.id = c.changed_by
+		COALESCE(u.display_name, c.changed_by_label), c.before_json, c.after_json, c.changed_at
+		FROM attendance_punch_changes c LEFT JOIN users u ON u.id = c.changed_by
 		WHERE c.punch_id = ? ORDER BY c.id DESC`, punchID)
 	if err != nil {
 		return nil, err
@@ -285,7 +285,17 @@ func (store *Store) LastAttendanceSync(ctx context.Context, deviceID int64) (tim
 type AttendanceImportSession struct {
 	store    *Store
 	deviceID int64
+	serial   string
 	links    map[string]string
+	imported []string // sync ids of the punches inserted since the last TakeImported
+}
+
+// TakeImported returns (and forgets) the group-wide ids of the punches
+// inserted by ImportBatch since the previous call.
+func (session *AttendanceImportSession) TakeImported() []string {
+	ids := session.imported
+	session.imported = nil
+	return ids
 }
 
 func (store *Store) BeginAttendanceImport(ctx context.Context, deviceID int64) (*AttendanceImportSession, error) {
@@ -305,7 +315,11 @@ func (store *Store) BeginAttendanceImport(ctx context.Context, deviceID int64) (
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return &AttendanceImportSession{store: store, deviceID: deviceID, links: links}, nil
+	var serial string
+	if err := store.db.QueryRowContext(ctx, `SELECT serial_number FROM attendance_devices WHERE id = ?`, deviceID).Scan(&serial); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	return &AttendanceImportSession{store: store, deviceID: deviceID, serial: strings.TrimSpace(serial), links: links}, nil
 }
 
 func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []attendance.RawPunch) (attendance.SyncResult, error) {
@@ -318,28 +332,38 @@ func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []a
 		return result, err
 	}
 	defer tx.Rollback()
+	// The group-wide id is derived from the device serial when known, so twin
+	// instances reading the same device agree; otherwise it is random.
 	statement, err := tx.PrepareContext(ctx, `INSERT INTO attendance_punches
-		(device_id, employee_id, device_user_id, external_id, occurred_at, direction, verification, source)
-		VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, 'device') ON CONFLICT(device_id, external_id) DO NOTHING`)
+		(sync_id, device_id, employee_id, device_user_id, external_id, occurred_at, direction, verification, source)
+		VALUES (COALESCE(NULLIF(?, ''), gen_random_uuid()::text), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 'device')
+		ON CONFLICT DO NOTHING RETURNING sync_id`)
 	if err != nil {
 		return result, err
 	}
 	defer statement.Close()
+	var pending []string
 	for _, punch := range raw {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		employeeID := session.links[punch.DeviceUserID]
-		execResult, err := statement.ExecContext(ctx, session.deviceID, employeeID, punch.DeviceUserID,
-			punch.ExternalID, punch.OccurredAt.Format(time.RFC3339), punch.Direction, punch.Verification)
-		if err != nil {
-			return result, fmt.Errorf("import du pointage: %w", err)
+		occurredAt := punch.OccurredAt.Format(time.RFC3339)
+		syncID := ""
+		if session.serial != "" {
+			syncID = DevicePunchSyncID(session.serial, punch.DeviceUserID, punch.ExternalID, occurredAt)
 		}
-		changed, _ := execResult.RowsAffected()
-		if changed == 0 {
+		var inserted string
+		err := statement.QueryRowContext(ctx, syncID, session.deviceID, employeeID, punch.DeviceUserID,
+			punch.ExternalID, occurredAt, punch.Direction, punch.Verification).Scan(&inserted)
+		if errors.Is(err, sql.ErrNoRows) {
 			result.Ignored++
 			continue
 		}
+		if err != nil {
+			return result, fmt.Errorf("import du pointage: %w", err)
+		}
+		pending = append(pending, inserted)
 		result.Imported++
 		if employeeID == "" {
 			result.Unlinked++
@@ -348,6 +372,7 @@ func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []a
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
+	session.imported = append(session.imported, pending...)
 	return result, nil
 }
 

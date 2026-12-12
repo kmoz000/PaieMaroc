@@ -12,7 +12,7 @@ func TestStorePeriodLifecycleAndCopy(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-001", "168764721")
+	employee := validEmployee("EMP-001", "168764720")
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestWalkPeriodEmployeesUsesSelectedMonthValues(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-001", "168764721")
+	employee := validEmployee("EMP-001", "168764720")
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
 	}
@@ -89,4 +89,72 @@ func TestWalkPeriodEmployeesUsesSelectedMonthValues(t *testing.T) {
 	if len(september) != 1 || september[0].GrossCentimes != 900_000 {
 		t.Fatalf("September payroll = %+v", september)
 	}
+}
+
+// The masse brute listed in « Mois & clôtures » must equal the payroll engine's
+// gross in every pay mode, including gross-entered employees with pay items
+// (whose stored gross_centimes is the typed amount, items excluded).
+func TestPeriodGrossMatchesEngineForEveryPayMode(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	prime := []payroll.PayItem{{Code: "PR01", Label: "Prime", Kind: payroll.ItemGain, AmountCentimes: 75_000, Taxable: true}}
+	transport := payroll.PayItem{Code: "IT01", Label: "Transport", Kind: payroll.ItemGain, AmountCentimes: 30_000}
+
+	typed := validEmployee("EMP-001", "168764720")
+	salaried := validEmployee("EMP-002", "")
+	salaried.BaseSalaryCentimes, salaried.OvertimeHours25, salaried.HireDate = 700_000, 4, "2015-03-01"
+	netToGross := validEmployee("EMP-003", "")
+	netToGross.TargetNetCentimes = 600_000
+	for _, e := range []payroll.Employee{typed, salaried, netToGross} {
+		if err := database.Upsert(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	typed.Items = append(prime, transport)
+	salaried.Items = prime
+	netToGross.Items = prime
+	// Saving twice must not compound the items into the stored gross.
+	for range 2 {
+		for _, e := range []payroll.Employee{typed, salaried, netToGross} {
+			if err := database.SavePeriodEmployee(ctx, "2026-10", e); err != nil {
+				t.Fatalf("SavePeriodEmployee(%s): %v", e.ID, err)
+			}
+		}
+	}
+	check := func(label string) {
+		t.Helper()
+		page, err := database.ListPeriodEmployees(ctx, "2026-10", "", "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, issues := payroll.CalculateBatch(page.Items)
+		if len(issues) != 0 {
+			t.Fatalf("%s: %+v", label, issues)
+		}
+		periods, err := database.ListPeriods(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		one, err := database.GetPeriod(ctx, "2026-10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if periods[0].GrossCentimes != batch.GrossTotalCentimes || one.GrossCentimes != batch.GrossTotalCentimes {
+			t.Fatalf("%s: listed gross %d / %d, engine gross %d", label, periods[0].GrossCentimes, one.GrossCentimes, batch.GrossTotalCentimes)
+		}
+		for _, e := range page.Items {
+			if e.ID == "EMP-001" && e.GrossCentimes != 800_000 {
+				t.Fatalf("%s: typed gross input changed to %d", label, e.GrossCentimes)
+			}
+		}
+	}
+	check("draft")
+	if err := database.ClosePeriod(ctx, "2026-10"); err != nil {
+		t.Fatal(err)
+	}
+	check("closed")
 }

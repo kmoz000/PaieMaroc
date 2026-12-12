@@ -68,6 +68,8 @@ type RoomState struct {
 	Settings RoomSettings `json:"settings"`
 	Me       Member       `json:"me"`
 	Members  []Member     `json:"members"`
+	// Owner-signed policy statements (absent on relays older than policies).
+	Policies []Policy `json:"policies"`
 }
 
 // KeyWrap is one wrapped content key.
@@ -180,19 +182,7 @@ func (client *Client) doRaw(ctx context.Context, method, path string, query url.
 		return err
 	}
 	if response.StatusCode >= 300 {
-		apiErr := &APIError{Status: response.StatusCode}
-		var decoded struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-			Head    *Head  `json:"head"`
-		}
-		if json.Unmarshal(data, &decoded) == nil {
-			apiErr.Code, apiErr.Message, apiErr.Head = decoded.Error, decoded.Message, decoded.Head
-		}
-		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
-			apiErr.RetryAfter = time.Duration(seconds) * time.Second
-		}
-		return apiErr
+		return decodeAPIError(response, data)
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -200,6 +190,22 @@ func (client *Client) doRaw(ctx context.Context, method, path string, query url.
 		}
 	}
 	return nil
+}
+
+func decodeAPIError(response *http.Response, data []byte) error {
+	apiErr := &APIError{Status: response.StatusCode}
+	var decoded struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Head    *Head  `json:"head"`
+	}
+	if json.Unmarshal(data, &decoded) == nil {
+		apiErr.Code, apiErr.Message, apiErr.Head = decoded.Error, decoded.Message, decoded.Head
+	}
+	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
+		apiErr.RetryAfter = time.Duration(seconds) * time.Second
+	}
+	return apiErr
 }
 
 // RegisterRequest is the body of POST /register.
@@ -297,6 +303,22 @@ func (client *Client) Tokens(ctx context.Context) ([]TokenInfo, error) {
 // RevokeToken disables a token.
 func (client *Client) RevokeToken(ctx context.Context, id string) error {
 	return client.do(ctx, http.MethodDelete, client.roomPath("/tokens/"+url.PathEscape(id)), nil, nil, nil)
+}
+
+// Policy is an owner-signed group policy statement (PROTOCOL.md §4).
+type Policy struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	TS    int64  `json:"ts"`
+	Sig   string `json:"sig"`
+}
+
+// PolicyOwnerOnlyAdmit: "1" when only the owner may admit new instances.
+const PolicyOwnerOnlyAdmit = "ownerOnlyAdmit"
+
+// SetPolicy publishes an owner-signed policy statement.
+func (client *Client) SetPolicy(ctx context.Context, policy Policy) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/policy"), nil, policy, nil)
 }
 
 // AdmitRequest is the body of POST /members/<kid>/admit.

@@ -41,7 +41,7 @@ func TestAppEmployeeLifecycleThroughWailsBoundary(t *testing.T) {
 
 	employee := payroll.Employee{
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
-		CNSS: "123456789", RIB: "011780000012345678901296", DaysWorked: 26,
+		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26,
 		Dependants: 1, GrossCentimes: 800_000,
 	}
 	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
@@ -103,7 +103,7 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 		t.Fatal(err)
 	}
 	employees := []payroll.Employee{
-		{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764721", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000},
+		{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "168764720", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000},
 		{ID: "EMP-0002", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", RIB: "022780000098765432109887", DaysWorked: 20, GrossCentimes: 500_000},
 	}
 	for _, employee := range employees {
@@ -152,9 +152,9 @@ func appTestPreEstablished() string {
 	a00 := "A00" + "00000000000001" + "A0" + strings.Repeat(" ", 241)
 	a01 := "A01" + "1773341" + "202610" + fixed("ATLAS CONSEIL", 40) + fixed("SERVICES", 40) +
 		fixed("1 RUE ATLAS", 120) + fixed("CASABLANCA", 20) + fixed("20000", 6) + "01" + "20261001" + "20261110"
-	a02 := "A02" + "1773341" + "202610" + "168764721" + fixed("AMINE ALAOUI", 60) +
+	a02 := "A02" + "1773341" + "202610" + "168764720" + fixed("AMINE ALAOUI", 60) +
 		"02" + "030000" + "000000" + "030000" + strings.Repeat(" ", 155)
 	a03 := "A03" + "1773341" + "202610" + "000001" + "000002" + "000000030000" +
-		"000000000000" + "000000030000" + fmt.Sprintf("%015d", 168764721) + strings.Repeat(" ", 181)
+		"000000000000" + "000000030000" + fmt.Sprintf("%015d", 168764720) + strings.Repeat(" ", 181)
 	return strings.Join([]string{a00, a01, a02, a03}, "\n") + "\n"
 }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { describeUpdate, formatCheckDate, isManagedByWindows, UpdateBannerView, UpdatesPanelView, type UpdateStatus } from "./updates";
+import { describeUpdate, formatCheckDate, isManagedByWindows, UpdateBannerView, UpdatesPanelView, UpgradeBackupNoticeView, type UpdateStatus } from "./updates";
 
 const base: UpdateStatus = { enabled: true, currentVersion: "1.0.0", mode: "swap", state: "idle" };
 
@@ -89,5 +89,16 @@ describe("silent updates and MSIX", () => {
     expect(screen.getByText("1.2.3")).toBeTruthy();
     expect(screen.queryByText("Rechercher maintenant")).toBeNull();
     expect(screen.queryByLabelText("Installer les mises à jour automatiquement")).toBeNull();
+  });
+});
+
+describe("upgrade backup notice", () => {
+  it("shows the backup path once and closes", () => {
+    const onClose = vi.fn();
+    render(<UpgradeBackupNoticeView notice={{ version: "1.5.0", fromVersion: "1.4.0", path: "C:\\data\\b.paiebak" }} onClose={onClose} />);
+    expect(screen.getByText(/version précédente 1.4.0/)).toBeTruthy();
+    expect(screen.getByText(/b\.paiebak/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Fermer"));
+    expect(onClose).toHaveBeenCalled();
   });
 });

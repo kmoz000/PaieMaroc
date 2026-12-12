@@ -229,7 +229,33 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 			add("hireDate", "La date d'embauche est postérieure au mois de paie.")
 		}
 	}
+	// The CNSS key is checked at save only: an employee saved before this check
+	// with a wrong key must still load and calculate, and be correctable.
+	if cnss := compactDigits(employee.CNSS); len(cnss) == 9 && digitsOnly.MatchString(cnss) && !ValidCNSSNumber(cnss) {
+		add("cnss", "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation.")
+	}
 	return issues
+}
+
+// ValidCNSSNumber reports whether a 9-digit CNSS immatriculation number carries
+// a valid key. 999999999 (main-d'œuvre occasionnelle in the e-BDS) is accepted
+// as is.
+func ValidCNSSNumber(value string) bool {
+	return len(value) == 9 && (value == "999999999" || ValidCheckNumber(value))
+}
+
+// ValidCheckNumber checks the CNSS key (last digit) of an immatriculation or
+// affiliate number: weights 1, 2, 1, 2… on the preceding digits, key =
+// (10 - sum mod 10) mod 10.
+func ValidCheckNumber(value string) bool {
+	if len(value) < 2 || !digitsOnly.MatchString(value) {
+		return false
+	}
+	sum := 0
+	for index := 0; index < len(value)-1; index++ {
+		sum += int(value[index]-'0') * (1 + index%2)
+	}
+	return (10-sum%10)%10 == int(value[len(value)-1]-'0')
 }
 
 // Calculate returns the monthly payroll result using the MA-2026 ruleset.

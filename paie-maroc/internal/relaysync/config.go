@@ -37,6 +37,17 @@ type Config struct {
 	// Revoked is the sticky local record of revoked members (kid -> last
 	// seq they may author); a relay cannot un-revoke them.
 	Revoked map[string]int64 `json:"revoked,omitempty"`
+	// Policies is the sticky record of the newest verified owner policy
+	// statements; a relay cannot roll them back to an older one.
+	Policies map[string]Policy `json:"policies,omitempty"`
+	// OwnerOnlyWindows records, from the verified statements seen, when only
+	// the owner could admit; admin-issued claims dated inside are refused.
+	OwnerOnlyWindows []AdmitWindow `json:"ownerOnlyWindows,omitempty"`
+	// DailyBackup enables the automatic daily upload of an encrypted backup
+	// (premium service; local setting, default off).
+	DailyBackup bool `json:"dailyBackup,omitempty"`
+	// LastBackupAt is the RFC 3339 time of the last successful upload.
+	LastBackupAt string `json:"lastBackupAt,omitempty"`
 }
 
 // ConfigPath returns the identity file inside an app data directory.

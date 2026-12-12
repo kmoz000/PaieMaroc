@@ -34,13 +34,14 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:     "PaieMaroc — Paie, CNSS et virements",
-		Width:     1440,
-		Height:    920,
-		MinWidth:  1120,
-		MinHeight: 720,
-		Frameless: runtime.GOOS != "darwin",
-		Menu:      appMenu,
+		Title:       "PaieMaroc — Paie, CNSS et virements",
+		Width:       1440,
+		Height:      920,
+		MinWidth:    1120,
+		MinHeight:   720,
+		StartHidden: startHidden(),
+		Frameless:   runtime.GOOS != "darwin",
+		Menu:        appMenu,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

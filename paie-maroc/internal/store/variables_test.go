@@ -13,7 +13,7 @@ func TestPeriodVariablesSnapshotAndCopy(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-001", "168764721")
+	employee := validEmployee("EMP-001", "168764720")
 	employee.BaseSalaryCentimes = 600_000
 	employee.MutuelleEmployeeCentimes = 10_000
 	if err := database.Upsert(ctx, employee); err != nil {
@@ -90,7 +90,7 @@ func TestTargetNetPersistsAndPayModeCanBeCleared(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-002", "168764721")
+	employee := validEmployee("EMP-002", "168764720")
 	employee.TargetNetCentimes = 350_000
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestItemizedSaveUpdatesPeriodGross(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-003", "168764721")
+	employee := validEmployee("EMP-003", "168764720")
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestExemptItemsDoNotCompoundAcrossSavesAndRefreshes(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-010", "168764721")
+	employee := validEmployee("EMP-010", "168764720")
 	employee.GrossCentimes, employee.BaseSalaryCentimes, employee.HireDate = 0, 500_000, ""
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestMasterRaiseReachesDraftMonthsOnly(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	employee := validEmployee("EMP-011", "168764721")
+	employee := validEmployee("EMP-011", "168764720")
 	employee.GrossCentimes, employee.BaseSalaryCentimes = 0, 500_000
 	if err := database.Upsert(ctx, employee); err != nil {
 		t.Fatal(err)
@@ -239,7 +239,7 @@ func TestUpsertRefusesDuplicateIdentifiers(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
-	first := validEmployee("EMP-010", "168764721")
+	first := validEmployee("EMP-010", "168764720")
 	if err := database.Upsert(ctx, first); err != nil {
 		t.Fatal(err)
 	}

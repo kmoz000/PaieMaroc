@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
@@ -36,7 +37,7 @@ func TestRelayHooksQueueAndGuardLocalWrites(t *testing.T) {
 	app.relay.engine = engine
 
 	employee := payroll.Employee{
-		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456789",
+		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01",
 	}
 	if err := app.SaveEmployee(employee); err != nil {
@@ -49,7 +50,7 @@ func TestRelayHooksQueueAndGuardLocalWrites(t *testing.T) {
 		t.Fatalf("outbox %d, want 2", count)
 	}
 	other := employee
-	other.ID, other.CIN, other.CNSS, other.SiteID = "EMP-0002", "AB654321", "987654321", "SITE-02"
+	other.ID, other.CIN, other.CNSS, other.SiteID = "EMP-0002", "AB654321", "987654326", "SITE-02"
 	if err := app.SaveEmployee(other); err == nil {
 		t.Fatal("SITE-02 employee saved on a SITE-01 instance")
 	}
@@ -105,5 +106,86 @@ func TestRelayBindingsRequireAdmin(t *testing.T) {
 	}
 	if err := app.RelayRevokeMember("x"); err == nil {
 		t.Fatal("revoke without a session")
+	}
+}
+
+// Leaves and month operations are queued (or refused for a site-limited
+// instance), then "Quitter / réinitialiser" forgets the identity, the cursor
+// and the outbox so the PC can join again.
+func TestRelayEntityHooksAndReset(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	if _, err := app.CreateInitialAdmin(auth.CreateInput{Username: "admin.paie", DisplayName: "Admin", Password: "phrase secrète robuste"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	room := "0123456789abcdef0123456789abcdef"
+	cfg := &relaysync.Config{
+		Version: 1, RelayURL: "http://127.0.0.1:9", Room: room, Seeds: relaysync.NewIdentity().Seeds(),
+		Enabled: true, Status: relaysync.StatusActive, Role: relaysync.RolePaie, Sites: "SITE-01",
+	}
+	if err := relaysync.SaveConfig(relaysync.ConfigPath(dir), cfg); err != nil {
+		t.Fatal(err)
+	}
+	app.relay = &relayRuntime{dataDir: dir, ctx: context.Background()}
+	engine, err := relaysync.NewEngine(app.relayOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.relay.engine = engine
+	employee := payroll.Employee{
+		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
+		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01",
+	}
+	if err := app.SaveEmployee(employee); err != nil {
+		t.Fatal(err)
+	}
+	leave, err := app.SaveEmployeeLeave(store.LeaveInput{EmployeeID: "EMP-0001", LeaveType: "conge_paye", StartDate: "2026-12-01", EndDate: "2026-12-02", Days: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DeleteEmployeeLeave(leave.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if count, _ := app.store.CountRelayOutbox(ctx, room); count != 3 {
+		t.Fatalf("outbox %d, want 3 (employee, leave save, leave delete)", count)
+	}
+	// Month operations need an all-sites group role.
+	if _, err := app.store.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-11"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ClosePeriod("2026-11"); err == nil {
+		t.Fatal("SITE-01 instance closed a month for the whole group")
+	}
+	if period, _ := app.store.GetPeriod(ctx, "2026-11"); period.Status != store.PeriodDraft {
+		t.Fatal("refused close reached the database")
+	}
+	if err := app.store.SaveRelayCursor(ctx, room, 4, "ab", 1); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := app.RelayReset(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(relaysync.ConfigPath(dir)); !os.IsNotExist(err) {
+		t.Fatalf("identity still present: %v", err)
+	}
+	if count, _ := app.store.CountRelayOutbox(ctx, room); count != 0 {
+		t.Fatalf("outbox kept %d", count)
+	}
+	if seq, _, _, _ := app.store.RelayCursor(ctx, room); seq != 0 {
+		t.Fatalf("cursor kept %d", seq)
+	}
+	status, err := app.RelayStatus()
+	if err != nil || status.Configured || status.State != "off" {
+		t.Fatalf("status after reset %+v %v", status, err)
+	}
+	if err := app.refuseIfConfigured(); err != nil {
+		t.Fatal(err)
+	}
+	// Unsynchronised again: every local edit is allowed.
+	if err := app.ClosePeriod("2026-11"); err != nil {
+		t.Fatal(err)
 	}
 }

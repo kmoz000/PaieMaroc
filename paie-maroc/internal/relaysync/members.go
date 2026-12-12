@@ -108,6 +108,40 @@ func (roster Roster) KeysOf(kid string) (PublicKeys, bool) {
 // VerifyRoster keeps only members whose claims chain back to the owner pinned
 // by the room id (PROTOCOL.md §3–4). Pending members are not included.
 func VerifyRoster(room, salt, ownerKid string, members []Member) (Roster, error) {
+	return VerifyRosterWithPolicy(room, salt, ownerKid, members, nil)
+}
+
+// AdmitWindow is a period during which only the owner may admit members
+// (owner-signed ownerOnlyAdmit policy): From is the "on" statement's ts, To
+// the following "off" statement's ts (0 while still on).
+type AdmitWindow struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to,omitempty"`
+}
+
+// PolicyClockMargin tolerates clock skew between the owner (policy ts) and
+// an admin (claim iat) for an admission racing the policy (the relay's
+// request skew bound).
+var PolicyClockMargin int64 = 5 * 60 * 1000
+
+// admittedDuringOwnerOnly reports whether a claim issued by a non-owner falls
+// in an owner-only window.
+func admittedDuringOwnerOnly(member Member, ownerKid string, windows []AdmitWindow) bool {
+	if member.Issuer == ownerKid {
+		return false
+	}
+	for _, window := range windows {
+		if member.IAT > window.From+PolicyClockMargin && (window.To == 0 || member.IAT < window.To) {
+			return true
+		}
+	}
+	return false
+}
+
+// VerifyRosterWithPolicy is VerifyRoster that also refuses claims issued by
+// an admin while only the owner could admit (windows), so a relay that
+// accepts such an admission anyway cannot bring a member in.
+func VerifyRosterWithPolicy(room, salt, ownerKid string, members []Member, windows []AdmitWindow) (Roster, error) {
 	saltBytes, err := UnB64(salt)
 	if err != nil {
 		return Roster{}, errors.New("relaysync: sel de salle invalide")
@@ -144,7 +178,7 @@ func VerifyRoster(room, salt, ownerKid string, members []Member) (Roster, error)
 				continue
 			}
 			keys, err := member.Keys()
-			if err != nil || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
+			if err != nil || admittedDuringOwnerOnly(member, ownerKid, windows) || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
 				!verifyClaim(room, member, keys, roster.keys[member.Issuer].Sig) {
 				delete(pending, kid)
 				continue

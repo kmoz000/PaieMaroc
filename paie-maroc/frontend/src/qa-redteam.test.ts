@@ -26,7 +26,7 @@ describe("red team payslip", () => {
     // Shape returned by the Go engine (payroll.Calculate) for gross 5 000 + panier 300 non imposable.
     const row = {
       employee: {
-        id: "E1", firstName: "Amine", lastName: "Alaoui", cin: "AB123456", cnss: "168764721", rib: "011780000012345678901296",
+        id: "E1", firstName: "Amine", lastName: "Alaoui", cin: "AB123456", cnss: "168764720", rib: "011780000012345678901296",
         daysWorked: 26, dependants: 0, grossCentimes: 530_000, exemptCentimes: 30_000, advanceCentimes: 0,
         items: [{ code: "5020", label: "Prime de panier", kind: "gain", amountCentimes: 30_000, taxable: false }],
       },

@@ -251,7 +251,7 @@ func TestDemoCSVAndCNSSControl(t *testing.T) {
 		if declared != row.TaxableGross {
 			t.Fatalf("%s declared %d, want CNSS-liable %d (exempt indemnities excluded)", row.Employee.ID, declared, row.TaxableGross)
 		}
-		if records[i+1][0] != "6389401" || records[i+1][1] != demoPeriod {
+		if records[i+1][0] != "6389408" || records[i+1][1] != demoPeriod {
 			t.Fatalf("affilié/période = %v", records[i+1][:2])
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -118,11 +119,33 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 	return tx.Commit()
 }
 
+// ErrEmployeeHasPayroll refuses deleting an employee whose payslips are recorded
+// (payroll_entries references employees ON DELETE RESTRICT).
+var ErrEmployeeHasPayroll = errors.New("Ce salarié a des bulletins enregistrés : il ne peut pas être supprimé. Utilisez la date de sortie.")
+
+// isForeignKeyViolation reports a PostgreSQL foreign_key_violation (SQLSTATE 23503).
+func isForeignKeyViolation(err error) bool {
+	return hasSQLState(err, "23503")
+}
+
+// isUniqueViolation reports a PostgreSQL unique_violation (SQLSTATE 23505).
+func isUniqueViolation(err error) bool {
+	return hasSQLState(err, "23505")
+}
+
+func hasSQLState(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
 func (store *Store) Delete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("matricule vide")
 	}
 	result, err := store.db.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id)
+	if isForeignKeyViolation(err) {
+		return ErrEmployeeHasPayroll
+	}
 	if err != nil {
 		return fmt.Errorf("suppression salarié: %w", err)
 	}
@@ -692,6 +715,26 @@ func (store *Store) prepare() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS relay_outbox_room ON relay_outbox (room_id, id)`,
 		`ALTER TABLE relay_cursor ADD COLUMN IF NOT EXISTS epoch BIGINT NOT NULL DEFAULT 0`,
+		// Group-wide identities of synchronised rows whose local key is a
+		// BIGINT identity (leaves, punches, punch corrections).
+		`ALTER TABLE employee_leaves ADD COLUMN IF NOT EXISTS sync_id TEXT NOT NULL DEFAULT gen_random_uuid()::text`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS employee_leaves_sync_idx ON employee_leaves (sync_id)`,
+		`ALTER TABLE attendance_punches ADD COLUMN IF NOT EXISTS sync_id TEXT NOT NULL DEFAULT gen_random_uuid()::text`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_punches_sync_idx ON attendance_punches (sync_id)`,
+		`ALTER TABLE attendance_punch_changes ADD COLUMN IF NOT EXISTS sync_id TEXT NOT NULL DEFAULT gen_random_uuid()::text`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_punch_changes_sync_idx ON attendance_punch_changes (sync_id)`,
+		// Corrections made on another instance have no local user.
+		`ALTER TABLE attendance_punch_changes ALTER COLUMN changed_by DROP NOT NULL`,
+		`ALTER TABLE attendance_punch_changes ADD COLUMN IF NOT EXISTS changed_by_label TEXT NOT NULL DEFAULT ''`,
+		// Frozen snapshots of a month closed on another instance, staged until
+		// the close marker arrives (applied atomically, then deleted).
+		`CREATE TABLE IF NOT EXISTS relay_close_staging (
+			close_id TEXT NOT NULL,
+			period TEXT NOT NULL,
+			employee_id TEXT NOT NULL,
+			snapshot_json TEXT NOT NULL,
+			PRIMARY KEY (close_id, employee_id)
+		)`,
 		// Columns added after the first releases (databases created by older versions).
 		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS hire_date TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT ''`,

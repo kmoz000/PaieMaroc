@@ -48,12 +48,20 @@ type fakeRelay struct {
 	hideRevocation bool // keep listing revoked members as active
 	acceptRevoked  bool // let revoked members post (malicious relay)
 	fakeEpoch      int64
+
+	policies        map[string]Policy
+	hidePolicies    bool // serve /state without policy statements (malicious relay)
+	ignoreOwnerOnly bool // accept an admin's admit despite ownerOnlyAdmit (malicious relay)
+	backupEnabled   bool
+	backups         map[string][]byte
+	backupMeta      map[string]BackupInfo
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
 	relay := &fakeRelay{
 		t: t, members: map[string]*Member{}, tokens: map[string]*TokenInfo{}, wraps: map[string][]KeyWrap{},
 		head: Head{Hash: GenesisHash}, nonces: map[string]bool{}, subs: map[*websocket.Conn]string{}, epoch: 1,
+		policies: map[string]Policy{}, backups: map[string][]byte{}, backupMeta: map[string]BackupInfo{},
 	}
 	relay.server = httptest.NewServer(http.HandlerFunc(relay.serve))
 	t.Cleanup(relay.server.Close)
@@ -95,6 +103,11 @@ func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(err.status)
 		_ = json.NewEncoder(w).Encode(payload)
+		return
+	}
+	if raw, ok := out.([]byte); ok {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(raw)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(out)
@@ -197,8 +210,19 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		if relay.fakeEpoch > 0 {
 			epoch = relay.fakeEpoch
 		}
+		policies := []Policy{}
+		for _, policy := range relay.policies {
+			if !relay.hidePolicies {
+				policies = append(policies, policy)
+			}
+		}
+		var used int64
+		for _, data := range relay.backups {
+			used += int64(len(data))
+		}
 		return RoomState{Room: relay.room, OwnerKid: relay.ownerKid, Salt: relay.salt, Label: relay.label, Epoch: epoch,
-			Head: relay.head, Settings: RoomSettings{RateLimitBps: 102400, TokenMaxUses: 3}, Me: *caller, Members: members}, nil
+			Head: relay.head, Settings: RoomSettings{RateLimitBps: 102400, TokenMaxUses: 3, BackupEnabled: relay.backupEnabled,
+				BackupQuotaBytes: 1 << 30, BackupUsedBytes: used}, Me: *caller, Members: members, Policies: policies}, nil
 	case rest == "keys" && r.Method == http.MethodGet:
 		return map[string]any{"wraps": relay.wraps[caller.Kid]}, nil
 	}
@@ -206,7 +230,54 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		return nil, fail(403, "pending")
 	}
 	isAdmin := caller.Role == RoleOwner || caller.Role == RoleAdmin
+	roomWide := caller.Role == RoleOwner || (caller.Role == RoleAdmin && caller.Sites == "*")
+	if rest == "backups" && r.Method == http.MethodGet {
+		list := []BackupInfo{}
+		for _, info := range relay.backupMeta {
+			list = append(list, info)
+		}
+		return map[string]any{"backups": list, "usedBytes": 0, "quotaBytes": 1 << 30}, nil
+	}
+	if strings.HasPrefix(rest, "backups/") {
+		name := strings.TrimPrefix(rest, "backups/")
+		switch r.Method {
+		case http.MethodPut, http.MethodDelete:
+			if !relay.backupEnabled {
+				return nil, fail(403, "backup_disabled")
+			}
+			if !roomWide {
+				return nil, fail(403, "forbidden")
+			}
+			if r.Method == http.MethodDelete {
+				delete(relay.backups, name)
+				delete(relay.backupMeta, name)
+				return map[string]any{"deleted": name}, nil
+			}
+			relay.backups[name] = body
+			relay.backupMeta[name] = BackupInfo{Name: name, Size: int64(len(body)), CreatedAt: time.Now().UnixMilli(), CreatedBy: caller.Kid}
+			return map[string]any{"name": name}, nil
+		case http.MethodGet:
+			data, ok := relay.backups[name]
+			if !ok {
+				return nil, fail(404, "not_found")
+			}
+			return data, nil
+		}
+	}
 	switch {
+	case rest == "policy" && r.Method == http.MethodPost:
+		var policy Policy
+		_ = json.Unmarshal(body, &policy)
+		sig, _ := UnB64(policy.Sig)
+		sigPub, _ := UnB64(caller.SigPub)
+		if caller.Kid != relay.ownerKid || !Verify(sigPub, CanonicalPolicy(relay.room, policy.Name, policy.Value, policy.TS), sig) {
+			return nil, fail(403, "forbidden")
+		}
+		if known, ok := relay.policies[policy.Name]; ok && known.TS >= policy.TS {
+			return nil, fail(409, "stale_policy")
+		}
+		relay.policies[policy.Name] = policy
+		return policy, nil
 	case rest == "tokens" && r.Method == http.MethodPost:
 		var token TokenInfo
 		_ = json.Unmarshal(body, &token)
@@ -293,6 +364,9 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 	if m := regexp.MustCompile(`^members/([0-9a-f]{32})/(admit|revoke)$`).FindStringSubmatch(rest); m != nil {
 		if !isAdmin {
 			return nil, fail(403, "forbidden")
+		}
+		if m[2] == "admit" && relay.policies[PolicyOwnerOnlyAdmit].Value == "1" && caller.Kid != relay.ownerKid && !relay.ignoreOwnerOnly {
+			return nil, fail(403, "owner_only_admission")
 		}
 		target := relay.members[m[1]]
 		if target == nil || (m[2] == "revoke" && target.Status == StatusRevoked) {

@@ -62,6 +62,12 @@ type Status struct {
 	RateLimit   int64  `json:"rateLimitBps"`
 	TokenUses   int64  `json:"tokenMaxUses"`
 	BackupReady bool   `json:"backupEnabled"`
+	BackupQuota int64  `json:"backupQuotaBytes"`
+	BackupUsed  int64  `json:"backupUsedBytes"`
+	// OwnerOnlyAdmit: only the owner admits new instances (owner-signed policy).
+	OwnerOnlyAdmit bool   `json:"ownerOnlyAdmit"`
+	DailyBackup    bool   `json:"dailyBackup"`
+	LastBackupAt   string `json:"lastBackupAt"`
 }
 
 // Engine keeps one instance in sync with its room.
@@ -203,6 +209,9 @@ func (engine *Engine) syncStatusFromConfig() {
 	engine.status.Role = cfg.Role
 	engine.status.Sites = cfg.Sites
 	engine.status.IsOwner = cfg.Role == RoleOwner
+	engine.status.OwnerOnlyAdmit = cfg.Policies[PolicyOwnerOnlyAdmit].Value == "1"
+	engine.status.DailyBackup = cfg.DailyBackup
+	engine.status.LastBackupAt = cfg.LastBackupAt
 	if !cfg.Enabled {
 		engine.status.State = "off"
 	} else if cfg.Status == StatusPending {
@@ -404,11 +413,17 @@ func (engine *Engine) loadCursor(ctx context.Context) error {
 	return nil
 }
 
-// withRateLimit retries a step after the relay's Retry-After.
+// withRateLimit retries a step after the relay's Retry-After. The attempt
+// count restarts whenever the chain cursor moved (a long catch-up or a large
+// outbox progresses at the room's byte rate, 100 KB/s by default).
 func (engine *Engine) withRateLimit(ctx context.Context, step func(context.Context) error) error {
+	progress := engine.cursor.Seq
 	for attempt := 0; ; attempt++ {
 		err := step(ctx)
 		var apiErr *APIError
+		if engine.cursor.Seq > progress {
+			progress, attempt = engine.cursor.Seq, 0
+		}
 		if attempt >= 20 || !errors.As(err, &apiErr) || apiErr.Code != "rate_limited" {
 			return err
 		}
@@ -510,6 +525,15 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	for kid, after := range engine.cfg.Revoked {
 		roster.Revoked[kid] = after
 	}
+	if engine.mergePolicies(roster, state.Policies) {
+		changed = true
+	}
+	if len(engine.cfg.OwnerOnlyWindows) > 0 {
+		// Second pass: claims an admin issued while only the owner admits.
+		if roster, err = VerifyRosterWithPolicy(state.Room, state.Salt, state.OwnerKid, state.Members, engine.cfg.OwnerOnlyWindows); err != nil {
+			return err
+		}
+	}
 	engine.roster, engine.members, engine.head = roster, state.Members, state.Head.Seq
 	if engine.cfg.Salt == "" {
 		engine.cfg.Salt, engine.cfg.OwnerKid, changed = state.Salt, state.OwnerKid, true
@@ -581,6 +605,7 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	engine.setStatus(func(status *Status) {
 		status.Epoch, status.HeadSeq, status.LastSeq = state.Epoch, state.Head.Seq, engine.cursor.Seq
 		status.RateLimit, status.BackupReady = state.Settings.RateLimitBps, state.Settings.BackupEnabled
+		status.BackupQuota, status.BackupUsed = state.Settings.BackupQuotaBytes, state.Settings.BackupUsedBytes
 		status.TokenUses = state.Settings.TokenMaxUses
 	})
 	if state.Head.Seq < engine.cursor.Seq {
@@ -791,7 +816,15 @@ func (engine *Engine) flush(ctx context.Context) error {
 	if engine.state == nil || engine.cfg.Status != StatusActive {
 		return nil
 	}
+	// A large outbox (punches, month closes) is sent in steps of about
+	// flushBudget bytes; the lock is released in between so the settings
+	// screen and incoming events are not blocked for the whole transfer.
+	sent := 0
 	for {
+		if sent >= flushBudget {
+			engine.Kick()
+			return nil
+		}
 		items, err := engine.state.RelayOutbox(ctx, engine.cfg.Room, 500)
 		if err != nil || len(items) == 0 {
 			return err
@@ -800,8 +833,14 @@ func (engine *Engine) flush(ctx context.Context) error {
 		if err := engine.send(ctx, batch, scope); err != nil {
 			return err
 		}
+		for _, item := range batch {
+			sent += len(item.Change)
+		}
 	}
 }
+
+// flushBudget bounds the bytes sent by one flush step.
+const flushBudget = 1 << 20
 
 // nextBatch takes the longest prefix of one scope that fits in an event.
 func (engine *Engine) nextBatch(items []OutboxItem) ([]OutboxItem, string) {
@@ -876,6 +915,9 @@ func (engine *Engine) admitPending(ctx context.Context) error {
 	if role != RoleOwner && role != RoleAdmin {
 		return nil
 	}
+	if role != RoleOwner && engine.ownerOnlyAdmit() {
+		return nil // the owner admits; the joiner stays pending meanwhile
+	}
 	var pending []Member
 	for _, member := range engine.members {
 		if member.Status == StatusPending {
@@ -949,6 +991,83 @@ func (engine *Engine) admitOne(ctx context.Context, member Member, token TokenIn
 		return err
 	}
 	engine.logf("relaysync: membre %s (%s) admis", member.Label, member.Kid)
+	return nil
+}
+
+// mergePolicies keeps, per policy, the newest statement that verifies
+// against the owner key pinned by the room id. It reports a change.
+func (engine *Engine) mergePolicies(roster Roster, policies []Policy) bool {
+	owner, ok := roster.KeysOf(roster.OwnerKid)
+	if !ok {
+		return false
+	}
+	changed := false
+	for _, policy := range policies {
+		sig, err := UnB64(policy.Sig)
+		if err != nil || (policy.Value != "0" && policy.Value != "1") ||
+			!Verify(owner.Sig, CanonicalPolicy(roster.Room, policy.Name, policy.Value, policy.TS), sig) {
+			engine.logf("relaysync: règle de groupe %q non vérifiable, ignorée", policy.Name)
+			continue
+		}
+		if known, ok := engine.cfg.Policies[policy.Name]; ok && known.TS >= policy.TS {
+			continue
+		}
+		engine.recordPolicy(policy)
+		changed = true
+	}
+	return changed
+}
+
+// recordPolicy stores a verified newer statement and its owner-only window.
+func (engine *Engine) recordPolicy(policy Policy) {
+	if engine.cfg.Policies == nil {
+		engine.cfg.Policies = map[string]Policy{}
+	}
+	engine.cfg.Policies[policy.Name] = policy
+	if policy.Name != PolicyOwnerOnlyAdmit {
+		return
+	}
+	windows := engine.cfg.OwnerOnlyWindows
+	open := len(windows) > 0 && windows[len(windows)-1].To == 0
+	switch {
+	case policy.Value == "1" && !open:
+		engine.cfg.OwnerOnlyWindows = append(windows, AdmitWindow{From: policy.TS})
+	case policy.Value == "0" && open:
+		windows[len(windows)-1].To = policy.TS
+	}
+}
+
+func (engine *Engine) ownerOnlyAdmit() bool {
+	return engine.cfg.Policies[PolicyOwnerOnlyAdmit].Value == "1"
+}
+
+// SetOwnerOnlyAdmit sets the owner-signed policy "only the owner admits new
+// instances" (owner only). Off (default): admins admit too, so a twin can
+// join while the owner PC is offline.
+func (engine *Engine) SetOwnerOnlyAdmit(ctx context.Context, on bool) error {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if engine.cfg.Status != StatusActive || engine.cfg.Role != RoleOwner || engine.identity.Kid() != engine.cfg.OwnerKid {
+		return errors.New("seul le propriétaire du groupe peut modifier cette règle")
+	}
+	value := "0"
+	if on {
+		value = "1"
+	}
+	ts := engine.now().UnixMilli()
+	if known, ok := engine.cfg.Policies[PolicyOwnerOnlyAdmit]; ok && ts <= known.TS {
+		ts = known.TS + 1
+	}
+	policy := Policy{Name: PolicyOwnerOnlyAdmit, Value: value, TS: ts}
+	policy.Sig = B64(engine.identity.Sign(CanonicalPolicy(engine.cfg.Room, policy.Name, value, ts)))
+	if err := engine.client.SetPolicy(ctx, policy); err != nil {
+		return err
+	}
+	engine.recordPolicy(policy)
+	if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
+		return err
+	}
+	engine.syncStatusFromConfig()
 	return nil
 }
 

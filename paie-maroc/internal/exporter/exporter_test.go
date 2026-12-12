@@ -79,7 +79,7 @@ func validRequest(format exporter.Format) exporter.Request {
 	rows := []payroll.Result{
 		{
 			Employee: payroll.Employee{
-				ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CNSS: "168764721",
+				ID: "EMP-001", FirstName: "Amine", LastName: "Alaoui", CNSS: "168764720",
 				CIN: "AB123456", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 700_000,
 			},
 			NetPay: 621_500,

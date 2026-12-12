@@ -113,11 +113,14 @@ export function validateCompanySettings(settings: CompanySettings): Partial<Reco
   if (!journal) errors.journalCode = "Code journal requis.";
   else if (journal.length > 6) errors.journalCode = "6 caractères maximum.";
   const len = settings.sage.accountLength;
-  if (!Number.isInteger(len) || len < 4 || len > 13) errors.accountLength = "Entre 4 et 13 caractères.";
+  // 0 = accounts exported as typed (Go DefaultSageConfig, demo data); otherwise padded to 4–13 characters.
+  if (!Number.isInteger(len) || len < 0 || len > 13 || (len > 0 && len < 4)) {
+    errors.accountLength = "0 (comptes tels que saisis) ou entre 4 et 13 caractères.";
+  }
   for (const row of sageAccountRows) {
     const account = settings.sage[row.key]?.account?.trim() ?? "";
     if (account && !/^[0-9A-Za-z]+$/.test(account)) errors[`acc-${row.key}`] = "Lettres et chiffres uniquement.";
-    else if (account && Number.isInteger(len) && account.length > len) errors[`acc-${row.key}`] = `Plus long que ${len} caractères.`;
+    else if (account && Number.isInteger(len) && len > 0 && account.length > len) errors[`acc-${row.key}`] = `Plus long que ${len} caractères.`;
   }
   return errors;
 }
@@ -268,7 +271,7 @@ export default function CompanySettingsPage({
             />
             <Input
               label="Longueur des comptes"
-              hint="caractères"
+              hint="caractères · 0 = tels que saisis"
               type="number"
               value={String(settings.sage.accountLength)}
               set={(v) => setSage("accountLength", Number(v))}

@@ -9,7 +9,7 @@ const validEmployee = {
   firstName: "Nadia",
   lastName: "Idrissi",
   cin: "AB123456",
-  cnss: "123456789",
+  cnss: "123456784",
   rib: "011780000012345678901234",
   daysWorked: 26,
   dependants: 1,
@@ -39,6 +39,15 @@ describe("employee validation", () => {
       "rib",
       "daysWorked",
     ]);
+  });
+
+  it("refuses a CNSS number whose key (last digit) is wrong", () => {
+    const issues = validateEmployee({ ...validEmployee, cnss: "123456789" });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].field).toBe("cnss");
+    expect(issues[0].message).toMatch(/clé du numéro CNSS/);
+    expect(validateEmployee({ ...validEmployee, cnss: "123 456 784" })).toEqual([]);
+    expect(validateEmployee({ ...validEmployee, cnss: "999999999" })).toEqual([]);
   });
 
   it("chooses the first available stable matricule", () => {

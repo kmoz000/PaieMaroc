@@ -63,6 +63,17 @@ describe("company settings validation", () => {
     expect(errors.rib).toBeUndefined();
     expect(errors["acc-gross"]).toBeTruthy();
   });
+
+  it("accepts account length 0 (accounts as typed, the Go default and demo data)", () => {
+    const errors = validateCompanySettings({
+      ...blankCompany,
+      sage: { ...blankCompany.sage, accountLength: 0, gross: { account: "61710000", tiers: "" } },
+    });
+    expect(errors.accountLength).toBeUndefined();
+    expect(errors["acc-gross"]).toBeUndefined();
+    expect(validateCompanySettings({ ...blankCompany, sage: { ...blankCompany.sage, accountLength: 3 } }).accountLength).toBeTruthy();
+    expect(validateCompanySettings({ ...blankCompany, sage: { ...blankCompany.sage, accountLength: 14 } }).accountLength).toBeTruthy();
+  });
 });
 
 describe("format", () => {

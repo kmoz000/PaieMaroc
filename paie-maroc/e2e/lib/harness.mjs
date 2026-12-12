@@ -1,0 +1,273 @@
+// Harness of the PaieMaroc end-to-end suite: starts e2e builds of the app
+// (real Go backend + bundled PostgreSQL in a temp data dir), drives them in
+// headless Chrome, and tears everything down. See ../README.md.
+//
+// Environment (set by ../run.sh):
+//   E2E_RUN_DIR       scratch dir of this run (data dirs, logs, screenshots)
+//   E2E_BIN           app binary built with `-tags dev,e2e`
+//   E2E_ASSETS        built frontend (vite outDir)
+//   PAIEMAROC_PG_BIN  PostgreSQL 17 bin dir
+//   E2E_CHROME        optional headless shell path
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import {
+  appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright-core");
+
+function need(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} manquant : lancez la suite avec \`make e2e\` (e2e/run.sh)`);
+  return value;
+}
+
+export const RUN_DIR = need("E2E_RUN_DIR");
+export const BIN = need("E2E_BIN");
+export const ASSETS = need("E2E_ASSETS");
+export const PG_BIN = need("PAIEMAROC_PG_BIN");
+export const SHOTS = join(RUN_DIR, "screenshots");
+const CHROME = process.env.E2E_CHROME ||
+  `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-mac-arm64/chrome-headless-shell`;
+// Every process we start is recorded here; run.sh kills leftovers even if node dies.
+const PIDS = join(RUN_DIR, "pids");
+const PGDATAS = join(RUN_DIR, "pgdata.list");
+mkdirSync(PIDS, { recursive: true });
+mkdirSync(SHOTS, { recursive: true });
+
+export const ADMIN = { username: "e2e.admin", displayName: "Admin E2E", password: "E2e-Paie!2026-secure", role: "admin" };
+
+// Known noise: the Wails dev bridge overlay throws this when the page reloads.
+const IGNORED_ERRORS = [/reading 'nodes'/];
+
+export async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+export async function waitFor(what, check, { timeout = 30000, interval = 250 } = {}) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(interval);
+  }
+  throw new Error(`délai dépassé : ${what}${last ? ` (${last.message})` : ""}`);
+}
+
+/** Records a child process so that run.sh can kill it if node dies. */
+export function track(name, child) {
+  writeFileSync(join(PIDS, `${name}.pid`), String(child.pid));
+  child.on("exit", () => rmSync(join(PIDS, `${name}.pid`), { force: true }));
+  return child;
+}
+
+export async function stopProcess(child, timeout = 10000) {
+  if (!child || child.exitCode !== null || child.signalCode) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  const done = await Promise.race([exited.then(() => true), sleep(timeout).then(() => false)]);
+  if (!done) {
+    child.kill("SIGKILL");
+    await exited;
+  }
+}
+
+export function pgStop(pgdata) {
+  if (!existsSync(join(pgdata, "postmaster.pid"))) return;
+  spawnSync(join(PG_BIN, "pg_ctl"), ["-D", pgdata, "-m", "fast", "-w", "-t", "30", "stop"], { stdio: "ignore" });
+}
+
+let browserPromise;
+function browser() {
+  browserPromise ??= chromium.launch({ executablePath: CHROME });
+  return browserPromise;
+}
+
+export async function closeBrowser() {
+  if (!browserPromise) return;
+  const b = await browserPromise;
+  browserPromise = undefined;
+  await b.close();
+}
+
+const openPages = new Set();
+
+/**
+ * Starts one app instance in its own data dir and ports.
+ * options.prepare(dataDir) runs before launch (e.g. drop a legacy .db fixture).
+ * options.bundle: run the binary from <dir>/PaieMaroc.app/Contents/MacOS (updater swap layout).
+ */
+export async function startInstance(name, { env = {}, prepare, bundle = false } = {}) {
+  const root = join(RUN_DIR, name);
+  const dataDir = join(root, "data");
+  const dialogs = join(root, "dialogs");
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dialogs, { recursive: true });
+  if (prepare) await prepare(dataDir);
+  let exe = BIN;
+  if (bundle) {
+    const macos = join(root, "app", "PaieMaroc.app", "Contents", "MacOS");
+    mkdirSync(macos, { recursive: true });
+    exe = join(macos, "PaieMaroc");
+    // A hard link (not a symlink): the updater resolves symlinks to find its bundle.
+    if (!existsSync(exe)) linkSync(BIN, exe);
+  }
+  const port = await freePort();
+  const pgPort = await freePort();
+  const pgdata = join(dataDir, "postgres", "pgdata");
+  appendFileSync(PGDATAS, pgdata + "\n");
+  const logFile = join(root, "app.log");
+  const out = openSync(logFile, "a");
+  const child = track(name, spawn(exe, ["-assetdir", ASSETS, "-devserver", `127.0.0.1:${port}`, "-loglevel", "Warning"], {
+    env: {
+      ...process.env,
+      PAIEMAROC_DATA_DIR: dataDir,
+      PAIEMAROC_PG_MODE: "process",
+      PAIEMAROC_PG_BIN: PG_BIN,
+      PAIEMAROC_E2E_PG_PORT: String(pgPort),
+      PAIEMAROC_E2E_DIALOG_DIR: dialogs,
+      ...env,
+    },
+    stdio: ["ignore", out, out],
+  }));
+  const url = `http://127.0.0.1:${port}/`;
+  const instance = {
+    name, root, dataDir, dialogs, url, logFile, pgdata, pgPort, child,
+    log: () => readFileSync(logFile, "utf8"),
+    /** Next save dialog answers this path (default: <dialogs>/<default file name>). */
+    answerSave: (path) => writeFileSync(join(dialogs, "next-save"), path),
+    /** Next open dialog answers this path (default: cancelled). */
+    answerOpen: (path) => writeFileSync(join(dialogs, "next-open"), path),
+    async open() {
+      const b = await browser();
+      const context = await b.newContext({ viewport: { width: 1360, height: 900 } });
+      context.setDefaultTimeout(15000);
+      const page = await context.newPage();
+      const problems = [];
+      page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+      page.on("console", (message) => {
+        if (message.type() === "error") problems.push(`console: ${message.text()}`);
+      });
+      page.on("dialog", (dialog) => dialog.accept()); // window.confirm in the UI
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => window.go?.main?.App?.GetAuthState, null, { timeout: 20000 });
+      const view = makeView(instance, page, problems);
+      openPages.add(view);
+      return view;
+    },
+    async stop() {
+      for (const view of [...openPages].filter((v) => v.instance === instance)) await view.close();
+      await stopProcess(child);
+      pgStop(pgdata);
+    },
+  };
+  child.once("exit", (code, signal) => {
+    if (code && code !== 0) console.error(`[${name}] a quitté (code ${code ?? signal}) — voir ${logFile}`);
+  });
+  await waitFor(`${name} sert ${url}`, async () => (await fetch(url)).ok, { timeout: 60000 });
+  return instance;
+}
+
+function makeView(instance, page, problems) {
+  const view = {
+    instance, page,
+    /** Calls a bound Go method; rejects with the Go error text. */
+    async call(method, ...args) {
+      return page.evaluate(async ([m, a]) => {
+        try {
+          return await window.go.main.App[m](...a);
+        } catch (error) {
+          throw new Error(`${m}: ${typeof error === "string" ? error : error?.message || JSON.stringify(error)}`);
+        }
+      }, [method, args]);
+    },
+    /** Calls a binding expecting an error; returns its message. */
+    async callError(method, ...args) {
+      try {
+        await view.call(method, ...args);
+      } catch (error) {
+        // "page.evaluate: Error: Method: <go error>\n    at …" → "<go error>"
+        const text = error.message.split("\n")[0];
+        const marker = `${method}: `;
+        return text.includes(marker) ? text.slice(text.indexOf(marker) + marker.length) : text;
+      }
+      throw new Error(`${method} aurait dû échouer`);
+    },
+    /** Waits until the backend finished starting (database open). */
+    async ready() {
+      const state = await waitFor("base de données prête", async () => view.call("GetAuthState"),
+        { timeout: 90000, interval: 500 });
+      // The page may have rendered "base pas prête" before PostgreSQL was up.
+      await view.reload();
+      return state;
+    },
+    async reload() {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => window.go?.main?.App?.GetAuthState, null, { timeout: 20000 });
+    },
+    async loginApi(user = ADMIN) {
+      const state = await view.call("GetAuthState");
+      if (state.setupRequired) return view.call("CreateInitialAdmin", user);
+      if (state.authenticated && state.user?.username === user.username) return state;
+      return view.call("Login", user.username, user.password);
+    },
+    /** Clicks a sidebar entry by its label. */
+    async nav(label) {
+      await page.locator(".sidebar nav button", { hasText: label }).first().click();
+      await page.waitForTimeout(400);
+    },
+    navLabels: () => page.locator(".sidebar nav button").allInnerTexts(),
+    async shot(name) {
+      const path = join(SHOTS, `${instance.name}-${name}.png`.replace(/[^\w.-]+/g, "_"));
+      await page.screenshot({ path, fullPage: false }).catch(() => {});
+      return path;
+    },
+    /** Page/console errors since the last call, minus known noise. */
+    errors: () => problems.splice(0).filter((p) => !IGNORED_ERRORS.some((re) => re.test(p))),
+    async close() {
+      openPages.delete(view);
+      await page.context().close().catch(() => {});
+    },
+  };
+  return view;
+}
+
+/**
+ * Wraps a test body: on failure, screenshots every open page into SHOTS
+ * (named after the test) before rethrowing.
+ */
+export function withShots(name, body) {
+  return async (t) => {
+    try {
+      await body(t);
+    } catch (error) {
+      for (const view of openPages) await view.shot(`FAIL-${name}`);
+      throw error;
+    }
+  };
+}
+
+/** Builds the legacy SQLite fixture (schema of the pre-PostgreSQL releases). */
+export function writeLegacySQLiteSQL(path, sql) {
+  const result = spawnSync("/usr/bin/sqlite3", [path], { input: sql, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`sqlite3: ${result.stderr}`);
+}
+
+export const MAD = (centimes) => (centimes / 100).toFixed(2);

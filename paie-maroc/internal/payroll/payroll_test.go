@@ -1,6 +1,7 @@
 package payroll_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -201,11 +202,32 @@ func validEmployee(gross int64) payroll.Employee {
 		FirstName:      "Amine",
 		LastName:       "Alaoui",
 		CIN:            "AB123456",
-		CNSS:           "168764721",
+		CNSS:           "168764720",
 		RIB:            "011780000012345678901296",
 		DaysWorked:     26,
 		Dependants:     0,
 		GrossCentimes:  gross,
 		ExemptCentimes: 0,
+	}
+}
+
+func TestValidateForSaveRejectsWrongCNSSKeyButCalculateStillRuns(t *testing.T) {
+	employee := validEmployee(800_000)
+	employee.CNSS = "123456789" // key should be 4
+	if issues := payroll.Validate(employee); len(issues) != 0 {
+		t.Fatalf("Validate must not reject a legacy CNSS key: %+v", issues)
+	}
+	if _, err := payroll.Calculate(employee); err != nil {
+		t.Fatalf("Calculate must still run for a wrong CNSS key: %v", err)
+	}
+	issues := payroll.ValidateForSave(employee)
+	if len(issues) != 1 || issues[0].Field != "cnss" || !strings.Contains(issues[0].Message, "clé") {
+		t.Fatalf("ValidateForSave issues = %+v, want one cnss key issue", issues)
+	}
+	for _, ok := range []string{"123456784", "123 456 784", "", "999999999"} {
+		employee.CNSS = ok
+		if issues := payroll.ValidateForSave(employee); len(issues) != 0 {
+			t.Fatalf("CNSS %q refused: %+v", ok, issues)
+		}
 	}
 }

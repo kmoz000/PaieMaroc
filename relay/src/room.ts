@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-  b64, canonicalClaim, canonicalEvent, canonicalRequest, canonicalRevocation, canonicalWrapSig, eventHash, keysHash, kidOf, roomIdOf,
+  b64, canonicalClaim, canonicalEvent, canonicalPolicy, canonicalRequest, canonicalRevocation, canonicalWrapSig, eventHash, keysHash, kidOf, roomIdOf,
   sha256Hex, timingSafeEqual, unb64, verifyEd25519,
 } from "./crypto";
 import {
@@ -94,7 +94,12 @@ CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, exp INTEGER NOT NULL)
 CREATE INDEX IF NOT EXISTS nonces_exp ON nonces(exp);
 CREATE TABLE IF NOT EXISTS backups (
   name TEXT PRIMARY KEY, size INTEGER NOT NULL, created_at INTEGER NOT NULL, created_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS policy (
+  name TEXT PRIMARY KEY, value TEXT NOT NULL, ts INTEGER NOT NULL, sig TEXT NOT NULL);
 `;
+
+/** Owner-signed group policies and their defaults (absent = default). */
+const POLICIES: Record<string, string> = { ownerOnlyAdmit: "0" };
 
 /** One Durable Object per room: serialises the chain and holds membership. */
 export class RoomDO extends DurableObject<Env> {
@@ -154,6 +159,7 @@ export class RoomDO extends DurableObject<Env> {
     if (rest === "events" && method === "POST") return this.appendEvent(room, member, body);
     if (rest === "events" && method === "GET") return this.listEvents(url, room, member);
     if (rest === "keys" && method === "POST") return this.rekey(room, member, body);
+    if (rest === "policy" && method === "POST") return this.setPolicy(room, member, body);
     if (rest === "tokens" && method === "POST") return this.createToken(room, member, body);
     if (rest === "tokens" && method === "GET") return this.listTokens(member);
     let m = /^tokens\/([A-Za-z0-9_-]{22})$/.exec(rest);
@@ -385,7 +391,7 @@ export class RoomDO extends DurableObject<Env> {
     return json({
       room: room.id, ownerKid: room.owner_kid, salt: room.salt, label: room.label, epoch: room.epoch,
       head: { seq: room.head_seq, hash: room.head_hash }, settings: this.settingsView(room),
-      me: { kid: me.kid, role: me.role, sites: me.sites, status: me.status }, members,
+      me: { kid: me.kid, role: me.role, sites: me.sites, status: me.status }, members, policies: this.policies(),
     });
   }
 
@@ -398,6 +404,7 @@ export class RoomDO extends DurableObject<Env> {
 
   private async admit(room: RoomRow, caller: MemberRow, kid: string, body: Uint8Array): Promise<Response> {
     requireAdmin(caller);
+    this.requireAdmitter(room, caller);
     const input = parseJSON(body);
     if (!isObject(input) || !Array.isArray(input.wraps)) throw badRequest("corps invalide");
     const target = this.member(kid);
@@ -416,6 +423,7 @@ export class RoomDO extends DurableObject<Env> {
     const epochs = wraps.map((w) => w.epoch).sort((a, b) => a - b);
     // Synchronous from here.
     const current = this.room()!;
+    this.requireAdmitter(current, caller);
     const fresh = this.member(kid);
     if (!fresh || fresh.status !== "pending") throw new HttpError(409, "not_pending", "membre non en attente");
     if (epochs.length !== current.epoch || epochs.some((e, i) => e !== i + 1)) {
@@ -428,6 +436,46 @@ export class RoomDO extends DurableObject<Env> {
     this.broadcast({ t: "member", kid, status: "active" });
     await this.env.DB.prepare("UPDATE members SET status = 'active' WHERE room_id = ? AND kid = ?").bind(room.id, kid).run();
     return json({ kid, status: "active" });
+  }
+
+  // ----------------------------------------------------------- policies
+
+  private policyValue(name: string): string {
+    const row = this.sql.exec("SELECT value FROM policy WHERE name = ?", name).toArray()[0];
+    return row ? String(row.value) : POLICIES[name]!;
+  }
+
+  /** Signed policy statements, so clients verify them against the owner key. */
+  private policies() {
+    return this.sql.exec("SELECT name, value, ts, sig FROM policy ORDER BY name").toArray();
+  }
+
+  /** "Seul le propriétaire peut admettre de nouvelles instances". */
+  private requireAdmitter(room: RoomRow, caller: MemberRow): void {
+    if (this.policyValue("ownerOnlyAdmit") === "1" && caller.kid !== room.owner_kid) {
+      throw new HttpError(403, "owner_only_admission", "seul le propriétaire du groupe peut admettre de nouvelles instances");
+    }
+  }
+
+  private async setPolicy(room: RoomRow, caller: MemberRow, body: Uint8Array): Promise<Response> {
+    if (caller.kid !== room.owner_kid) throw new HttpError(403, "forbidden", "réservé au propriétaire du groupe");
+    const input = parseJSON(body);
+    if (!isObject(input)) throw badRequest("corps invalide");
+    const { name, value, ts } = input;
+    const sig = unb64(String(input.sig ?? ""));
+    if (typeof name !== "string" || !(name in POLICIES) || (value !== "0" && value !== "1") || !isInt(ts, 0, 1e15) || !sig) {
+      throw badRequest("règle de groupe invalide");
+    }
+    if (Math.abs(Date.now() - ts) > LIMITS.clockSkewMs) throw badRequest("horodatage hors délai");
+    if (!(await verifyEd25519(unb64(caller.sig_pub)!, canonicalPolicy(room.id, name, value, ts), sig))) {
+      throw badRequest("signature de règle invalide");
+    }
+    // Synchronous from here: statements only move forward in time.
+    const previous = this.sql.exec("SELECT ts FROM policy WHERE name = ?", name).toArray()[0];
+    if (previous && Number(previous.ts) >= ts) throw new HttpError(409, "stale_policy", "règle plus récente déjà enregistrée");
+    this.sql.exec("INSERT OR REPLACE INTO policy VALUES (?, ?, ?, ?)", name, value, ts, b64(sig));
+    this.broadcast({ t: "settings" });
+    return json({ name, value, ts });
   }
 
   private async revoke(room: RoomRow, caller: MemberRow, kid: string, body: Uint8Array): Promise<Response> {

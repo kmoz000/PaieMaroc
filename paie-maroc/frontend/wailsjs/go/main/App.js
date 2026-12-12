@@ -82,6 +82,10 @@ export function DismissUpdateNotice() {
   return window['go']['main']['App']['DismissUpdateNotice']();
 }
 
+export function DismissUpgradeBackupNotice() {
+  return window['go']['main']['App']['DismissUpgradeBackupNotice']();
+}
+
 export function ExportLocalSyncSnapshot() {
   return window['go']['main']['App']['ExportLocalSyncSnapshot']();
 }
@@ -152,6 +156,10 @@ export function GetSystemPermissions() {
 
 export function GetUpdateStatus() {
   return window['go']['main']['App']['GetUpdateStatus']();
+}
+
+export function GetUpgradeBackupNotice() {
+  return window['go']['main']['App']['GetUpgradeBackupNotice']();
 }
 
 export function ImportEmployeesCSV() {
@@ -254,6 +262,22 @@ export function PrintSignedDocument(arg1) {
   return window['go']['main']['App']['PrintSignedDocument'](arg1);
 }
 
+export function RelayBackupDelete(arg1) {
+  return window['go']['main']['App']['RelayBackupDelete'](arg1);
+}
+
+export function RelayBackupList() {
+  return window['go']['main']['App']['RelayBackupList']();
+}
+
+export function RelayBackupRestore(arg1) {
+  return window['go']['main']['App']['RelayBackupRestore'](arg1);
+}
+
+export function RelayBackupUpload() {
+  return window['go']['main']['App']['RelayBackupUpload']();
+}
+
 export function RelayCreateGroup(arg1) {
   return window['go']['main']['App']['RelayCreateGroup'](arg1);
 }
@@ -270,12 +294,24 @@ export function RelayMembers() {
   return window['go']['main']['App']['RelayMembers']();
 }
 
+export function RelayReset() {
+  return window['go']['main']['App']['RelayReset']();
+}
+
 export function RelayRevokeMember(arg1) {
   return window['go']['main']['App']['RelayRevokeMember'](arg1);
 }
 
+export function RelaySetDailyBackup(arg1) {
+  return window['go']['main']['App']['RelaySetDailyBackup'](arg1);
+}
+
 export function RelaySetEnabled(arg1) {
   return window['go']['main']['App']['RelaySetEnabled'](arg1);
+}
+
+export function RelaySetOwnerOnlyAdmit(arg1) {
+  return window['go']['main']['App']['RelaySetOwnerOnlyAdmit'](arg1);
 }
 
 export function RelayStatus() {

@@ -213,6 +213,11 @@ func CanonicalRevocation(room, kid, revoker string, afterSeq, ts int64) string {
 	return lines("PAIE-REVOKE-v1", room, kid, revoker, itoa(afterSeq), itoa(ts))
 }
 
+// CanonicalPolicy is the signed form of an owner policy statement.
+func CanonicalPolicy(room, name, value string, ts int64) string {
+	return lines("PAIE-POLICY-v1", room, name, value, itoa(ts))
+}
+
 // CanonicalWrapSig is the signed form of a key wrap.
 func CanonicalWrapSig(room string, epoch int64, recipient string, wrap []byte) string {
 	return lines("PAIE-WRAPSIG-v1", room, itoa(epoch), recipient, HexSHA256(wrap))

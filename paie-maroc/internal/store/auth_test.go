@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
@@ -98,4 +99,34 @@ func openStore(t *testing.T) *store.Store {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	return database
+}
+
+// Common duplicates are refused in French, never with a raw SQLSTATE 23505.
+func TestDuplicateUserAndPeriodAreRefusedClearly(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	admin, err := database.CreateInitialAdmin(ctx, auth.CreateInput{
+		Username: "admin.paie", DisplayName: "Admin Paie", Password: "mot de passe robuste",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.CreateUser(ctx, admin.ID, auth.CreateInput{
+		Username: "ADMIN.PAIE", DisplayName: "Doublon", Password: "mot de passe robuste", Role: auth.RoleManager,
+	})
+	if err == nil || strings.Contains(err.Error(), "SQLSTATE") || !strings.Contains(err.Error(), "déjà utilisé") {
+		t.Fatalf("duplicate user error = %v", err)
+	}
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-10"})
+	if err == nil || strings.Contains(err.Error(), "SQLSTATE") || !strings.Contains(err.Error(), "existe déjà") {
+		t.Fatalf("duplicate period error = %v", err)
+	}
+	_, err = database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-12", CopyFrom: "2026-11"})
+	if err == nil || strings.Contains(err.Error(), "SQLSTATE") || !strings.Contains(err.Error(), "n'existe pas") {
+		t.Fatalf("missing source period error = %v", err)
+	}
 }

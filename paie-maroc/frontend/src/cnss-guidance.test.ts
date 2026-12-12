@@ -7,7 +7,7 @@ const employee = (overrides: Partial<Employee> = {}): Employee => ({
   firstName: "Nadia",
   lastName: "Idrissi",
   cin: "AB123456",
-  cnss: "123456789",
+  cnss: "123456784",
   rib: "011780000012345678901234",
   daysWorked: 26,
   dependants: 1,

@@ -72,7 +72,7 @@ func writeLegacySQLite(t *testing.T, path string) {
 		`CREATE TABLE obsolete_scratch (x TEXT) STRICT`,
 		`INSERT INTO employees (id, first_name, last_name, search_last_name, cin, cnss, rib, days_worked,
 			dependants, gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title) VALUES
-			('EMP-001', 'Amine', 'Alaoui', 'ALAOUI', 'AB123456', '168764721', '011780000012345678901296', 26, 2, 912345, 0, 0, '2020-01-06', 'Comptable'),
+			('EMP-001', 'Amine', 'Alaoui', 'ALAOUI', 'AB123456', '168764720', '011780000012345678901296', 26, 2, 912345, 0, 0, '2020-01-06', 'Comptable'),
 			('EMP-002', 'Salma', 'Bennani', 'BENNANI', 'AB654321', '213456785', '022780000098765432109887', 26, 0, 650000, 0, 0, '', '')`,
 		`INSERT INTO users (id, username, display_name, role, password_hash) VALUES (7, 'admin', 'Admin', 'admin', '` + hash + `')`,
 		`INSERT INTO payroll_periods (period, status, closed_at) VALUES ('2026-09', 'closed', '2026-10-01 08:00:00')`,

@@ -68,6 +68,7 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 		Root:   postgresRoot(appDir, dataDirOverride),
 		BinDir: strings.TrimSpace(os.Getenv("PAIEMAROC_PG_BIN")),
 		Mode:   mode,
+		Port:   postgresPort(),
 		Log:    func(line string) { log.Println("postgres:", line) },
 	})
 	if errors.Is(err, pgserver.ErrNoBinaries) {

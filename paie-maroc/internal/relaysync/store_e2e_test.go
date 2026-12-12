@@ -58,7 +58,7 @@ func TestStoreToStoreSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	employee := payroll.Employee{
-		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456789",
+		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01",
 	}
 	if err := ownerDB.Upsert(ctx, employee); err != nil {

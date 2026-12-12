@@ -35,7 +35,7 @@ func TestBackupInspectRestore(t *testing.T) {
 
 	// Restore into another base that holds different data: it is replaced.
 	target := openStore(t)
-	if err := target.Upsert(ctx, validEmployee("AUTRE-001", "168764721")); err != nil {
+	if err := target.Upsert(ctx, validEmployee("AUTRE-001", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	safety, err := target.Restore(ctx, backupPath)
@@ -111,7 +111,7 @@ func TestRestoreOldSQLiteBackup(t *testing.T) {
 		t.Fatalf("inspect old backup = %+v / %v", info, err)
 	}
 	database := openStore(t)
-	if err := database.Upsert(ctx, validEmployee("A-1", "168764721")); err != nil {
+	if err := database.Upsert(ctx, validEmployee("A-1", "168764720")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Restore(ctx, path); err != nil {

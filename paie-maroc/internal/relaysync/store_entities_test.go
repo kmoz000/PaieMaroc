@@ -1,0 +1,286 @@
+package relaysync
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/attendance"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+)
+
+func TestPeriodCloseChangesAreChunkedUnderTheEventBudget(t *testing.T) {
+	snapshots := map[string]string{}
+	for i := 0; i < 300; i++ {
+		id := "EMP-" + strings.Repeat("0", 3) + string(rune('A'+i%26)) + string(rune('A'+i/26))
+		snapshots[id] = `{"id":"` + id + `","note":"` + strings.Repeat("x", 900) + `"}`
+	}
+	changes, err := PeriodCloseChanges(store.PeriodCloseData{Period: "2026-10", ClosedAt: "2026-11-01 10:00:00", Snapshots: snapshots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) < 3 || changes[len(changes)-1].Kind != KindPeriodClose {
+		t.Fatalf("expected several chunks then the close marker, got %d", len(changes))
+	}
+	seen := 0
+	for _, change := range changes[:len(changes)-1] {
+		raw, _ := json.Marshal(change)
+		if len(raw) > 160<<10 {
+			t.Fatalf("chunk of %d bytes exceeds the event budget", len(raw))
+		}
+		var data PeriodSnapshots
+		if err := json.Unmarshal(change.Data, &data); err != nil || change.Kind != KindPeriodSnapshots {
+			t.Fatal(change.Kind, err)
+		}
+		seen += len(data.Snapshots)
+	}
+	var marker PeriodClose
+	_ = json.Unmarshal(changes[len(changes)-1].Data, &marker)
+	if seen != 300 || marker.Count != 300 || marker.Digest != store.SnapshotDigest(snapshots) {
+		t.Fatalf("seen %d, marker %+v", seen, marker)
+	}
+}
+
+// Month close/reopen/delete, site delete, leaves, punches and corrections go
+// through the chain between two real databases and converge.
+func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
+	ctx := context.Background()
+	relay := newFakeRelay(t)
+	ownerDB, twinDB := openStore(t), openStore(t)
+	options := func(db *store.Store) Options {
+		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{Target: db}}
+	}
+	owner, err := CreateGroup(ctx, options(ownerDB), relay.server.URL, "Société", "Siège")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := owner.IssueToken(ctx, RoleAdmin, nil, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twin, err := JoinGroup(ctx, options(twinDB), token, "Jumeau")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	enqueue := func(kind, site string, data any) {
+		t.Helper()
+		change, err := NewChange(kind, site, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := owner.Enqueue(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync := func() {
+		t.Helper()
+		if err := owner.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := twin.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if status := twin.Status(ctx); status.Skipped != 0 || status.LastError != "" {
+			t.Fatalf("twin apply errors: %+v", status)
+		}
+	}
+	employees := []payroll.Employee{
+		{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
+			RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01"},
+	}
+	for _, employee := range employees {
+		if err := ownerDB.Upsert(ctx, employee); err != nil {
+			t.Fatal(err)
+		}
+		enqueue(KindEmployeeSave, employee.SiteID, employee)
+	}
+	if _, err := ownerDB.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-11"}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindPeriodCreate, "*", store.CreatePeriodInput{Period: "2026-11"})
+	sync()
+
+	// The twin's master record drifts locally (not published): a close
+	// recomputed there would differ, the synced snapshots must not.
+	drift := employees[0]
+	drift.GrossCentimes = 999_900
+	if err := twinDB.Upsert(ctx, drift); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerDB.ClosePeriod(ctx, "2026-11"); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := ownerDB.PeriodCloseSnapshots(ctx, "2026-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := PeriodCloseChanges(closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Enqueue(ctx, changes...); err != nil {
+		t.Fatal(err)
+	}
+	sync()
+	twinClosed, err := twinDB.PeriodCloseSnapshots(ctx, "2026-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.SnapshotDigest(twinClosed.Snapshots) != store.SnapshotDigest(closed.Snapshots) || twinClosed.ClosedAt != closed.ClosedAt {
+		t.Fatalf("closed month differs:\nowner %v\ntwin  %v", closed, twinClosed)
+	}
+	ownerPeriod, _ := ownerDB.GetPeriod(ctx, "2026-11")
+	twinPeriod, _ := twinDB.GetPeriod(ctx, "2026-11")
+	if ownerPeriod.GrossCentimes != twinPeriod.GrossCentimes || twinPeriod.Status != store.PeriodClosed {
+		t.Fatalf("totals differ: owner %+v twin %+v", ownerPeriod, twinPeriod)
+	}
+
+	// Reopen (twice: idempotent), then delete.
+	if err := ownerDB.ReopenPeriod(ctx, "2026-11"); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindPeriodReopen, "*", PeriodRef{Period: "2026-11"})
+	enqueue(KindPeriodReopen, "*", PeriodRef{Period: "2026-11"})
+	sync()
+	if period, _ := twinDB.GetPeriod(ctx, "2026-11"); period.Status != store.PeriodDraft {
+		t.Fatalf("twin month not reopened: %+v", period)
+	}
+	if err := ownerDB.DeletePeriod(ctx, "2026-11"); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindPeriodDelete, "*", PeriodRef{Period: "2026-11"})
+	enqueue(KindPeriodDelete, "*", PeriodRef{Period: "2026-11"})
+	sync()
+	if _, err := twinDB.GetPeriod(ctx, "2026-11"); err == nil {
+		t.Fatal("twin month not deleted")
+	}
+
+	// Sites.
+	if _, err := ownerDB.SaveSite(ctx, store.Site{ID: "SITE-03", Name: "Agadir", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir", Enabled: true})
+	sync()
+	if err := ownerDB.DeleteSite(ctx, "SITE-03"); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(KindSiteDelete, "SITE-03", SiteDelete{ID: "SITE-03"})
+	sync()
+	if _, err := twinDB.SiteByID(ctx, "SITE-03"); err == nil {
+		t.Fatal("twin site not deleted")
+	}
+
+	// Leaves: create, update, delete by group-wide id.
+	record, err := ownerDB.SaveLeave(ctx, store.LeaveInput{EmployeeID: "EMP-0001", LeaveType: "conge_paye", StartDate: "2026-12-01", EndDate: "2026-12-03", Days: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leave, _ := ownerDB.LeaveForSync(ctx, record.ID)
+	enqueue(KindLeaveSave, "SITE-01", leave)
+	sync()
+	if got, err := twinDB.LeaveBySyncID(ctx, leave.SyncID); err != nil || got != leave {
+		t.Fatalf("leave not synced: %+v %v", got, err)
+	}
+	if _, err := ownerDB.SaveLeave(ctx, store.LeaveInput{ID: record.ID, EmployeeID: "EMP-0001", LeaveType: "maladie", StartDate: "2026-12-01", EndDate: "2026-12-02", Days: 2}); err != nil {
+		t.Fatal(err)
+	}
+	leave, _ = ownerDB.LeaveForSync(ctx, record.ID)
+	enqueue(KindLeaveSave, "SITE-01", leave)
+	sync()
+	if got, _ := twinDB.LeaveBySyncID(ctx, leave.SyncID); got != leave {
+		t.Fatalf("leave update not synced: %+v", got)
+	}
+	enqueue(KindLeaveDelete, "SITE-01", LeaveDelete{SyncID: leave.SyncID})
+	sync()
+	if _, err := twinDB.LeaveBySyncID(ctx, leave.SyncID); err == nil {
+		t.Fatal("twin leave not deleted")
+	}
+
+	// Punches from a device, published twice (idempotent).
+	device, err := ownerDB.SaveAttendanceDevice(ctx, attendance.Device{Name: "Entrée", Model: "MB10-VL", Protocol: attendance.ProtocolStandalone,
+		SerialNumber: "CQZ7232460012", Host: "192.168.1.201", Port: 4370, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerDB.LinkAttendanceEmployee(ctx, device.ID, "EMP-0001", "1"); err != nil {
+		t.Fatal(err)
+	}
+	session, err := ownerDB.BeginAttendanceImport(ctx, device.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []attendance.RawPunch
+	for i := 0; i < 900; i++ {
+		raw = append(raw, attendance.RawPunch{ExternalID: string(rune('a'+i%26)) + time.Duration(i).String(), DeviceUserID: "1",
+			OccurredAt: time.Date(2026, 12, 1+i%28, 8, i%60, 0, 0, time.UTC), Direction: attendance.DirectionEntry, Verification: attendance.VerificationCard})
+	}
+	if _, err := session.ImportBatch(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+	ids := session.TakeImported()
+	if len(ids) != 900 || !strings.HasPrefix(ids[0], "d-") {
+		t.Fatalf("imported ids %d %v", len(ids), ids[:1])
+	}
+	punches, err := ownerDB.PunchesForSync(ctx, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batches, err := PunchChanges(punches)
+	if err != nil || len(batches) != 3 {
+		t.Fatalf("punch batches %d %v", len(batches), err)
+	}
+	for round := 0; round < 2; round++ {
+		if err := owner.Enqueue(ctx, batches...); err != nil {
+			t.Fatal(err)
+		}
+		sync()
+	}
+	page, err := twinDB.ListAttendancePunches(ctx, attendance.PunchFilter{From: "2026-12-01", To: "2026-12-31", Limit: 1})
+	if err != nil || page.Total != 900 {
+		t.Fatalf("twin punches %+v %v", page.Total, err)
+	}
+
+	// A correction carries its audit record, attributed to the author.
+	admin, err := ownerDB.CreateInitialAdmin(ctx, auth.CreateInput{Username: "admin", DisplayName: "Admin Paie", Password: "mot de passe robuste"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ownerDB.ListAttendancePunches(ctx, attendance.PunchFilter{From: "2026-12-01", To: "2026-12-31", Limit: 1})
+	if err != nil || len(first.Items) != 1 {
+		t.Fatal(err)
+	}
+	target := first.Items[0]
+	corrected, err := ownerDB.SaveAttendancePunch(ctx, admin.ID, attendance.PunchInput{ID: target.ID, EmployeeID: "EMP-0001",
+		OccurredAt: "2026-12-05T09:15:00Z", Direction: attendance.DirectionExit, Verification: attendance.VerificationManual, Reason: "Oubli de badge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	punch, change, err := ownerDB.PunchCorrectionForSync(ctx, corrected.ID)
+	if err != nil || change.SyncID == "" {
+		t.Fatal(change, err)
+	}
+	enqueue(KindPunchCorrect, "SITE-01", PunchCorrection{Punch: punch, Change: change})
+	sync()
+	twinPunches, err := twinDB.PunchesForSync(ctx, []string{punch.SyncID})
+	if err != nil || len(twinPunches) != 1 || twinPunches[0].OccurredAt != "2026-12-05T09:15:00Z" || !twinPunches[0].Edited {
+		t.Fatalf("correction not applied: %+v %v", twinPunches, err)
+	}
+	twinPage, _ := twinDB.ListAttendancePunches(ctx, attendance.PunchFilter{From: "2026-12-05", To: "2026-12-05", Limit: 200})
+	var twinID int64
+	for _, item := range twinPage.Items {
+		if item.OccurredAt == "2026-12-05T09:15:00Z" && item.Edited {
+			twinID = item.ID
+		}
+	}
+	history, err := twinDB.ListAttendancePunchChanges(ctx, twinID)
+	if err != nil || len(history) != 1 || history[0].Reason != "Oubli de badge" || !strings.Contains(history[0].ChangedBy, "Admin Paie") {
+		t.Fatalf("twin audit trail %+v %v", history, err)
+	}
+}

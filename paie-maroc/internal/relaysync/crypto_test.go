@@ -52,6 +52,8 @@ type vectors struct {
 	WrapSig      string `json:"wrapSig"`
 	RevokeCanon  string `json:"revokeCanonical"`
 	RevokeSig    string `json:"revokeSig"`
+	PolicyCanon  string `json:"policyCanonical"`
+	PolicySig    string `json:"policySig"`
 	// Known answer for the hybrid KEM: Wrap was produced once by WrapKey
 	// (randomised) and must keep unwrapping to WrapKey with the fixed seeds.
 	Wrap       string `json:"wrap"`
@@ -85,6 +87,8 @@ func computeVectors(t *testing.T) vectors {
 	v.WrapSig = B64(identity.Sign(v.WrapCanon))
 	v.RevokeCanon = CanonicalRevocation(room, v.Kid, v.Kid, 41, 1765500000003)
 	v.RevokeSig = SignRevocation(identity, room, v.Kid, 41, 1765500000003)
+	v.PolicyCanon = CanonicalPolicy(room, PolicyOwnerOnlyAdmit, "1", 1765500000004)
+	v.PolicySig = B64(identity.Sign(v.PolicyCanon))
 	return v
 }
 

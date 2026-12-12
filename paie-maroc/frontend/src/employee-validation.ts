@@ -63,6 +63,20 @@ export const employeePatterns = {
   rib: "[0-9]{24}",
 } as const;
 
+/**
+ * CNSS key (last digit) of a 9-digit immatriculation number: weights 1, 2, 1, 2…
+ * on the first eight digits, key = (10 − sum mod 10) mod 10 — the rule the e-BDS
+ * generator applies. 999999999 (main-d'œuvre occasionnelle) is accepted.
+ */
+export function validCnssKey(cnss: string): boolean {
+  if (!/^[0-9]{9}$/.test(cnss)) return false;
+  if (cnss === "999999999") return true;
+  let sum = 0;
+  for (let index = 0; index < 8; index++)
+    sum += Number(cnss[index]) * (1 + (index % 2));
+  return (10 - (sum % 10)) % 10 === Number(cnss[8]);
+}
+
 export function validateEmployee(employee: Employee): EmployeeIssue[] {
   const issues: EmployeeIssue[] = [];
   const add = (field: keyof Employee, message: string) =>
@@ -87,6 +101,11 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     add(
       "cnss",
       "Le numéro CNSS doit contenir exactement 9 chiffres, ou rester vide pour un nouvel entrant.",
+    );
+  else if (employee.cnss !== "" && !validCnssKey(digits(employee.cnss)))
+    add(
+      "cnss",
+      "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation.",
     );
   if (digits(employee.rib).length !== 24)
     add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.");

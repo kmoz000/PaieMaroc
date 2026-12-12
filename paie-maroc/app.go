@@ -299,7 +299,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
-	path, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
 		Title: "Importer les salariés depuis un CSV",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Fichier CSV (*.csv)", Pattern: "*.csv"},
@@ -327,7 +327,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
-	path, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
 		Title: "Importer les salariés dans la paie " + period,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Fichier CSV (*.csv)", Pattern: "*.csv"},
@@ -404,7 +404,7 @@ func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 		return ExportResult{}, err
 	}
 
-	path, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
 		Title:           "Enregistrer le fichier de paie",
 		DefaultFilename: file.Name,
 	})
@@ -449,7 +449,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if input.Format == exporter.FormatSIMT500 {
 		extension = ".zip"
 	}
-	path, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
 		Title:           "Exporter toute la paie",
 		DefaultFilename: "PAIE_" + strings.ToUpper(string(input.Format)) + "_" + input.Period + extension,
 	})
@@ -506,7 +506,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 	if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
 		return CNSSResult{}, err
 	}
-	preEstablishedPath, err := runtime.OpenFileDialog(app.ctx, runtime.OpenDialogOptions{
+	preEstablishedPath, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
 		Title:   "1/2 — Choisir le fichier préétabli CNSS",
 		Filters: []runtime.FileFilter{{DisplayName: "Préétabli CNSS (DS_* ou TXT)", Pattern: "DS_*;*.txt"}},
 	})
@@ -516,7 +516,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 	if preEstablishedPath == "" {
 		return CNSSResult{}, errors.New("génération CNSS annulée")
 	}
-	outputPath, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	outputPath, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
 		Title:           "2/2 — Enregistrer le BDS contrôlé",
 		DefaultFilename: "DS_CNSS_" + period + ".txt",
 	})
@@ -688,21 +688,44 @@ func (app *App) ClosePeriod(period string) error {
 	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return err
 	}
-	return app.store.ClosePeriod(app.ctx, period)
+	if err := app.relayAllow(relaysync.KindPeriodClose, "ALL"); err != nil {
+		return err
+	}
+	if err := app.store.ClosePeriod(app.ctx, period); err != nil {
+		return err
+	}
+	app.relayEmitAfter("clôture", func(ctx context.Context, engine *relaysync.Engine) error {
+		return app.relayEmitPeriodClose(ctx, engine, period)
+	})
+	return nil
 }
 
 func (app *App) ReopenPeriod(period string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.ReopenPeriod(app.ctx, period)
+	if err := app.relayAllow(relaysync.KindPeriodReopen, "ALL"); err != nil {
+		return err
+	}
+	if err := app.store.ReopenPeriod(app.ctx, period); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindPeriodReopen, "ALL", relaysync.PeriodRef{Period: period})
+	return nil
 }
 
 func (app *App) DeletePeriod(period string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.DeletePeriod(app.ctx, period)
+	if err := app.relayAllow(relaysync.KindPeriodDelete, "ALL"); err != nil {
+		return err
+	}
+	if err := app.store.DeletePeriod(app.ctx, period); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindPeriodDelete, "ALL", relaysync.PeriodRef{Period: period})
+	return nil
 }
 
 func (app *App) AttendanceProfiles() []attendance.Profile {
@@ -813,7 +836,16 @@ func (app *App) LinkAttendanceEmployee(deviceID int64, employeeID, deviceUserID 
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.LinkAttendanceEmployee(app.ctx, deviceID, employeeID, deviceUserID)
+	if err := app.store.LinkAttendanceEmployee(app.ctx, deviceID, employeeID, deviceUserID); err != nil {
+		return err
+	}
+	// Punches already downloaded for this device user are now linked: publish them.
+	if app.relayEngine() != nil {
+		if ids, err := app.store.PunchSyncIDsForDeviceUser(app.ctx, deviceID, deviceUserID); err == nil {
+			app.relayEmitPunches(app.ctx, ids)
+		}
+	}
+	return nil
 }
 
 func (app *App) ListAttendancePunches(filter attendance.PunchFilter) (attendance.PunchPage, error) {
@@ -828,7 +860,35 @@ func (app *App) SaveAttendancePunch(input attendance.PunchInput) (attendance.Pun
 	if err != nil {
 		return attendance.Punch{}, err
 	}
-	return app.store.SaveAttendancePunch(app.ctx, user.ID, input)
+	if err := app.relayAllowPunch(input); err != nil {
+		return attendance.Punch{}, err
+	}
+	punch, err := app.store.SaveAttendancePunch(app.ctx, user.ID, input)
+	if err != nil {
+		return punch, err
+	}
+	app.relayEmitPunchCorrection(punch.ID)
+	return punch, nil
+}
+
+// relayAllowPunch refuses a punch edit outside this instance's group sites
+// (both the punch's current employee and the new one).
+func (app *App) relayAllowPunch(input attendance.PunchInput) error {
+	if app.relayEngine() == nil {
+		return nil
+	}
+	sites := []string{app.employeeSiteOf(input.EmployeeID)}
+	if input.ID != 0 {
+		if before, err := app.store.AttendancePunchByID(app.ctx, input.ID); err == nil && before.EmployeeID != "" {
+			sites = append(sites, app.employeeSiteOf(before.EmployeeID))
+		}
+	}
+	for _, site := range sites {
+		if err := app.relayAllow(relaysync.KindPunchCorrect, site); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (app *App) ListAttendancePunchChanges(punchID int64) ([]attendance.PunchChange, error) {
@@ -888,7 +948,7 @@ func (app *App) SaveAttendanceExport(input AttendanceExportInput) (AttendanceExp
 	if err != nil {
 		return AttendanceExportResult{}, err
 	}
-	path, err := runtime.SaveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
 		Title:           "Exporter le journal de pointage",
 		DefaultFilename: "JOURNAL_POINTAGE_" + input.Filter.From + "_" + input.Filter.To + ".csv",
 		Filters:         []runtime.FileFilter{{DisplayName: "CSV compatible Excel (*.csv)", Pattern: "*.csv"}},
@@ -962,6 +1022,7 @@ func (app *App) syncAttendanceDevice(ctx context.Context, deviceID int64) (atten
 	}
 	readStats, err := attendance.StreamStandaloneWithDialer(ctx, device, since.Add(-time.Minute), dialer, func(batch []attendance.RawPunch) error {
 		batchResult, importErr := importSession.ImportBatch(ctx, batch)
+		app.relayEmitPunches(ctx, importSession.TakeImported())
 		result.Imported += batchResult.Imported
 		result.Ignored += batchResult.Ignored
 		result.Unlinked += batchResult.Unlinked
@@ -993,6 +1054,7 @@ func (app *App) attendanceDialer(device attendance.Device) (attendance.ContextDi
 }
 
 type admsImportSession struct {
+	app      *App
 	store    *store.Store
 	deviceID int64
 	session  *store.AttendanceImportSession
@@ -1000,6 +1062,9 @@ type admsImportSession struct {
 
 func (session *admsImportSession) ImportBatch(ctx context.Context, batch []attendance.RawPunch) error {
 	_, err := session.session.ImportBatch(ctx, batch)
+	if session.app != nil {
+		session.app.relayEmitPunches(ctx, session.session.TakeImported())
+	}
 	if err != nil {
 		session.store.RecordAttendanceSyncError(ctx, session.deviceID, err)
 	}
@@ -1038,7 +1103,7 @@ func (app *App) beginADMSImport(ctx context.Context, serial string) (pointerserv
 	if err != nil {
 		return nil, err
 	}
-	return &admsImportSession{store: app.store, deviceID: device.ID, session: session}, nil
+	return &admsImportSession{app: app, store: app.store, deviceID: device.ID, session: session}, nil
 }
 
 func (app *App) startAttendanceAutoSync(parent context.Context) {
@@ -1180,14 +1245,50 @@ func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, er
 	if _, err := app.requireAdmin(); err != nil {
 		return store.LeaveRecord{}, err
 	}
-	return app.store.SaveLeave(app.ctx, input)
+	if err := app.relayAllow(relaysync.KindLeaveSave, app.employeeSiteOf(input.EmployeeID)); err != nil {
+		return store.LeaveRecord{}, err
+	}
+	var previousSite string
+	if input.ID != 0 {
+		if before, err := app.store.LeaveForSync(app.ctx, input.ID); err == nil {
+			previousSite = app.employeeSiteOf(before.EmployeeID)
+			if err := app.relayAllow(relaysync.KindLeaveSave, previousSite); err != nil {
+				return store.LeaveRecord{}, err
+			}
+		}
+	}
+	record, err := app.store.SaveLeave(app.ctx, input)
+	if err != nil {
+		return record, err
+	}
+	if app.relayEngine() != nil {
+		if leave, err := app.store.LeaveForSync(app.ctx, record.ID); err == nil {
+			app.relayEmit(relaysync.KindLeaveSave, app.employeeSiteOf(leave.EmployeeID), leave)
+		}
+	}
+	return record, nil
 }
 
 func (app *App) DeleteEmployeeLeave(id int64) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.DeleteLeave(app.ctx, id)
+	leave, known := store.LeaveSync{}, false
+	if app.relayEngine() != nil {
+		if found, err := app.store.LeaveForSync(app.ctx, id); err == nil {
+			leave, known = found, true
+			if err := app.relayAllow(relaysync.KindLeaveDelete, app.employeeSiteOf(leave.EmployeeID)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := app.store.DeleteLeave(app.ctx, id); err != nil {
+		return err
+	}
+	if known {
+		app.relayEmit(relaysync.KindLeaveDelete, app.employeeSiteOf(leave.EmployeeID), relaysync.LeaveDelete{SyncID: leave.SyncID})
+	}
+	return nil
 }
 
 func (app *App) GetLeaveBalance(employeeID, refDate string) (store.LeaveBalance, error) {
@@ -1324,7 +1425,14 @@ func (app *App) DeleteSite(id string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.DeleteSite(app.ctx, id)
+	if err := app.relayAllow(relaysync.KindSiteDelete, id); err != nil {
+		return err
+	}
+	if err := app.store.DeleteSite(app.ctx, id); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindSiteDelete, id, relaysync.SiteDelete{ID: strings.ToUpper(strings.TrimSpace(id))})
+	return nil
 }
 
 func (app *App) SyncWithRemoteSite(siteID string) (string, error) {

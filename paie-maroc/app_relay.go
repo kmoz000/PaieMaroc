@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -75,6 +76,7 @@ type RelayStatusView struct {
 // startRelay loads the relay identity, if any, and starts syncing.
 func (app *App) startRelay(ctx context.Context, dataDir string) {
 	app.relay = &relayRuntime{dataDir: dataDir, ctx: ctx}
+	app.startRelayBackupSchedule(ctx)
 	engine, err := relaysync.NewEngine(app.relayOptions())
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -342,6 +344,48 @@ func (app *App) RelaySetEnabled(enabled bool) (RelayStatusView, error) {
 	}
 	if err := engine.SetEnabled(app.relay.ctx, enabled); err != nil {
 		return RelayStatusView{}, err
+	}
+	return app.relayStatus(), nil
+}
+
+// RelayReset leaves the sync group on this PC ("Quitter / réinitialiser la
+// synchronisation"): the sync loop stops, the relay identity
+// (relay/identity.json: keys, content keys, membership) is deleted and the
+// applied-chain cursor and unsent changes are cleared from the database. The
+// payroll data stays. The PC can then join again with a new token, as a new
+// member: a revoked identity stays revoked, and an identity still listed on
+// the relay stays there until an administrator revokes it.
+func (app *App) RelayReset() (RelayStatusView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayStatusView{}, err
+	}
+	if err := app.requireRelayReady(); err != nil {
+		return RelayStatusView{}, err
+	}
+	app.relay.mu.Lock()
+	engine := app.relay.engine
+	app.relay.mu.Unlock()
+	path := relaysync.ConfigPath(app.relay.dataDir)
+	room := ""
+	if engine != nil {
+		engine.Stop()
+		room = engine.Status(app.ctx).Room
+	} else if cfg, err := relaysync.LoadConfig(path); err == nil {
+		room = cfg.Room
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if engine != nil && engine.Status(app.ctx).Enabled {
+			engine.Start(app.relay.ctx)
+		}
+		return RelayStatusView{}, fmt.Errorf("suppression de l'identité de synchronisation: %w", err)
+	}
+	app.relay.mu.Lock()
+	app.relay.engine = nil
+	app.relay.mu.Unlock()
+	if room != "" {
+		if err := app.store.ClearRelayState(app.ctx, room); err != nil {
+			return app.relayStatus(), fmt.Errorf("identité supprimée, mais l'état local n'a pas pu être effacé: %w", err)
+		}
 	}
 	return app.relayStatus(), nil
 }
