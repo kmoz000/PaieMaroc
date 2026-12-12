@@ -1,21 +1,53 @@
-MIT License
+Radex Paie & RH
+© 2026 Radex. Tous droits réservés.
 
-Copyright (c) 2026 PaieMaroc contributors
+LOGICIEL PROPRIÉTAIRE — LICENCE D'UTILISATION
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Le logiciel Radex Paie & RH, son code source et son code objet, sa
+documentation, ses interfaces, ses noms, logos et marques (le « Logiciel »)
+sont la propriété exclusive de Radex et sont protégés par la législation
+marocaine relative aux droits d'auteur et droits voisins ainsi que par les
+conventions internationales.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Aucune licence open source. Le Logiciel n'est pas distribué sous une
+   licence libre ou open source. Aucun droit n'est concédé sur le code
+   source. La consultation de ce dépôt est réservée aux personnes autorisées
+   par Radex.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Droit d'utilisation. L'utilisation du code objet est concédée par Radex
+   de manière non exclusive et non cessible, exclusivement aux conditions du
+   contrat de licence utilisateur final (CLUF) publié à l'adresse :
+
+       https://paie.radex.ma/conditions
+
+3. Interdictions. Sauf autorisation écrite préalable de Radex ou disposition
+   légale impérative, il est interdit de copier, modifier, adapter, traduire,
+   décompiler, désassembler, procéder à de l'ingénierie inverse, distribuer,
+   sous-licencier, louer, prêter ou mettre à disposition de tiers tout ou
+   partie du Logiciel.
+
+4. Composants tiers. Les composants open source inclus dans le Logiciel
+   restent soumis à leur propre licence ; ils sont listés dans
+   paie-maroc/THIRD_PARTY_NOTICES.md et sur
+   https://paie.radex.ma/licences-tiers. La présente licence ne restreint
+   aucun des droits accordés par ces licences pour ces composants.
+
+5. Garantie et responsabilité. Elles sont régies exclusivement par le CLUF
+   mentionné au point 2.
+
+Contact : karim@radex.ma
+
+-------------------------------------------------------------------------------
+ENGLISH SUMMARY (for information only; the French text prevails)
+
+Radex Paie & RH — © 2026 Radex. All rights reserved.
+
+This is proprietary, closed-source software. It is not licensed under any
+open-source licence and no rights are granted to the source code. Use of the
+object code is licensed on a non-exclusive, non-transferable basis solely
+under the end-user licence agreement at https://paie.radex.ma/conditions.
+Copying, modification, decompilation, reverse engineering, redistribution,
+sublicensing, rental or lending are prohibited unless authorised in writing
+by Radex or permitted by mandatory law. Bundled open-source components remain
+under their own licences, listed in paie-maroc/THIRD_PARTY_NOTICES.md and at
+https://paie.radex.ma/licences-tiers.

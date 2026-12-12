@@ -1,6 +1,6 @@
 # Radex Paie & RH relay protocol — v1
 
-The relay (`relay.valorisystems.com`, a Cloudflare Worker + one Durable Object
+The relay (`paie-relay.radex.ma`, a Cloudflare Worker + one Durable Object
 per room + D1 + R2) lets the instances of one company ("room") share an
 append-only, hash-chained, signed change log. Payloads are end-to-end
 encrypted: the relay stores and forwards ciphertext and enforces the rules

@@ -56,7 +56,7 @@ adds test-only hooks, all driven by environment variables:
 | `PAIEMAROC_E2E_CONFIG_DIR` | replaces the user configuration directory, so the data-folder migration (`<config>/PaieMaroc` → `<config>/RadexPaieRH`, spec 60) runs on a sandbox; the harness sets it with `startInstance(name, { configDir })` and clears the data-dir override |
 
 Release builds never contain these overrides: the updater still uses the
-embedded key and `https://updates.valorisystems.com/`.
+embedded key and `https://paie-updates.radex.ma/`.
 
 Teardown (also on failure or Ctrl-C) closes the browser, stops each app,
 `pg_ctl stop -m fast` on every cluster, kills wrangler/workerd and the update

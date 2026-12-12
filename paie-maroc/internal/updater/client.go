@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultBaseURL is the public update bucket.
-const DefaultBaseURL = "https://updates.valorisystems.com/"
+const DefaultBaseURL = "https://paie-updates.radex.ma/"
 
 // Channel is the release channel directory.
 const Channel = "stable"

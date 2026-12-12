@@ -98,7 +98,7 @@ ${page.body}
     ${col(t.footer.legal, t.footer.legalLinks)}
   </div>
   <div class="wrap site-footer__bottom">
-    <p>© ${ctx.year} ${h(SITE.publisher)}. ${h(SITE.name)} est une marque de ${h(SITE.publisher)}.</p>
+    <p>© ${ctx.year} ${h(SITE.publisher)}. Tous droits réservés. ${h(SITE.name)} est une marque de ${h(SITE.publisher)}.</p>
     <p><a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a></p>
   </div>
 </footer>

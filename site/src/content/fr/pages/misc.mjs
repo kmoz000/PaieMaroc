@@ -139,7 +139,7 @@ export function security() {
   <ul>
     <li>Manifeste signé Ed25519 et daté (refus des manifestes périmés ou rejoués), empreintes SHA-256 vérifiées avant installation.</li>
     <li>Sauvegarde de la base avant la première ouverture par une nouvelle version, retour automatique à l’ancienne version en cas d’échec au démarrage.</li>
-    <li>Paquets construits par GitHub Actions avec attestation de provenance ; fichier <code>SHA256SUMS.txt</code> publié avec chaque version.</li>
+    <li>Fichier <code>SHA256SUMS.txt</code> publié avec chaque version sur <code>paie-dl.radex.ma</code> ; installateurs Windows et MSIX signés <code>CN=Radex</code>, application macOS signée ad hoc (voir <a href="/telecharger/#verifier">vérifier un téléchargement</a>).</li>
     <li>Préversions signées avec un certificat auto-signé de Radex (voir <a href="/telecharger/#certificat">import du certificat</a>).</li>
   </ul>
   <h2 id="site">Ce site</h2>
@@ -171,7 +171,7 @@ export function changelog() {
   <ul>${r.notes.map((n) => `<li>${n}</li>`).join("")}</ul>
 </article>`,
   ).join("\n");
-  const body = `${head("Nouveautés", "Nouveautés", `Historique des versions. Détail technique sur <a href="${SITE.sourceRepo}/releases">GitHub</a>.`)}
+  const body = `${head("Nouveautés", "Nouveautés", `Historique des versions de Radex Paie &amp; RH. Téléchargez la dernière version sur la page <a href="/telecharger/">Télécharger</a>.`)}
 <div class="section"><div class="narrow">${items}</div></div>`;
   return {
     path: "/changelog/",

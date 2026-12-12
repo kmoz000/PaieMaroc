@@ -1,0 +1,25 @@
+﻿RADEX PAIE & RH - CONTRAT DE LICENCE UTILISATEUR FINAL (RÉSUMÉ)
+© 2026 Radex. Tous droits réservés.
+
+Veuillez lire ce résumé avant d'installer le logiciel. En cliquant sur « J'accepte », vous acceptez le contrat de licence utilisateur final et les conditions d'utilisation complets publiés sur https://paie.radex.ma/conditions (le « Contrat »), qui prévalent sur ce résumé.
+
+1. Licence. Radex vous concède une licence d'utilisation non exclusive, non cessible et non transférable du logiciel Radex Paie & RH (le « Logiciel »), sous forme de code objet, pour les besoins internes de votre organisation, dans les limites (postes, sites, organisation) prévues par le Contrat ou par votre offre.
+
+2. Propriété. Le Logiciel est un logiciel propriétaire. Il reste la propriété exclusive de Radex ; aucun droit sur le code source ni sur les marques Radex ne vous est concédé.
+
+3. Interdictions. Sauf disposition légale impérative ou accord écrit de Radex, vous ne pouvez pas décompiler, désassembler ou procéder à l'ingénierie inverse du Logiciel, ni le modifier, le redistribuer, le sous-licencier, le louer ou le prêter.
+
+4. Vos données. Les données que vous saisissez restent votre propriété et sont conservées sur vos postes. Vous êtes responsable de leur exactitude, de leurs sauvegardes et de la vérification des bulletins, déclarations et fichiers bancaires avant tout envoi.
+
+5. Mises à jour et services en ligne. Le Logiciel peut vérifier et installer des mises à jour signées. Le relais de synchronisation et les sauvegardes chiffrées sont régis par le Contrat et l'offre souscrite.
+
+6. Garantie et responsabilité. Garantie limitée et limitation de responsabilité dans les conditions prévues par le Contrat, sous réserve des dispositions d'ordre public du droit marocain.
+
+7. Composants tiers. Les composants open source inclus restent soumis à leur propre licence : https://paie.radex.ma/licences-tiers
+
+8. Droit applicable. Droit marocain.
+
+----------------------------------------------------------------------
+ENGLISH SUMMARY (for information only; the French text prevails)
+
+Radex Paie & RH is proprietary software, © 2026 Radex. All rights reserved. By clicking "I Agree" you accept the full end-user licence agreement at https://paie.radex.ma/conditions. You receive a non-exclusive, non-transferable licence to use the object code for your organisation's internal needs. Decompilation, reverse engineering, modification, redistribution, sublicensing, rental and lending are prohibited unless permitted by mandatory law or authorised in writing by Radex. Your data remains yours. Open-source components keep their own licences: https://paie.radex.ma/licences-tiers. Governed by Moroccan law.

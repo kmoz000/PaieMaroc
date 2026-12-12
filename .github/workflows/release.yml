@@ -469,6 +469,8 @@ jobs:
           mkdir -p "$package/usr/lib/radex-paierh/postgres"
           cp "build/postgres/${{ matrix.pg_archive }}" "$package/usr/lib/radex-paierh/postgres/"
           cp packaging/linux/radex-paierh.desktop "$package/usr/share/applications/radex-paierh.desktop"
+          mkdir -p "$package/usr/share/doc/radex-paierh"
+          cp packaging/linux/copyright "$package/usr/share/doc/radex-paierh/copyright"
           cp build/appicon.png "$package/usr/share/icons/hicolor/512x512/apps/radex-paierh.png"
           dpkg-deb --build --root-owner-group "$package" "build/bin/RadexPaieRH-${RELEASE_TAG}-Linux-amd64.deb"
           dpkg-deb --info "build/bin/RadexPaieRH-${RELEASE_TAG}-Linux-amd64.deb"
@@ -584,8 +586,8 @@ jobs:
       run:
         working-directory: paie-maroc
     env:
-      UPDATE_BASE_URL: https://updates.valorisystems.com
-      UPDATE_BUCKET: paiemaroc-updates
+      UPDATE_BASE_URL: https://paie-updates.radex.ma
+      UPDATE_BUCKET: radex-paierh
     steps:
       - name: Vérifier la configuration de publication
         id: gate
@@ -710,14 +712,14 @@ jobs:
             --cache-control "no-cache" --content-type "application/json"
 
   downloads:
-    name: Publier les téléchargements (get.valorisystems.com/paie-rh)
+    name: Publier les téléchargements (paie-dl.radex.ma)
     # After the GitHub release, like the updater. Same R2 bucket, key prefix
-    # paie-rh/, served by a second custom domain.
+    # bucket root (latest/, vX.Y.Z/), served by paie-dl.radex.ma.
     needs: [build, release]
     runs-on: ubuntu-24.04
     env:
-      DOWNLOAD_BASE_URL: https://get.valorisystems.com/paie-rh
-      UPDATE_BUCKET: paiemaroc-updates
+      DOWNLOAD_BASE_URL: https://paie-dl.radex.ma
+      UPDATE_BUCKET: radex-paierh
     steps:
       - uses: actions/checkout@v7
         with:
@@ -842,7 +844,7 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Envoyer vers R2 (paie-rh/)
+      - name: Envoyer vers R2 (paie-dl.radex.ma)
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
         env:
@@ -875,14 +877,14 @@ jobs:
           # Immutable versioned copies first, then latest/ (the .appinstaller,
           # which points to the versioned package, last of all).
           for file in "$tree/v$version"/*; do
-            put "$file" "paie-rh/v$version/$(basename "$file")" "public, max-age=31536000, immutable"
+            put "$file" "v$version/$(basename "$file")" "public, max-age=31536000, immutable"
           done
           for file in "$tree/latest"/*; do
             [ "$(basename "$file")" = "RadexPaieRH.appinstaller" ] && continue
-            put "$file" "paie-rh/latest/$(basename "$file")" "public, max-age=300"
+            put "$file" "latest/$(basename "$file")" "public, max-age=300"
           done
           # The pre-rename latest/PaieMaroc.appinstaller (old "PaieMaroc" MSIX
           # identity) is left untouched: a new identity must never be served there.
           if [ -f "$tree/latest/RadexPaieRH.appinstaller" ]; then
-            put "$tree/latest/RadexPaieRH.appinstaller" "paie-rh/latest/RadexPaieRH.appinstaller" "public, max-age=300"
+            put "$tree/latest/RadexPaieRH.appinstaller" "latest/RadexPaieRH.appinstaller" "public, max-age=300"
           fi

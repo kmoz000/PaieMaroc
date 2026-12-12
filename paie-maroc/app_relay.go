@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultRelayURL is the hosted relay (relay/ in this repository).
-const DefaultRelayURL = "https://relay.valorisystems.com"
+const DefaultRelayURL = "https://paie-relay.radex.ma"
 
 // RelayContactEmail is where companies ask for their own relay deployment.
 const RelayContactEmail = "karim@radex.ma"

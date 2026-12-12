@@ -38,6 +38,7 @@ export default {
       ["/mentions-legales/", "Mentions légales"],
       ["/confidentialite/", "Confidentialité"],
       ["/conditions/", "Conditions d’utilisation"],
+      ["/licences-tiers/", "Licences tierces"],
     ],
     noCookies: "Ce site ne dépose aucun cookie et n’utilise aucun traceur.",
     formerly: "Anciennement PaieMaroc.",

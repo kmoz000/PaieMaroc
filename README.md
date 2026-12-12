@@ -1,10 +1,12 @@
 # Radex Paie & RH
 
-Radex Paie & RH (anciennement PaieMaroc), édité par Radex, est une application de bureau libre, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
+Radex Paie & RH (anciennement PaieMaroc), édité par Radex, est une application de bureau propriétaire, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
 
-[Télécharger la dernière version](https://paie.radex.ma/telecharger/) · [Voir les versions](https://github.com/kmoz000/PaieMaroc/releases) · [Signaler un problème](https://github.com/kmoz000/PaieMaroc/issues)
+[Télécharger la dernière version](https://paie.radex.ma/telecharger/) · [Nouveautés](https://paie.radex.ma/changelog/) · [Support et signalement d’un problème](https://paie.radex.ma/support/)
 
-> Les premiers paquets sont des préversions auto-signées. SmartScreen ou Gatekeeper peut afficher un avertissement ; vérifiez `SHA256SUMS.txt` et l’attestation GitHub fournis avec chaque release.
+> Dépôt privé, à usage interne de Radex. Ne pas redistribuer le code source.
+
+> Les premiers paquets sont des préversions auto-signées. SmartScreen ou Gatekeeper peut afficher un avertissement ; vérifiez `SHA256SUMS.txt`, publié avec chaque version sur `paie-dl.radex.ma` (voir [Vérifier un téléchargement](https://paie.radex.ma/telecharger/#verifier)).
 
 ## Points forts
 
@@ -35,4 +37,4 @@ Prérequis : Go 1.27.2+, Node.js 24+ et Wails 2.15. Les règles légales et for
 
 ## Licence
 
-Distribué sous licence MIT. Voir [LICENSE](LICENSE).
+Logiciel propriétaire — © 2026 Radex. Tous droits réservés. Voir [LICENSE](LICENSE) et le contrat de licence utilisateur final sur <https://paie.radex.ma/conditions>. Les composants open source inclus restent soumis à leur propre licence : [paie-maroc/THIRD_PARTY_NOTICES.md](paie-maroc/THIRD_PARTY_NOTICES.md).

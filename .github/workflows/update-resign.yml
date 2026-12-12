@@ -19,8 +19,8 @@ jobs:
     name: Re-signer stable/manifest.json
     runs-on: ubuntu-24.04
     env:
-      UPDATE_BUCKET: paiemaroc-updates
-      UPDATE_BASE_URL: https://updates.valorisystems.com
+      UPDATE_BUCKET: radex-paierh
+      UPDATE_BASE_URL: https://paie-updates.radex.ma
     defaults:
       run:
         working-directory: paie-maroc

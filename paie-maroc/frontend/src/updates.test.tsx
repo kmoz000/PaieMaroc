@@ -58,6 +58,17 @@ describe("silent updates and MSIX", () => {
     expect(screen.getByText(/n’a pas démarré correctement/)).toBeTruthy();
   });
 
+  it("shows the proprietary copyright and opens third-party licences in the browser", () => {
+    const open = vi.fn();
+    (window as unknown as { runtime: { BrowserOpenURL: typeof open } }).runtime = { BrowserOpenURL: open };
+    render(<UpdatesPanelView status={base} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);
+    expect(screen.getByText(/© 2026 Radex\. Tous droits réservés\./)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Licences tierces" });
+    expect(link).toHaveAttribute("href", "https://paie.radex.ma/licences-tiers");
+    fireEvent.click(link);
+    expect(open).toHaveBeenCalledWith("https://paie.radex.ma/licences-tiers");
+  });
+
   it("toggles the user setting", () => {
     const onSilent = vi.fn();
     render(<UpdatesPanelView status={base} busy={false} message="" onCheck={noop} onSilent={onSilent} onRestart={noop} />);

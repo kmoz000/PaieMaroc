@@ -4,7 +4,7 @@ export default function pricing() {
   <div class="wrap">
     <nav class="breadcrumb" aria-label="Fil d’Ariane"><a href="/">Accueil</a> › Tarifs</nav>
     <h1>Tarifs</h1>
-    <p class="lead">L’application est gratuite et distribuée sous licence libre MIT. Les services d’accompagnement et la synchronisation hébergée sont proposés sur devis.</p>
+    <p class="lead">L’application est gratuite, utilisée dans le cadre du <a href="/conditions/#licence">contrat de licence</a> de Radex. Les services d’accompagnement et la synchronisation hébergée sont proposés sur devis.</p>
   </div>
 </header>
 <section class="section" aria-label="Offres">
@@ -14,7 +14,7 @@ export default function pricing() {
       <article class="card plan">
         <h2 class="feature-title">Logiciel</h2>
         <p class="plan__price">Gratuit</p>
-        <p class="muted">Licence MIT, sans limite de salariés ni de postes.</p>
+        <p class="muted">Licence d’utilisation gratuite, sans limite de salariés ni de postes.</p>
         <ul class="checks">
           <li>Paie, bulletins, livre de paie</li>
           <li>e-BDS CNSS, virements SIMT 500 / ISO 20022</li>
@@ -59,7 +59,7 @@ export default function pricing() {
   return {
     path: "/tarifs/",
     title: "Tarifs",
-    description: "Radex Paie & RH est gratuit (licence MIT). Synchronisation multi-sites hébergée, sauvegardes chiffrées et accompagnement sur devis.",
+    description: "Radex Paie & RH est gratuit. Synchronisation multi-sites hébergée, sauvegardes chiffrées et accompagnement sur devis.",
     body,
     priority: "0.7",
   };

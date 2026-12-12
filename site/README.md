@@ -17,6 +17,7 @@ contact form (`POST /api/contact`).
 config/site.mjs        identity, URLs, download file names (one constant), legal placeholders
 config/shots.mjs       screenshot manifest (source captures, alt text, Store captions)
 src/content/fr/        strings, pages (JS templates), FAQ, changelog, legal/*.md
+../paie-maroc/THIRD_PARTY_NOTICES.md  rendered at build time as /licences-tiers/ (build fails if missing)
 src/templates/         layout + helpers (escaping, responsive screenshots, icons)
 src/static/            copied to dist/: CSS, JS (theme, site, contact), brand icon, images
 src/worker/            Worker: index.ts (entry, default export only), app.ts (routing, assets, security.txt), headers.ts, contact.ts
@@ -105,7 +106,9 @@ All in `config/site.mjs` › `LEGAL` (rendered with a yellow highlight) unless n
 | `relayRetention` | inactivité avant suppression d’un groupe du relais | confidentialité |
 | `contactRetention` | conservation des messages de contact | confidentialité |
 | `mailProvider` | fournisseur de messagerie de radex.ma | confidentialité |
-| `court` | tribunal compétent | conditions |
+| `court` | tribunal de commerce compétent (ville) | conditions |
+| `licenceScope` | périmètre de la licence (par installation / organisation / postes) | conditions |
+| `warrantyPeriod` | durée de la garantie limitée | conditions |
 
 Also marked « [À COMPLÉTER] » directly in the pages:
 

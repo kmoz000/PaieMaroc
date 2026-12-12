@@ -1,11 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "paie-maroc-relay",
+  "name": "radex-paierh-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
-  "routes": [{ "pattern": "relay.valorisystems.com", "custom_domain": true }],
+  "routes": [{ "pattern": "paie-relay.radex.ma", "custom_domain": true }],
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "RoomDO" }]
   },
@@ -13,11 +13,11 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "paie-relay",
-      "database_id": "41d86b6b-8016-498e-8035-21133287f022",
+      "database_name": "radex-paierh-relay",
+      "database_id": "0525aa88-d5ba-4fd1-a1e3-29d3f60ef433",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "paie-relay-backups" }],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "radex-paierh-relay-backups" }],
   "observability": { "enabled": true }
 }

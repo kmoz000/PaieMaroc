@@ -102,7 +102,14 @@ Get-FileHash .\\${f.windowsSetup} -Algorithm SHA256
 shasum -a 256 ${f.macDmg}
 # Linux
 sha256sum -c --ignore-missing ${f.checksums}</code></pre>
-    <p>Chaque version publiée sur <a href="${SITE.sourceRepo}/releases">GitHub</a> est accompagnée d’une attestation de provenance de build.</p>
+    <p>Le fichier <a href="${downloadUrl("checksums")}"><code>${f.checksums}</code></a> est publié sur <code>paie-dl.radex.ma</code> avec chaque version (dossier <code>latest/</code> et dossier versionné <code>v…/</code>) ; téléchargez-le depuis cette adresse uniquement.</p>
+    <h3 id="signatures">Signatures</h3>
+    <ul>
+      <li><strong>Windows</strong> : l’installateur <code>.exe</code> (Authenticode) et le paquet MSIX sont signés par Radex, sujet <code>${h(DOWNLOADS.certificateSubject)}</code>. Ce certificat est émis par Radex elle-même et non par une autorité publique : vérifiez que l’empreinte de <code>${f.certificate}</code> figure dans <code>${f.checksums}</code>, puis contrôlez la signature dans <em>Propriétés › Signatures numériques</em>, ou en PowerShell : <code>Get-AuthenticodeSignature .\\${f.windowsSetup} | Format-List</code> (le champ <code>SignerCertificate</code> doit indiquer <code>CN=Radex</code>).</li>
+      <li><strong>macOS</strong> : l’application est signée ad hoc (sans identité de développeur Apple ni notarisation) ; vérifiez l’empreinte du <code>.dmg</code> ci-dessus, puis, si vous le souhaitez, <code>codesign --verify --deep --verbose=2 "/Applications/Radex Paie &amp; RH.app"</code>.</li>
+      <li><strong>Linux</strong> : vérifiez l’empreinte du paquet <code>.deb</code> avec <code>sha256sum</code> comme ci-dessus.</li>
+      <li><strong>Mises à jour automatiques</strong> : le manifeste est signé (Ed25519) et chaque paquet est vérifié par l’application avant installation.</li>
+    </ul>
   </div>
 </section>
 

@@ -38,13 +38,13 @@ Les pointeuses ZKTeco sont lues en lecture seule ; l’application conserve les 
 
 ### 2.2 Vérification et téléchargement des mises à jour
 
-Au démarrage puis toutes les 6 heures, l’application (hors paquet MSIX, où Windows s’en charge) télécharge un manifeste public signé depuis `updates.valorisystems.com` ; sous Windows (.exe) et macOS, elle télécharge ensuite le paquet de la nouvelle version, sous Linux elle se contente de vous la signaler. La requête ne contient **aucune donnée personnelle ni identifiant** : seulement un en-tête `User-Agent: RadexPaieRH/<version>`. Comme pour tout accès Internet, le serveur reçoit techniquement votre adresse IP ; elle n’est pas utilisée pour vous identifier.
+Au démarrage puis toutes les 6 heures, l’application (hors paquet MSIX, où Windows s’en charge) télécharge un manifeste public signé depuis `paie-updates.radex.ma` ; sous Windows (.exe) et macOS, elle télécharge ensuite le paquet de la nouvelle version, sous Linux elle se contente de vous la signaler. La requête ne contient **aucune donnée personnelle ni identifiant** : seulement un en-tête `User-Agent: RadexPaieRH/<version>`. Comme pour tout accès Internet, le serveur reçoit techniquement votre adresse IP ; elle n’est pas utilisée pour vous identifier.
 
-Les fichiers d’installation sont téléchargés depuis `get.valorisystems.com`. Les installations MSIX consultent le fichier `.appinstaller` à cet emplacement pour les mises à jour Windows.
+Les fichiers d’installation sont téléchargés depuis `paie-dl.radex.ma`. Les installations MSIX consultent le fichier `.appinstaller` à cet emplacement pour les mises à jour Windows.
 
 ### 2.3 Synchronisation multi-sites (optionnelle) {#synchronisation}
 
-Si vous activez la synchronisation, vos postes échangent leurs modifications par un relais (`relay.valorisystems.com` ou un relais que vous hébergez). Les modifications et les sauvegardes sont **chiffrées de bout en bout** (AES-256-GCM ; clés protégées par X25519 + ML-KEM-768) et signées (Ed25519) : le relais **ne peut pas lire** les salaires, CIN, RIB, pointages ni aucun contenu.
+Si vous activez la synchronisation, vos postes échangent leurs modifications par un relais (`paie-relay.radex.ma` ou un relais que vous hébergez). Les modifications et les sauvegardes sont **chiffrées de bout en bout** (AES-256-GCM ; clés protégées par X25519 + ML-KEM-768) et signées (Ed25519) : le relais **ne peut pas lire** les salaires, CIN, RIB, pointages ni aucun contenu.
 
 Le relais traite et conserve les **métadonnées** nécessaires à son fonctionnement :
 
@@ -85,7 +85,6 @@ Vos données ne sont **jamais vendues ni louées**. Elles ne sont accessibles qu
 | Sous-traitant | Service | Données |
 |---|---|---|
 | Cloudflare, Inc. (États-Unis) | Hébergement du site, du relais (Workers, Durable Objects, D1, R2), des téléchargements et des mises à jour ; acheminement des e-mails ; Turnstile | Journaux techniques, métadonnées du relais, données chiffrées, messages du formulaire |
-| GitHub, Inc. (États-Unis) | Publication du code source et des versions | Aucune, sauf si vous utilisez GitHub (soumis à la politique de GitHub) |
 | {{mailProvider}} | Messagerie de karim@radex.ma | Messages du formulaire et correspondance |
 
 ## 5. Transferts hors du Maroc {#transferts}

@@ -43,7 +43,7 @@ localhost/LAN addresses).
    ```
 4. Create the R2 bucket for premium backups:
    ```sh
-   npx wrangler r2 bucket create paie-relay-backups
+   npx wrangler r2 bucket create radex-paierh-relay-backups
    ```
 5. Set the operator secret (at least 32 random characters, e.g.
    `openssl rand -base64 48`); keep it in a password manager:
@@ -56,20 +56,20 @@ localhost/LAN addresses).
    ```sh
    npx wrangler deploy
    ```
-7. DNS: the zone `valorisystems.com` must be on the same Cloudflare account.
-   `routes` in `wrangler.jsonc` declares `relay.valorisystems.com` as a
+7. DNS: the zone `radex.ma` must be on the same Cloudflare account.
+   `routes` in `wrangler.jsonc` declares `paie-relay.radex.ma` as a
    **custom domain**, so `wrangler deploy` creates the DNS record and the
    certificate. If an existing `relay` DNS record conflicts, delete it first.
-8. Check: `curl https://relay.valorisystems.com/v1/health` returns
+8. Check: `curl https://paie-relay.radex.ma/v1/health` returns
    `{"ok":true,"protocol":1}`. The operator page is at
-   `https://relay.valorisystems.com/operator`.
+   `https://paie-relay.radex.ma/operator`.
 
 ## Operate
 
 All operator calls need `Authorization: Bearer $OPERATOR_TOKEN`.
 
 ```sh
-R=https://relay.valorisystems.com
+R=https://paie-relay.radex.ma
 curl -H "Authorization: Bearer $OPERATOR_TOKEN" $R/v1/operator/stats
 curl -H "Authorization: Bearer $OPERATOR_TOKEN" $R/v1/operator/rooms
 curl -H "Authorization: Bearer $OPERATOR_TOKEN" $R/v1/operator/rooms/<room>

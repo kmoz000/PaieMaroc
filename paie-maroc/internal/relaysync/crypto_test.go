@@ -395,7 +395,7 @@ func TestRevocationStatementsAreVerified(t *testing.T) {
 }
 
 func TestJoinTokenAndGrant(t *testing.T) {
-	token := NewJoinToken("https://relay.valorisystems.com", "0123456789abcdef0123456789abcdef")
+	token := NewJoinToken("https://paie-relay.radex.ma", "0123456789abcdef0123456789abcdef")
 	parsed, err := ParseJoinToken(" " + token.String()[:20] + "\n" + token.String()[20:])
 	if err != nil || parsed != token {
 		t.Fatalf("parse: %v", err)

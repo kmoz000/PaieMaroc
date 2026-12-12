@@ -27,7 +27,7 @@ Déclaration / autorisation CNDP : {{cndp}}. Voir la [politique de confidentiali
 
 ## Propriété intellectuelle {#propriete}
 
-Les noms **Radex** et **Radex Paie & RH**, les logos et le contenu éditorial du site sont la propriété de Radex. Le logiciel est distribué sous licence MIT (voir les [conditions d’utilisation](/conditions/)). Les captures d’écran présentent des données de démonstration fictives ; toute ressemblance avec des personnes ou des entreprises réelles serait fortuite.
+Les noms **Radex** et **Radex Paie & RH**, les logos et le contenu éditorial du site sont la propriété de Radex. Le logiciel est un logiciel propriétaire de Radex, distribué sous le [contrat de licence utilisateur final](/conditions/#licence) ; les composants open source qu’il intègre sont listés sur la page [licences tierces](/licences-tiers/). Les captures d’écran présentent des données de démonstration fictives ; toute ressemblance avec des personnes ou des entreprises réelles serait fortuite.
 
 ## Signaler un contenu ou une vulnérabilité {#signaler}
 

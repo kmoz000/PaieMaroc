@@ -72,6 +72,32 @@ function markdownPage(file) {
   return { path: meta.path, title: meta.title, description: meta.description, body, priority: "0.3" };
 }
 
+// Third-party licences: rendered from the app's THIRD_PARTY_NOTICES.md (single
+// source of truth, shipped with the app). Not run through placeholders().
+function thirdPartyPage() {
+  const file = path.resolve(root, "../paie-maroc/THIRD_PARTY_NOTICES.md");
+  if (!existsSync(file)) throw new Error(`Missing ${file}: /licences-tiers/ cannot be built.`);
+  const md = readFileSync(file, "utf8").replace(/^# .*\n/, "");
+  let html = marked.parse(md, { gfm: true });
+  html = html.replace(/<table>/g, '<div class="table-scroll"><table>').replace(/<\/table>/g, "</table></div>");
+  const title = "Licences des composants tiers";
+  const body = `
+<header class="page-head"><div class="wrap">
+  <nav class="breadcrumb" aria-label="Fil d’Ariane"><a href="/">Accueil</a> › ${h(title)}</nav>
+  <h1>${h(title)}</h1>
+</div></header>
+<div class="prose"><div class="narrow">
+<p>${h(SITE.name)} est un logiciel propriétaire de ${h(SITE.publisher)}, utilisé dans le cadre du <a href="/conditions/#licence">contrat de licence</a>. Il intègre les composants open source ci-dessous, qui restent soumis à leur propre licence ; le contrat de licence de ${h(SITE.publisher)} ne restreint pas les droits que ces licences accordent sur ces composants. La liste ci-dessous (en anglais) est celle fournie avec l’application.</p>
+${html}</div></div>`;
+  return {
+    path: "/licences-tiers/",
+    title,
+    description: `Composants open source intégrés à ${SITE.name} (PostgreSQL, Wails, React, TipTap, pdf.js…) et leurs licences.`,
+    body,
+    priority: "0.2",
+  };
+}
+
 // 4. Pages.
 const ctx = { strings, assets, locale: "fr", year: new Date().getFullYear(), latestVersion: LATEST_VERSION };
 const legalDir = path.join(src, "content/fr/legal");
@@ -88,6 +114,7 @@ const pages = [
   security(ctx),
   changelog(ctx),
   ...readdirSync(legalDir).filter((f) => f.endsWith(".md")).sort().map((f) => markdownPage(path.join(legalDir, f))),
+  thirdPartyPage(),
   notFound(ctx),
 ];
 

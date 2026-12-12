@@ -120,11 +120,11 @@ export const FAQ = [
     items: [
       {
         q: "Radex Paie & RH est-il payant ?",
-        a: `<p>L’application est gratuite et libre (licence MIT), sans limite de salariés ni de postes. La synchronisation hébergée par Radex, les sauvegardes chiffrées premium et l’accompagnement (reprise de données, paramétrage, formation) sont proposés sur devis. Voir <a href="/tarifs/">Tarifs</a>.</p>`,
+        a: `<p>L’application est gratuite, sans limite de salariés ni de postes. La synchronisation hébergée par Radex, les sauvegardes chiffrées premium et l’accompagnement (reprise de données, paramétrage, formation) sont proposés sur devis. Voir <a href="/tarifs/">Tarifs</a>.</p>`,
       },
       {
-        q: "Le code source est-il disponible ?",
-        a: `<p>Oui, sur <a href="${SITE.sourceRepo}">GitHub</a>, sous licence MIT.</p>`,
+        q: "Le code est-il open source ?",
+        a: `<p>Non. Radex Paie &amp; RH est un logiciel propriétaire de Radex, utilisé dans le cadre du <a href="/conditions/#licence">contrat de licence</a> ; son code source n’est pas public. Il intègre des composants open source (PostgreSQL, React, Wails, etc.) qui restent soumis à leur propre licence : voir les <a href="/licences-tiers/">licences tierces</a>.</p>`,
       },
       {
         q: "Qui contacter pour une démonstration ou un devis ?",

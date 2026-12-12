@@ -89,7 +89,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 - Memory: 4 GB · Recommended: 8 GB
 - WebView2 Runtime (built into Windows 11; install on Windows 10)
 
-**Copyright and trademark info:** `© 2026 Radex. Radex Paie & RH est une marque de Radex. Logiciel distribué sous licence MIT.`
+**Copyright and trademark info:** `© 2026 Radex. Tous droits réservés. Radex Paie & RH est une marque de Radex.`
 
 **Additional license terms:** `https://paie.radex.ma/conditions/`
 
@@ -169,7 +169,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **Keywords:** `Morocco payroll` · `payroll software` · `CNSS` · `payslip` · `HR software` · `Damancom` · `Sage 100`
 
-**Copyright:** `© 2026 Radex. Radex Paie & RH is a trademark of Radex. Software licensed under the MIT License.`
+**Copyright:** `© 2026 Radex. All rights reserved. Radex Paie & RH is a trademark of Radex.`
 
 **Screenshot captions:** the `store.en` texts in `site/config/shots.mjs`.
 
@@ -188,7 +188,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 | Product declarations | ☐ uses Cortana · ☐ Xbox · ☐ accessibility tested (tick only after an audit) · ☑ **This app depends on non-Microsoft drivers or NT services** — it registers a local PostgreSQL Windows service (`RadexPaieRHDB`) on first run (UAC prompt). · ☐ allows users to make purchases (no in-app purchase). Leave the other declarations at their defaults. |
 | System requirements | Minimum: Windows 10 1903+, x64, 4 GB RAM, Internet optional; Recommended: 8 GB RAM |
 | Markets | Morocco at minimum (all markets possible: the UI is French) |
-| Pricing | Free (MIT licence) |
+| Pricing | Free (proprietary licence, EULA at https://paie.radex.ma/conditions/) |
 | Languages | Package declares `fr-FR`; listings fr-FR (primary) and en-US |
 
 ## 4. Age rating (IARC questionnaire)

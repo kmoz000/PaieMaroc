@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateStatus, GetUpgradeBackupNotice, RestartToUpdate, SetSilentUpdates,
 } from "../wailsjs/go/main/App";
-import { EventsOn } from "../wailsjs/runtime/runtime";
+import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
+
+export const THIRD_PARTY_LICENSES_URL = "https://paie.radex.ma/licences-tiers";
 
 export type UpdateStatus = {
   enabled: boolean;
@@ -258,6 +260,14 @@ export function UpdatesPanelView({
           <p>
             Version installée : <strong>{status?.currentVersion ?? "—"}</strong>
             {!managed && <> · Dernière recherche : {formatCheckDate(status?.lastCheck)}</>}
+          </p>
+          <p>
+            <small>
+              © 2026 Radex. Tous droits réservés. ·{" "}
+              <a href={THIRD_PARTY_LICENSES_URL} onClick={(event) => { event.preventDefault(); BrowserOpenURL(THIRD_PARTY_LICENSES_URL); }}>
+                Licences tierces
+              </a>
+            </small>
           </p>
         </div>
       </header>

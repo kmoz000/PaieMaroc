@@ -8,7 +8,6 @@ export const SITE = {
   origin: "https://paie.radex.ma",
   contactEmail: "karim@radex.ma",
   securityEmail: "karim@radex.ma",
-  sourceRepo: "https://github.com/kmoz000/PaieMaroc",
   themeColor: "#02522A",
   defaultLocale: "fr",
   // Locales actually built. Add "en" once src/content/en/ and strings.en exist.
@@ -22,13 +21,13 @@ export const BRAND = {
   iconSvg: "src/static/assets/brand/icon.svg",
 };
 
-// Downloads — published by the `downloads` job of .github/workflows/release.yml
-// (R2 bucket paiemaroc-updates, prefix paie-rh/). The rebrand renamed the
+// Downloads — published by the `downloads` job of the (private) release workflow
+// (R2 bucket radex-paierh, root latest/ and vX.Y.Z/). The rebrand renamed the
 // files from PaieMaroc-* to RadexPaieRH-*: only this block needs to change if
 // they are renamed again.
 export const DOWNLOADS = {
-  baseUrl: "https://get.valorisystems.com/paie-rh/latest/",
-  versionedUrl: (version) => `https://get.valorisystems.com/paie-rh/v${version}/`,
+  baseUrl: "https://paie-dl.radex.ma/latest/",
+  versionedUrl: (version) => `https://paie-dl.radex.ma/v${version}/`,
   files: {
     appinstaller: "RadexPaieRH.appinstaller",
     msix: "RadexPaieRH-Windows-x64.msix",
@@ -44,8 +43,8 @@ export const DOWNLOADS = {
   windowsService: "RadexPaieRHDB",
   policyKey: "HKLM\\Software\\Policies\\RadexPaieRH",
   linuxPackage: "radex-paierh",
-  updateManifest: "https://updates.valorisystems.com/stable/manifest.json",
-  relayHost: "relay.valorisystems.com",
+  updateManifest: "https://paie-updates.radex.ma/stable/manifest.json",
+  relayHost: "paie-relay.radex.ma",
 };
 
 export const downloadUrl = (key) => DOWNLOADS.baseUrl + DOWNLOADS.files[key];
@@ -64,7 +63,9 @@ export const LEGAL = {
   director: TODO("directeur de la publication"),
   phone: TODO("téléphone"),
   cndp: TODO("n° de déclaration / autorisation CNDP"),
-  court: TODO("tribunal compétent (ville)"),
+  court: TODO("tribunal de commerce compétent, ex. tribunal de commerce de Casablanca"),
+  licenceScope: TODO("périmètre de la licence : par installation, par organisation ou nombre de postes / sites selon l’offre"),
+  warrantyPeriod: TODO("durée de la garantie, ex. 90 jours"),
   relayRetention: TODO("durée d’inactivité avant suppression d’un groupe, ex. 12 mois"),
   contactRetention: TODO("durée de conservation des messages, ex. 3 ans"),
   mailProvider: TODO("fournisseur de messagerie de radex.ma"),

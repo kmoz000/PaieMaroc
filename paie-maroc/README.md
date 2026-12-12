@@ -55,7 +55,7 @@ Nom affiché « Radex Paie & RH », éditeur Radex (karim@radex.ma) ; fichiers e
 
 ## Mises à jour automatiques
 
-Les versions publiées (`-ldflags "-X main.version=x.y.z"`, posé par `release.yml`) vérifient au démarrage puis toutes les 6 h le manifeste `https://updates.valorisystems.com/stable/manifest.json` (simple GET, User-Agent `RadexPaieRH/<version>`, aucune donnée utilisateur). Les builds `dev` (`wails dev`, tests) n’exécutent jamais l’updater.
+Les versions publiées (`-ldflags "-X main.version=x.y.z"`, posé par `release.yml`) vérifient au démarrage puis toutes les 6 h le manifeste `https://paie-updates.radex.ma/stable/manifest.json` (simple GET, User-Agent `RadexPaieRH/<version>`, aucune donnée utilisateur). Les builds `dev` (`wails dev`, tests) n’exécutent jamais l’updater.
 
 - **Confiance** : le manifeste est une enveloppe `{payload, signature}` signée ed25519; la signature est vérifiée avant toute lecture. Clé publique : `internal/updater/pubkey.go` (vide ou invalide = updater désactivé). Les versions ≤ version courante, les URL non relatives et les empreintes SHA-256 incorrectes sont refusées. Le manifeste porte une date `expires` signée (30 jours par défaut, ±10 min de tolérance) contre la relecture d’un ancien manifeste : une fois expiré, l’application affiche « informations périmées » (état `stale`, pas une erreur) et ne télécharge rien. **Il faut donc re-signer au moins tous les 30 jours** même sans nouvelle version : `go run ./scripts/mkupdate resign -in manifest.json -out manifest.json` (avec `UPDATE_SIGNING_KEY`), puis renvoyer `stable/manifest.json` (`Cache-Control: no-cache`).
 - **Paquets** : Windows = l’exécutable signé exact (`RadexPaieRH.exe`); macOS = tar canonique du paquet `.app`, toujours enraciné sous `PaieMaroc.app` (format historique, lu par les versions antérieures ; ordre trié, dates/propriétaires neutres, sans attributs étendus), car la signature ad hoc scelle tout le paquet. Correctifs `pmdiff1` (algorithme bsdiff, flux xz, `internal/updater/delta`) depuis les 3 versions précédentes, sinon téléchargement complet `.xz`; l’empreinte finale est toujours vérifiée.
@@ -68,7 +68,7 @@ Les versions publiées (`-ldflags "-X main.version=x.y.z"`, posé par `release.y
 
 ## Déploiement silencieux (IT)
 
-Téléchargements (noms stables, cache 5 min) : `https://get.valorisystems.com/paie-rh/latest/` — `RadexPaieRH-Windows-x64.msix`, `RadexPaieRH.appinstaller`, `RadexPaieRH-Windows-x64-Setup.exe`, `RadexPaieRH-macOS-universal.dmg`, `RadexPaieRH-Linux-amd64.deb`, `RadexPaieRH.cer`, `SHA256SUMS.txt`. Les anciens fichiers `PaieMaroc-*` de `latest/` ne sont plus mis à jour (le `PaieMaroc.appinstaller` reste celui de l’ancien paquet). Copies immuables : `https://get.valorisystems.com/paie-rh/vX.Y.Z/` (mêmes noms, sans `.appinstaller`).
+Téléchargements (noms stables, cache 5 min) : `https://paie-dl.radex.ma/latest/` — `RadexPaieRH-Windows-x64.msix`, `RadexPaieRH.appinstaller`, `RadexPaieRH-Windows-x64-Setup.exe`, `RadexPaieRH-macOS-universal.dmg`, `RadexPaieRH-Linux-amd64.deb`, `RadexPaieRH.cer`, `SHA256SUMS.txt`. Les anciens fichiers `PaieMaroc-*` de `latest/` ne sont plus mis à jour (le `PaieMaroc.appinstaller` reste celui de l’ancien paquet). Copies immuables : `https://paie-dl.radex.ma/vX.Y.Z/` (mêmes noms, sans `.appinstaller`).
 
 Prérequis Windows : WebView2 Runtime (intégré à Windows 11 ; à déployer sur Windows 10, le paquet MSIX ne l’installe pas). MSIX : Windows 10 1903 (build 18362) ou plus récent.
 
@@ -83,7 +83,7 @@ certutil -addstore TrustedPeople RadexPaieRH.cer
 
 ```powershell
 # Utilisateur courant, avec mises à jour automatiques :
-Add-AppxPackage -AppInstallerFile https://get.valorisystems.com/paie-rh/latest/RadexPaieRH.appinstaller
+Add-AppxPackage -AppInstallerFile https://paie-dl.radex.ma/latest/RadexPaieRH.appinstaller
 # Tous les utilisateurs (provisionné, administrateur ; installé à la prochaine ouverture de session) :
 Add-AppxProvisionedPackage -Online -PackagePath .\RadexPaieRH-Windows-x64.msix -SkipLicense
 # Désinstallation (les données restent dans %APPDATA%\RadexPaieRH et %ProgramData%\RadexPaieRH) :
@@ -114,4 +114,4 @@ reg add HKLM\Software\Policies\RadexPaieRH /v SilentUpdates /t REG_DWORD /d 1 /f
 
 N’installez pas les deux variantes sur un même poste : elles partagent les mêmes données.
 
-**Publication** : job `downloads` de `release.yml` (bucket R2 `paiemaroc-updates`, préfixe `paie-rh/` ; copies versionnées en premier, `latest/` ensuite, `.appinstaller` en dernier). Le MSIX est construit et signé sous Windows avec `MSIX_CERT_PFX_B64` / `MSIX_CERT_PASSWORD` (sans eux : ignoré) ; l’éditeur (`Publisher`) est lu dans le certificat. Essai sans publication : `gh workflow run release.yml --ref <branche> -f dry_run=true` (artefacts `windows-msix` et `paie-rh-downloads`).
+**Publication** : job `downloads` de `release.yml` (bucket R2 `radex-paierh`, à la racine (`latest/`, `vX.Y.Z/`) ; copies versionnées en premier, `latest/` ensuite, `.appinstaller` en dernier). Le MSIX est construit et signé sous Windows avec `MSIX_CERT_PFX_B64` / `MSIX_CERT_PASSWORD` (sans eux : ignoré) ; l’éditeur (`Publisher`) est lu dans le certificat. Essai sans publication : `gh workflow run release.yml --ref <branche> -f dry_run=true` (artefacts `windows-msix` et `paie-rh-downloads`).

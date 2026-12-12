@@ -14,7 +14,7 @@ export default function support() {
     <div class="grid grid--3">
       <article class="card"><h2 class="feature-title">1. Consultez la FAQ</h2><p>Installation, avertissements Windows / macOS, sauvegardes, CNSS, synchronisation : les réponses aux questions fréquentes.</p><a href="/faq/">Lire la FAQ</a></article>
       <article class="card"><h2 class="feature-title">2. Écrivez-nous</h2><p>Par le <a href="/contact/">formulaire de contact</a> (objet « Support technique ») ou à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a>.</p><p class="small muted">N’envoyez jamais de données de paie (salaires, CIN, RIB) par e-mail sans en avoir convenu avec nous.</p></article>
-      <article class="card"><h2 class="feature-title">3. Signalez un bogue</h2><p>Les utilisateurs techniques peuvent ouvrir un ticket public sur <a href="${SITE.sourceRepo}/issues">GitHub</a>. Ne publiez aucune donnée personnelle.</p></article>
+      <article class="card"><h2 class="feature-title">3. Signalez un bogue</h2><p>Par le <a href="/contact/">formulaire de contact</a> (objet « Support technique ») ou à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a> : indiquez la version installée, le système et les étapes pour reproduire. Joignez des captures sans données personnelles. Vulnérabilité : voir <a href="/securite/#signalement">Sécurité</a>.</p></article>
     </div>
   </div>
 </section>
