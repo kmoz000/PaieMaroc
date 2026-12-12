@@ -279,6 +279,9 @@ jobs:
         shell: pwsh
         env:
           MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:RELEASE_TAG.TrimStart('v')
@@ -306,8 +309,9 @@ jobs:
           Copy-Item $env:PAIEMAROC_PG_ARCHIVE (Join-Path $layout 'postgres\postgres-windows-x86_64.txz')
           Copy-Item build/windows/msix/Assets (Join-Path $layout 'Assets') -Recurse
           $publisher = [System.Security.SecurityElement]::Escape($env:PAIEMAROC_MSIX_PUBLISHER)
-          $manifest = (Get-Content build/windows/msix/AppxManifest.xml -Raw -Encoding UTF8).
-            Replace('__VERSION__', "$version.0").Replace('__PUBLISHER__', $publisher)
+          $template = Get-Content build/windows/msix/AppxManifest.xml -Raw -Encoding UTF8
+          $manifest = $template.Replace('__VERSION__', "$version.0").Replace('__PUBLISHER__', $publisher).
+            Replace('__IDENTITY_NAME__', 'Radex.PaieRH').Replace('__PUBLISHER_DISPLAY__', 'Radex')
           [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
 
           # resources.pri resolves the qualified assets (targetsize-44_altform-unplated).
@@ -334,6 +338,27 @@ jobs:
           }
           if (-not $signed) { throw "Impossible de signer le paquet MSIX." }
           "PAIEMAROC_MSIX=$msix" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          # Microsoft Store package: identity from Partner Center (Product
+          # identity), unsigned (the Store signs it). Built only when the three
+          # repository variables are set.
+          if ($env:STORE_IDENTITY_NAME -and $env:STORE_PUBLISHER -and $env:STORE_PUBLISHER_DISPLAY_NAME) {
+            $store = [System.Security.SecurityElement]::Escape($env:STORE_PUBLISHER)
+            $storeManifest = $template.Replace('__VERSION__', "$version.0").Replace('__PUBLISHER__', $store).
+              Replace('__IDENTITY_NAME__', [System.Security.SecurityElement]::Escape($env:STORE_IDENTITY_NAME)).
+              Replace('__PUBLISHER_DISPLAY__', [System.Security.SecurityElement]::Escape($env:STORE_PUBLISHER_DISPLAY_NAME))
+            [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $storeManifest, [Text.UTF8Encoding]::new($false))
+            & $makepri new /pr $layout /cf $priconfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o
+            if ($LASTEXITCODE -ne 0) { throw "makepri (Store) a échoué." }
+            $storeOut = Join-Path $env:RUNNER_TEMP 'store-out'
+            New-Item -ItemType Directory -Force -Path $storeOut | Out-Null
+            $storeMsix = Join-Path $storeOut "RadexPaieRH-$env:RELEASE_TAG-Store-x64.msix"
+            & $makeappx pack /d $layout /p $storeMsix /o
+            if ($LASTEXITCODE -ne 0) { throw "makeappx (Store) a échoué." }
+            Write-Host "Paquet Microsoft Store : $storeMsix ($env:STORE_IDENTITY_NAME / $env:STORE_PUBLISHER_DISPLAY_NAME)"
+          } else {
+            Write-Host "::notice::Variables STORE_IDENTITY_NAME / STORE_PUBLISHER / STORE_PUBLISHER_DISPLAY_NAME absentes : paquet Microsoft Store non construit."
+          }
 
       - name: Vérifier et tester le paquet MSIX
         if: runner.os == 'Windows' && steps.msix.outputs.enabled == 'true'
@@ -499,6 +524,16 @@ jobs:
           path: ${{ runner.temp }}/msix-out/*
           if-no-files-found: error
           retention-days: 7
+
+      # Microsoft Store package (unsigned; upload it in Partner Center). Kept
+      # out of the public downloads.
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows' && steps.msix.outputs.enabled == 'true' && vars.STORE_IDENTITY_NAME != ''
+        with:
+          name: microsoft-store-msix
+          path: ${{ runner.temp }}/store-out/*
+          if-no-files-found: error
+          retention-days: 30
 
   release:
     name: Publier la version

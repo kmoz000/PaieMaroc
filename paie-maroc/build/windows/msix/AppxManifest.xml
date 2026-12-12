@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  MSIX manifest template. release.yml replaces __VERSION__ (x.y.z.0) and
+  MSIX manifest template. release.yml replaces __VERSION__ (x.y.z.0), __IDENTITY_NAME__,
+  __PUBLISHER_DISPLAY__ and
   __PUBLISHER__ (subject of the signing certificate, read from the PFX so the
   two always match). Identity Name and Publisher are permanent: changing
   either makes a different package family that cannot update this one.
@@ -25,14 +26,14 @@
   IgnorableNamespaces="uap rescap desktop2 desktop6">
 
   <Identity
-    Name="Radex.PaieRH"
+    Name="__IDENTITY_NAME__"
     Publisher="__PUBLISHER__"
     Version="__VERSION__"
     ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>Radex Paie &amp; RH</DisplayName>
-    <PublisherDisplayName>Radex</PublisherDisplayName>
+    <PublisherDisplayName>__PUBLISHER_DISPLAY__</PublisherDisplayName>
     <Description>Paie et déclarations sociales pour les équipes RH au Maroc</Description>
     <Logo>Assets\StoreLogo.png</Logo>
     <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>

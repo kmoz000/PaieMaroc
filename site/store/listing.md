@@ -257,6 +257,24 @@ Paste into **Submission options › Notes for certification**:
 >
 > Privacy policy: https://paie.radex.ma/confidentialite — Support: https://paie.radex.ma/support
 
+### Restricted capabilities — justification (paste in Partner Center › Submission options › Restricted capabilities)
+
+**runFullTrust**
+> Radex Paie & RH est une application de bureau Win32 (Go + WebView2) empaquetée en MSIX. Elle doit s'exécuter en confiance totale pour démarrer et superviser la base PostgreSQL locale fournie avec l'application (calcul de paie hors ligne), générer et imprimer les documents (bulletins, attestations) via le spouleur Windows, et recevoir les pointages des terminaux ZKTeco sur le réseau local. Aucune de ces fonctions n'est possible dans le conteneur AppContainer.
+>
+> Radex Paie & RH is a Win32 desktop app (Go + WebView2) packaged as MSIX. Full trust is required to start and supervise the bundled local PostgreSQL database (offline payroll), print payslips and HR documents through the Windows spooler, and receive punches from ZKTeco time clocks on the local network.
+
+**unvirtualizedResources**
+> Les données de paie de l'entreprise (base PostgreSQL dans %ProgramData%\RadexPaieRH et paramètres dans %AppData%\RadexPaieRH) doivent rester dans les emplacements réels : elles sont partagées avec l'installation classique (.exe) et le service de base de données, et elles ne doivent pas être supprimées lors d'une désinstallation ou d'une réinstallation — la perte de l'historique de paie aurait des conséquences légales (Code du travail, CNSS). La virtualisation est désactivée uniquement pour ces dossiers de données.
+>
+> The company's payroll data (PostgreSQL database in %ProgramData%\RadexPaieRH, settings in %AppData%\RadexPaieRH) must stay in the real locations: it is shared with the classic installer and the database service, and must survive uninstall/reinstall — losing payroll history has legal consequences in Morocco. Virtualization is disabled for these data folders only.
+
+### Package identity (Store build)
+The Store package is built by `release.yml` (artifact **microsoft-store-msix**, file `RadexPaieRH-vX.Y.Z-Store-x64.msix`, unsigned — the Store signs it) when these GitHub repository variables are set (Settings › Secrets and variables › Actions › Variables), copied from Partner Center › Product identity:
+- `STORE_IDENTITY_NAME` = Package/Identity/Name
+- `STORE_PUBLISHER` = Package/Identity/Publisher (CN=…)
+- `STORE_PUBLISHER_DISPLAY_NAME` = RadexLabs (already set)
+
 ## 7. Checklist before the first submission
 
 - [ ] Reserve the name « Radex Paie & RH » in Partner Center; copy the assigned `Identity Name` / `Publisher` into the Store build of `AppxManifest.xml` (keep the sideload identity for the self-signed channel, or ship the Store build separately).
