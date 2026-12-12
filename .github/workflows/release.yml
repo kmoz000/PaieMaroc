@@ -84,6 +84,11 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: paie-maroc/frontend/package-lock.json
+      - name: Cache PostgreSQL
+        uses: actions/cache@v6
+        with:
+          path: paie-maroc/build/postgres
+          key: postgres-17.12.0-${{ matrix.pg_platform }}-${{ hashFiles('paie-maroc/scripts/fetchpostgres/main.go') }}
       - name: Télécharger PostgreSQL (binaires épinglés, SHA-256 vérifié)
         shell: bash
         run: |

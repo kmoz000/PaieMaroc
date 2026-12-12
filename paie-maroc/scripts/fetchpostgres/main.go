@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -64,16 +65,7 @@ func fetch(platform, out string) error {
 	}
 	url := fmt.Sprintf("https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-%s/%s/embedded-postgres-binaries-%s-%s.jar",
 		item.maven, version, item.maven, version)
-	client := &http.Client{Timeout: 10 * time.Minute}
-	response, err := client.Get(url)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: HTTP %d", url, response.StatusCode)
-	}
-	jar, err := io.ReadAll(io.LimitReader(response.Body, 200<<20))
+	jar, err := download(url)
 	if err != nil {
 		return err
 	}
@@ -113,4 +105,45 @@ func fetch(platform, out string) error {
 		return os.Rename(tmp, target)
 	}
 	return fmt.Errorf("%s absent du jar", item.inner)
+}
+
+// download retries transient failures (Maven Central answers 429 to busy CI
+// runners), honouring Retry-After when present.
+func download(url string) ([]byte, error) {
+	client := &http.Client{Timeout: 10 * time.Minute}
+	wait := 15 * time.Second
+	var last error
+	for attempt := 1; attempt <= 6; attempt++ {
+		response, err := client.Get(url)
+		if err == nil {
+			if response.StatusCode == http.StatusOK {
+				body, readErr := io.ReadAll(io.LimitReader(response.Body, 200<<20))
+				response.Body.Close()
+				if readErr == nil {
+					return body, nil
+				}
+				err = readErr
+			} else {
+				err = fmt.Errorf("%s: HTTP %d", url, response.StatusCode)
+				if seconds, convErr := strconv.Atoi(response.Header.Get("Retry-After")); convErr == nil && seconds > 0 && seconds <= 300 {
+					wait = time.Duration(seconds) * time.Second
+				}
+				permanent := response.StatusCode == http.StatusNotFound
+				response.Body.Close()
+				if permanent {
+					return nil, err
+				}
+			}
+		}
+		last = err
+		if attempt < 6 {
+			fmt.Fprintf(os.Stderr, "fetchpostgres: %v (essai %d/6, nouvel essai dans %s)\n", err, attempt, wait)
+			time.Sleep(wait)
+			wait *= 2
+			if wait > 2*time.Minute {
+				wait = 2 * time.Minute
+			}
+		}
+	}
+	return nil, last
 }
