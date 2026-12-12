@@ -3,6 +3,10 @@
   "name": "radex-paierh-publish",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
+  // CI uploads use the workers.dev URL: the radex.ma zone security rules
+  // challenge GitHub runners on custom domains.
+  "workers_dev": true,
+  "preview_urls": false,
   "routes": [{ "pattern": "paie-publish.radex.ma", "custom_domain": true }],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "radex-paierh" }],
   "observability": { "enabled": true }

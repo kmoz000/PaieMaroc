@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Upload release files to the radex-paierh R2 bucket through the private
-# publish Worker (publish/ in the repo). Needs PUBLISH_TOKEN; PUBLISH_URL
+# publish Worker (publish/ in the repo). Needs PUBLISH_TOKEN; PUBLISH_URL (workers.dev: the radex.ma zone challenges CI runners)
 # defaults to https://paie-publish.radex.ma.
 #   r2put.sh file <path> <key> <cache-control>
 #   r2put.sh tree <dir> <key-prefix> <cache-control>   (recursive)
@@ -8,7 +8,7 @@
 # "public, max-age=31536000, immutable".
 set -euo pipefail
 : "${PUBLISH_TOKEN:?PUBLISH_TOKEN manquant}"
-base="${PUBLISH_URL:-https://paie-publish.radex.ma}"
+base="${PUBLISH_URL:-https://radex-paierh-publish.karim-659.workers.dev}"
 chunk=$((50 * 1024 * 1024))
 
 urlencode() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1"; }
