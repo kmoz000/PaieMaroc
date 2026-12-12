@@ -4,8 +4,10 @@ package store
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,11 +63,40 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("connexion PostgreSQL: %w", err)
 	}
 	store := &Store{db: db}
-	if err := store.prepare(); err != nil {
+	if err := store.prepareWithRetry(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return store, nil
+}
+
+// prepareWithRetry retries schema setup when PostgreSQL aborts it as a
+// deadlock victim or on a lock timeout (another session held the tables).
+func (store *Store) prepareWithRetry() error {
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		if err = store.prepare(); err == nil || !retryableLockError(err) {
+			return err
+		}
+		time.Sleep(time.Duration(200*(attempt+1)) * time.Millisecond)
+	}
+	return err
+}
+
+func retryableLockError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "55P03" || pgErr.Code == "40001")
+}
+
+// addedColumn parses "ALTER TABLE t ADD COLUMN IF NOT EXISTS c ..." statements.
+func addedColumn(statement string) (table, column string, ok bool) {
+	fields := strings.Fields(statement)
+	if len(fields) < 9 || !strings.EqualFold(fields[0], "ALTER") || !strings.EqualFold(fields[1], "TABLE") ||
+		!strings.EqualFold(fields[3], "ADD") || !strings.EqualFold(fields[4], "COLUMN") ||
+		!strings.EqualFold(fields[5], "IF") || !strings.EqualFold(fields[6], "NOT") || !strings.EqualFold(fields[7], "EXISTS") {
+		return "", "", false
+	}
+	return fields[2], fields[8], true
 }
 
 func (store *Store) Close() error {
@@ -752,10 +783,43 @@ func (store *Store) prepare() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
 			ON attendance_devices (lower(serial_number)) WHERE serial_number <> ''`,
 	}
+	// Skip all DDL when this exact schema is already installed: even
+	// IF NOT EXISTS statements lock their tables (CREATE INDEX takes SHARE,
+	// ALTER TABLE takes ACCESS EXCLUSIVE), which would block a routine start
+	// behind any open write transaction.
+	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
+	schemaHash := hex.EncodeToString(fingerprint[:])
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
+	}
+	var installed string
+	if err := tx.QueryRowContext(ctx, `SELECT hash FROM paie_schema WHERE id = 1`).Scan(&installed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("initialisation base: %w", err)
+	}
+	if installed == schemaHash {
+		return tx.Commit()
+	}
 	for _, statement := range statements {
+		// ADD COLUMN IF NOT EXISTS still takes an ACCESS EXCLUSIVE lock even
+		// when the column exists; skip it so a routine start never blocks or
+		// deadlocks against another session already using the tables.
+		if table, column, ok := addedColumn(statement); ok {
+			var present bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?)`, table, column).Scan(&present); err != nil {
+				return fmt.Errorf("initialisation base: %w", err)
+			}
+			if present {
+				continue
+			}
+		}
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("initialisation base: %w", err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO paie_schema (id, hash) VALUES (1, ?)
+		ON CONFLICT (id) DO UPDATE SET hash = excluded.hash`, schemaHash); err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("initialisation base: %w", err)
