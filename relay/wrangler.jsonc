@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "paie-relay",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "41d86b6b-8016-498e-8035-21133287f022",
       "migrations_dir": "migrations"
     }
   ],
