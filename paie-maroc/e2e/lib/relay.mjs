@@ -12,11 +12,14 @@ const WRANGLER = join(RELAY_DIR, "node_modules", ".bin", "wrangler");
 const ENV = {
   ...process.env,
   CI: "1", // no prompts
+  WRANGLER_HIDE_BANNER: "true",
   WRANGLER_SEND_METRICS: "false",
   CLOUDFLARE_API_TOKEN: "", // make sure nothing remote can be reached
   CLOUDFLARE_ACCOUNT_ID: "",
 };
 
+// The D1 database is addressed by its binding ("DB"), which survives renames
+// of database_name in wrangler.jsonc.
 export async function startRelay() {
   const root = join(RUN_DIR, "relay");
   const persist = join(root, "state");
@@ -24,7 +27,7 @@ export async function startRelay() {
   const logFile = join(root, "wrangler.log");
   const wranglerDir = join(RELAY_DIR, ".wrangler");
   const hadWranglerDir = existsSync(wranglerDir);
-  const migrate = spawnSync(WRANGLER, ["d1", "migrations", "apply", "paie-relay", "--local", "--persist-to", persist], {
+  const migrate = spawnSync(WRANGLER, ["d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], {
     cwd: RELAY_DIR, env: ENV, encoding: "utf8", timeout: 120000,
   });
   if (migrate.status !== 0) throw new Error(`migrations D1 locales: ${migrate.stderr || migrate.stdout}`);

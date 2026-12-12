@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean
+.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
 # (`make postgres` downloads it once, SHA-256 checked).
@@ -35,6 +35,16 @@ clean:
 # PAIEMAROC_PG_BIN must point to PostgreSQL 17 binaries (see e2e/README.md).
 e2e:
 	./e2e/run.sh $(SPEC)
+
+# Performance (perf) and resilience/soak suites: never part of `make e2e`.
+# Results in e2e/perf/results/, budgets in e2e/perf/budgets.json (e2e/README.md,
+# « Performance & résilience »). Own Go cache, deleted at the end.
+E2E_PERF_GOCACHE ?= $(or $(TMPDIR),/tmp)/paie-gocache-perf
+e2e-perf:
+	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/run.sh perf
+
+e2e-resilience:
+	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/run.sh resilience
 
 # Stops processes / clusters left by an e2e run killed with SIGKILL.
 e2e-clean:

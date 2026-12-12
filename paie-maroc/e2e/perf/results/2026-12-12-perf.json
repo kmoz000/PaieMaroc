@@ -1,0 +1,938 @@
+{
+  "suite": "perf",
+  "date": "2026-12-12T21:35:00.015Z",
+  "durationS": 278.9,
+  "host": {
+    "availableMemoryMB": 6191,
+    "swapUsedMB": 3131
+  },
+  "scale": 1,
+  "availableMemoryMBAtStart": 6025,
+  "sizes": {
+    "N2": 2000,
+    "N5": 5000,
+    "PUNCHES": 100000
+  },
+  "reps": 3,
+  "previousRun": null,
+  "notes": [
+    "BUG navette : ListNavette/ApplyNavetteToPeriod s'arrêtent à 500 salariés sur 2000 pour un site (internal/store/navette.go:193 LIMIT 500) — 1500 salariés jamais appliqués à la paie"
+  ],
+  "violations": [],
+  "metrics": [
+    {
+      "id": "startup.first_run_initdb",
+      "value": 1673.2,
+      "unit": "ms",
+      "size": "0",
+      "budget": 2510,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.launch_to_login",
+      "value": 1347.1,
+      "unit": "ms",
+      "size": "0",
+      "p95": 1359.284667,
+      "n": 3,
+      "budget": 2021,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.login_to_dashboard",
+      "value": 862.6,
+      "unit": "ms",
+      "size": "0",
+      "p95": 871.2516250000003,
+      "n": 3,
+      "budget": 1294,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.app",
+      "value": 183,
+      "unit": "MB",
+      "size": "0",
+      "budget": 275,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.pg",
+      "value": 54,
+      "unit": "MB",
+      "size": "0",
+      "budget": 81,
+      "withinBudget": true
+    },
+    {
+      "id": "seed.load_demo_data",
+      "value": 8102.3,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 8102.3,
+      "n": 1,
+      "budget": 12154,
+      "withinBudget": true
+    },
+    {
+      "id": "period.create_from_master",
+      "value": 228.6,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 263.1834999999992,
+      "n": 9,
+      "budget": 343,
+      "withinBudget": true
+    },
+    {
+      "id": "period.close_month",
+      "value": 203.2,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 285.3258330000026,
+      "n": 9,
+      "budget": 305,
+      "withinBudget": true
+    },
+    {
+      "id": "seeded.rss.app",
+      "value": 247,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 371,
+      "withinBudget": true
+    },
+    {
+      "id": "seeded.rss.pg",
+      "value": 101,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 152,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.launch_to_login",
+      "value": 1330.9,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 1353.1844999999994,
+      "n": 3,
+      "budget": 1997,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.login_to_dashboard",
+      "value": 1360.7,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 1363.4500420000004,
+      "n": 3,
+      "budget": 2042,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.app",
+      "value": 248,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 372,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.pg",
+      "value": 95,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 143,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.first_row",
+      "value": 300.4,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 354.16295799999716,
+      "n": 3,
+      "budget": 451,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.all_rows",
+      "value": 301.9,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 356.06779099999767,
+      "n": 3,
+      "budget": 453,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.search",
+      "value": 6.8,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 7.400000095367432,
+      "n": 3,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.search_clear",
+      "value": 208.4,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 219.69999992847443,
+      "n": 3,
+      "budget": 313,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.scroll_to_end",
+      "value": 25.3,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 30,
+      "n": 3,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.open_form",
+      "value": 100.4,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 121.945334,
+      "n": 3,
+      "budget": 151,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.save_form",
+      "value": 411.2,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 423.7069160000028,
+      "n": 3,
+      "budget": 617,
+      "withinBudget": true
+    },
+    {
+      "id": "payroll.calculate",
+      "value": 164.1,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 169.9,
+      "n": 5,
+      "budget": 247,
+      "withinBudget": true
+    },
+    {
+      "id": "after_calculate.rss.app",
+      "value": 248,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 372,
+      "withinBudget": true
+    },
+    {
+      "id": "after_calculate.rss.pg",
+      "value": 99,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 149,
+      "withinBudget": true
+    },
+    {
+      "id": "payroll.list_periods",
+      "value": 130.1,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 135.3,
+      "n": 10,
+      "budget": 196,
+      "withinBudget": true
+    },
+    {
+      "id": "payroll.dashboard_12_months",
+      "value": 810.5,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 917.1,
+      "n": 5,
+      "budget": 1216,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.dashboard_render",
+      "value": 1397.3,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 1397.372000000003,
+      "n": 3,
+      "budget": 2096,
+      "withinBudget": true
+    },
+    {
+      "id": "period.close_and_reopen",
+      "value": 249.6,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 254.3,
+      "n": 3,
+      "budget": 375,
+      "withinBudget": true
+    },
+    {
+      "id": "period.copy_month_and_delete",
+      "value": 269,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 288.3,
+      "n": 3,
+      "budget": 404,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.save_bulk_cells",
+      "value": 4108.6,
+      "unit": "ms",
+      "size": "2000x26",
+      "p95": 4108.6,
+      "n": 1,
+      "changed": 52000,
+      "budget": 6163,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.list",
+      "value": 22.9,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 23.1,
+      "n": 3,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.rows_listed",
+      "value": 500,
+      "unit": "rows",
+      "size": "2000"
+    },
+    {
+      "id": "navette.apply_to_payroll",
+      "value": 106.7,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 106.7,
+      "n": 1,
+      "budget": 161,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.rows_applied",
+      "value": 500,
+      "unit": "rows",
+      "size": "2000"
+    },
+    {
+      "id": "navette.grid_render",
+      "value": 145.2,
+      "unit": "ms",
+      "size": "2000",
+      "budget": 218,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.grid_rows",
+      "value": 500,
+      "unit": "rows",
+      "size": "2000"
+    },
+    {
+      "id": "navette.keyboard_move",
+      "value": 16.8,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 18.600000023841858,
+      "n": 100,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "navette.grid_paste_and_save",
+      "value": 1836.4,
+      "unit": "ms",
+      "size": "2000x26",
+      "cells": 52000,
+      "budget": 2755,
+      "withinBudget": true
+    },
+    {
+      "id": "punches.seed_sql",
+      "value": 11503.5,
+      "unit": "ms",
+      "size": "100000",
+      "budget": 17256,
+      "withinBudget": true
+    },
+    {
+      "id": "punches.journal_page",
+      "value": 62.1,
+      "unit": "ms",
+      "size": "100000",
+      "p95": 65.7,
+      "n": 5,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "punches.month_summary",
+      "value": 1027.2,
+      "unit": "ms",
+      "size": "100000",
+      "p95": 1300.4,
+      "n": 2,
+      "budget": 1541,
+      "withinBudget": true
+    },
+    {
+      "id": "after_punches.rss.app",
+      "value": 230,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 345,
+      "withinBudget": true
+    },
+    {
+      "id": "after_punches.rss.pg",
+      "value": 141,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 212,
+      "withinBudget": true
+    },
+    {
+      "id": "export.simt500",
+      "value": 448.5,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 448.5,
+      "n": 1,
+      "bytes": 1005004,
+      "budget": 673,
+      "withinBudget": true
+    },
+    {
+      "id": "export.iso20022",
+      "value": 299,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 299,
+      "n": 1,
+      "bytes": 1232070,
+      "budget": 449,
+      "withinBudget": true
+    },
+    {
+      "id": "export.sage100",
+      "value": 298.2,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 298.2,
+      "n": 1,
+      "bytes": 2653,
+      "budget": 448,
+      "withinBudget": true
+    },
+    {
+      "id": "export.cnss-control",
+      "value": 322.8,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 322.8,
+      "n": 1,
+      "bytes": 134520,
+      "budget": 485,
+      "withinBudget": true
+    },
+    {
+      "id": "export.livre",
+      "value": 410.5,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 410.5,
+      "n": 1,
+      "bytes": 412668,
+      "budget": 616,
+      "withinBudget": true
+    },
+    {
+      "id": "export.cnss_ebds",
+      "value": 368.9,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 368.9,
+      "n": 1,
+      "bytes": 523305,
+      "budget": 554,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.livre_de_paie",
+      "value": 488.7,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 488.7,
+      "n": 1,
+      "bytes": 466791,
+      "budget": 734,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.payslips_pdf",
+      "value": 1802.8,
+      "unit": "ms",
+      "size": "500",
+      "p95": 1802.8,
+      "n": 1,
+      "bytes": 2126219,
+      "budget": 2705,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.payslips_zip",
+      "value": 2485.2,
+      "unit": "ms",
+      "size": "500",
+      "p95": 2485.2,
+      "n": 1,
+      "bytes": 2616565,
+      "budget": 3728,
+      "withinBudget": true
+    },
+    {
+      "id": "after_payslips.rss.app",
+      "value": 235,
+      "unit": "MB",
+      "size": "500",
+      "budget": 353,
+      "withinBudget": true
+    },
+    {
+      "id": "after_payslips.rss.pg",
+      "value": 169,
+      "unit": "MB",
+      "size": "500",
+      "budget": 254,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.payslips_pdf",
+      "value": 7221.7,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 7221.7,
+      "n": 1,
+      "bytes": 8513041,
+      "budget": 10833,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.payslips_zip",
+      "value": 10886.6,
+      "unit": "ms",
+      "size": "2000",
+      "p95": 10886.6,
+      "n": 1,
+      "bytes": 10461723,
+      "budget": 16330,
+      "withinBudget": true
+    },
+    {
+      "id": "after_payslips.rss.app",
+      "value": 371,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 557,
+      "withinBudget": true
+    },
+    {
+      "id": "after_payslips.rss.pg",
+      "value": 172,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 258,
+      "withinBudget": true
+    },
+    {
+      "id": "pdf.hr_document",
+      "value": 8.2,
+      "unit": "ms",
+      "size": "100",
+      "p95": 11.5,
+      "n": 100,
+      "totalMs": 818,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.heap_after_round1",
+      "value": 8.5,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 13,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.heap_growth_10_rounds",
+      "value": 2.6,
+      "unit": "MB",
+      "size": "2000",
+      "heap10": 11.1,
+      "budget": 10,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.app_rss_growth_10_rounds",
+      "value": 0,
+      "unit": "MB",
+      "size": "2000",
+      "rss1": 356,
+      "rss10": 277,
+      "budget": 10,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.longtask_on_open.Collaborateurs",
+      "value": 1137,
+      "unit": "ms",
+      "size": "2000",
+      "budget": 1706,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.longtask_on_open.Journal_de_pointage",
+      "value": 639,
+      "unit": "ms",
+      "size": "2000",
+      "budget": 959,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.longtask_on_open.Mois_clôtures",
+      "value": 53,
+      "unit": "ms",
+      "size": "2000",
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.input_latency_search_p95",
+      "value": 280,
+      "unit": "ms",
+      "size": "2000",
+      "max": 280,
+      "interactionsOver16ms": 8,
+      "budget": 420,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.input_latency_navette_p95",
+      "value": 280,
+      "unit": "ms",
+      "size": "2000",
+      "interactionsOver16ms": 22,
+      "max": 816,
+      "budget": 420,
+      "withinBudget": true
+    },
+    {
+      "id": "ui.longtask_count_during_input",
+      "value": 4,
+      "unit": "count",
+      "size": "2000",
+      "budgetless": true
+    },
+    {
+      "id": "ui.longtask_max_during_input",
+      "value": 751,
+      "unit": "ms",
+      "size": "2000",
+      "totalMs": 1362,
+      "budget": 1127,
+      "withinBudget": true
+    },
+    {
+      "id": "after_ui_rounds.rss.app",
+      "value": 277,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 416,
+      "withinBudget": true
+    },
+    {
+      "id": "after_ui_rounds.rss.pg",
+      "value": 178,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 267,
+      "withinBudget": true
+    },
+    {
+      "id": "seed.load_demo_data",
+      "value": 41304.2,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 41304.2,
+      "n": 1,
+      "budget": 61957,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.launch_to_login",
+      "value": 1319.7,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 1374.325708999997,
+      "n": 2,
+      "budget": 1980,
+      "withinBudget": true
+    },
+    {
+      "id": "startup.login_to_dashboard",
+      "value": 1344.1,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 1346.871959000011,
+      "n": 2,
+      "budget": 2017,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.app",
+      "value": 243,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 365,
+      "withinBudget": true
+    },
+    {
+      "id": "idle.rss.pg",
+      "value": 95,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 143,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.first_row",
+      "value": 820.1,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 820.079166999989,
+      "n": 1,
+      "budget": 1231,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.all_rows",
+      "value": 830.9,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 830.9403330000059,
+      "n": 1,
+      "budget": 1247,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.search",
+      "value": 16.5,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 16.5,
+      "n": 1,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.search_clear",
+      "value": 478.3,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 478.2999999523163,
+      "n": 1,
+      "budget": 718,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.scroll_to_end",
+      "value": 13.3,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 13.300000071525574,
+      "n": 1,
+      "budget": 100,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.open_form",
+      "value": 200.1,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 200.1097080000036,
+      "n": 1,
+      "budget": 301,
+      "withinBudget": true
+    },
+    {
+      "id": "employees.save_form",
+      "value": 608.4,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 608.4287079999922,
+      "n": 1,
+      "budget": 913,
+      "withinBudget": true
+    },
+    {
+      "id": "payroll.calculate",
+      "value": 401.1,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 410,
+      "n": 3,
+      "budget": 602,
+      "withinBudget": true
+    },
+    {
+      "id": "payroll.dashboard_12_months",
+      "value": 613.7,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 614.9,
+      "n": 3,
+      "budget": 921,
+      "withinBudget": true
+    },
+    {
+      "id": "period.close_and_reopen",
+      "value": 529.7,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 529.7,
+      "n": 1,
+      "budget": 795,
+      "withinBudget": true
+    },
+    {
+      "id": "after_calculate.rss.app",
+      "value": 158,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 237,
+      "withinBudget": true
+    },
+    {
+      "id": "after_calculate.rss.pg",
+      "value": 91,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 137,
+      "withinBudget": true
+    },
+    {
+      "id": "backup.paiebak",
+      "value": 229.9,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 229.9,
+      "n": 1,
+      "budget": 345,
+      "withinBudget": true
+    },
+    {
+      "id": "backup.paiebak_size",
+      "value": 2.1,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 10,
+      "withinBudget": true
+    },
+    {
+      "id": "backup.restore",
+      "value": 898.6,
+      "unit": "ms",
+      "size": "5000",
+      "p95": 898.6,
+      "n": 1,
+      "budget": 1348,
+      "withinBudget": true
+    },
+    {
+      "id": "after_restore.rss.app",
+      "value": 223,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 335,
+      "withinBudget": true
+    },
+    {
+      "id": "after_restore.rss.pg",
+      "value": 123,
+      "unit": "MB",
+      "size": "5000",
+      "budget": 185,
+      "withinBudget": true
+    },
+    {
+      "id": "sync.initial_push_converge",
+      "value": 32.7,
+      "unit": "s",
+      "size": "2000",
+      "budget": 50,
+      "withinBudget": true
+    },
+    {
+      "id": "sync.events_per_s",
+      "value": 0.5,
+      "unit": "events/s",
+      "size": "2000",
+      "budgetless": true,
+      "events": 17
+    },
+    {
+      "id": "sync.upload_kbps",
+      "value": 127.7,
+      "unit": "KB/s",
+      "size": "2000",
+      "budgetless": true,
+      "uploadedKB": 4079,
+      "posts": 21,
+      "rateLimited": 14
+    },
+    {
+      "id": "sync.rate_limit_ratio",
+      "value": 1,
+      "unit": "ratio",
+      "size": "2000",
+      "budgetless": true
+    },
+    {
+      "id": "sync_sender.rss.app",
+      "value": 247,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 371,
+      "withinBudget": true
+    },
+    {
+      "id": "sync_sender.rss.pg",
+      "value": 85,
+      "unit": "MB",
+      "size": "2000",
+      "budget": 128,
+      "withinBudget": true
+    }
+  ]
+}

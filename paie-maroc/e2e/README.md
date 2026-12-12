@@ -73,6 +73,70 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
 | `specs/60-rebrand-migration.test.mjs` | a pre-rename `<config>/PaieMaroc` (cluster left running) is moved to `<config>/RadexPaieRH` on start; login, employee count and an edited record survive |
+| `specs/70-perf.test.mjs` | performance (only `make e2e-perf`, see below) |
+| `specs/80-resilience.test.mjs` | crashes, outages, soak (only `make e2e-resilience`, see below) |
+
+## Performance & résilience
+
+Two extra suites drive the same e2e build but are **not** part of `make e2e`
+(run.sh skips `*-perf` / `*-resilience` specs unless their name is given):
+
+```sh
+cd paie-maroc
+make e2e-perf                       # specs/70-perf.test.mjs (about 5 minutes + build)
+make e2e-resilience                 # specs/80-resilience.test.mjs (about 9.5 minutes + build, 5-minute soak included)
+SOAK_MINUTES=30 make e2e-resilience # longer soak (0 skips it)
+PERF_UPDATE_BUDGETS=1 make e2e-perf # re-derive budgets.json from this run (× 1.5)
+```
+
+Both use their own Go cache (`$TMPDIR/paie-gocache-perf`, deleted at the end),
+one browser, at most two app instances at a time, and accept the usual
+options (`E2E_KEEP`, `E2E_REUSE_BUILD`, `E2E_IGNORE_SWAP=1` to bypass the swap
+guard). Other knobs: `PERF_REPS` (repetitions, default 3), `PERF_SCALE`
+(dataset factor; by default 1, or 0.5 / 0.25 when less than 2.5 GB / 1.2 GB of
+memory is available — logged and written in the results), `E2E_PERF_RESULTS`
+(results dir).
+
+What is measured (`specs/70-perf.test.mjs`), with p50/p95 over the repetitions
+and the RSS of the app and of PostgreSQL (postmaster + backends):
+
+- cold start (app and cluster stopped → « Se connecter »; login → dashboard) at 0, 2000 and 5000 employees, first run (initdb);
+- employees page (first row, all rows, search, scroll to the end, open/save a record);
+- payroll: CalculatePayroll (2000 / 5000), ListPeriods, GetDashboard over 12 months, close/reopen, copy month, create a month;
+- navette: SaveNavetteBulk 2000 × 26, list, apply to payroll; grid render, 100 keyboard moves and a 2000 × 26 paste on the rows the grid shows (500: `ListNavette` is capped, the results say so);
+- 100 000 punches (seeded in SQL), journal page and month summary;
+- exports (SIMT500, ISO 20022, Sage i7, CNSS control, livre, CNSS e-BDS), livre PDF, payslips PDF and ZIP (500 / 2000), 100 HR documents;
+- `.paiebak` backup (time, size) and restore at 5000 employees;
+- sync: 2000-employee initial push through the local relay (convergence time, events/s, upload KB/s, token bucket check: accepted bytes ≤ 5 × rate + rate × t, Retry-After honoured);
+- UI: long tasks per page opened, interaction latency (Event Timing, per interaction, page opening included), JS heap (after a forced GC) and app RSS growth after visiting every page 10 times.
+
+Each run writes `perf/results/<date>-perf.json` and `.md` (`<date>-resilience.*` for the other suite) (a table with the
+budget, the previous run's value and the change in %; a same-day earlier run
+is kept as `<date>-perf.previous.json`). Budgets live in `perf/budgets.json`,
+keyed `<metric>@<dataset size>` so a scaled-down run is only compared with
+budgets of its own size; they were derived from the maximum of three
+calibration runs × 1.5 (floors 100 ms / 1 s / 10 MB; RSS varies by ±50 % between
+runs with Go's GC). Throughput, counts and ratios are recorded without budget. The last test fails when a budget is exceeded.
+
+`specs/80-resilience.test.mjs` (results in `perf/results/<date>-resilience.*`,
+one line per scenario: pass / fail / gap):
+
+| Scenario | Checks |
+| --- | --- |
+| kill -9 mid-save / mid-close-month (30 % and 70 % of its duration) / mid-CSV-import (12 000 rows) | restart works on the same data dir; no half-written record; a closed month has every snapshot; payroll totals unchanged; import keeps whole 5 000-row batches and a re-import completes |
+| power loss (app and postmaster killed) | stale `postmaster.pid` does not block the next start |
+| kill -9 PostgreSQL while the app runs | error text, app alive, whether it recovers without restart; restart recovers committed data |
+| two instances on one data dir; writer holding locks during a start | no corruption; start not blocked by row locks (schema DDL skipped) |
+| full export volume (8 MB RAM disk, `hdiutil`, detached in teardown; the data dir stays on the normal disk) and read-only data dir | readable error, no crash, no partial backup |
+| relay down / 800 ms latency / flapping / wrangler restarted / 429 with Retry-After (fault-injecting proxy `lib/proxy.mjs`) | offline queue grows then drains, convergence, no duplicates, retry not before Retry-After |
+| update server garbage / 500 / reset / never answers | error state, bindings stay fast, status shown in Paramètres |
+| soak (`SOAK_MINUTES`) | random edits, navette, navigation, dashboard; every 30 s: Mois & clôtures total = calculation = dashboard, no console error, SQL consistency, app RSS growth bounded |
+
+Helpers: `lib/perf.mjs` (timings, RSS, scaling, results/budgets), `lib/proxy.mjs`
+(HTTP + WebSocket proxy: down, latency, injected 429, bytes per instance),
+`seeder/` (Go, built by run.sh: bulk punches, one-site navette volume, a held
+writer transaction, SQL consistency facts; it only connects to the cluster of
+the data dir it is given).
 
 Known noise ignored by the console check: the Wails dev overlay error
 `Cannot read properties of null (reading 'nodes')`.

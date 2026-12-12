@@ -1,0 +1,521 @@
+{
+  "suite": "resilience",
+  "date": "2026-12-12T21:39:49.702Z",
+  "durationS": 550.1,
+  "host": {
+    "availableMemoryMB": 6180,
+    "swapUsedMB": 3131
+  },
+  "scale": 1,
+  "availableMemoryMBAtStart": 6210,
+  "soakMinutes": 5,
+  "outcomes": [
+    {
+      "scenario": "kill-mid-save",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "kill-mid-close",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "kill-mid-import",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "power-loss",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "kill-postgres-autorecover",
+      "result": "gap",
+      "detail": "PostgreSQL tué en mode processus : rien ne le relance tant que l'application n'est pas redémarrée"
+    },
+    {
+      "scenario": "kill-postgres-message",
+      "result": "gap",
+      "detail": "base arrêtée signalée comme « connexion requise » et session effacée (app.go:1316-1321 currentUser)"
+    },
+    {
+      "scenario": "kill-postgres-ui",
+      "result": "gap",
+      "detail": "écran d'erreur avec le message pgx anglais brut (« failed to connect to user=… »)"
+    },
+    {
+      "scenario": "kill-postgres",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "two-instances",
+      "result": "pass",
+      "detail": "pas de verrou d'instance : la seconde instance partage le même cluster (écritures sérialisées par PostgreSQL)"
+    },
+    {
+      "scenario": "schema-lock",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "disk-full-message",
+      "result": "gap",
+      "detail": "message système anglais non traduit : création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device"
+    },
+    {
+      "scenario": "disk-full",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "read-only",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "relay-down",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "relay-slow",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "relay-flapping",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "relay-restart",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "relay-429",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "update-garbage",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "update-500",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "update-down",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "update-slow-timeout",
+      "result": "gap",
+      "detail": "aucun délai court sur le manifeste (http.Client Timeout 30 min, internal/updater/client.go:41) : « Recherche… » reste affiché"
+    },
+    {
+      "scenario": "update-slow",
+      "result": "pass",
+      "detail": ""
+    },
+    {
+      "scenario": "demo-hire-dates",
+      "result": "gap",
+      "detail": "4/300 salariés de démo embauchés après 2026-10 mais présents dans le mois : SavePeriodEmployee les refuse"
+    },
+    {
+      "scenario": "soak",
+      "result": "pass",
+      "detail": ""
+    }
+  ],
+  "previousRun": null,
+  "notes": [],
+  "violations": [],
+  "metrics": [
+    {
+      "id": "crash.saves_committed_before_kill",
+      "value": 213,
+      "unit": "count",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.kill-mid-save",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "crash.close_ms",
+      "value": 123.3,
+      "unit": "ms",
+      "size": "1000",
+      "statuses": "draft,draft"
+    },
+    {
+      "id": "scenario.kill-mid-close",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "crash.import_rows_committed_before_kill",
+      "value": 5000,
+      "unit": "rows",
+      "size": "-",
+      "budgetless": true,
+      "finishedBeforeKill": false
+    },
+    {
+      "id": "scenario.kill-mid-import",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "crash.restart_after_power_loss",
+      "value": 1029.9,
+      "unit": "ms",
+      "size": "1000"
+    },
+    {
+      "id": "scenario.power-loss",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "pgkill.error_message",
+      "value": "connexion requise",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "pgkill.ui_text",
+      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH vérification des comptes: failed to connect to `user=paiemaroc database=paiemaroc`: 127.0.0.1:59580 (127.0.0.1):",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "pgkill.recovers_without_restart",
+      "value": "non",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.kill-postgres-autorecover",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "PostgreSQL tué en mode processus : rien ne le relance tant que l'application n'est pas redémarrée"
+    },
+    {
+      "id": "scenario.kill-postgres-message",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "base arrêtée signalée comme « connexion requise » et session effacée (app.go:1316-1321 currentUser)"
+    },
+    {
+      "id": "scenario.kill-postgres-ui",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "écran d'erreur avec le message pgx anglais brut (« failed to connect to user=… »)"
+    },
+    {
+      "id": "scenario.kill-postgres",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "twoinstances.second_ready",
+      "value": 399.6,
+      "unit": "ms",
+      "size": "1000"
+    },
+    {
+      "id": "scenario.two-instances",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": "pas de verrou d'instance : la seconde instance partage le même cluster (écritures sérialisées par PostgreSQL)"
+    },
+    {
+      "id": "schemalock.start_with_writer_busy",
+      "value": 363.3,
+      "unit": "ms",
+      "size": "1000"
+    },
+    {
+      "id": "scenario.schema-lock",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "diskfull.backup_error",
+      "value": "création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "diskfull.pdf_error",
+      "value": "écriture du fichier: open /Volumes/PaieE2EFull14520/bulletins.pdf: no space left on device",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.disk-full-message",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "message système anglais non traduit : création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device"
+    },
+    {
+      "id": "scenario.disk-full",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "readonly.error",
+      "value": "démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res-readonly/data/postgres: permission denied",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "readonly.ui_text",
+      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res-",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.read-only",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "relay.offline_queue",
+      "value": 20,
+      "unit": "changes",
+      "size": "-",
+      "budgetless": true,
+      "state": "error"
+    },
+    {
+      "id": "relay.converge_after_outage",
+      "value": 7105.3,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "scenario.relay-down",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "relay.converge_slow",
+      "value": 2061,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "scenario.relay-slow",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "relay.converge_after_flapping",
+      "value": 36377.5,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "scenario.relay-flapping",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "relay.converge_after_restart",
+      "value": 75689.7,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "scenario.relay-restart",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "relay.converge_after_429",
+      "value": 3078.2,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "relay.min_gap_after_429",
+      "value": 3005,
+      "unit": "ms",
+      "size": "-",
+      "budgetless": true,
+      "attempts": 4
+    },
+    {
+      "id": "scenario.relay-429",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "update.garbage_state",
+      "value": "error: manifeste de mise à jour non signé ou altéré",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.update-garbage",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "update.http500_state",
+      "value": "error: serveur de mises à jour: 500 Internal Server Error (stable/manifest.json)",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.update-500",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "update.down_state",
+      "value": "error: serveur de mises à jour injoignable: Get \"http://127.0.0.1:60028/stable/manifest.json\": EOF",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.update-down",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "update.binding_latency_during_hang",
+      "value": 12.5,
+      "unit": "ms",
+      "size": "-"
+    },
+    {
+      "id": "update.state_after_17s_hang",
+      "value": "checking",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.update-slow-timeout",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "aucun délai court sur le manifeste (http.Client Timeout 30 min, internal/updater/client.go:41) : « Recherche… » reste affiché"
+    },
+    {
+      "id": "update.ui_status",
+      "value": "Mises à jour Version installée : — · Dernière recherche : jamais © 2026 Radex. Tous droits réservés. · Licences tierces Disponible dans l’application bureau. Re",
+      "unit": "text",
+      "size": "-",
+      "budgetless": true
+    },
+    {
+      "id": "scenario.update-slow",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    },
+    {
+      "id": "scenario.demo-hire-dates",
+      "value": "gap",
+      "unit": "result",
+      "size": "-",
+      "detail": "4/300 salariés de démo embauchés après 2026-10 mais présents dans le mois : SavePeriodEmployee les refuse"
+    },
+    {
+      "id": "soak.actions",
+      "value": 2473,
+      "unit": "count",
+      "size": "-",
+      "budgetless": true,
+      "minutes": 5
+    },
+    {
+      "id": "soak.app_rss_growth",
+      "value": 0,
+      "unit": "MB",
+      "size": "-",
+      "first": 249,
+      "last": 130,
+      "max": 249
+    },
+    {
+      "id": "soak.pg_rss_growth",
+      "value": 0,
+      "unit": "MB",
+      "size": "-",
+      "first": 70,
+      "last": 61,
+      "max": 72
+    },
+    {
+      "id": "scenario.soak",
+      "value": "pass",
+      "unit": "result",
+      "size": "-",
+      "detail": ""
+    }
+  ]
+}

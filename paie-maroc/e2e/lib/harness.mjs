@@ -89,6 +89,23 @@ export async function stopProcess(child, timeout = 10000) {
   }
 }
 
+/** Port recorded by the app in <dataDir>/postgres/pg-credentials.json (0 if none). */
+export function storedPgPort(dataDir) {
+  try {
+    return JSON.parse(readFileSync(join(dataDir, "postgres", "pg-credentials.json"), "utf8")).port || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function postmasterPid(pgdata) {
+  try {
+    return Number(readFileSync(join(pgdata, "postmaster.pid"), "utf8").split("\n")[0]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function pgStop(pgdata) {
   if (!existsSync(join(pgdata, "postmaster.pid"))) return;
   spawnSync(join(PG_BIN, "pg_ctl"), ["-D", pgdata, "-m", "fast", "-w", "-t", "30", "stop"], { stdio: "ignore" });
@@ -115,10 +132,15 @@ const openPages = new Set();
  * options.bundle: run the binary from <dir>/Radex Paie & RH.app/Contents/MacOS (updater swap layout).
  * options.configDir: no data-dir override; the app resolves (and migrates)
  *   <configDir>/PaieMaroc → <configDir>/RadexPaieRH like a real installation.
+ * options.dataDir: use this data dir (e.g. another instance's, or a restart of
+ *   a stopped one) instead of <run>/<name>/data. An existing cluster keeps the
+ *   port stored in its pg-credentials.json.
+ * options.keepPostgres: stop() leaves the cluster running (shared data dir).
+ * options.servePoll: poll interval (ms) while waiting for the dev server (perf: 25).
  */
-export async function startInstance(name, { env = {}, prepare, bundle = false, configDir } = {}) {
+export async function startInstance(name, { env = {}, prepare, bundle = false, configDir, dataDir: sharedDataDir, keepPostgres = false, servePoll = 250 } = {}) {
   const root = join(RUN_DIR, name);
-  const dataDir = configDir ? join(configDir, "RadexPaieRH") : join(root, "data");
+  const dataDir = configDir ? join(configDir, "RadexPaieRH") : (sharedDataDir || join(root, "data"));
   const dialogs = join(root, "dialogs");
   if (!configDir) mkdirSync(dataDir, { recursive: true });
   mkdirSync(dialogs, { recursive: true });
@@ -132,7 +154,7 @@ export async function startInstance(name, { env = {}, prepare, bundle = false, c
     if (!existsSync(exe)) linkSync(BIN, exe);
   }
   const port = await freePort();
-  const pgPort = await freePort();
+  const pgPort = storedPgPort(dataDir) || await freePort();
   const pgdata = join(dataDir, "postgres", "pgdata");
   appendFileSync(PGDATAS, pgdata + "\n");
   if (configDir) appendFileSync(PGDATAS, join(configDir, "PaieMaroc", "postgres", "pgdata") + "\n");
@@ -179,13 +201,24 @@ export async function startInstance(name, { env = {}, prepare, bundle = false, c
     async stop() {
       for (const view of [...openPages].filter((v) => v.instance === instance)) await view.close();
       await stopProcess(child);
-      pgStop(pgdata);
+      if (!keepPostgres) pgStop(pgdata);
     },
+    /** kill -9 of the app process (PostgreSQL keeps running, as after a crash). */
+    async kill() {
+      if (child.exitCode === null && !child.signalCode) {
+        const exited = new Promise((resolve) => child.once("exit", resolve));
+        child.kill("SIGKILL"); // before closing the pages: in-flight calls die with the process
+        await exited;
+      }
+      for (const view of [...openPages].filter((v) => v.instance === instance)) await view.close();
+    },
+    /** PID of the postmaster (first line of postmaster.pid), or 0. */
+    postmasterPid: () => postmasterPid(pgdata),
   };
   child.once("exit", (code, signal) => {
     if (code && code !== 0) console.error(`[${name}] a quitté (code ${code ?? signal}) — voir ${logFile}`);
   });
-  await waitFor(`${name} sert ${url}`, async () => (await fetch(url)).ok, { timeout: 60000 });
+  await waitFor(`${name} sert ${url}`, async () => (await fetch(url)).ok, { timeout: 60000, interval: servePoll });
   return instance;
 }
 

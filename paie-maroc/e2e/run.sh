@@ -16,6 +16,7 @@ if [ "${1:-}" = "--cleanup" ]; then
     for pidfile in "$run"/pids/*.pid; do
       [ -f "$pidfile" ] && { pkill -TERM -P "$(cat "$pidfile")" 2>/dev/null; kill -TERM "$(cat "$pidfile")" 2>/dev/null; }
     done
+    [ -f "$run/ramdisks.list" ] && while read -r dev; do hdiutil detach "$dev" -force >/dev/null 2>&1; done < "$run/ramdisks.list"
     [ -f "$run/pgdata.list" ] && while read -r pgdata; do
       [ -f "$pgdata/postmaster.pid" ] && "$PAIEMAROC_PG_BIN/pg_ctl" -D "$pgdata" -m fast -w -t 30 stop >/dev/null 2>&1
     done < "$run/pgdata.list"
@@ -31,6 +32,7 @@ BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"
 export E2E_BIN="$BUILD_DIR/bin/RadexPaieRH"
 export E2E_ASSETS="$BUILD_DIR/dist"
 export E2E_UPDATESERVER="$BUILD_DIR/bin/updateserver"
+export E2E_SEEDER="$BUILD_DIR/bin/seeder"
 STATUS=1
 
 cleanup() {
@@ -43,6 +45,10 @@ cleanup() {
     # wrangler/workerd children
     pkill -TERM -P "$pid" 2>/dev/null
   done
+  # RAM disks of the resilience spec (disk-full scenario).
+  [ -f "$E2E_RUN_DIR/ramdisks.list" ] && while read -r dev; do
+    hdiutil detach "$dev" -force >/dev/null 2>&1
+  done < "$E2E_RUN_DIR/ramdisks.list"
   if [ -f "$E2E_RUN_DIR/pgdata.list" ]; then
     while read -r pgdata; do
       [ -f "$pgdata/postmaster.pid" ] && "$PAIEMAROC_PG_BIN/pg_ctl" -D "$pgdata" -m fast -w -t 30 stop >/dev/null 2>&1
@@ -83,12 +89,21 @@ if [ -z "$REUSE" ]; then
   [ -n "$placeholder" ] && rm -rf "$placeholder"
   [ -x "$E2E_BIN" ] || exit 1
   (cd "$ROOT" && go build -o "$E2E_UPDATESERVER" ./e2e/updateserver) || exit 1
+  (cd "$ROOT" && go build -o "$E2E_SEEDER" ./e2e/seeder) || exit 1
 fi
 (cd "$E2E_DIR" && [ -d node_modules/playwright-core ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund) || exit 1
 (cd "$E2E_DIR/../../relay" && [ -d node_modules/wrangler ] || npm ci --no-audit --no-fund) || exit 1
 
 started=$(date +%s)
-specs=("$E2E_DIR"/specs/*${1:-}*.test.mjs)
+# The perf and resilience specs (7x/8x) only run when asked for by name
+# (make e2e-perf / make e2e-resilience), never in the default suite.
+specs=()
+for spec in "$E2E_DIR"/specs/*${1:-}*.test.mjs; do
+  case "$(basename "$spec")" in
+    *-perf.test.mjs|*-resilience.test.mjs) [ -n "${1:-}" ] || continue ;;
+  esac
+  specs+=("$spec")
+done
 (cd "$E2E_DIR" && node --test --test-concurrency=1 --test-reporter=spec "${specs[@]}")
 STATUS=$?
 echo "e2e: finished in $(( $(date +%s) - started ))s (status $STATUS)"
