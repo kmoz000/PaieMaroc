@@ -29,16 +29,14 @@ jobs:
         id: secrets
         shell: bash
         env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         working-directory: .
         run: |
-          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
+          if [ -n "$PUBLISH_TOKEN" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Secrets R2_* ou UPDATE_SIGNING_KEY absents : re-signature ignorée."
+            echo "::notice::Secrets PUBLISH_TOKEN ou UPDATE_SIGNING_KEY absents : re-signature ignorée."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -81,13 +79,6 @@ jobs:
         if: steps.fetch.outputs.found == 'true'
         shell: bash
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
         run: |
-          aws s3 cp "$RUNNER_TEMP/manifest.resigned.json" "s3://$UPDATE_BUCKET/stable/manifest.json" \
-            --endpoint-url "$R2_ENDPOINT" --no-progress \
-            --cache-control "no-cache" --content-type "application/json"
+          scripts/r2put.sh file "$RUNNER_TEMP/manifest.resigned.json" stable/manifest.json "no-cache"

@@ -593,19 +593,17 @@ jobs:
         id: gate
         working-directory: .
         env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         shell: bash
         run: |
           if [ "$PUBLISH" != "true" ]; then
             echo "::notice::Essai (dry run) : publication des mises à jour ignorée."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-          elif [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
+          elif [ -n "$PUBLISH_TOKEN" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Secrets R2_* ou UPDATE_SIGNING_KEY absents : publication des mises à jour ignorée."
+            echo "::notice::Secrets PUBLISH_TOKEN ou UPDATE_SIGNING_KEY absents : publication des mises à jour ignorée."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -694,22 +692,13 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
         run: |
           set -euo pipefail
           dist="$RUNNER_TEMP/dist"
           # Versioned files first (immutable), the manifest that points to them last.
-          aws s3 cp "$dist/releases" "s3://$UPDATE_BUCKET/releases" --recursive \
-            --endpoint-url "$R2_ENDPOINT" --no-progress \
-            --cache-control "public, max-age=31536000, immutable"
-          aws s3 cp "$dist/stable/manifest.json" "s3://$UPDATE_BUCKET/stable/manifest.json" \
-            --endpoint-url "$R2_ENDPOINT" --no-progress \
-            --cache-control "no-cache" --content-type "application/json"
+          scripts/r2put.sh tree "$dist/releases" releases "public, max-age=31536000, immutable"
+          scripts/r2put.sh file "$dist/stable/manifest.json" stable/manifest.json "no-cache"
 
   downloads:
     name: Publier les téléchargements (paie-dl.radex.ma)
@@ -723,7 +712,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: paie-maroc/build/windows/RadexPaieRH.cer
+          sparse-checkout: |
+            paie-maroc/build/windows/RadexPaieRH.cer
+            paie-maroc/scripts/r2put.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -829,18 +820,16 @@ jobs:
       - name: Vérifier la configuration de publication
         id: gate
         env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
         shell: bash
         run: |
           if [ "$PUBLISH" != "true" ]; then
             echo "::notice::Essai (dry run) : téléchargements non publiés (voir l'artefact paie-rh-downloads)."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-          elif [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ]; then
+          elif [ -n "$PUBLISH_TOKEN" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Secrets R2_* absents : publication des téléchargements ignorée."
+            echo "::notice::Secret PUBLISH_TOKEN absent : publication des téléchargements ignorée."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -848,31 +837,13 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         shell: bash
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
           tree="$RUNNER_TEMP/paie-rh"
-          content_type() {
-            case "$1" in
-              *.msix) echo "application/msix" ;;
-              *.appinstaller) echo "application/appinstaller" ;;
-              *.cer) echo "application/pkix-cert" ;;
-              *.exe) echo "application/vnd.microsoft.portable-executable" ;;
-              *.dmg) echo "application/x-apple-diskimage" ;;
-              *.deb) echo "application/vnd.debian.binary-package" ;;
-              *.txt) echo "text/plain; charset=utf-8" ;;
-              *) echo "application/octet-stream" ;;
-            esac
-          }
-          put() { # put <file> <key> <cache-control>
-            aws s3 cp "$1" "s3://$UPDATE_BUCKET/$2" --endpoint-url "$R2_ENDPOINT" --no-progress \
-              --cache-control "$3" --content-type "$(content_type "$1")"
+          put() { # put <file> <key> <cache-control> (content type set by the publish Worker)
+            paie-maroc/scripts/r2put.sh file "$1" "$2" "$3"
           }
           # Immutable versioned copies first, then latest/ (the .appinstaller,
           # which points to the versioned package, last of all).
