@@ -117,7 +117,7 @@ describe("static pages and headers", () => {
   });
 
   it("serves every main page", async () => {
-    for (const path of ["/fonctionnalites/", "/telecharger/", "/tarifs/", "/support/", "/faq/", "/contact/", "/confidentialite/", "/conditions/", "/mentions-legales/", "/securite/", "/changelog/"]) {
+    for (const path of ["/fonctionnalites/", "/telecharger/", "/support/", "/faq/", "/contact/", "/confidentialite/", "/conditions/", "/mentions-legales/", "/securite/", "/changelog/"]) {
       const res = await exports.default.fetch(`${ORIGIN}${path}`);
       expect(res.status, path).toBe(200);
       await res.arrayBuffer();
@@ -159,6 +159,23 @@ describe("static pages and headers", () => {
     const html = await res.text();
     expect(html).not.toContain("data-sitekey");
     expect(html).toContain('data-disabled="true"');
+  });
+
+  it("redirects the retired /tarifs page to /contact/ (301)", async () => {
+    for (const path of ["/tarifs", "/tarifs/"]) {
+      const res = await exports.default.fetch(`${ORIGIN}${path}`, { redirect: "manual" });
+      expect(res.status, path).toBe(301);
+      expect(res.headers.get("location")).toBe("/contact/");
+      expect(res.headers.get("strict-transport-security")).toBeTruthy();
+    }
+  });
+
+  it("publishes no placeholder text", async () => {
+    for (const path of ["/", "/contact/", "/support/", "/faq/", "/confidentialite/", "/conditions/", "/mentions-legales/"]) {
+      const html = await (await exports.default.fetch(`${ORIGIN}${path}`)).text();
+      expect(html, path).not.toMatch(/À COMPLÉTER|class="placeholder"|\{\{/);
+      expect(html, path).not.toContain('href="/tarifs/"');
+    }
   });
 
   it("rejects writes outside the API", async () => {

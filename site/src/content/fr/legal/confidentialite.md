@@ -18,11 +18,11 @@ Cette politique explique quelles données personnelles sont traitées lorsque vo
 
 ## 1. Responsable du traitement {#responsable}
 
-{{companyName}}, {{legalForm}} au capital de {{capital}}, dont le siège est situé {{address}}, immatriculée au registre du commerce sous le n° {{rc}}, ICE {{ice}} (« **Radex** », « nous »).
+{{companyName|Radex}}{{#if legalForm}}, {{legalForm}}{{/if}}{{#if capital}} au capital de {{capital}}{{/if}}, dont le siège est situé {{address}}{{#if rc}}, immatriculée au registre du commerce sous le n° {{rc}}{{/if}}{{#if ice}}, ICE {{ice}}{{/if}} (« **Radex** », « nous »).
 
 Contact pour toute question relative à vos données : [karim@radex.ma](mailto:karim@radex.ma).
 
-Déclaration / autorisation auprès de la Commission nationale de contrôle de la protection des données à caractère personnel (CNDP) : {{cndp}}.
+{{#if cndp}}Déclaration / autorisation auprès de la Commission nationale de contrôle de la protection des données à caractère personnel (CNDP) : {{cndp}}.{{/if}}
 
 ## 2. Données traitées par l’application {#application}
 
@@ -55,7 +55,7 @@ Le relais traite et conserve les **métadonnées** nécessaires à son fonctionn
 
 **Finalité :** fournir le service de synchronisation et de sauvegarde, et le protéger contre les abus. **Base :** l’exécution du service demandé (contrat) et notre intérêt légitime à sécuriser le service.
 
-**Conservation :** les données d’un groupe sont conservées tant que le groupe est actif. Les sauvegardes automatiques sont limitées aux 7 plus récentes ; les sauvegardes manuelles sont conservées jusqu’à leur suppression par le propriétaire ou un administrateur du groupe. Sur demande du propriétaire du groupe, ou après {{relayRetention}} d’inactivité, le groupe et ses données chiffrées sont supprimés. Les compteurs anti-abus hachés sont purgés au fil de l’eau, dès que leur fenêtre (une heure ou un jour) est dépassée.
+**Conservation :** les données d’un groupe sont conservées tant que le groupe est actif. Les sauvegardes automatiques sont limitées aux 7 plus récentes ; les sauvegardes manuelles sont conservées jusqu’à leur suppression par le propriétaire ou un administrateur du groupe. Sur demande du propriétaire du groupe{{#if relayRetention}}, ou après {{relayRetention}} d’inactivité{{/if}}, le groupe et ses données chiffrées sont supprimés. Les compteurs anti-abus hachés sont purgés au fil de l’eau, dès que leur fenêtre (une heure ou un jour) est dépassée.
 
 ### 2.4 Préférences locales
 
@@ -76,7 +76,7 @@ Lorsque vous nous écrivez, nous traitons votre nom, votre adresse e-mail, le no
 - **Finalité :** répondre à votre demande et, le cas échéant, assurer le suivi commercial ou le support. **Base :** votre consentement et les mesures précontractuelles prises à votre demande.
 - **Acheminement :** le message est transmis par e-mail à l’équipe Radex via Cloudflare Email Routing ; il **n’est pas stocké** sur le site.
 - **Protection anti-robot :** le formulaire utilise Cloudflare Turnstile, qui analyse des signaux techniques du navigateur pour distinguer un humain d’un robot, sans cookie publicitaire. Votre adresse IP est utilisée, de façon transitoire, pour limiter le nombre d’envois.
-- **Conservation :** les échanges sont conservés {{contactRetention}} à compter du dernier contact, puis supprimés, sauf relation contractuelle en cours.
+- **Conservation :** les échanges sont conservés {{#if contactRetention}}{{contactRetention}} à compter du dernier contact{{else}}pendant la durée nécessaire au traitement de votre demande et au suivi de la relation qui en découle{{/if}}, puis supprimés, sauf relation contractuelle en cours ou obligation légale de conservation.
 
 ## 4. Destinataires et sous-traitants {#destinataires}
 
@@ -85,11 +85,11 @@ Vos données ne sont **jamais vendues ni louées**. Elles ne sont accessibles qu
 | Sous-traitant | Service | Données |
 |---|---|---|
 | Cloudflare, Inc. (États-Unis) | Hébergement du site, du relais (Workers, Durable Objects, D1, R2), des téléchargements et des mises à jour ; acheminement des e-mails ; Turnstile | Journaux techniques, métadonnées du relais, données chiffrées, messages du formulaire |
-| {{mailProvider}} | Messagerie de karim@radex.ma | Messages du formulaire et correspondance |
+{{#if mailProvider}}| {{mailProvider}} | Messagerie de karim@radex.ma | Messages du formulaire et correspondance |{{/if}}
 
 ## 5. Transferts hors du Maroc {#transferts}
 
-Cloudflare exploite un réseau mondial ; certaines données (journaux techniques, métadonnées et données chiffrées du relais, messages de contact) peuvent être traitées hors du Maroc, notamment aux États-Unis et dans l’Union européenne. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi 09-08 ({{cndpTransfer}}) et, pour les personnes situées dans l’Union européenne, par les clauses contractuelles types de la Commission européenne souscrites par Cloudflare.
+Cloudflare exploite un réseau mondial ; certaines données (journaux techniques, métadonnées et données chiffrées du relais, messages de contact) peuvent être traitées hors du Maroc, notamment aux États-Unis et dans l’Union européenne. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi 09-08{{#if cndpTransfer}} ({{cndpTransfer}}){{/if}} et, pour les personnes situées dans l’Union européenne, par les clauses contractuelles types de la Commission européenne souscrites par Cloudflare.
 
 Les données de paie, elles, ne quittent pas vos postes ; lorsqu’elles transitent par le relais, elles sont chiffrées et illisibles pour Radex comme pour Cloudflare.
 
@@ -117,4 +117,4 @@ Nous pouvons mettre à jour cette politique, notamment lors de l’ajout d’une
 
 ## 10. Contact {#contact-dpo}
 
-{{companyName}} — {{address}} — [karim@radex.ma](mailto:karim@radex.ma)
+{{companyName|Radex}} — {{address}} — {{phone}} — [karim@radex.ma](mailto:karim@radex.ma)

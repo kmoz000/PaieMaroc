@@ -8,13 +8,12 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { marked } from "marked";
-import { LEGAL, SITE } from "../config/site.mjs";
+import { LEGAL, SITE, isSet } from "../config/site.mjs";
 import { LATEST_VERSION } from "../src/content/fr/changelog.mjs";
 import download from "../src/content/fr/pages/download.mjs";
 import features from "../src/content/fr/pages/features.mjs";
 import home from "../src/content/fr/pages/home.mjs";
 import { changelog, contact, contactResult, faq, notFound, security } from "../src/content/fr/pages/misc.mjs";
-import pricing from "../src/content/fr/pages/pricing.mjs";
 import support from "../src/content/fr/pages/support.mjs";
 import strings from "../src/content/fr/strings.mjs";
 import { h } from "../src/templates/helpers.mjs";
@@ -42,11 +41,37 @@ for (const [key, rel] of Object.entries({ css: "assets/site.css", theme: "assets
 }
 
 // 3. Markdown legal pages.
-function placeholders(text) {
-  return text.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    if (!(key in LEGAL)) throw new Error(`Unknown placeholder {{${key}}}`);
-    const value = LEGAL[key];
-    return value.startsWith("[À COMPLÉTER") ? `<span class="placeholder">${h(value)}</span>` : h(value);
+// Legal Markdown templating:
+//   {{key}}                    value of LEGAL[key]; the build fails if it is unset
+//   {{key|fallback}}           value, or the fallback text when unset
+//   {{#if key}}…{{else}}…{{/if}}  keep the first part only when LEGAL[key] is set
+// Unset fields are null, so clauses that depend on them simply disappear.
+function legalField(key) {
+  if (!(key in LEGAL)) throw new Error(`Unknown legal field {{${key}}}`);
+  return LEGAL[key];
+}
+function conditionals(text) {
+  const re = /\{\{#if (\w+)\}\}((?:(?!\{\{#if )[\s\S])*?)(?:\{\{else\}\}((?:(?!\{\{#if )[\s\S])*?))?\{\{\/if\}\}/g;
+  let prev;
+  do {
+    prev = text;
+    text = text.replace(re, (match, key, yes, no = "", offset, all) => {
+      const out = isSet(legalField(key)) ? yes : no;
+      const wholeLine = (offset === 0 || all[offset - 1] === "\n") && all[offset + match.length] === "\n";
+      return out === "" && wholeLine ? "\u0000" : out;
+    });
+    // A whole-line block that rendered empty leaves no blank line behind.
+    text = text.replace(/^\u0000\n/gm, "");
+  } while (text !== prev);
+  if (/\{\{[#/]|\{\{else\}\}/.test(text)) throw new Error("Unbalanced {{#if}} block");
+  return text;
+}
+function placeholders(text, file) {
+  return conditionals(text).replace(/\{\{(\w+)(?:\|([^}]*))?\}\}/g, (_, key, fallback) => {
+    const value = legalField(key);
+    if (isSet(value)) return h(value);
+    if (fallback !== undefined) return h(fallback);
+    throw new Error(`${file}: {{${key}}} is unset — wrap it in {{#if ${key}}}…{{/if}} or give a fallback`);
   });
 }
 
@@ -55,11 +80,11 @@ function markdownPage(file) {
   const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!m) throw new Error(`Missing front matter: ${file}`);
   const meta = Object.fromEntries(m[1].split("\n").map((l) => [l.slice(0, l.indexOf(":")).trim(), l.slice(l.indexOf(":") + 1).trim()]));
-  const md = m[2].replace(/^(#{2,6}) (.+?) \{#([\w-]+)\}$/gm, (_, hashes, text, id) => {
+  const md = placeholders(m[2], path.basename(file)).replace(/^(#{2,6}) (.+?) \{#([\w-]+)\}$/gm, (_, hashes, text, id) => {
     const n = hashes.length;
     return `<h${n} id="${id}">${marked.parseInline(text)}</h${n}>`;
   });
-  let html = placeholders(marked.parse(md, { gfm: true }));
+  let html = marked.parse(md, { gfm: true });
   html = html.replace(/<table>/g, '<div class="table-scroll"><table>').replace(/<\/table>/g, "</table></div>");
   const toc = [...html.matchAll(/<h2 id="([\w-]+)">(.*?)<\/h2>/g)];
   const tocHtml = toc.length > 3 ? `<nav class="toc" aria-label="Sommaire"><ul>${toc.map(([, id, t]) => `<li><a href="#${id}">${t}</a></li>`).join("")}</ul></nav>` : "";
@@ -105,7 +130,6 @@ const pages = [
   home(ctx),
   features(ctx),
   download(ctx),
-  pricing(ctx),
   support(ctx),
   faq(ctx),
   contact(ctx),
@@ -121,6 +145,8 @@ const pages = [
 const problems = [];
 for (const page of pages) {
   const html = layout(page, ctx);
+  // No placeholder text may ever be published.
+  if (/\[À COMPLÉTER|class="placeholder"|\{\{/.test(html)) problems.push(`${page.path}: placeholder text`);
   // CSP guard: no inline style attributes or inline scripts (JSON-LD excepted).
   if (/\sstyle\s*=/.test(html)) problems.push(`${page.path}: inline style attribute`);
   for (const [tag] of html.matchAll(/<script(?![^>]*\bsrc=)(?![^>]*application\/ld\+json)[^>]*>/g)) problems.push(`${page.path}: inline script ${tag}`);

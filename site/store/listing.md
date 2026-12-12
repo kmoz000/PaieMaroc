@@ -188,7 +188,6 @@ Partner Center limits at the time of writing; re-check them in the form.
 | Product declarations | ☐ uses Cortana · ☐ Xbox · ☐ accessibility tested (tick only after an audit) · ☑ **This app depends on non-Microsoft drivers or NT services** — it registers a local PostgreSQL Windows service (`RadexPaieRHDB`) on first run (UAC prompt). · ☐ allows users to make purchases (no in-app purchase). Leave the other declarations at their defaults. |
 | System requirements | Minimum: Windows 10 1903+, x64, 4 GB RAM, Internet optional; Recommended: 8 GB RAM |
 | Markets | Morocco at minimum (all markets possible: the UI is French) |
-| Pricing | Free (proprietary licence, EULA at https://paie.radex.ma/conditions/) |
 | Languages | Package declares `fr-FR`; listings fr-FR (primary) and en-US |
 
 ## 4. Age rating (IARC questionnaire)
@@ -265,4 +264,10 @@ Paste into **Submission options › Notes for certification**:
 - [ ] WebView2: the Store package does not install it; Windows 11 has it, Windows 10 may need it — mention in the description (done) or bundle the bootstrapper.
 - [ ] Re-capture screenshots with the new name; run `npm run images`.
 - [ ] Publish the site (privacy policy URL must be live before submission).
-- [ ] Fill the legal placeholders on the site (`site/README.md` lists them).
+- [ ] Optionally fill the remaining legal identity fields on the site (`site/README.md` lists them; unset ones are omitted, not shown empty).
+
+## 8. To fill in Partner Center (not part of the pasted text)
+
+- **Pricing and availability:** price tier (free or paid) and markets — not decided; the website publishes no prices (offers on request via https://paie.radex.ma/contact/).
+- **Product identity:** the `Identity Name` / `Publisher` values assigned when the name is reserved.
+- **Seller / company details** in the Partner Center account (legal name, address, tax profile) — these come from the account, not from this kit.

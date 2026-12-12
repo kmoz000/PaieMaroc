@@ -1,11 +1,12 @@
 // FAQ, contact (+ result pages), security, changelog and 404.
 
-import { LEGAL, SITE } from "../../../../config/site.mjs";
+import { LEGAL, SITE, isSet } from "../../../../config/site.mjs";
 import { h } from "../../../templates/helpers.mjs";
 import { CHANGELOG } from "../changelog.mjs";
 import { FAQ, faqText } from "../faq.mjs";
 
-const ph = (v) => (v.startsWith("[À COMPLÉTER") ? `<span class="placeholder">${h(v)}</span>` : h(v));
+const optional = (label, value, html = h(value)) => (isSet(value) ? `${label} : ${html}<br>` : "");
+const tel = (v) => `<a href="tel:${v.replace(/[^+\d]/g, "")}">${h(v)}</a>`;
 
 const head = (crumb, title, lead) => `
 <header class="page-head">
@@ -31,7 +32,7 @@ export function faq() {
       g.items.map((it) => ({ "@type": "Question", name: it.q, acceptedAnswer: { "@type": "Answer", text: faqText(it.a) } })),
     ),
   };
-  const body = `${head("FAQ", "Questions fréquentes", `${count} réponses sur l’installation, les données, la conformité, le multi-sites et les tarifs.`)}
+  const body = `${head("FAQ", "Questions fréquentes", `${count} réponses sur l’installation, les données, la conformité, le multi-sites et l’offre.`)}
 <div class="section"><div class="narrow">
   <nav class="toc" aria-label="Rubriques"><ol>${FAQ.map((g) => `<li><a href="#${g.id}">${h(g.title)}</a></li>`).join("")}</ol></nav>
   ${groups}
@@ -40,7 +41,7 @@ export function faq() {
   return {
     path: "/faq/",
     title: "Questions fréquentes (FAQ)",
-    description: "Installation, avertissements SmartScreen et Gatekeeper, certificat, emplacement des données, sauvegardes, CNSS, banques, multi-sites, mises à jour et tarifs.",
+    description: "Installation, avertissements SmartScreen et Gatekeeper, certificat, emplacement des données, sauvegardes, CNSS, banques, multi-sites, mises à jour et licence.",
     body,
     jsonLd: [ld],
     priority: "0.8",
@@ -87,7 +88,7 @@ export function contact() {
     <h2 id="direct" class="feature-title">Contact direct</h2>
     <p>E-mail : <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a></p>
     <p>Sécurité : <a href="/securite/">signalement de vulnérabilité</a></p>
-    <p class="muted small">Adresse : ${ph(LEGAL.address)}<br>Téléphone : ${ph(LEGAL.phone)}</p>
+    <p class="muted small">${optional("Adresse", LEGAL.address)}${isSet(LEGAL.phone) ? optional("Téléphone", LEGAL.phone, tel(LEGAL.phone)) : ""}</p>
     <hr>
     <p class="small muted">Les données de ce formulaire sont transmises par e-mail à l’équipe Radex et ne sont utilisées que pour vous répondre. Elles ne sont ni stockées sur ce site ni cédées à des tiers.</p>
   </aside>

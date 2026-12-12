@@ -6,16 +6,18 @@ path: /mentions-legales/
 
 ## Éditeur du site {#editeur}
 
-- **Raison sociale :** {{companyName}}
-- **Forme juridique et capital :** {{legalForm}}, capital de {{capital}}
-- **Siège social :** {{address}}
-- **Registre du commerce :** {{rc}}
-- **ICE :** {{ice}}
-- **Identifiant fiscal (IF) :** {{ifNumber}}
-- **Taxe professionnelle :** {{patente}}
-- **Téléphone :** {{phone}}
+- **Éditeur :** {{companyName|Radex}}
+{{#if legalForm}}- **Forme juridique :** {{legalForm}}
+{{/if}}{{#if capital}}- **Capital social :** {{capital}}
+{{/if}}- **Siège social :** {{address}}
+{{#if rc}}- **Registre du commerce :** {{rc}}
+{{/if}}{{#if ice}}- **ICE :** {{ice}}
+{{/if}}{{#if ifNumber}}- **Identifiant fiscal (IF) :** {{ifNumber}}
+{{/if}}{{#if patente}}- **Taxe professionnelle :** {{patente}}
+{{/if}}- **Téléphone :** {{phone}}
 - **E-mail :** [karim@radex.ma](mailto:karim@radex.ma)
-- **Directeur de la publication :** {{director}}
+{{#if director}}- **Directeur de la publication :** {{director}}
+{{/if}}
 
 ## Hébergement {#hebergement}
 
@@ -23,7 +25,7 @@ Le site, les téléchargements, le service de mises à jour et le relais de sync
 
 ## Données personnelles {#donnees}
 
-Déclaration / autorisation CNDP : {{cndp}}. Voir la [politique de confidentialité](/confidentialite/). Ce site ne dépose aucun cookie.
+{{#if cndp}}Déclaration / autorisation CNDP : {{cndp}}. {{/if}}Voir la [politique de confidentialité](/confidentialite/). Ce site ne dépose aucun cookie.
 
 ## Propriété intellectuelle {#propriete}
 

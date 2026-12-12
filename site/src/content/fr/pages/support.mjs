@@ -1,4 +1,5 @@
-import { SITE } from "../../../../config/site.mjs";
+import { LEGAL, SITE, isSet } from "../../../../config/site.mjs";
+import { h } from "../../../templates/helpers.mjs";
 
 export default function support() {
   const body = `
@@ -13,25 +14,9 @@ export default function support() {
   <div class="wrap">
     <div class="grid grid--3">
       <article class="card"><h2 class="feature-title">1. Consultez la FAQ</h2><p>Installation, avertissements Windows / macOS, sauvegardes, CNSS, synchronisation : les réponses aux questions fréquentes.</p><a href="/faq/">Lire la FAQ</a></article>
-      <article class="card"><h2 class="feature-title">2. Écrivez-nous</h2><p>Par le <a href="/contact/">formulaire de contact</a> (objet « Support technique ») ou à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a>.</p><p class="small muted">N’envoyez jamais de données de paie (salaires, CIN, RIB) par e-mail sans en avoir convenu avec nous.</p></article>
+      <article class="card"><h2 class="feature-title">2. Contactez-nous</h2><p>Par le <a href="/contact/">formulaire de contact</a> (objet « Support technique »), à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a>${isSet(LEGAL.phone) ? ` ou au <a href="tel:${LEGAL.phone.replace(/[^+\d]/g, "")}">${h(LEGAL.phone)}</a>` : ""}.</p><p class="small muted">N’envoyez jamais de données de paie (salaires, CIN, RIB) par e-mail sans en avoir convenu avec nous.</p></article>
       <article class="card"><h2 class="feature-title">3. Signalez un bogue</h2><p>Par le <a href="/contact/">formulaire de contact</a> (objet « Support technique ») ou à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a> : indiquez la version installée, le système et les étapes pour reproduire. Joignez des captures sans données personnelles. Vulnérabilité : voir <a href="/securite/#signalement">Sécurité</a>.</p></article>
     </div>
-  </div>
-</section>
-<section class="section section--soft" aria-labelledby="delais">
-  <div class="narrow">
-    <h2 id="delais">Délais de réponse</h2>
-    <p><span class="tag">Indicatif</span> Les engagements de service ne sont pas encore contractuels.</p>
-    <div class="table-scroll"><table>
-      <thead><tr><th scope="col">Situation</th><th scope="col">Première réponse</th></tr></thead>
-      <tbody>
-        <tr><td>Paie bloquée (calcul, clôture, export impossible)</td><td><span class="placeholder">[À COMPLÉTER : ex. 1 jour ouvré]</span></td></tr>
-        <tr><td>Question d’utilisation, format CNSS ou bancaire</td><td><span class="placeholder">[À COMPLÉTER : ex. 2 jours ouvrés]</span></td></tr>
-        <tr><td>Demande d’évolution</td><td><span class="placeholder">[À COMPLÉTER : ex. 5 jours ouvrés]</span></td></tr>
-        <tr><td>Vulnérabilité de sécurité</td><td>Accusé de réception sous 3 jours ouvrés (<a href="/securite/">politique</a>)</td></tr>
-      </tbody>
-    </table></div>
-    <p class="small muted">Horaires : <span class="placeholder">[À COMPLÉTER : ex. du lundi au vendredi, 9 h – 18 h, heure de Casablanca]</span>, hors jours fériés.</p>
   </div>
 </section>
 <section class="section" aria-labelledby="diag">

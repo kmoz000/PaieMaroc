@@ -49,29 +49,31 @@ export const DOWNLOADS = {
 
 export const downloadUrl = (key) => DOWNLOADS.baseUrl + DOWNLOADS.files[key];
 
-// Every legal placeholder shown on the site. Listed again in README.md.
-const TODO = (what) => `[À COMPLÉTER : ${what}]`;
+// Legal identity. An unset field is `null`: pages then OMIT the line, clause
+// or table row that would show it (see `{{#if key}}…{{/if}}` in the legal
+// Markdown and `optional()` in templates). The build fails if any placeholder
+// text reaches dist/. README.md lists the unset fields and where they appear.
 export const LEGAL = {
-  companyName: TODO("raison sociale"),
-  legalForm: TODO("forme juridique"),
-  capital: TODO("capital social"),
-  address: TODO("adresse du siège social"),
-  rc: TODO("RC (registre du commerce)"),
-  ice: TODO("ICE"),
-  ifNumber: TODO("IF (identifiant fiscal)"),
-  patente: TODO("n° de taxe professionnelle"),
-  director: TODO("directeur de la publication"),
-  phone: TODO("téléphone"),
-  cndp: TODO("n° de déclaration / autorisation CNDP"),
-  court: TODO("tribunal de commerce compétent, ex. tribunal de commerce de Casablanca"),
-  licenceScope: TODO("périmètre de la licence : par installation, par organisation ou nombre de postes / sites selon l’offre"),
-  warrantyPeriod: TODO("durée de la garantie, ex. 90 jours"),
-  relayRetention: TODO("durée d’inactivité avant suppression d’un groupe, ex. 12 mois"),
-  contactRetention: TODO("durée de conservation des messages, ex. 3 ans"),
-  mailProvider: TODO("fournisseur de messagerie de radex.ma"),
-  cndpTransfer: TODO("n° d’autorisation CNDP de transfert à l’étranger, le cas échéant"),
+  companyName: null,
+  legalForm: null,
+  capital: null,
+  address: "N° 101, Hay Soussi, 86356 Aït Melloul, Maroc",
+  rc: null,
+  ice: null,
+  ifNumber: null,
+  patente: null,
+  director: null,
+  phone: "+212 709 251 456",
+  cndp: null,
+  court: null,
+  licenceScope: null,
+  warrantyPeriod: null,
+  relayRetention: null,
+  contactRetention: null,
+  mailProvider: "Zoho Mail (Zoho Corporation)",
+  cndpTransfer: null,
   lastUpdated: "12 décembre 2026",
 };
 
-// Pricing is not decided yet: shown as placeholders on /tarifs.
-export const PRICING_IS_PLACEHOLDER = true;
+/** True when a LEGAL field has a real value. */
+export const isSet = (value) => typeof value === "string" && value.trim() !== "";

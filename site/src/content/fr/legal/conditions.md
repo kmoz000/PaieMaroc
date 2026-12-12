@@ -6,7 +6,7 @@ path: /conditions/
 
 *Dernière mise à jour : {{lastUpdated}}*
 
-Le présent contrat (le « Contrat ») régit l’utilisation du logiciel **Radex Paie & RH** (le « Logiciel »), de ses services en ligne — vérification et téléchargement des mises à jour, relais de synchronisation et sauvegardes chiffrées (les « Services ») — et du site **paie.radex.ma** (le « Site »), édités par {{companyName}} (« Radex »). Le « Client » désigne la personne physique ou morale qui installe ou utilise le Logiciel, ainsi que l’organisation pour le compte de laquelle il agit.
+Le présent contrat (le « Contrat ») régit l’utilisation du logiciel **Radex Paie & RH** (le « Logiciel »), de ses services en ligne — vérification et téléchargement des mises à jour, relais de synchronisation et sauvegardes chiffrées (les « Services ») — et du site **paie.radex.ma** (le « Site »), édités par {{#if companyName}}{{companyName}} (« Radex »){{else}}Radex{{/if}}. Le « Client » désigne la personne physique ou morale qui installe ou utilise le Logiciel, ainsi que l’organisation pour le compte de laquelle il agit.
 
 Installer, copier ou utiliser le Logiciel, ou cliquer sur « J’accepte » dans l’installateur, vaut acceptation du Contrat. Si vous n’acceptez pas le Contrat, n’installez pas le Logiciel et supprimez-le.
 
@@ -14,9 +14,9 @@ Installer, copier ou utiliser le Logiciel, ou cliquer sur « J’accepte » dans
 
 Le Logiciel est un **logiciel propriétaire**. Il n’est pas distribué sous une licence libre ou open source.
 
-Sous réserve du respect du Contrat, Radex concède au Client une **licence d’utilisation non exclusive, non cessible et non transférable** du Logiciel, sous forme de code objet, pour les besoins internes de son organisation, dans le périmètre suivant : {{licenceScope}}. La licence est concédée pour la durée de protection du Logiciel par le droit d’auteur, sauf résiliation dans les conditions de l’article 11.
+Sous réserve du respect du Contrat, Radex concède au Client une **licence d’utilisation non exclusive, non cessible et non transférable** du Logiciel, sous forme de code objet, pour les besoins internes de son organisation{{#if licenceScope}}, dans le périmètre suivant : {{licenceScope}}{{/if}}. La licence est concédée pour la durée de protection du Logiciel par le droit d’auteur, sauf résiliation dans les conditions de l’article 11.
 
-Le Client peut installer le Logiciel sur les postes de son organisation dans ce périmètre et en réaliser une copie de sauvegarde. Les installateurs officiels sont publiés sur [paie.radex.ma/telecharger](/telecharger/) et sur le Microsoft Store.
+Le Client peut installer le Logiciel sur les postes de son organisation{{#if licenceScope}} dans ce périmètre{{/if}} et en réaliser une copie de sauvegarde. Les installateurs officiels sont publiés sur [paie.radex.ma/telecharger](/telecharger/) et sur le Microsoft Store.
 
 Lorsque le Logiciel est obtenu par le Microsoft Store, le Contrat constitue le contrat de licence fourni par l’éditeur.
 
@@ -64,13 +64,13 @@ Les règles légales intégrées (barèmes, taux, plafonds) reflètent la régle
 
 **Mises à jour et téléchargements.** Fournis sans garantie de disponibilité.
 
-**Relais de synchronisation et sauvegardes chiffrées.** Le relais exploité par Radex est fourni selon les conditions de l’offre souscrite (voir [Tarifs](/tarifs/)) ; les sauvegardes chiffrées sont une offre premium activée par Radex pour un groupe. Les contenus étant chiffrés de bout en bout, **Radex ne peut ni les lire, ni les récupérer si vous perdez toutes les clés de votre groupe** (c’est-à-dire tous les postes membres). Le Client peut aussi utiliser un relais qu’il héberge lui-même ; il en assure alors seul l’exploitation, et les éléments nécessaires sont fournis par Radex sur demande, dans le cadre du Contrat.
+**Relais de synchronisation et sauvegardes chiffrées.** Le relais exploité par Radex est fourni selon les conditions de l’offre convenue avec Radex ([nous contacter](/contact/)) ; les sauvegardes chiffrées sont une offre premium activée par Radex pour un groupe. Les contenus étant chiffrés de bout en bout, **Radex ne peut ni les lire, ni les récupérer si vous perdez toutes les clés de votre groupe** (c’est-à-dire tous les postes membres). Le Client peut aussi utiliser un relais qu’il héberge lui-même ; il en assure alors seul l’exploitation, et les éléments nécessaires sont fournis par Radex sur demande, dans le cadre du Contrat.
 
 Radex peut suspendre l’accès d’un groupe en cas d’usage abusif (surcharge, tentative d’intrusion, contenu illicite) ou de non-paiement d’une offre payante, après notification lorsque c’est possible.
 
 ## 9. Garantie limitée {#garantie}
 
-Radex garantit, pendant {{warrantyPeriod}} à compter de la première installation d’une version, que le Logiciel fonctionne pour l’essentiel conformément à sa documentation. Au titre de cette garantie, la seule obligation de Radex est, à son choix, de corriger l’anomalie reproductible signalée ou de fournir une version corrigée.
+{{#if warrantyPeriod}}Radex garantit, pendant {{warrantyPeriod}} à compter de la première installation d’une version, que le Logiciel fonctionne pour l’essentiel conformément à sa documentation.{{else}}Radex garantit, dans les conditions et limites de la garantie légale prévue par le Dahir formant Code des obligations et contrats, que le Logiciel fonctionne pour l’essentiel conformément à sa documentation.{{/if}} Au titre de cette garantie, la seule obligation de Radex est, à son choix, de corriger l’anomalie reproductible signalée ou de fournir une version corrigée.
 
 Hors cette garantie et dans toute la mesure permise par la loi applicable, le Logiciel est fourni « en l’état » : Radex ne garantit pas qu’il sera exempt d’erreurs ou fonctionnera sans interruption, ni qu’il répondra à un besoin particulier du Client. Cette garantie ne couvre pas les anomalies résultant d’une modification, d’un paramétrage erroné, de données inexactes ou d’un usage non conforme.
 
@@ -95,7 +95,7 @@ Le contenu du Site (textes, captures, graphismes) est protégé par le droit d�
 
 ## 13. Droit applicable et litiges {#droit}
 
-Le Contrat est régi par le droit marocain. À défaut de règlement amiable dans un délai de trente jours, tout litige relatif à sa formation, son interprétation ou son exécution relève de la compétence exclusive du {{court}}, sous réserve des règles impératives protégeant les consommateurs.
+Le Contrat est régi par le droit marocain. À défaut de règlement amiable dans un délai de trente jours, tout litige relatif à sa formation, son interprétation ou son exécution relève de la compétence {{#if court}}exclusive du {{court}}{{else}}des tribunaux du Royaume du Maroc territorialement compétents{{/if}}, sous réserve des règles impératives protégeant les consommateurs.
 
 ## 14. Modification du Contrat {#modification}
 
@@ -103,7 +103,7 @@ Radex peut modifier le Contrat. La version applicable est celle publiée sur le 
 
 ## 15. Contact {#contact}
 
-{{companyName}} — {{address}} — [karim@radex.ma](mailto:karim@radex.ma)
+{{companyName|Radex}} — {{address}} — {{phone}} — [karim@radex.ma](mailto:karim@radex.ma)
 
 ## English summary {#english}
 

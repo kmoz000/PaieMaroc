@@ -9,7 +9,7 @@ export default function download(ctx) {
   <div class="wrap">
     <nav class="breadcrumb" aria-label="Fil d’Ariane"><a href="/">Accueil</a> › Télécharger</nav>
     <h1>Télécharger Radex Paie &amp; RH</h1>
-    <p class="lead">Version ${h(ctx.latestVersion)} pour Windows, macOS et Linux. Installation gratuite ; vos données restent sur votre poste.</p>
+    <p class="lead">Version ${h(ctx.latestVersion)} pour Windows, macOS et Linux. Vos données restent sur votre poste.</p>
     <p class="small muted" data-os-hint hidden>Nous avons mis en avant la version adaptée à votre système.</p>
   </div>
 </header>

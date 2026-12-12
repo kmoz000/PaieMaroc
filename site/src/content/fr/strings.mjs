@@ -10,7 +10,6 @@ export default {
   navLabel: "Navigation principale",
   nav: [
     ["/fonctionnalites/", "Fonctionnalités"],
-    ["/tarifs/", "Tarifs"],
     ["/securite/", "Sécurité"],
     ["/faq/", "FAQ"],
     ["/support/", "Support"],
@@ -25,7 +24,6 @@ export default {
     productLinks: [
       ["/fonctionnalites/", "Fonctionnalités"],
       ["/telecharger/", "Télécharger"],
-      ["/tarifs/", "Tarifs"],
       ["/changelog/", "Nouveautés"],
     ],
     companyLinks: [

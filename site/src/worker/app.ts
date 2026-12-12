@@ -20,6 +20,12 @@ export const SECURITY_TXT = [
   "",
 ].join("\n");
 
+// Pages that no longer exist, permanently redirected.
+const REDIRECTS: Record<string, string> = {
+  "/tarifs": "/contact/",
+  "/tarifs/": "/contact/",
+};
+
 const SITE_KEY_RE = /^[0-9A-Za-z_-]{10,100}$/;
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -42,6 +48,12 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     return withSecurityHeaders(
       new Response("Méthode non autorisée.\n", { status: 405, headers: { Allow: "GET, HEAD", "Content-Type": "text/plain; charset=utf-8" } }),
     );
+  }
+
+  // Retired pages.
+  const moved = REDIRECTS[url.pathname];
+  if (moved) {
+    return withSecurityHeaders(new Response(null, { status: 301, headers: { Location: moved } }), { cache: "public, max-age=86400" });
   }
 
   if (url.pathname === "/.well-known/security.txt" || url.pathname === "/security.txt") {

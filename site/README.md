@@ -14,7 +14,7 @@ contact form (`POST /api/contact`).
 ## Layout
 
 ```
-config/site.mjs        identity, URLs, download file names (one constant), legal placeholders
+config/site.mjs        identity, URLs, download file names (one constant), legal identity fields (null = omitted)
 config/shots.mjs       screenshot manifest (source captures, alt text, Store captions)
 src/content/fr/        strings, pages (JS templates), FAQ, changelog, legal/*.md
 ../paie-maroc/THIRD_PARTY_NOTICES.md  rendered at build time as /licences-tiers/ (build fails if missing)
@@ -85,38 +85,41 @@ does not need ImageMagick.
 
 Yearly: update `Expires` in `SECURITY_TXT` (`src/worker/app.ts`).
 
-## Placeholders to fill before going live
+## Legal identity fields (`config/site.mjs` › `LEGAL`)
 
-All in `config/site.mjs` › `LEGAL` (rendered with a yellow highlight) unless noted:
+Nothing is ever shown as a placeholder. A field set to `null` is simply
+**omitted**: the line, clause or table row that uses it disappears and the
+sentence falls back to neutral wording. Legal Markdown uses `{{key}}`,
+`{{key|fallback}}` and `{{#if key}}…{{else}}…{{/if}}`; templates use
+`isSet()`. The build **fails** if `[À COMPLÉTER`, `class="placeholder"` or
+`{{` reaches a page, or if a `{{key}}` without fallback is unset.
 
-| Key | Meaning | Used on |
-|---|---|---|
-| `companyName` | raison sociale | confidentialité, conditions, mentions légales |
-| `legalForm` | forme juridique | confidentialité, mentions légales |
-| `capital` | capital social | confidentialité, mentions légales |
-| `address` | adresse du siège | confidentialité, conditions, mentions légales |
-| `rc` | RC | confidentialité, mentions légales |
-| `ice` | ICE | confidentialité, mentions légales |
-| `ifNumber` | IF | mentions légales |
-| `patente` | taxe professionnelle | mentions légales |
-| `phone` | téléphone | mentions légales |
-| `director` | directeur de la publication | mentions légales |
-| `cndp` | n° de déclaration / autorisation CNDP | confidentialité, mentions légales |
-| `cndpTransfer` | autorisation CNDP de transfert à l’étranger (art. 43-44 loi 09-08) | confidentialité |
-| `relayRetention` | inactivité avant suppression d’un groupe du relais | confidentialité |
-| `contactRetention` | conservation des messages de contact | confidentialité |
-| `mailProvider` | fournisseur de messagerie de radex.ma | confidentialité |
-| `court` | tribunal de commerce compétent (ville) | conditions |
-| `licenceScope` | périmètre de la licence (par installation / organisation / postes) | conditions |
-| `warrantyPeriod` | durée de la garantie limitée | conditions |
+Set: `address`, `phone`, `mailProvider` (Zoho Mail), `lastUpdated`.
 
-Also marked « [À COMPLÉTER] » directly in the pages:
+Unset (`null`) — where each appears once filled:
 
-- `src/content/fr/pages/pricing.mjs`: price grid (offers are marked *provisoire*).
-- `src/content/fr/pages/support.mjs`: response times and support hours.
-- `src/content/fr/pages/misc.mjs` (contact page): address and phone.
-- `src/content/fr/pages/home.mjs`: three testimonials (marked *Emplacement réservé*).
-- `wrangler.jsonc`: `TURNSTILE_SITE_KEY` (test key) + secret `TURNSTILE_SECRET_KEY`.
+| Key | Meaning | Appears on (once filled) | Wording while unset |
+|---|---|---|---|
+| `companyName` | raison sociale | mentions légales (Éditeur), confidentialité §1 and §10, conditions (preamble, §15) | « Radex » |
+| `legalForm` | forme juridique | mentions légales (own line), confidentialité §1 | omitted |
+| `capital` | capital social | mentions légales (own line), confidentialité §1 | omitted |
+| `rc` | RC | mentions légales (own line), confidentialité §1 | omitted |
+| `ice` | ICE | mentions légales (own line), confidentialité §1 | omitted |
+| `ifNumber` | IF | mentions légales (own line) | omitted |
+| `patente` | taxe professionnelle | mentions légales (own line) | omitted |
+| `director` | directeur de la publication | mentions légales (own line) | omitted |
+| `cndp` | n° de déclaration / autorisation CNDP | confidentialité §1 (paragraph), mentions légales (Données personnelles) | sentence omitted |
+| `cndpTransfer` | autorisation CNDP de transfert (art. 43-44 loi 09-08) | confidentialité §5, in parentheses | omitted |
+| `relayRetention` | inactivité avant suppression d’un groupe du relais | confidentialité §2.3 | deletion « sur demande du propriétaire du groupe » only |
+| `contactRetention` | conservation des messages de contact | confidentialité §3.2 | « pendant la durée nécessaire au traitement de votre demande … » |
+| `court` | tribunal compétent | conditions §13 | « tribunaux du Royaume du Maroc territorialement compétents » |
+| `licenceScope` | périmètre de la licence | conditions §2 (two sentences) | omitted (licence for the organisation’s internal needs) |
+| `warrantyPeriod` | durée de la garantie | conditions §9 | « dans les conditions et limites de la garantie légale (DOC) » |
+
+Other things to configure: `wrangler.jsonc` `TURNSTILE_SITE_KEY` (test key)
+and the secret `TURNSTILE_SECRET_KEY`. There is no pricing page any more
+(`/tarifs/` → 301 `/contact/`, handled in `src/worker/app.ts`), no
+testimonials section and no published support response times.
 
 Have a lawyer review the privacy policy and terms (Loi 09-08, CNDP
 formalities, Microsoft Store policy 10.5).

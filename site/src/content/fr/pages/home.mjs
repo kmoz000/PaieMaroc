@@ -59,7 +59,7 @@ export default function home(ctx) {
       <h1>La paie marocaine, <em>calculée, contrôlée et déclarée.</em></h1>
       <p class="lead">Radex Paie &amp; RH prépare vos bulletins, vos déclarations CNSS e-BDS et vos virements de masse — sur vos postes, avec vos données, sans abonnement cloud obligatoire.</p>
       <div class="hero__actions">
-        <a class="btn btn--lime" href="/telecharger/">${icon("update")} Télécharger gratuitement</a>
+        <a class="btn btn--lime" href="/telecharger/">${icon("update")} Télécharger</a>
         <a class="btn btn--outline-light" href="/contact/">Demander une démo</a>
       </div>
       <p class="small">Windows, macOS et Linux · Version ${ctx.latestVersion} · <a href="/changelog/">Nouveautés</a></p>
@@ -172,23 +172,6 @@ export default function home(ctx) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="temoignages">
-  <div class="wrap">
-    <div class="section__head section__head--center">
-      <span class="eyebrow">Ils nous font confiance</span>
-      <h2 id="temoignages">Témoignages</h2>
-      <p><span class="tag">Emplacement réservé</span></p>
-      <p class="muted">Les témoignages clients seront publiés ici avec l’accord écrit de leurs auteurs.</p>
-    </div>
-    <div class="grid grid--3">
-      ${[1, 2, 3]
-        .map(
-          (n) => `<figure class="card quote"><blockquote><p class="muted">[À COMPLÉTER : témoignage client n° ${n}]</p></blockquote><figcaption>[Nom, fonction — entreprise, ville]</figcaption></figure>`,
-        )
-        .join("")}
-    </div>
-  </div>
-</section>
 
 <section class="section section--flush-top" aria-labelledby="cta">
   <div class="wrap">

@@ -84,7 +84,7 @@ export const FAQ = [
       },
       {
         q: "Peut-on reprendre nos données depuis Excel ou Sage Paie ?",
-        a: `<p>Oui. Les salariés et les éléments variables s’importent en CSV (lots de 5 000 lignes, contrôles de clés CNSS). Depuis Excel, enregistrez votre tableau au format CSV avec les colonnes attendues par l’import ; depuis Sage ou un autre logiciel, exportez la liste du personnel en CSV. Nous pouvons réaliser la reprise pour vous : voir l’offre <a href="/tarifs/">Accompagnement</a>.</p>`,
+        a: `<p>Oui. Les salariés et les éléments variables s’importent en CSV (lots de 5 000 lignes, contrôles de clés CNSS). Depuis Excel, enregistrez votre tableau au format CSV avec les colonnes attendues par l’import ; depuis Sage ou un autre logiciel, exportez la liste du personnel en CSV. Nous pouvons réaliser la reprise pour vous : <a href="/contact/">contactez-nous</a>.</p>`,
       },
       {
         q: "Peut-on alimenter Sage 100 Comptabilité ?",
@@ -115,12 +115,12 @@ export const FAQ = [
     ],
   },
   {
-    id: "tarifs",
-    title: "Tarifs et licence",
+    id: "offre",
+    title: "Offre et licence",
     items: [
       {
-        q: "Radex Paie & RH est-il payant ?",
-        a: `<p>L’application est gratuite, sans limite de salariés ni de postes. La synchronisation hébergée par Radex, les sauvegardes chiffrées premium et l’accompagnement (reprise de données, paramétrage, formation) sont proposés sur devis. Voir <a href="/tarifs/">Tarifs</a>.</p>`,
+        q: "Combien coûte Radex Paie & RH ?",
+        a: `<p>Contactez-nous pour une offre adaptée : <a href="/contact/">formulaire de contact</a>.</p>`,
       },
       {
         q: "Le code est-il open source ?",
