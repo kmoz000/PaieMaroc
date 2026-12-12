@@ -439,7 +439,41 @@ jobs:
       - name: Auto-signer et emballer macOS
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          MACOS_CERT_P12_B64: ${{ secrets.MACOS_CERT_P12_B64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
         run: |
+          # Team signature (stable identity: macOS keeps granted permissions
+          # across updates) when the certificate is configured; ad hoc otherwise.
+          # Not a Developer ID certificate, so no notarization.
+          identity="-"
+          if [ -n "$MACOS_CERT_P12_B64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ]; then
+            keychain="$RUNNER_TEMP/radex-signing.keychain-db"
+            kcpass="$(openssl rand -hex 16)"
+            security create-keychain -p "$kcpass" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "$kcpass" "$keychain"
+            printf '%s' "$MACOS_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/radex-signing.p12"
+            security import "$RUNNER_TEMP/radex-signing.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+            rm -f "$RUNNER_TEMP/radex-signing.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            security find-identity -v -p codesigning "$keychain" | grep -F "$MACOS_SIGN_IDENTITY"
+            identity="$MACOS_SIGN_IDENTITY"
+            echo "RADEX_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          else
+            echo "::notice::Certificat macOS absent : signature ad hoc."
+          fi
+          sign() { # sign <path> [extra codesign args]
+            local target="$1"; shift
+            if [ "$identity" = "-" ]; then
+              codesign --force "$@" --sign - "$target"
+            else
+              codesign --force "$@" --options runtime --timestamp --sign "$identity" "$target" ||
+                codesign --force "$@" --options runtime --sign "$identity" "$target"
+            fi
+          }
           # L'image macos-15 laisse très peu d'espace libre : on supprime les
           # caches de compilation avant de créer le DMG.
           go clean -cache -modcache 2>/dev/null || true
@@ -450,7 +484,7 @@ jobs:
           staging="$RUNNER_TEMP/paie-maroc-dmg"
           mkdir -p "$app/Contents/Resources/postgres"
           cp "build/postgres/${{ matrix.pg_archive }}" "$app/Contents/Resources/postgres/"
-          codesign --force --deep --sign - "$app"
+          sign "$app" --deep
           codesign --verify --deep --strict --verbose=2 "$app"
           mkdir -p "$staging"
           # Installed as "Radex Paie & RH.app" (Finder, Launchpad and Dock show the file name).
@@ -470,13 +504,19 @@ jobs:
             sleep 15
           done
           [ "$created" = "1" ]
-          codesign --force --sign - "$dmg"
+          sign "$dmg"
           codesign --verify --strict --verbose=2 "$dmg"
           rm -rf "$staging"
           # Canonical tar of the signed bundle: update payload and patch base.
           mkdir -p "$RUNNER_TEMP/update-payload"
           "$RUNNER_TEMP/mkupdate" tar -app "$app" -out "$RUNNER_TEMP/update-payload/RadexPaieRH.app.tar"
           rm -rf "$app"
+
+      - name: Supprimer le trousseau de signature macOS
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -n "${RADEX_SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$RADEX_SIGNING_KEYCHAIN" || true; fi
 
       - name: Compiler Linux
         if: runner.os == 'Linux'
