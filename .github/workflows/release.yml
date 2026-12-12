@@ -444,10 +444,11 @@ jobs:
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
         run: |
-          # Team signature (stable identity: macOS keeps granted permissions
-          # across updates) when the certificate is configured; ad hoc otherwise.
-          # Not a Developer ID certificate, so no notarization.
+          # Signature with the configured identity (Radex self-signed today,
+          # Developer ID later): a stable identity lets macOS keep granted
+          # permissions across updates. Ad hoc when no certificate is set.
           identity="-"
+          selfsigned=0
           if [ -n "$MACOS_CERT_P12_B64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ]; then
             keychain="$RUNNER_TEMP/radex-signing.keychain-db"
             kcpass="$(openssl rand -hex 16)"
@@ -459,6 +460,14 @@ jobs:
             rm -f "$RUNNER_TEMP/radex-signing.p12"
             security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$keychain" >/dev/null
             security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            # A self-signed identity (Radex) must be trusted for code signing on
+            # this ephemeral runner before codesign accepts it.
+            security find-certificate -c "$MACOS_SIGN_IDENTITY" -p "$keychain" > "$RUNNER_TEMP/radex-signing.pem"
+            if [ "$(openssl x509 -in "$RUNNER_TEMP/radex-signing.pem" -noout -subject)" = "$(openssl x509 -in "$RUNNER_TEMP/radex-signing.pem" -noout -issuer | sed 's/^issuer/subject/')" ]; then
+              sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/radex-signing.pem"
+              selfsigned=1
+            fi
+            rm -f "$RUNNER_TEMP/radex-signing.pem"
             security find-identity -v -p codesigning "$keychain" | grep -F "$MACOS_SIGN_IDENTITY"
             identity="$MACOS_SIGN_IDENTITY"
             echo "RADEX_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
@@ -470,8 +479,11 @@ jobs:
             if [ "$identity" = "-" ]; then
               codesign --force "$@" --sign - "$target"
             else
-              codesign --force "$@" --options runtime --timestamp --sign "$identity" "$target" ||
+              if [ "$selfsigned" = 1 ]; then
                 codesign --force "$@" --options runtime --sign "$identity" "$target"
+              else
+                codesign --force "$@" --options runtime --timestamp --sign "$identity" "$target"
+              fi
             fi
           }
           # L'image macos-15 laisse très peu d'espace libre : on supprime les
