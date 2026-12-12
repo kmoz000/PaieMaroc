@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useState } from "react";
+import { CheckForUpdates, DismissUpdateNotice, GetUpdateStatus, RestartToUpdate } from "../wailsjs/go/main/App";
+import { EventsOn } from "../wailsjs/runtime/runtime";
+
+export type UpdateStatus = {
+  enabled: boolean;
+  currentVersion: string;
+  mode: string;
+  reason?: string;
+  state: string;
+  availableVersion?: string;
+  notes?: string;
+  releaseDate?: string;
+  downloadPage?: string;
+  lastCheck?: string;
+  error?: string;
+  rolledBackFrom?: string;
+  rolledBackTo?: string;
+  backupPath?: string;
+};
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+const errorText = (reason: unknown) =>
+  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+
+/** Human-readable state line for the settings section. */
+export function describeUpdate(status: UpdateStatus): string {
+  if (!status.enabled) return status.reason || "Mises à jour automatiques désactivées.";
+  switch (status.state) {
+    case "checking":
+      return "Recherche en cours…";
+    case "downloading":
+      return `Téléchargement de la version ${status.availableVersion} en arrière-plan…`;
+    case "ready":
+      return `Version ${status.availableVersion} prête : elle sera installée au prochain redémarrage.`;
+    case "available":
+      return `Version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
+    case "uptodate":
+      return "PaieMaroc est à jour.";
+    case "stale":
+      return "Impossible de confirmer qu’aucune nouvelle version n’existe : les informations du serveur de mises à jour sont périmées. Réessayez plus tard.";
+    case "error":
+      return `Dernière recherche impossible : ${status.error || "erreur inconnue"}.`;
+    default:
+      return "Aucune recherche effectuée depuis le démarrage.";
+  }
+}
+
+export function formatCheckDate(value?: string): string {
+  if (!value) return "jamais";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "jamais";
+  return date.toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" });
+}
+
+/** Subscribes to updater status (initial read + backend events). */
+export function useUpdateStatus() {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    if (!isNative()) return;
+    let active = true;
+    GetUpdateStatus()
+      .then((value) => active && setStatus(value as UpdateStatus))
+      .catch(() => undefined);
+    const off = EventsOn("update:status", (value: UpdateStatus) => setStatus(value));
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
+  return [status, setStatus] as const;
+}
+
+export function UpdateBannerView({
+  status,
+  busy,
+  error,
+  onRestart,
+  onLater,
+}: {
+  status: UpdateStatus;
+  busy: boolean;
+  error: string;
+  onRestart: () => void;
+  onLater: () => void;
+}) {
+  if (status.rolledBackFrom && status.state !== "ready") {
+    return (
+      <div className="banner update-banner warning" role="status">
+        <div>
+          <strong>La version {status.rolledBackFrom} n’a pas démarré correctement : retour à la version {status.currentVersion}.</strong>
+          <small>
+            {status.backupPath
+              ? `Sauvegarde des données d’avant la mise à jour : ${status.backupPath}`
+              : "Vos données n’ont pas été modifiées par la mise à jour."}
+          </small>
+        </div>
+        <div className="update-banner-actions">
+          <button type="button" className="button secondary" onClick={onLater}>Fermer</button>
+        </div>
+      </div>
+    );
+  }
+  if (status.state !== "ready") return null;
+  return (
+    <div className="banner update-banner" role="status">
+      <div>
+        <strong>Mise à jour prête — redémarrer</strong>
+        <small>{error || `PaieMaroc ${status.availableVersion} est téléchargée et vérifiée. Enregistrez votre travail avant de redémarrer.`}</small>
+      </div>
+      <div className="update-banner-actions">
+        <button type="button" className="button secondary" onClick={onLater} disabled={busy}>Plus tard</button>
+        <button type="button" className="button primary" onClick={onRestart} disabled={busy}>Redémarrer maintenant</button>
+      </div>
+    </div>
+  );
+}
+
+/** Banner shown once an update is downloaded ("Plus tard" hides it until next launch). */
+export function UpdateBanner() {
+  const [status] = useUpdateStatus();
+  const [dismissed, setDismissed] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!status) return null;
+  const key = `${status.state}:${status.availableVersion ?? ""}:${status.rolledBackFrom ?? ""}`;
+  if (dismissed === key) return null;
+  return (
+    <UpdateBannerView
+      status={status}
+      busy={busy}
+      error={error}
+      onLater={() => {
+        setDismissed(key);
+        // The rollback notice is shown once: forget it on the Go side too.
+        if (status.rolledBackFrom && status.state !== "ready") void DismissUpdateNotice().catch(() => undefined);
+      }}
+      onRestart={() => {
+        setBusy(true);
+        RestartToUpdate().catch((reason) => {
+          setError(errorText(reason));
+          setBusy(false);
+        });
+      }}
+    />
+  );
+}
+
+/** "Mises à jour" section of Paramètres. */
+export function UpdatesPanel() {
+  const [status, setStatus] = useUpdateStatus();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const check = useCallback(async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      setStatus((await CheckForUpdates()) as UpdateStatus);
+    } catch (reason) {
+      setMessage(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }, [setStatus]);
+  return (
+    <section className="panel settings-section" aria-labelledby="updates-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="updates-title">Mises à jour</h3>
+          <p>
+            Version installée : <strong>{status?.currentVersion ?? "—"}</strong> · Dernière recherche :{" "}
+            {formatCheckDate(status?.lastCheck)}
+          </p>
+        </div>
+      </header>
+      <p className="settings-message" role="status">{status ? describeUpdate(status) : "Disponible dans l’application bureau."}</p>
+      {status?.notes && (status.state === "ready" || status.state === "available" || status.state === "downloading") && (
+        <p className="update-notes">{status.notes}</p>
+      )}
+      <div className="settings-actions">
+        {status?.state === "ready" && (
+          <button type="button" className="button primary" disabled={busy}
+            onClick={() => { setBusy(true); RestartToUpdate().catch((reason) => { setMessage(errorText(reason)); setBusy(false); }); }}>
+            Redémarrer maintenant
+          </button>
+        )}
+        <button type="button" className="button secondary" disabled={busy || !status?.enabled || status.state === "checking" || status.state === "downloading"}
+          onClick={() => void check()}>
+          Rechercher maintenant
+        </button>
+      </div>
+      {message && <p className="settings-message" role="alert">{message}</p>}
+    </section>
+  );
+}

@@ -48,6 +48,10 @@ var appTables = []string{
 	"employee_leaves",
 	"navette_entries",
 	"app_settings",
+	// The relay cursor rewinds with the data on restore, so the chain is
+	// re-applied from that point. The outbox is not backed up: unsent local
+	// edits survive a restore and are still sent.
+	"relay_cursor",
 }
 
 // dataTables are the tables whose content means "this database is in use".
@@ -86,6 +90,10 @@ type BackupInfo struct {
 // Backup writes a consistent logical dump of every application table to path.
 // An existing file is only replaced once the new dump is complete.
 func (store *Store) Backup(ctx context.Context, path string) error {
+	return store.writeBackupFile(ctx, path, false)
+}
+
+func (store *Store) writeBackupFile(ctx context.Context, path string, skipMissing bool) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("chemin de sauvegarde vide")
 	}
@@ -101,7 +109,7 @@ func (store *Store) Backup(ctx context.Context, path string) error {
 			return err
 		}
 		defer tx.Rollback(ctx)
-		return writeDump(ctx, tx, file)
+		return writeDump(ctx, tx, file, skipMissing)
 	})
 	if closeErr := file.Close(); writeErr == nil {
 		writeErr = closeErr
@@ -115,12 +123,23 @@ func (store *Store) Backup(ctx context.Context, path string) error {
 	return nil
 }
 
-func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer) error {
+// writeDump writes every application table. skipMissing leaves out tables
+// the schema does not have yet (backup of an older schema before upgrade).
+func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool) error {
 	header := backupHeader{
 		Format: BackupFormat, Version: BackupFormatVersion,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339), Engine: "PostgreSQL",
 	}
 	for _, table := range appTables {
+		if skipMissing {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+				return fmt.Errorf("table %s: %w", table, err)
+			}
+			if !exists {
+				continue
+			}
+		}
 		columns, err := tableColumns(ctx, tx, table)
 		if err != nil {
 			return err

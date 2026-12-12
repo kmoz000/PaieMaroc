@@ -77,6 +77,9 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 		return nil, fmt.Errorf("démarrage de la base PostgreSQL: %w", err)
 	}
 	app.pgServer = server
+	if err := backupBeforeUpgrade(ctx, appDir, server.DSN(pgserver.Database)); err != nil {
+		return nil, err
+	}
 	database, err := store.Open(server.DSN(pgserver.Database))
 	if err != nil {
 		return nil, fmt.Errorf("ouverture de la base PostgreSQL: %w", err)

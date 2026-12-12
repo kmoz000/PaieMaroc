@@ -71,7 +71,11 @@ func (app *App) RestoreDatabase(path string) (string, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
 	}
+	// The relay engine pauses so it reloads the restored sync cursor and
+	// re-applies the group's later changes.
+	resume := app.pauseRelay()
 	safety, err := app.store.Restore(app.ctx, path)
+	resume()
 	if err != nil {
 		return safety, err
 	}

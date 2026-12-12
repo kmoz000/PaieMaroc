@@ -4568,3 +4568,35 @@ td span small {
 .settings-facts dt { color: var(--muted, #64748b); font-weight: 500; }
 .settings-facts dd { margin: 0; overflow-wrap: anywhere; }
 .settings-section .muted { color: var(--muted, #64748b); }
+
+/* Updater: "Mise à jour prête" banner and Paramètres section */
+.update-banner {
+  margin: var(--space-3) 30px 0; /* aligned with .workspace padding */
+}
+.update-banner.warning {
+  border-color: var(--warning-border);
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+}
+.update-banner > .update-banner-actions {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+}
+.update-notes {
+  margin: 0;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  white-space: pre-line;
+}
+
+/* Paramètres › Synchronisation: join token shown once */
+.relay-token {
+  display: block;
+  padding: var(--space-3, 12px);
+  border-radius: 8px;
+  background: var(--surface-muted, #f1f5f9);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

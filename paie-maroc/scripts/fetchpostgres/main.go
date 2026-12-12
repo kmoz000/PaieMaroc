@@ -31,7 +31,7 @@ type artifact struct {
 var artifacts = map[string]artifact{
 	"windows-amd64": {"windows-amd64", "bebadbe868ed53adb1c12033a381e41005915205ea9fedaa2349f5467fa7016b", "postgres-windows-x86_64.txz", "postgres-windows-x86_64.txz"},
 	// The darwin archives contain universal (x86_64 + arm64) binaries.
-	"darwin": {"darwin-arm64v8", "31fcf0b329fa909e050c1bc615bdb0fd6180add1043c2612f5acd5a086449c0b", "postgres-darwin-arm_64.txz", "postgres-darwin.txz"},
+	"darwin":      {"darwin-arm64v8", "31fcf0b329fa909e050c1bc615bdb0fd6180add1043c2612f5acd5a086449c0b", "postgres-darwin-arm_64.txz", "postgres-darwin.txz"},
 	"linux-amd64": {"linux-amd64", "7a8951dc117490f2d4161600836c8b1055306aff86e0a472aad55457651e5cbd", "postgres-linux-x86_64.txz", "postgres-linux-x86_64.txz"},
 }
 

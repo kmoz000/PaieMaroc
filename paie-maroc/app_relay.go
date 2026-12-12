@@ -1,0 +1,600 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+)
+
+// DefaultRelayURL is the hosted relay (relay/ in this repository).
+const DefaultRelayURL = "https://relay.valorisystems.com"
+
+// RelayContactEmail is where companies ask for their own relay deployment.
+const RelayContactEmail = "karim@radex.ma"
+
+// relayRuntime holds the sync engine of this instance (nil engine: not configured).
+type relayRuntime struct {
+	mu      sync.Mutex
+	engine  *relaysync.Engine
+	dataDir string
+	ctx     context.Context
+}
+
+type RelayCreateInput struct {
+	RelayURL      string `json:"relayUrl"`
+	GroupLabel    string `json:"groupLabel"`
+	InstanceLabel string `json:"instanceLabel"`
+}
+
+type RelayJoinInput struct {
+	Token         string `json:"token"`
+	InstanceLabel string `json:"instanceLabel"`
+}
+
+type RelayInviteInput struct {
+	Role     string   `json:"role"`
+	Sites    []string `json:"sites"`
+	MaxUses  int      `json:"maxUses"`
+	TTLHours int      `json:"ttlHours"`
+}
+
+type RelayInvite struct {
+	Token     string `json:"token"`
+	Role      string `json:"role"`
+	Sites     string `json:"sites"`
+	MaxUses   int64  `json:"maxUses"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+type RelayMemberView struct {
+	Kid        string `json:"kid"`
+	Label      string `json:"label"`
+	Role       string `json:"role"`
+	Sites      string `json:"sites"`
+	Status     string `json:"status"`
+	JoinedAt   int64  `json:"joinedAt"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+	IsSelf     bool   `json:"isSelf"`
+}
+
+// RelayStatusView is the Synchronisation tab state.
+type RelayStatusView struct {
+	relaysync.Status
+	DefaultRelayURL string `json:"defaultRelayUrl"`
+	ContactEmail    string `json:"contactEmail"`
+}
+
+// startRelay loads the relay identity, if any, and starts syncing.
+func (app *App) startRelay(ctx context.Context, dataDir string) {
+	app.relay = &relayRuntime{dataDir: dataDir, ctx: ctx}
+	engine, err := relaysync.NewEngine(app.relayOptions())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("relais de synchronisation: %v", err)
+		}
+		return
+	}
+	app.relay.engine = engine
+	if engine.Status(ctx).Enabled {
+		engine.Start(ctx)
+	}
+}
+
+func (app *App) stopRelay() {
+	if app.relay == nil {
+		return
+	}
+	app.relay.mu.Lock()
+	engine := app.relay.engine
+	app.relay.mu.Unlock()
+	if engine != nil {
+		engine.Stop()
+	}
+}
+
+// pauseRelay stops the sync loop (during a database restore) and returns the
+// function restarting it.
+func (app *App) pauseRelay() func() {
+	engine := app.relayEngine()
+	if engine == nil {
+		return func() {}
+	}
+	running := engine.Status(app.ctx).Enabled
+	engine.Stop()
+	return func() {
+		if running {
+			engine.Start(app.relay.ctx)
+		}
+	}
+}
+
+func (app *App) relayOptions() relaysync.Options {
+	return relaysync.Options{
+		ConfigPath: relaysync.ConfigPath(app.relay.dataDir),
+		State:      relaysync.StoreState{Store: app.store},
+		Applier:    relaysync.StoreApplier{Target: app.store},
+		Logf:       log.Printf,
+	}
+}
+
+func (app *App) relayEngine() *relaysync.Engine {
+	if app.relay == nil {
+		return nil
+	}
+	app.relay.mu.Lock()
+	defer app.relay.mu.Unlock()
+	return app.relay.engine
+}
+
+func (app *App) relayStatus() RelayStatusView {
+	view := RelayStatusView{DefaultRelayURL: DefaultRelayURL, ContactEmail: RelayContactEmail}
+	if engine := app.relayEngine(); engine != nil {
+		view.Status = engine.Status(app.ctx)
+	} else {
+		view.State = "off"
+	}
+	return view
+}
+
+func (app *App) requireRelayReady() error {
+	if app.store == nil || app.relay == nil {
+		return errors.New("base de données indisponible")
+	}
+	return nil
+}
+
+// RelayStatus reports the synchronisation state (administrators only).
+func (app *App) RelayStatus() (RelayStatusView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayStatusView{}, err
+	}
+	return app.relayStatus(), nil
+}
+
+func checkRelayURL(raw string) (string, error) {
+	relayURL := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if relayURL == "" {
+		relayURL = DefaultRelayURL
+	}
+	// Same rule as the LAN sync: payroll metadata never travels in clear
+	// over the internet (http only for localhost / private networks).
+	if err := checkSyncTransport(relayURL, false); err != nil {
+		return "", err
+	}
+	return relayURL, nil
+}
+
+func checkRelayLabel(label, fallback string) (string, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = fallback
+	}
+	if len([]rune(label)) > 80 || strings.ContainsAny(label, "\x00\r\n\t") {
+		return "", errors.New("libellé invalide (80 caractères au plus)")
+	}
+	return label, nil
+}
+
+func (app *App) refuseIfConfigured() error {
+	if engine := app.relayEngine(); engine != nil {
+		return errors.New("cette instance appartient déjà à un groupe de synchronisation")
+	}
+	return nil
+}
+
+// RelayCreateGroup makes this instance the owner of a new sync group and
+// queues a full snapshot of the synchronised data.
+func (app *App) RelayCreateGroup(input RelayCreateInput) (RelayStatusView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayStatusView{}, err
+	}
+	if err := app.requireRelayReady(); err != nil {
+		return RelayStatusView{}, err
+	}
+	if err := app.refuseIfConfigured(); err != nil {
+		return RelayStatusView{}, err
+	}
+	relayURL, err := checkRelayURL(input.RelayURL)
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	groupLabel, err := checkRelayLabel(input.GroupLabel, "PaieMaroc")
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	instanceLabel, err := checkRelayLabel(input.InstanceLabel, "Siège")
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
+	defer cancel()
+	engine, err := relaysync.CreateGroup(ctx, app.relayOptions(), relayURL, groupLabel, instanceLabel)
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	app.relay.mu.Lock()
+	app.relay.engine = engine
+	app.relay.mu.Unlock()
+	if err := app.relaySeed(app.ctx, engine); err != nil {
+		log.Printf("relais: instantané initial: %v", err)
+	}
+	engine.Start(app.relay.ctx)
+	return app.relayStatus(), nil
+}
+
+// RelayJoin joins an existing group with a token issued by one of its administrators.
+func (app *App) RelayJoin(input RelayJoinInput) (RelayStatusView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayStatusView{}, err
+	}
+	if err := app.requireRelayReady(); err != nil {
+		return RelayStatusView{}, err
+	}
+	if err := app.refuseIfConfigured(); err != nil {
+		return RelayStatusView{}, err
+	}
+	token, err := relaysync.ParseJoinToken(input.Token)
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	if _, err := checkRelayURL(token.RelayURL); err != nil {
+		return RelayStatusView{}, err
+	}
+	label, err := checkRelayLabel(input.InstanceLabel, "Site")
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
+	defer cancel()
+	engine, err := relaysync.JoinGroup(ctx, app.relayOptions(), input.Token, label)
+	if err != nil {
+		return RelayStatusView{}, err
+	}
+	app.relay.mu.Lock()
+	app.relay.engine = engine
+	app.relay.mu.Unlock()
+	engine.Start(app.relay.ctx)
+	return app.relayStatus(), nil
+}
+
+// RelayIssueJoinToken creates a join token for a twin instance. The token is
+// returned once and never stored locally.
+func (app *App) RelayIssueJoinToken(input RelayInviteInput) (RelayInvite, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayInvite{}, err
+	}
+	engine := app.relayEngine()
+	if engine == nil {
+		return RelayInvite{}, errors.New("aucun groupe de synchronisation")
+	}
+	ttl := time.Duration(input.TTLHours) * time.Hour
+	if input.TTLHours <= 0 {
+		ttl = 72 * time.Hour
+	}
+	if ttl > 30*24*time.Hour {
+		return RelayInvite{}, errors.New("validité maximale : 30 jours")
+	}
+	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
+	defer cancel()
+	token, info, err := engine.IssueToken(ctx, input.Role, input.Sites, input.MaxUses, ttl)
+	if err != nil {
+		return RelayInvite{}, err
+	}
+	return RelayInvite{Token: token, Role: info.Role, Sites: info.Sites, MaxUses: info.MaxUses, ExpiresAt: info.ExpiresAt}, nil
+}
+
+// RelayMembers lists the instances of the group.
+func (app *App) RelayMembers() ([]RelayMemberView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return nil, err
+	}
+	engine := app.relayEngine()
+	if engine == nil {
+		return []RelayMemberView{}, nil
+	}
+	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
+	defer cancel()
+	members, err := engine.Members(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self := engine.Status(ctx).Kid
+	views := make([]RelayMemberView, 0, len(members))
+	for _, member := range members {
+		views = append(views, RelayMemberView{
+			Kid: member.Kid, Label: member.Label, Role: member.Role, Sites: member.Sites, Status: member.Status,
+			JoinedAt: member.JoinedAt, LastSeenAt: member.LastSeenAt, IsSelf: member.Kid == self,
+		})
+	}
+	return views, nil
+}
+
+// RelayRevokeMember removes an instance and rotates the group key.
+func (app *App) RelayRevokeMember(kid string) error {
+	if _, err := app.requireAdmin(); err != nil {
+		return err
+	}
+	engine := app.relayEngine()
+	if engine == nil {
+		return errors.New("aucun groupe de synchronisation")
+	}
+	ctx, cancel := context.WithTimeout(app.ctx, 60*time.Second)
+	defer cancel()
+	return engine.Revoke(ctx, strings.TrimSpace(kid))
+}
+
+// RelaySetEnabled pauses or resumes synchronisation on this instance.
+func (app *App) RelaySetEnabled(enabled bool) (RelayStatusView, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayStatusView{}, err
+	}
+	engine := app.relayEngine()
+	if engine == nil {
+		return RelayStatusView{}, errors.New("aucun groupe de synchronisation")
+	}
+	if err := engine.SetEnabled(app.relay.ctx, enabled); err != nil {
+		return RelayStatusView{}, err
+	}
+	return app.relayStatus(), nil
+}
+
+// ---------------------------------------------------------------- emission
+
+// relayAllow refuses, before the local write, a change this instance's
+// group role could not publish (it would otherwise diverge from the group).
+func (app *App) relayAllow(kind, site string) error {
+	engine := app.relayEngine()
+	if engine == nil {
+		return nil
+	}
+	status := engine.Status(app.ctx)
+	if !status.Enabled || status.State == "pending" || status.State == "revoked" {
+		return nil
+	}
+	return relaysync.CheckWrite(status.Role, status.Sites, relaysync.Change{Kind: kind, Site: relaySite(site)})
+}
+
+func relaySite(site string) string {
+	site = strings.ToUpper(strings.TrimSpace(site))
+	if site == "" {
+		return "SITE-01"
+	}
+	if site == "ALL" {
+		return "*"
+	}
+	return site
+}
+
+// relayEmit queues one change after a successful local write.
+func (app *App) relayEmit(kind, site string, data any) {
+	engine := app.relayEngine()
+	if engine == nil {
+		return
+	}
+	change, err := relaysync.NewChange(kind, relaySite(site), data)
+	if err == nil {
+		err = engine.Enqueue(app.ctx, change)
+	}
+	if err != nil {
+		log.Printf("relais: %s non synchronisé: %v", kind, err)
+	}
+}
+
+// relayEmitMany queues derived changes, skipping those outside this
+// instance's claim (bulk operations, snapshots).
+func (app *App) relayEmitMany(ctx context.Context, engine *relaysync.Engine, changes []relaysync.Change) error {
+	if engine == nil || len(changes) == 0 {
+		return nil
+	}
+	status := engine.Status(ctx)
+	allowed := changes[:0]
+	for _, change := range changes {
+		if relaysync.CheckWrite(status.Role, status.Sites, change) == nil {
+			allowed = append(allowed, change)
+		}
+	}
+	for start := 0; start < len(allowed); start += 200 {
+		if err := engine.Enqueue(ctx, allowed[start:min(start+200, len(allowed))]...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// relayEmitNavette publishes navette cells grouped by the employees' own sites.
+func (app *App) relayEmitNavette(month string, entries []store.NavetteEntry) {
+	engine := app.relayEngine()
+	if engine == nil || len(entries) == 0 {
+		return
+	}
+	changes, err := app.navetteChanges(month, entries)
+	if err == nil {
+		err = app.relayEmitMany(app.ctx, engine, changes)
+	}
+	if err != nil {
+		log.Printf("relais: navette non synchronisée: %v", err)
+	}
+}
+
+func (app *App) navetteChanges(month string, entries []store.NavetteEntry) ([]relaysync.Change, error) {
+	siteOf := map[string]string{}
+	bySite := map[string][]store.NavetteEntry{}
+	var order []string
+	for _, entry := range entries {
+		site, ok := siteOf[entry.EmployeeID]
+		if !ok {
+			site = relaySite(entry.SiteID)
+			if employee, err := app.store.GetEmployee(app.ctx, entry.EmployeeID); err == nil {
+				site = relaySite(employee.SiteID)
+			}
+			siteOf[entry.EmployeeID] = site
+		}
+		if _, seen := bySite[site]; !seen {
+			order = append(order, site)
+		}
+		bySite[site] = append(bySite[site], entry)
+	}
+	var changes []relaysync.Change
+	for _, site := range order {
+		list := bySite[site]
+		for start := 0; start < len(list); start += 400 {
+			chunk := list[start:min(start+400, len(list))]
+			change, err := relaysync.NewChange(relaysync.KindNavetteSave, site, relaysync.NavetteData{SiteID: site, Month: month, Entries: chunk})
+			if err != nil {
+				return nil, err
+			}
+			changes = append(changes, change)
+		}
+	}
+	return changes, nil
+}
+
+// relayEmitNavetteMonth republishes every navette cell of a site and month
+// (after an operation whose individual cell changes are not known).
+func (app *App) relayEmitNavetteMonth(siteID, month, employeeID string) {
+	if app.relayEngine() == nil {
+		return
+	}
+	rows, err := app.store.ListNavette(app.ctx, siteID, month)
+	if err != nil {
+		log.Printf("relais: navette non synchronisée: %v", err)
+		return
+	}
+	var entries []store.NavetteEntry
+	for _, row := range rows {
+		if employeeID != "" && row.EmployeeID != employeeID {
+			continue
+		}
+		for day, code := range row.Days {
+			entries = append(entries, store.NavetteEntry{SiteID: row.SiteID, Month: month, EmployeeID: row.EmployeeID, Day: day, Code: code})
+		}
+	}
+	app.relayEmitNavette(month, entries)
+}
+
+func employeeChange(employee payroll.Employee) (relaysync.Change, error) {
+	return relaysync.NewChange(relaysync.KindEmployeeSave, employee.SiteID, employee)
+}
+
+// relayEmitAllEmployees republishes every employee master record (after a CSV import).
+func (app *App) relayEmitAllEmployees(ctx context.Context, engine *relaysync.Engine) error {
+	if engine == nil {
+		return nil
+	}
+	var changes []relaysync.Change
+	if err := app.store.WalkPayroll(ctx, func(result payroll.Result) error {
+		change, err := employeeChange(result.Employee)
+		changes = append(changes, change)
+		return err
+	}); err != nil {
+		return err
+	}
+	return app.relayEmitMany(ctx, engine, changes)
+}
+
+// relayEmitPeriodEmployees republishes the employees of a draft period.
+func (app *App) relayEmitPeriodEmployees(ctx context.Context, engine *relaysync.Engine, period string) error {
+	if engine == nil {
+		return nil
+	}
+	var changes []relaysync.Change
+	if err := app.store.WalkPeriodEmployees(ctx, period, func(employee payroll.Employee) error {
+		change, err := relaysync.NewChange(relaysync.KindPeriodEmployeeSave, employee.SiteID, relaysync.PeriodEmployee{Period: period, Employee: employee})
+		changes = append(changes, change)
+		return err
+	}); err != nil {
+		return err
+	}
+	return app.relayEmitMany(ctx, engine, changes)
+}
+
+func (app *App) relayEmitAfter(what string, emit func(context.Context, *relaysync.Engine) error) {
+	engine := app.relayEngine()
+	if engine == nil {
+		return
+	}
+	if err := emit(app.ctx, engine); err != nil {
+		log.Printf("relais: %s non synchronisé: %v", what, err)
+	}
+}
+
+// relaySeed queues the current synchronised data when a group is created:
+// company settings, sites, employees, draft periods and their navette.
+// Closed periods stay local.
+func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
+	var changes []relaysync.Change
+	add := func(kind, site string, data any) error {
+		change, err := relaysync.NewChange(kind, site, data)
+		changes = append(changes, change)
+		return err
+	}
+	if settings, err := app.store.GetCompanySettings(ctx); err == nil && strings.TrimSpace(settings.Name) != "" {
+		if err := add(relaysync.KindSettingsSave, "*", settings); err != nil {
+			return err
+		}
+	}
+	sites, err := app.store.ListSites(ctx)
+	if err != nil {
+		return err
+	}
+	for _, site := range sites {
+		if err := add(relaysync.KindSiteSave, site.ID, siteData(site)); err != nil {
+			return err
+		}
+	}
+	if err := app.relayEmitMany(ctx, engine, changes); err != nil {
+		return err
+	}
+	if err := app.relayEmitAllEmployees(ctx, engine); err != nil {
+		return err
+	}
+	periods, err := app.store.ListPeriods(ctx)
+	if err != nil {
+		return err
+	}
+	for _, period := range periods {
+		if period.Status != store.PeriodDraft {
+			continue
+		}
+		create, err := relaysync.NewChange(relaysync.KindPeriodCreate, "*", store.CreatePeriodInput{Period: period.Period})
+		if err != nil {
+			return err
+		}
+		if err := app.relayEmitMany(ctx, engine, []relaysync.Change{create}); err != nil {
+			return err
+		}
+		if err := app.relayEmitPeriodEmployees(ctx, engine, period.Period); err != nil {
+			return err
+		}
+		rows, err := app.store.ListNavette(ctx, "", period.Period)
+		if err != nil {
+			continue
+		}
+		var entries []store.NavetteEntry
+		for _, row := range rows {
+			for day, code := range row.Days {
+				entries = append(entries, store.NavetteEntry{SiteID: row.SiteID, Month: period.Period, EmployeeID: row.EmployeeID, Day: day, Code: code})
+			}
+		}
+		navette, err := app.navetteChanges(period.Period, entries)
+		if err != nil {
+			return err
+		}
+		if err := app.relayEmitMany(ctx, engine, navette); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func siteData(site store.Site) relaysync.SiteData {
+	return relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled}
+}

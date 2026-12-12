@@ -1,0 +1,224 @@
+package relaysync
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Roles.
+const (
+	RoleOwner   = "owner"
+	RoleAdmin   = "admin"
+	RolePaie    = "paie"
+	RoleLecteur = "lecteur"
+)
+
+// Scopes.
+const (
+	ScopeSettings   = "settings"
+	ScopePayroll    = "payroll"
+	ScopeAttendance = "attendance"
+)
+
+// Change kinds.
+const (
+	KindSettingsSave       = "settings.save"
+	KindSiteSave           = "site.save"
+	KindEmployeeSave       = "employee.save"
+	KindEmployeeDelete     = "employee.delete"
+	KindPeriodCreate       = "period.create"
+	KindPeriodEmployeeSave = "period_employee.save"
+	KindNavetteSave        = "navette.save"
+)
+
+// MaxCiphertext is the relay's per-event ciphertext limit.
+const MaxCiphertext = 256 << 10
+
+var kindScope = map[string]string{
+	KindSettingsSave:       ScopeSettings,
+	KindSiteSave:           ScopeSettings,
+	KindEmployeeSave:       ScopePayroll,
+	KindEmployeeDelete:     ScopePayroll,
+	KindPeriodCreate:       ScopePayroll,
+	KindPeriodEmployeeSave: ScopePayroll,
+	KindNavetteSave:        ScopeAttendance,
+}
+
+// ScopeOf returns the scope of a change kind ("" when unknown).
+func ScopeOf(kind string) string { return kindScope[kind] }
+
+// RoleAllows reports whether a role may write a scope.
+func RoleAllows(role, scope string) bool {
+	switch scope {
+	case ScopeSettings:
+		return role == RoleOwner || role == RoleAdmin
+	case ScopePayroll, ScopeAttendance:
+		return role == RoleOwner || role == RoleAdmin || role == RolePaie
+	}
+	return false
+}
+
+// ValidRole reports whether role is known.
+func ValidRole(role string) bool {
+	return role == RoleOwner || role == RoleAdmin || role == RolePaie || role == RoleLecteur
+}
+
+// Event is the wire form of a chain entry.
+type Event struct {
+	Seq    int64  `json:"seq"`
+	Prev   string `json:"prev"`
+	Author string `json:"author,omitempty"`
+	TS     int64  `json:"ts"`
+	Epoch  int64  `json:"epoch"`
+	Scope  string `json:"scope"`
+	CT     string `json:"ct"`
+	Sig    string `json:"sig"`
+	Hash   string `json:"hash,omitempty"`
+}
+
+// Head is the tip of the chain.
+type Head struct {
+	Seq  int64  `json:"seq"`
+	Hash string `json:"hash"`
+}
+
+// Change is one idempotent upsert/delete.
+type Change struct {
+	Kind string          `json:"kind"`
+	Site string          `json:"site"`
+	Data json.RawMessage `json:"data"`
+}
+
+// Payload is the decrypted content of an event.
+type Payload struct {
+	V       int      `json:"v"`
+	ID      string   `json:"id"`
+	Changes []Change `json:"changes"`
+}
+
+// SealEvent encrypts and signs a payload at the given chain position.
+func SealEvent(identity *Identity, room string, head Head, ts, epoch int64, key []byte, scope string, plaintext []byte) (Event, error) {
+	seq := head.Seq + 1
+	author := identity.Kid()
+	ct, err := Seal(key, plaintext, eventAAD(room, seq, author, epoch, scope))
+	if err != nil {
+		return Event{}, err
+	}
+	if len(ct) > MaxCiphertext {
+		return Event{}, errors.New("relaysync: événement trop volumineux")
+	}
+	canonical := CanonicalEvent(room, seq, head.Hash, author, ts, epoch, scope, ct)
+	sig := identity.Sign(canonical)
+	return Event{
+		Seq: seq, Prev: head.Hash, Author: author, TS: ts, Epoch: epoch, Scope: scope,
+		CT: B64(ct), Sig: B64(sig), Hash: EventHash(canonical, sig),
+	}, nil
+}
+
+// VerifyEvent checks an event's hash and signature against the author's key.
+func VerifyEvent(room string, event Event, authorSigPub []byte) error {
+	ct, err := UnB64(event.CT)
+	if err != nil {
+		return errors.New("relaysync: chiffré mal encodé")
+	}
+	sig, err := UnB64(event.Sig)
+	if err != nil {
+		return errors.New("relaysync: signature mal encodée")
+	}
+	canonical := CanonicalEvent(room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, ct)
+	if EventHash(canonical, sig) != event.Hash {
+		return errChainBroken
+	}
+	if KidOf(authorSigPub) != event.Author || !Verify(authorSigPub, canonical, sig) {
+		return errors.New("relaysync: signature d'événement invalide")
+	}
+	return nil
+}
+
+// errChainBroken means the relay served a history that does not link.
+var errChainBroken = errors.New("relaysync: chaîne d'événements rompue")
+
+// errUnverifiable stops the sync on an event whose author has no verifiable
+// claim (skipping it would let clients diverge silently).
+var errUnverifiable = errors.New("relaysync: auteur d'événement non vérifiable")
+
+// VerifyLink checks that event extends head.
+func VerifyLink(head Head, event Event) error {
+	if event.Seq != head.Seq+1 || event.Prev != head.Hash {
+		return fmt.Errorf("%w (attendu seq %d)", errChainBroken, head.Seq+1)
+	}
+	return nil
+}
+
+// OpenEvent decrypts an event payload.
+func OpenEvent(room string, event Event, key []byte) (Payload, error) {
+	ct, err := UnB64(event.CT)
+	if err != nil {
+		return Payload{}, err
+	}
+	plaintext, err := Open(key, ct, eventAAD(room, event.Seq, event.Author, event.Epoch, event.Scope))
+	if err != nil {
+		return Payload{}, errors.New("relaysync: déchiffrement impossible")
+	}
+	var payload Payload
+	if err := json.Unmarshal(plaintext, &payload); err != nil {
+		return Payload{}, fmt.Errorf("relaysync: contenu illisible: %w", err)
+	}
+	if payload.V != 1 {
+		return Payload{}, errors.New("relaysync: version de contenu inconnue")
+	}
+	return payload, nil
+}
+
+// SitesString renders a site list for claims: "*" or sorted comma-joined ids.
+func SitesString(sites []string) string {
+	clean := make([]string, 0, len(sites))
+	for _, site := range sites {
+		site = strings.ToUpper(strings.TrimSpace(site))
+		if site == "*" || site == "ALL" {
+			return "*"
+		}
+		if site != "" && !slices.Contains(clean, site) {
+			clean = append(clean, site)
+		}
+	}
+	if len(clean) == 0 {
+		return "*"
+	}
+	slices.Sort(clean)
+	return strings.Join(clean, ",")
+}
+
+// SitesCover reports whether a claim's sites include site ("" means SITE-01).
+func SitesCover(sites, site string) bool {
+	if sites == "*" {
+		return true
+	}
+	site = strings.ToUpper(strings.TrimSpace(site))
+	if site == "" {
+		site = "SITE-01"
+	}
+	if site == "*" {
+		return false
+	}
+	return slices.Contains(strings.Split(sites, ","), site)
+}
+
+// SitesSubset reports whether every site of inner is in outer.
+func SitesSubset(inner, outer string) bool {
+	if outer == "*" {
+		return true
+	}
+	if inner == "*" {
+		return false
+	}
+	for _, site := range strings.Split(inner, ",") {
+		if !SitesCover(outer, site) {
+			return false
+		}
+	}
+	return true
+}

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -23,7 +25,14 @@ func (app *App) SaveNavetteBulk(siteID, month string, entries []store.NavetteEnt
 			return 0, err
 		}
 	}
-	return app.store.SaveNavetteBulk(app.ctx, siteID, month, entries)
+	if err := app.relayAllow(relaysync.KindNavetteSave, siteID); err != nil {
+		return 0, err
+	}
+	saved, err := app.store.SaveNavetteBulk(app.ctx, siteID, month, entries)
+	if err == nil {
+		app.relayEmitNavette(month, entries)
+	}
+	return saved, err
 }
 
 // FillNavetteDefaults fills empty days with REPO (rest day) or P.
@@ -35,7 +44,14 @@ func (app *App) FillNavetteDefaults(siteID, month, employeeID string) (int, erro
 	if err := requireSiteScope(user, siteID); err != nil {
 		return 0, err
 	}
-	return app.store.FillNavetteDefaults(app.ctx, siteID, month, employeeID)
+	if err := app.relayAllow(relaysync.KindNavetteSave, siteID); err != nil {
+		return 0, err
+	}
+	filled, err := app.store.FillNavetteDefaults(app.ctx, siteID, month, employeeID)
+	if err == nil && filled > 0 {
+		app.relayEmitNavetteMonth(siteID, month, employeeID)
+	}
+	return filled, err
 }
 
 // ApplyNavetteToPeriod writes navette paid days into the draft payroll period.
@@ -50,7 +66,13 @@ func (app *App) ApplyNavetteToPeriod(siteID, month string) (int, error) {
 	if _, err := app.requireModule("payroll"); err != nil {
 		return 0, err
 	}
-	return app.store.ApplyNavetteToPeriod(app.ctx, siteID, month)
+	applied, err := app.store.ApplyNavetteToPeriod(app.ctx, siteID, month)
+	if err == nil && applied > 0 {
+		app.relayEmitAfter("navette → paie", func(ctx context.Context, engine *relaysync.Engine) error {
+			return app.relayEmitPeriodEmployees(ctx, engine, month)
+		})
+	}
+	return applied, err
 }
 
 // ExportNavetteCSV returns the navette as CSV text (spreadsheet layout).

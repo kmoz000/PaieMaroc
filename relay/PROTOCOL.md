@@ -1,0 +1,295 @@
+# PaieMaroc relay protocol — v1
+
+The relay (`relay.valorisystems.com`, a Cloudflare Worker + one Durable Object
+per room + D1 + R2) lets the instances of one company ("room") share an
+append-only, hash-chained, signed change log. Payloads are end-to-end
+encrypted: the relay stores and forwards ciphertext and enforces the rules
+below (the "contract") on the clear metadata only.
+
+## 1. Encodings and primitives
+
+| item | definition |
+| --- | --- |
+| `b64(x)` | base64url **without padding** |
+| `hex(x)` | lowercase hexadecimal |
+| `H(x)` | SHA-256 |
+| signature | Ed25519 (RFC 8032, pure) |
+| KEM | hybrid X25519 (RFC 7748) + ML-KEM-768 (FIPS 203) |
+| AEAD | AES-256-GCM, 12-byte random nonce, 16-byte tag |
+| KDF | HKDF-SHA256 (RFC 5869) |
+
+All canonical strings below are UTF-8, fields separated by a single `\n`,
+no trailing newline. Integers are base-10 without leading zeros.
+
+## 2. Identities
+
+Each instance (a "member": a PC/site) owns three key pairs generated locally:
+
+* `sigPub` — Ed25519 public key, 32 bytes
+* `xPub` — X25519 public key, 32 bytes
+* `kemPub` — ML-KEM-768 encapsulation key, 1184 bytes
+
+```
+kid      = hex(H(sigPub))[0:32]
+keysHash = hex(H("PAIE-KEYS-v1" || 0x00 || sigPub || xPub || kemPub))
+```
+
+Private keys are stored as seeds (Ed25519 32 B, X25519 32 B, ML-KEM 64 B) in
+`<data dir>/relay/identity.json`, mode 0600, never in the PostgreSQL database
+(so database backups never carry them).
+
+## 3. Rooms
+
+The first instance chooses a random 16-byte `salt` and derives the room id
+from its own signing key, which pins the owner for every later member:
+
+```
+room = hex(H("PAIE-ROOM-v1\n" + b64(ownerSigPub) + "\n" + b64(salt)))[0:32]
+```
+
+The relay rejects a registration whose room id does not match.
+
+Room settings (operator-controlled, stored in D1 and mirrored in the DO):
+
+| setting | default | meaning |
+| --- | --- | --- |
+| `rateLimitBps` | 102400 | per-member token bucket, bytes/second |
+| `tokenMaxUses` | 3 | maximum uses of a join token (cap; a token may ask for fewer) |
+| `backupEnabled` | false | premium encrypted backups in R2 |
+| `backupQuotaBytes` | 0 | total R2 bytes allowed for the room |
+| `suspended` | false | refuses every member request |
+
+## 4. Roles, claims and scopes
+
+Roles: `owner`, `admin`, `paie` (payroll manager), `lecteur` (read only).
+
+| scope | allowed roles | change kinds |
+| --- | --- | --- |
+| `settings` | owner, admin | `settings.save`, `site.save` |
+| `payroll` | owner, admin, paie | `employee.save`, `employee.delete`, `period.create`, `period_employee.save` |
+| `attendance` | owner, admin, paie | `navette.save` |
+
+A member's role is carried by a **claim** signed by its issuer:
+
+```
+claim = "PAIE-CLAIM-v1\n" room "\n" kid "\n" role "\n" sites "\n" keysHash "\n" issuerKid "\n" iat
+```
+
+`sites` is `*` (all sites) or the comma-joined, sorted list of site ids.
+`iat` is unix milliseconds.
+
+Grant rules, checked by the relay and re-checked by every client:
+
+* the owner claim is self-issued (`issuer == kid == room owner`), role `owner`, sites `*`;
+* only the owner may issue `admin` claims;
+* the owner or an `admin` may issue `paie` and `lecteur` claims;
+* an issuer limited to some sites may only grant a subset of its own sites;
+* every claim chains back to the owner through members whose claims are valid.
+
+**Revocation** is a signed statement, never just a relay flag:
+
+```
+revocation = "PAIE-REVOKE-v1\n" room "\n" kid "\n" revokerKid "\n" afterSeq "\n" ts
+```
+
+The owner may revoke anyone but itself; an admin may revoke `paie`/`lecteur`
+members whose sites are within its own. `afterSeq` is the chain head the
+revoker knew: events by `kid` with `seq > afterSeq` are invalid. The relay
+checks the rule and signature, stores the statement and publishes it in
+`/state` (`revokedBy`, `revokeAfter`, `revokeTs`, `revokeSig`). Clients count
+a revocation only if the statement verifies against a verified revoker, keep
+it in a local sticky record (a relay cannot later "un-revoke"), reject that
+member's later events and any key wrap it signs, and refuse to rotate the key
+while the relay still lists a locally revoked member as active.
+
+(Decision: the brief asked for owner-signed claims; admin-issued claims for
+`paie`/`lecteur` are allowed so a site admin can onboard a twin while the
+owner PC is offline. The chain is verified end to end.)
+
+## 5. Request authentication
+
+Every member request carries:
+
+```
+X-Paie-Kid:   <kid>
+X-Paie-Ts:    <unix ms>
+X-Paie-Nonce: b64(16 random bytes)
+X-Paie-Sig:   b64(Ed25519(sk, canonicalRequest))
+
+canonicalRequest = "PAIE-REQ-v1\n" METHOD "\n" path "\n" rawQuery "\n" ts "\n" nonce "\n" hex(H(body))
+```
+
+`path` is the URL path (e.g. `/v1/rooms/<room>/events`), `rawQuery` the query
+string without `?` (empty when absent), `body` the exact request bytes (empty
+for GET). The relay accepts `|now − ts| ≤ 300 s` and rejects a nonce already
+seen in that room in the last 10 minutes. For `register` and `join` the key is
+the one in the body (`kid` must equal `hex(H(sigPub))[0:32]`).
+
+## 6. Group content keys and wraps
+
+The room content key `K_e` (32 random bytes) has an epoch `e`, starting at 1.
+It is wrapped to each member's hybrid public key:
+
+```
+ctx   = "PAIE-WRAP-v1\n" room "\n" e "\n" recipientKid
+(ephSk, ephPub) = X25519 keypair;  ssX = X25519(ephSk, xPub)
+(ctK, ssK)      = ML-KEM-768.Encaps(kemPub)
+KEK   = HKDF-SHA256(ikm = ssK || ssX, salt = H(ctK || ephPub || xPub), info = ctx, L = 32)
+c     = AES-256-GCM(KEK, nonce, K_e, aad = ctx)
+wrap  = b64(0x01 || ephPub[32] || ctK[1088] || nonce[12] || c[48])        (1181 bytes)
+wrapSig = Ed25519(wrapperSk, "PAIE-WRAPSIG-v1\n" room "\n" e "\n" recipientKid "\n" hex(H(wrapBytes)))
+```
+
+The secret only holds if *both* X25519 and ML-KEM-768 hold, so it resists a
+future quantum attacker who records traffic today. Wrappers must be `owner`
+or `admin`; clients verify `wrapSig` against a verified claim before
+unwrapping. A new member receives wraps for **every** epoch so it can decrypt
+the full history. When a member is revoked, an admin wraps a fresh `K_{e+1}`
+to every remaining active member (`POST /keys`); the relay then refuses
+events with an older epoch. Clients never accept a room epoch lower than the
+highest key they hold, always encrypt with that highest key, and store a new
+key only after the relay accepted it (their own wrap restores it after a
+crash). A failed rotation is retried by the sync loop until it succeeds.
+
+## 7. Join tokens
+
+An admin creates a token locally and shows it once:
+
+```
+token = "paie1." + b64(JSON{"u": relayURL, "r": room, "t": tokenId, "s": b64(relaySecret), "m": b64(macSecret)})
+```
+
+* `tokenId`: b64(16 random bytes); `relaySecret`, `macSecret`: 32 random bytes each.
+* The relay stores only `hex(H(relaySecret))`, the role, sites, max uses,
+  expiry and an opaque `sealed` blob = `b64(nonce || AES-GCM(K_e, nonce,
+  JSON{"m","role","sites"}, aad = "PAIE-TOKEN-v1\n" room "\n" tokenId))`. It never
+  sees `macSecret`.
+* The joiner sends `relaySecret` (compared in constant time against the hash;
+  the use counter is incremented atomically, at most `maxUses` times, before
+  `expiresAt`) and `joinMac = b64(HMAC-SHA256(macSecret, "PAIE-JOIN-v1\n" room "\n" tokenId "\n" kid "\n" keysHash))`.
+* An online owner/admin decrypts `sealed`, checks `joinMac`, the role and
+  the sites, then signs the claim and wraps every epoch key to the joiner
+  (`POST /members/<kid>/admit`). A relay that substitutes its own key for the
+  joiner's cannot produce a valid `joinMac`, so it never receives `K_e`.
+
+## 8. Events (the chain)
+
+```
+canonicalEvent = "PAIE-EVENT-v1\n" room "\n" seq "\n" prev "\n" author "\n" ts "\n" epoch "\n" scope "\n" hex(H(ctBytes))
+sig   = Ed25519(authorSk, canonicalEvent)
+hash  = hex(H(canonicalEvent || sigBytes))
+aad   = "PAIE-EVENT-AAD-v1\n" room "\n" seq "\n" author "\n" epoch "\n" scope
+ct    = b64(nonce[12] || AES-256-GCM(K_epoch, nonce, plaintext, aad))
+```
+
+The genesis `prev` is 64 zeros. Wire form:
+
+```json
+{"seq":7,"prev":"…64 hex…","author":"…kid…","ts":1765500000000,"epoch":1,
+ "scope":"payroll","ct":"…b64…","sig":"…b64…","hash":"…64 hex…"}
+```
+
+Plaintext (JSON):
+
+```json
+{"v":1,"id":"<random id>","changes":[{"kind":"employee.save","site":"SITE-01","data":{…}}]}
+```
+
+Every change is an idempotent upsert/delete keyed by its entity id; one event
+carries changes of a single scope.
+
+**Contract (relay):** an event is appended only if the author is an *active*
+member, the room is not suspended, `scope` is allowed for the author's role,
+`epoch` equals the room epoch, `seq == head.seq + 1` and `prev == head.hash`
+(otherwise `409 {"error":"conflict","head":{…}}` — the client catches up,
+re-encrypts and re-signs, then retries), `|ts − now| ≤ 600 s`, the signature
+is valid, the ciphertext is ≤ 256 KiB, and the author's token bucket has room.
+All awaits happen before the head check, which runs synchronously with the
+append, so two submissions cannot fork the chain.
+
+**Clients** re-verify everything: linkage, hash, signature, the author's
+claim chain, role ↔ scope, every change kind ↔ scope, that every change's
+site is covered by the author's claim, that the author is not revoked as of
+that seq, and that the event's epoch is not lower than the epoch of the last
+applied event (stored with the cursor). An event failing a content check is
+skipped (recorded, cursor advanced) the same way on every honest client; a
+broken linkage or hash, or an author whose claim cannot be verified, stops the
+sync (reported in the status) rather than risking divergence. Conflicts are resolved by chain
+order: the last event in the chain wins, including the author's own events,
+which are applied when they come back in order.
+
+## 9. HTTP API
+
+All bodies are JSON (≤ 512 KiB) except backups (≤ 32 MiB each, within the room quota). Errors: `{"error": code, "message": text}`.
+
+| method & path | auth | purpose |
+| --- | --- | --- |
+| `GET /v1/health` | none | liveness |
+| `POST /v1/rooms/<room>/register` | self-signed | `{salt,label,member{sigPub,xPub,kemPub,label},claim{iat,sig},wrap{wrap,sig}}` |
+| `POST /v1/rooms/<room>/join` | self-signed | `{tokenId,secret,member{…},joinMac}` → member `pending` |
+| `GET /v1/rooms/<room>/state` | member (pending ok) | room, settings, head, epoch, me, members with claims |
+| `GET /v1/rooms/<room>/keys` | member (pending ok) | my wraps `[{epoch,wrap,by,sig}]` |
+| `POST /v1/rooms/<room>/keys` | owner/admin | rekey: `{epoch:e+1,wraps:[{kid,wrap,sig}]}` covering all active members |
+| `POST /v1/rooms/<room>/tokens` | owner/admin | `{id,secretHash,role,sites,maxUses?,ttlSeconds?,sealed,sealedEpoch}` |
+| `GET /v1/rooms/<room>/tokens` | owner/admin | token list (hashes are never returned) |
+| `DELETE /v1/rooms/<room>/tokens/<id>` | owner/admin | revoke a token |
+| `POST /v1/rooms/<room>/members/<kid>/admit` | owner/admin | `{role,sites,iat,claimSig,wraps:[{epoch,wrap,sig}]}` |
+| `POST /v1/rooms/<room>/members/<kid>/revoke` | owner/admin | `{afterSeq,ts,sig}` signed revocation (§4) |
+| `POST /v1/rooms/<room>/events` | active member | append (body = event without `author`/`hash`) |
+| `GET /v1/rooms/<room>/events?after=N&limit=L` | active member | `{events,head,more}`; `L ≤ 500`, ≤ 1 MiB per page |
+| `GET /v1/rooms/<room>/ws` | active member | WebSocket push (hibernating) |
+| `PUT /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | encrypted snapshot (octet-stream); `403 backup_disabled` unless enabled |
+| `GET /v1/rooms/<room>/backups[/<name>]` | active member | list / download |
+| `DELETE /v1/rooms/<room>/backups/<name>` | owner or all-sites admin | delete |
+| `GET /v1/operator/stats` | `Authorization: Bearer OPERATOR_TOKEN` | totals |
+| `GET /v1/operator/rooms[/<room>]` | operator | rooms, members, last seen, volume |
+| `PATCH /v1/operator/rooms/<room>` | operator | `{rateLimitBps,tokenMaxUses,backupEnabled,backupQuotaBytes,suspended}` |
+| `GET/PATCH /v1/operator/settings` | operator | `{registrations_open,max_rooms,register_per_ip_day,join_per_ip_hour}` |
+| `GET /operator` | none (page asks for the token) | minimal dashboard |
+
+Edge abuse limits (before the room object): `register` is refused when
+`registrations_open` is 0 (`403 registrations_closed`) or the room count
+reached `max_rooms` (`503 rooms_full`), and is limited to
+`register_per_ip_day` (default 5) per client IP; `join` and token creation
+share `join_per_ip_hour` (default 60). Over the limit: `429 ip_rate_limited`
+with `Retry-After`. IPs are counted under `H(salt, IP)` only (salt = worker
+secret `IP_HASH_SALT`); raw addresses are never stored.
+
+Rate limiting: one token bucket per member, refilled at `rateLimitBps`,
+capacity `max(5 × rate, 1 MiB)` (so one maximal event always fits). Every
+authenticated request is charged `max(1 KiB, body bytes)` up front, whether
+it succeeds or fails (backup uploads: 1 KiB, bounded by the quota); events
+pages are also charged their response size and backup downloads their object
+size (capped at one bucket). When empty: `429` with `Retry-After` (s).
+
+WebSocket messages (server → client, JSON): `{"t":"hello","head":{seq,hash},"epoch":e}`,
+`{"t":"event","event":{…}}`, `{"t":"member","kid":…,"status":…}`,
+`{"t":"rekey","epoch":e}`, `{"t":"settings"}`. The client sends `ping`
+(answered `pong` without waking the object). A revoked member's sockets are
+closed with code 4003.
+
+## 10. Threat model
+
+The relay **sees**: room ids, member kids, public keys, labels, roles and site
+lists (needed to enforce the contract), event sizes, timestamps, scopes, IP
+addresses, join token hashes, backup sizes.
+
+The relay **cannot**: read payroll data (salaries, CIN, RIB, attendance),
+read the content keys or `macSecret`, forge or alter events (Ed25519), insert
+itself as a member (join MAC + claim chain to the pinned owner), reorder
+accepted events undetected (hash chain).
+
+The relay **can**: withhold or delay events (denial of service), refuse
+members, keep a revoked member "active" in its own view until the next
+rekey (after the rekey the revoked member no longer has the key), and see
+traffic patterns. Clients detect a forked or rewritten history because the
+chain no longer links to their cursor.
+
+Out of scope: a compromised member PC (it holds the content key), and the
+operator token (protect it like a root credential; it only changes settings
+and reads metadata, never content).
+
+Post-quantum: confidentiality of content keys is hybrid (X25519 + ML-KEM-768);
+payloads use AES-256 (128-bit post-quantum margin). Ed25519 signatures are
+not post-quantum; they protect integrity *now* and a future forgery cannot
+decrypt recorded traffic.

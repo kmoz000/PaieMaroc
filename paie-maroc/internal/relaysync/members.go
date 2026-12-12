@@ -1,0 +1,211 @@
+package relaysync
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Member statuses.
+const (
+	StatusPending = "pending"
+	StatusActive  = "active"
+	StatusRevoked = "revoked"
+)
+
+// Member is a room member as published by the relay.
+type Member struct {
+	Kid        string `json:"kid"`
+	Label      string `json:"label"`
+	Role       string `json:"role"`
+	Sites      string `json:"sites"`
+	Status     string `json:"status"`
+	SigPub     string `json:"sigPub"`
+	XPub       string `json:"xPub"`
+	KEMPub     string `json:"kemPub"`
+	Issuer     string `json:"issuer"`
+	IAT        int64  `json:"iat"`
+	ClaimSig   string `json:"claimSig"`
+	TokenID    string `json:"tokenId"`
+	JoinMAC    string `json:"joinMac"`
+	JoinedAt   int64  `json:"joinedAt"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+	// Signed revocation statement (PROTOCOL.md §4), empty unless revoked.
+	RevokedBy   string `json:"revokedBy,omitempty"`
+	RevokeAfter int64  `json:"revokeAfter,omitempty"`
+	RevokeTS    int64  `json:"revokeTs,omitempty"`
+	RevokeSig   string `json:"revokeSig,omitempty"`
+}
+
+// Keys decodes the member's public keys.
+func (member Member) Keys() (PublicKeys, error) {
+	sig, err1 := UnB64(member.SigPub)
+	x, err2 := UnB64(member.XPub)
+	kem, err3 := UnB64(member.KEMPub)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return PublicKeys{}, errBadKey
+	}
+	keys := PublicKeys{Sig: sig, X: x, KEM: kem}
+	if err := keys.Validate(); err != nil {
+		return PublicKeys{}, err
+	}
+	if KidOf(sig) != member.Kid {
+		return PublicKeys{}, errors.New("relaysync: identifiant de membre incohérent")
+	}
+	return keys, nil
+}
+
+// CanGrant applies the claim grant rules of PROTOCOL.md §4.
+func CanGrant(issuerRole, issuerSites, role, sites string) bool {
+	switch role {
+	case RoleAdmin:
+		if issuerRole != RoleOwner {
+			return false
+		}
+	case RolePaie, RoleLecteur:
+		if issuerRole != RoleOwner && issuerRole != RoleAdmin {
+			return false
+		}
+	default:
+		return false
+	}
+	return SitesSubset(sites, issuerSites)
+}
+
+// Roster is the verified view of a room's members.
+type Roster struct {
+	Room     string
+	OwnerKid string
+	Members  map[string]Member // only members whose claim chains to the owner
+	// Revoked maps a kid to the last seq it may author, from verified
+	// revocation statements (plus the engine's own sticky record).
+	Revoked map[string]int64
+	keys    map[string]PublicKeys
+}
+
+// CanRevoke applies the revocation rules: the owner revokes anyone but
+// itself; an admin revokes paie/lecteur members within its sites.
+func CanRevoke(revokerRole, revokerSites, targetRole, targetSites string) bool {
+	if targetRole == RoleOwner {
+		return false
+	}
+	if revokerRole == RoleOwner {
+		return true
+	}
+	return revokerRole == RoleAdmin && (targetRole == RolePaie || targetRole == RoleLecteur) && SitesSubset(targetSites, revokerSites)
+}
+
+// SignRevocation produces the statement sent with a revocation.
+func SignRevocation(revoker *Identity, room, kid string, afterSeq, ts int64) string {
+	return B64(revoker.Sign(CanonicalRevocation(room, kid, revoker.Kid(), afterSeq, ts)))
+}
+
+// KeysOf returns the verified public keys of a member.
+func (roster Roster) KeysOf(kid string) (PublicKeys, bool) {
+	keys, ok := roster.keys[kid]
+	return keys, ok
+}
+
+// VerifyRoster keeps only members whose claims chain back to the owner pinned
+// by the room id (PROTOCOL.md §3–4). Pending members are not included.
+func VerifyRoster(room, salt, ownerKid string, members []Member) (Roster, error) {
+	saltBytes, err := UnB64(salt)
+	if err != nil {
+		return Roster{}, errors.New("relaysync: sel de salle invalide")
+	}
+	roster := Roster{Room: room, OwnerKid: ownerKid, Members: map[string]Member{}, Revoked: map[string]int64{}, keys: map[string]PublicKeys{}}
+	pending := map[string]Member{}
+	for _, member := range members {
+		if member.Status == StatusActive || member.Status == StatusRevoked {
+			pending[member.Kid] = member
+		}
+	}
+	owner, ok := pending[ownerKid]
+	if !ok {
+		return Roster{}, errors.New("relaysync: propriétaire de la salle introuvable")
+	}
+	ownerKeys, err := owner.Keys()
+	if err != nil {
+		return Roster{}, err
+	}
+	if RoomID(ownerKeys.Sig, saltBytes) != room {
+		return Roster{}, errors.New("relaysync: la salle n'appartient pas à ce propriétaire")
+	}
+	if owner.Role != RoleOwner || owner.Sites != "*" || owner.Issuer != ownerKid || !verifyClaim(room, owner, ownerKeys, ownerKeys.Sig) {
+		return Roster{}, errors.New("relaysync: revendication du propriétaire invalide")
+	}
+	roster.Members[ownerKid] = owner
+	roster.keys[ownerKid] = ownerKeys
+	delete(pending, ownerKid)
+	for progress := true; progress && len(pending) > 0; {
+		progress = false
+		for kid, member := range pending {
+			issuer, ok := roster.Members[member.Issuer]
+			if !ok {
+				continue
+			}
+			keys, err := member.Keys()
+			if err != nil || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
+				!verifyClaim(room, member, keys, roster.keys[member.Issuer].Sig) {
+				delete(pending, kid)
+				continue
+			}
+			roster.Members[kid] = member
+			roster.keys[kid] = keys
+			delete(pending, kid)
+			progress = true
+		}
+	}
+	// Revocations count only when signed by a verified owner/admin allowed
+	// to revoke that member; the relay's "revoked" flag alone is not trusted.
+	for _, member := range members {
+		if member.Status != StatusRevoked || member.RevokedBy == "" {
+			continue
+		}
+		revoker, ok := roster.Members[member.RevokedBy]
+		sig, err := UnB64(member.RevokeSig)
+		if !ok || err != nil || !CanRevoke(revoker.Role, revoker.Sites, member.Role, member.Sites) ||
+			!Verify(roster.keys[member.RevokedBy].Sig, CanonicalRevocation(room, member.Kid, member.RevokedBy, member.RevokeAfter, member.RevokeTS), sig) {
+			continue
+		}
+		roster.Revoked[member.Kid] = member.RevokeAfter
+	}
+	return roster, nil
+}
+
+func verifyClaim(room string, member Member, keys PublicKeys, issuerSigPub []byte) bool {
+	sig, err := UnB64(member.ClaimSig)
+	if err != nil {
+		return false
+	}
+	canonical := CanonicalClaim(room, member.Kid, member.Role, member.Sites, KeysHash(keys), member.Issuer, member.IAT)
+	return Verify(issuerSigPub, canonical, sig)
+}
+
+// SignClaim issues a claim for a member.
+func SignClaim(issuer *Identity, room, kid, role, sites string, keys PublicKeys, iat int64) []byte {
+	return issuer.Sign(CanonicalClaim(room, kid, role, sites, KeysHash(keys), issuer.Kid(), iat))
+}
+
+// WrapFor wraps a content key and signs the wrap.
+func WrapFor(wrapper *Identity, recipient PublicKeys, room string, epoch int64, key []byte) (wrap, sig string, err error) {
+	kid := KidOf(recipient.Sig)
+	raw, err := WrapKey(recipient, room, epoch, kid, key)
+	if err != nil {
+		return "", "", err
+	}
+	return B64(raw), B64(wrapper.Sign(CanonicalWrapSig(room, epoch, kid, raw))), nil
+}
+
+// VerifyWrap checks a wrap signature by a verified owner/admin.
+func VerifyWrap(roster Roster, by string, room string, epoch int64, recipient string, wrap []byte, sig string) error {
+	member, ok := roster.Members[by]
+	_, revoked := roster.Revoked[by]
+	if !ok || revoked || member.Status != StatusActive || (member.Role != RoleOwner && member.Role != RoleAdmin) {
+		return fmt.Errorf("relaysync: clé emballée par un membre non autorisé (%s)", by)
+	}
+	signature, err := UnB64(sig)
+	if err != nil || !Verify(roster.keys[by].Sig, CanonicalWrapSig(room, epoch, recipient, wrap), signature) {
+		return errors.New("relaysync: signature de clé invalide")
+	}
+	return nil
+}

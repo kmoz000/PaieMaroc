@@ -18,6 +18,10 @@ export function CalculatePayroll(arg1) {
   return window['go']['main']['App']['CalculatePayroll'](arg1);
 }
 
+export function CheckForUpdates() {
+  return window['go']['main']['App']['CheckForUpdates']();
+}
+
 export function ChooseBackupToRestore() {
   return window['go']['main']['App']['ChooseBackupToRestore']();
 }
@@ -72,6 +76,10 @@ export function DeleteSignatureTemplate(arg1) {
 
 export function DeleteSite(arg1) {
   return window['go']['main']['App']['DeleteSite'](arg1);
+}
+
+export function DismissUpdateNotice() {
+  return window['go']['main']['App']['DismissUpdateNotice']();
 }
 
 export function ExportLocalSyncSnapshot() {
@@ -140,6 +148,10 @@ export function GetPrinterState() {
 
 export function GetSystemPermissions() {
   return window['go']['main']['App']['GetSystemPermissions']();
+}
+
+export function GetUpdateStatus() {
+  return window['go']['main']['App']['GetUpdateStatus']();
 }
 
 export function ImportEmployeesCSV() {
@@ -242,6 +254,34 @@ export function PrintSignedDocument(arg1) {
   return window['go']['main']['App']['PrintSignedDocument'](arg1);
 }
 
+export function RelayCreateGroup(arg1) {
+  return window['go']['main']['App']['RelayCreateGroup'](arg1);
+}
+
+export function RelayIssueJoinToken(arg1) {
+  return window['go']['main']['App']['RelayIssueJoinToken'](arg1);
+}
+
+export function RelayJoin(arg1) {
+  return window['go']['main']['App']['RelayJoin'](arg1);
+}
+
+export function RelayMembers() {
+  return window['go']['main']['App']['RelayMembers']();
+}
+
+export function RelayRevokeMember(arg1) {
+  return window['go']['main']['App']['RelayRevokeMember'](arg1);
+}
+
+export function RelaySetEnabled(arg1) {
+  return window['go']['main']['App']['RelaySetEnabled'](arg1);
+}
+
+export function RelayStatus() {
+  return window['go']['main']['App']['RelayStatus']();
+}
+
 export function ReopenPeriod(arg1) {
   return window['go']['main']['App']['ReopenPeriod'](arg1);
 }
@@ -252,6 +292,10 @@ export function RequestSystemPermission(arg1) {
 
 export function ResetUserPassword(arg1, arg2) {
   return window['go']['main']['App']['ResetUserPassword'](arg1, arg2);
+}
+
+export function RestartToUpdate() {
+  return window['go']['main']['App']['RestartToUpdate']();
 }
 
 export function RestoreDatabase(arg1) {

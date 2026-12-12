@@ -11,6 +11,7 @@ import {pointerservice} from '../models';
 import {osperm} from '../models';
 import {signing} from '../models';
 import {printing} from '../models';
+import {updater} from '../models';
 
 export function ApplyNavetteToPeriod(arg1:string,arg2:string):Promise<number>;
 
@@ -19,6 +20,8 @@ export function AttendanceProfiles():Promise<Array<attendance.Profile>>;
 export function BackupDatabase():Promise<string>;
 
 export function CalculatePayroll(arg1:Array<payroll.Employee>):Promise<payroll.BatchResult>;
+
+export function CheckForUpdates():Promise<updater.Status>;
 
 export function ChooseBackupToRestore():Promise<main.BackupCandidate>;
 
@@ -47,6 +50,8 @@ export function DeletePeriod(arg1:string):Promise<void>;
 export function DeleteSignatureTemplate(arg1:string):Promise<void>;
 
 export function DeleteSite(arg1:string):Promise<void>;
+
+export function DismissUpdateNotice():Promise<void>;
 
 export function ExportLocalSyncSnapshot():Promise<store.SyncSnapshot>;
 
@@ -81,6 +86,8 @@ export function GetPointerConnectivity():Promise<pointerservice.Status>;
 export function GetPrinterState():Promise<main.PrinterState>;
 
 export function GetSystemPermissions():Promise<Array<osperm.Check>>;
+
+export function GetUpdateStatus():Promise<updater.Status>;
 
 export function ImportEmployeesCSV():Promise<store.ImportStats>;
 
@@ -132,11 +139,27 @@ export function PreviewHRDocument(arg1:main.HRDocumentInput,arg2:hrdocs.Template
 
 export function PrintSignedDocument(arg1:printing.Request):Promise<void>;
 
+export function RelayCreateGroup(arg1:main.RelayCreateInput):Promise<main.RelayStatusView>;
+
+export function RelayIssueJoinToken(arg1:main.RelayInviteInput):Promise<main.RelayInvite>;
+
+export function RelayJoin(arg1:main.RelayJoinInput):Promise<main.RelayStatusView>;
+
+export function RelayMembers():Promise<Array<main.RelayMemberView>>;
+
+export function RelayRevokeMember(arg1:string):Promise<void>;
+
+export function RelaySetEnabled(arg1:boolean):Promise<main.RelayStatusView>;
+
+export function RelayStatus():Promise<main.RelayStatusView>;
+
 export function ReopenPeriod(arg1:string):Promise<void>;
 
 export function RequestSystemPermission(arg1:string):Promise<osperm.Check>;
 
 export function ResetUserPassword(arg1:number,arg2:string):Promise<void>;
+
+export function RestartToUpdate():Promise<void>;
 
 export function RestoreDatabase(arg1:string):Promise<string>;
 

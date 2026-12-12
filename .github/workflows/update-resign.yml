@@ -1,0 +1,93 @@
+name: Re-signer le manifeste de mise à jour
+
+# The update manifest carries a signed 30-day expiry (anti-freeze). Re-sign it
+# weekly so clients keep seeing "à jour" between releases.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-manifest
+  cancel-in-progress: false
+
+jobs:
+  resign:
+    name: Re-signer stable/manifest.json
+    runs-on: ubuntu-24.04
+    env:
+      UPDATE_BUCKET: paiemaroc-updates
+      UPDATE_BASE_URL: https://updates.valorisystems.com
+    defaults:
+      run:
+        working-directory: paie-maroc
+    steps:
+      - name: Vérifier les secrets
+        id: secrets
+        shell: bash
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        working-directory: .
+        run: |
+          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secrets R2_* ou UPDATE_SIGNING_KEY absents : re-signature ignorée."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.secrets.outputs.ready == 'true'
+
+      - uses: actions/setup-go@v7
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          go-version: "1.27.2"
+          cache-dependency-path: paie-maroc/go.sum
+
+      - name: Télécharger le manifeste publié
+        id: fetch
+        if: steps.secrets.outputs.ready == 'true'
+        shell: bash
+        run: |
+          status=$(curl -sS -o "$RUNNER_TEMP/manifest.json" -w '%{http_code}' "$UPDATE_BASE_URL/stable/manifest.json?ts=$(date +%s)")
+          if [ "$status" = "404" ]; then
+            echo "::notice::Aucun manifeste publié pour l'instant."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = "200" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Réponse inattendue du serveur de mises à jour: HTTP $status" >&2
+            exit 1
+          fi
+
+      - name: Re-signer et vérifier
+        if: steps.fetch.outputs.found == 'true'
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/mkupdate" ./scripts/mkupdate
+          "$RUNNER_TEMP/mkupdate" resign -in "$RUNNER_TEMP/manifest.json" -out "$RUNNER_TEMP/manifest.resigned.json"
+          "$RUNNER_TEMP/mkupdate" verify -in "$RUNNER_TEMP/manifest.resigned.json"
+
+      - name: Publier le manifeste
+        if: steps.fetch.outputs.found == 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          aws s3 cp "$RUNNER_TEMP/manifest.resigned.json" "s3://$UPDATE_BUCKET/stable/manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "no-cache" --content-type "application/json"

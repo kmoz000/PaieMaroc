@@ -3,6 +3,7 @@ module github.com/kmoz000/PaieMaroc/paie-maroc
 go 1.27.2
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/ulikunitz/xz v0.5.18
 	github.com/wailsapp/wails/v2 v2.15.0

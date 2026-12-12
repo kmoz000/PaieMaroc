@@ -101,6 +101,10 @@ jobs:
         working-directory: paie-maroc/frontend
       - name: Tester avant emballage
         run: go test ./...
+      - name: Compiler l'outil de mise à jour
+        if: runner.os == 'macOS'
+        # Built before the macOS step wipes the Go caches to free disk space.
+        run: go build -o "$RUNNER_TEMP/mkupdate" ./scripts/mkupdate
 
       - name: Créer le certificat Windows auto-signé éphémère
         if: runner.os == 'Windows'
@@ -138,11 +142,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          wails build -clean -trimpath -nsis -installscope user -o PaieMaroc.exe
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          wails build -clean -trimpath -nsis -installscope user -ldflags "-X main.version=$version" -o PaieMaroc.exe
           $installers = @(Get-ChildItem build/bin/*-installer.exe)
           if ($installers.Count -ne 1) { throw "Installateur NSIS introuvable ou ambigu." }
           $installer = $installers[0]
           Rename-Item $installer.FullName "PaieMaroc-$env:GITHUB_REF_NAME-Windows-x64-SELF-SIGNED-Setup.exe"
+          # The exe signed by NSIS (ephemeral certificate, cannot be rebuilt)
+          # is the update payload and the base of future patches: keep it.
+          & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" (Resolve-Path build/bin/PaieMaroc.exe).Path -VerifyOnly
+          $payload = Join-Path $env:RUNNER_TEMP 'update-payload'
+          New-Item -ItemType Directory -Force -Path $payload | Out-Null
+          Copy-Item build/bin/PaieMaroc.exe (Join-Path $payload 'PaieMaroc.exe')
           Remove-Item build/bin/PaieMaroc.exe
 
       - name: Vérifier l'installateur Windows
@@ -179,6 +190,13 @@ jobs:
             throw "L'exécutable installé est introuvable: $($entry.DisplayIcon)"
           }
           & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" $entry.DisplayIcon -VerifyOnly
+          # Patches are computed against the uploaded payload: the installed
+          # exe must be byte-identical to it.
+          $installedHash = (Get-FileHash $entry.DisplayIcon -Algorithm SHA256).Hash
+          $payloadHash = (Get-FileHash (Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe') -Algorithm SHA256).Hash
+          if ($installedHash -ne $payloadHash) {
+            throw "L'exécutable installé diffère du paquet de mise à jour ($installedHash / $payloadHash)."
+          }
           $bundledPostgres = Join-Path (Split-Path $entry.DisplayIcon) 'postgres\postgres-windows-x86_64.txz'
           if (-not (Test-Path $bundledPostgres -PathType Leaf)) {
             throw "PostgreSQL embarqué absent: $bundledPostgres"
@@ -210,7 +228,7 @@ jobs:
 
       - name: Compiler macOS universel
         if: runner.os == 'macOS'
-        run: wails build -clean -trimpath -platform darwin/universal -o PaieMaroc
+        run: wails build -clean -trimpath -platform darwin/universal -ldflags "-X main.version=${GITHUB_REF_NAME#v}" -o PaieMaroc
 
       - name: Auto-signer et emballer macOS
         if: runner.os == 'macOS'
@@ -247,11 +265,15 @@ jobs:
           [ "$created" = "1" ]
           codesign --force --sign - "$dmg"
           codesign --verify --strict --verbose=2 "$dmg"
-          rm -rf "$app" "$staging"
+          rm -rf "$staging"
+          # Canonical tar of the signed bundle: update payload and patch base.
+          mkdir -p "$RUNNER_TEMP/update-payload"
+          "$RUNNER_TEMP/mkupdate" tar -app "$app" -out "$RUNNER_TEMP/update-payload/PaieMaroc.app.tar"
+          rm -rf "$app"
 
       - name: Compiler Linux
         if: runner.os == 'Linux'
-        run: wails build -clean -trimpath -tags webkit2_41 -o paie-maroc
+        run: wails build -clean -trimpath -tags webkit2_41 -ldflags "-X main.version=${GITHUB_REF_NAME#v}" -o paie-maroc
       - name: Construire le paquet Debian
         if: runner.os == 'Linux'
         shell: bash
@@ -277,15 +299,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'Linux'
+        with:
+          name: update-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/update-payload/*
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publier la version
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      # Installers only, by name: update payloads (update-*) are not release assets.
       - uses: actions/download-artifact@v8
         with:
+          name: windows-amd64
           path: artifacts
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-universal
+          path: artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-amd64
+          path: artifacts
       - name: Contrôler les paquets attendus
         shell: bash
         run: |
@@ -335,3 +374,132 @@ jobs:
             --prerelease \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             --title "PaieMaroc ${GITHUB_REF_NAME} · auto-signée"
+
+  updates:
+    name: Publier la mise à jour automatique (R2)
+    # After the GitHub release, so clients never see a version that was not published.
+    needs: [build, release]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: paie-maroc
+    env:
+      UPDATE_BASE_URL: https://updates.valorisystems.com
+      UPDATE_BUCKET: paiemaroc-updates
+    steps:
+      - name: Vérifier la configuration de publication
+        id: gate
+        working-directory: .
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$UPDATE_SIGNING_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Secrets R2_* ou UPDATE_SIGNING_KEY absents : publication des mises à jour ignorée."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          go-version: "1.27.2"
+          cache-dependency-path: paie-maroc/go.sum
+      - uses: actions/download-artifact@v8
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          pattern: update-*
+          path: ${{ runner.temp }}/payloads
+
+      - name: Construire les correctifs et le manifeste
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          payloads="$RUNNER_TEMP/payloads"
+          previous="$RUNNER_TEMP/previous"
+          dist="$RUNNER_TEMP/dist"
+          go build -o "$RUNNER_TEMP/mkupdate" ./scripts/mkupdate
+          mkupdate="$RUNNER_TEMP/mkupdate"
+
+          # The three releases before this one. Versions without an updater
+          # (v0.3.1 and earlier) were never uploaded: they are skipped.
+          mapfile -t older < <(git tag --list 'v*.*.*' | sed 's/^v//' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V \
+            | awk -v current="$version" '$0 == current { exit } { print }' | tail -n 3)
+
+          build_platform() {
+            local platform="$1" payload="$2" full="$3"
+            local args=()
+            mkdir -p "$previous/$platform"
+            for old in "${older[@]}"; do
+              local file="$previous/$platform/$old.xz"
+              if curl -fsSL --retry 3 -o "$file" "$UPDATE_BASE_URL/releases/$old/$platform/$full"; then
+                args+=(-prev "$old=$file")
+              else
+                rm -f "$file"
+                echo "Pas de paquet $old pour $platform : aucun correctif depuis cette version."
+              fi
+            done
+            "$mkupdate" release -version "$version" -platform "$platform" -payload "$payload" -out "$dist" "${args[@]}"
+          }
+          build_platform windows-amd64 "$payloads/update-windows-amd64/PaieMaroc.exe" PaieMaroc.exe.xz
+          build_platform darwin-universal "$payloads/update-macos-universal/PaieMaroc.app.tar" PaieMaroc.app.tar.xz
+
+          notes="$RUNNER_TEMP/notes.txt"
+          : > "$notes"
+          # Annotated tag message = release notes (French); a lightweight tag
+          # would only give the English commit message.
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/-----BEGIN/,$d' > "$notes"
+          fi
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "PaieMaroc $version : corrections et améliorations." > "$notes"
+          fi
+          "$mkupdate" manifest -version "$version" -notes-file "$notes" -entries "$dist/entries" \
+            -download-page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            -out "$RUNNER_TEMP/manifest.unsigned.json"
+          rm -rf "$dist/entries" "$previous"
+
+      - name: Signer le manifeste
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/dist"
+          "$RUNNER_TEMP/mkupdate" sign -in "$RUNNER_TEMP/manifest.unsigned.json" -out "$dist/stable/manifest.json"
+          # Fails when the secret does not match the key compiled into the app.
+          "$RUNNER_TEMP/mkupdate" verify -in "$dist/stable/manifest.json"
+          cp "$dist/stable/manifest.json" "$dist/releases/${GITHUB_REF_NAME#v}/manifest.json"
+
+      - name: Envoyer vers R2
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/dist"
+          # Versioned files first (immutable), the manifest that points to them last.
+          aws s3 cp "$dist/releases" "s3://$UPDATE_BUCKET/releases" --recursive \
+            --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp "$dist/stable/manifest.json" "s3://$UPDATE_BUCKET/stable/manifest.json" \
+            --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "no-cache" --content-type "application/json"

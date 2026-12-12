@@ -1,0 +1,406 @@
+package relaysync
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// Client talks to the relay on behalf of one identity in one room.
+type Client struct {
+	BaseURL  string
+	Room     string
+	Identity *Identity
+	HTTP     *http.Client
+	Now      func() time.Time
+}
+
+// APIError is a non-2xx relay answer.
+type APIError struct {
+	Status     int
+	Code       string
+	Message    string
+	Head       *Head
+	RetryAfter time.Duration
+}
+
+func (err *APIError) Error() string {
+	if err.Message != "" {
+		return fmt.Sprintf("relais: %s (%s)", err.Message, err.Code)
+	}
+	return fmt.Sprintf("relais: HTTP %d %s", err.Status, err.Code)
+}
+
+// IsAPIError reports whether err is a relay error with the given code.
+func IsAPIError(err error, code string) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == code
+}
+
+// RoomSettings are the operator-controlled settings.
+type RoomSettings struct {
+	RateLimitBps     int64 `json:"rateLimitBps"`
+	TokenMaxUses     int64 `json:"tokenMaxUses"`
+	BackupEnabled    bool  `json:"backupEnabled"`
+	BackupQuotaBytes int64 `json:"backupQuotaBytes"`
+	BackupUsedBytes  int64 `json:"backupUsedBytes"`
+	Suspended        bool  `json:"suspended"`
+}
+
+// RoomState is GET /state.
+type RoomState struct {
+	Room     string       `json:"room"`
+	OwnerKid string       `json:"ownerKid"`
+	Salt     string       `json:"salt"`
+	Label    string       `json:"label"`
+	Epoch    int64        `json:"epoch"`
+	Head     Head         `json:"head"`
+	Settings RoomSettings `json:"settings"`
+	Me       Member       `json:"me"`
+	Members  []Member     `json:"members"`
+}
+
+// KeyWrap is one wrapped content key.
+type KeyWrap struct {
+	Epoch int64  `json:"epoch"`
+	Kid   string `json:"kid,omitempty"`
+	Wrap  string `json:"wrap"`
+	By    string `json:"by,omitempty"`
+	Sig   string `json:"sig"`
+}
+
+// TokenInfo is a join token as listed by the relay.
+type TokenInfo struct {
+	ID          string `json:"id"`
+	SecretHash  string `json:"secretHash,omitempty"`
+	Role        string `json:"role"`
+	Sites       string `json:"sites"`
+	MaxUses     int64  `json:"maxUses"`
+	Uses        int64  `json:"uses"`
+	ExpiresAt   int64  `json:"expiresAt"`
+	TTLSeconds  int64  `json:"ttlSeconds,omitempty"`
+	CreatedBy   string `json:"createdBy,omitempty"`
+	Revoked     bool   `json:"revoked"`
+	Sealed      string `json:"sealed"`
+	SealedEpoch int64  `json:"sealedEpoch"`
+}
+
+// MemberKeys is the public part sent on register/join.
+type MemberKeys struct {
+	SigPub string `json:"sigPub"`
+	XPub   string `json:"xPub"`
+	KEMPub string `json:"kemPub"`
+	Label  string `json:"label"`
+}
+
+// KeysFor encodes an identity's public keys.
+func KeysFor(identity *Identity, label string) MemberKeys {
+	keys := identity.Public()
+	return MemberKeys{SigPub: B64(keys.Sig), XPub: B64(keys.X), KEMPub: B64(keys.KEM), Label: label}
+}
+
+// EventsPage is GET /events.
+type EventsPage struct {
+	Events []Event `json:"events"`
+	Head   Head    `json:"head"`
+	More   bool    `json:"more"`
+}
+
+func (client *Client) now() time.Time {
+	if client.Now != nil {
+		return client.Now()
+	}
+	return time.Now()
+}
+
+func (client *Client) httpClient() *http.Client {
+	if client.HTTP != nil {
+		return client.HTTP
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (client *Client) roomPath(suffix string) string {
+	return "/v1/rooms/" + client.Room + suffix
+}
+
+func (client *Client) signedHeaders(method, path, rawQuery string, body []byte) http.Header {
+	ts := client.now().UnixMilli()
+	nonce := B64(randomBytes(16))
+	header := http.Header{}
+	header.Set("X-Paie-Kid", client.Identity.Kid())
+	header.Set("X-Paie-Ts", strconv.FormatInt(ts, 10))
+	header.Set("X-Paie-Nonce", nonce)
+	header.Set("X-Paie-Sig", B64(client.Identity.Sign(CanonicalRequest(method, path, rawQuery, ts, nonce, body))))
+	return header
+}
+
+func (client *Client) do(ctx context.Context, method, path string, query url.Values, payload, out any) error {
+	var body []byte
+	if payload != nil {
+		var err error
+		if body, err = json.Marshal(payload); err != nil {
+			return err
+		}
+	}
+	return client.doRaw(ctx, method, path, query, body, "application/json", out)
+}
+
+func (client *Client) doRaw(ctx context.Context, method, path string, query url.Values, body []byte, contentType string, out any) error {
+	rawQuery := query.Encode()
+	target := strings.TrimRight(client.BaseURL, "/") + path
+	if rawQuery != "" {
+		target += "?" + rawQuery
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header = client.signedHeaders(method, path, rawQuery, body)
+	if body != nil {
+		request.Header.Set("Content-Type", contentType)
+	}
+	response, err := client.httpClient().Do(request)
+	if err != nil {
+		return fmt.Errorf("relais injoignable: %w", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	if response.StatusCode >= 300 {
+		apiErr := &APIError{Status: response.StatusCode}
+		var decoded struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+			Head    *Head  `json:"head"`
+		}
+		if json.Unmarshal(data, &decoded) == nil {
+			apiErr.Code, apiErr.Message, apiErr.Head = decoded.Error, decoded.Message, decoded.Head
+		}
+		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
+			apiErr.RetryAfter = time.Duration(seconds) * time.Second
+		}
+		return apiErr
+	}
+	if out != nil {
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("réponse du relais illisible: %w", err)
+		}
+	}
+	return nil
+}
+
+// RegisterRequest is the body of POST /register.
+type RegisterRequest struct {
+	Salt   string     `json:"salt"`
+	Label  string     `json:"label"`
+	Member MemberKeys `json:"member"`
+	Claim  struct {
+		IAT int64  `json:"iat"`
+		Sig string `json:"sig"`
+	} `json:"claim"`
+	Wrap struct {
+		Wrap string `json:"wrap"`
+		Sig  string `json:"sig"`
+	} `json:"wrap"`
+}
+
+// Register creates the room. It returns the content key of epoch 1.
+func (client *Client) Register(ctx context.Context, salt []byte, roomLabel, memberLabel string) ([]byte, error) {
+	keys := client.Identity.Public()
+	if RoomID(keys.Sig, salt) != client.Room {
+		return nil, errors.New("relaysync: identifiant de salle incohérent")
+	}
+	contentKey := NewContentKey()
+	var body RegisterRequest
+	body.Salt = B64(salt)
+	body.Label = roomLabel
+	body.Member = KeysFor(client.Identity, memberLabel)
+	body.Claim.IAT = client.now().UnixMilli()
+	body.Claim.Sig = B64(SignClaim(client.Identity, client.Room, client.Identity.Kid(), RoleOwner, "*", keys, body.Claim.IAT))
+	wrap, sig, err := WrapFor(client.Identity, keys, client.Room, 1, contentKey)
+	if err != nil {
+		return nil, err
+	}
+	body.Wrap.Wrap, body.Wrap.Sig = wrap, sig
+	if err := client.do(ctx, http.MethodPost, client.roomPath("/register"), nil, body, nil); err != nil {
+		return nil, err
+	}
+	return contentKey, nil
+}
+
+// Join presents a token; the member stays pending until an admin admits it.
+func (client *Client) Join(ctx context.Context, token JoinToken, label string) error {
+	macSecret, err := UnB64(token.MACSecret)
+	if err != nil {
+		return err
+	}
+	keys := client.Identity.Public()
+	body := map[string]any{
+		"tokenId": token.TokenID,
+		"secret":  token.RelaySecret,
+		"member":  KeysFor(client.Identity, label),
+		"joinMac": B64(JoinMAC(macSecret, client.Room, token.TokenID, client.Identity.Kid(), KeysHash(keys))),
+	}
+	return client.do(ctx, http.MethodPost, client.roomPath("/join"), nil, body, nil)
+}
+
+// State fetches the room state.
+func (client *Client) State(ctx context.Context) (RoomState, error) {
+	var state RoomState
+	err := client.do(ctx, http.MethodGet, client.roomPath("/state"), nil, nil, &state)
+	return state, err
+}
+
+// Keys fetches the wraps addressed to this member.
+func (client *Client) Keys(ctx context.Context) ([]KeyWrap, error) {
+	var out struct {
+		Wraps []KeyWrap `json:"wraps"`
+	}
+	err := client.do(ctx, http.MethodGet, client.roomPath("/keys"), nil, nil, &out)
+	return out.Wraps, err
+}
+
+// Rekey publishes a new epoch.
+func (client *Client) Rekey(ctx context.Context, epoch int64, wraps []KeyWrap) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/keys"), nil, map[string]any{"epoch": epoch, "wraps": wraps}, nil)
+}
+
+// CreateToken registers a join token.
+func (client *Client) CreateToken(ctx context.Context, token TokenInfo) (TokenInfo, error) {
+	var out TokenInfo
+	err := client.do(ctx, http.MethodPost, client.roomPath("/tokens"), nil, token, &out)
+	return out, err
+}
+
+// Tokens lists join tokens.
+func (client *Client) Tokens(ctx context.Context) ([]TokenInfo, error) {
+	var out struct {
+		Tokens []TokenInfo `json:"tokens"`
+	}
+	err := client.do(ctx, http.MethodGet, client.roomPath("/tokens"), nil, nil, &out)
+	return out.Tokens, err
+}
+
+// RevokeToken disables a token.
+func (client *Client) RevokeToken(ctx context.Context, id string) error {
+	return client.do(ctx, http.MethodDelete, client.roomPath("/tokens/"+url.PathEscape(id)), nil, nil, nil)
+}
+
+// AdmitRequest is the body of POST /members/<kid>/admit.
+type AdmitRequest struct {
+	Role     string    `json:"role"`
+	Sites    string    `json:"sites"`
+	IAT      int64     `json:"iat"`
+	ClaimSig string    `json:"claimSig"`
+	Wraps    []KeyWrap `json:"wraps"`
+}
+
+// Admit activates a pending member.
+func (client *Client) Admit(ctx context.Context, kid string, request AdmitRequest) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/members/"+kid+"/admit"), nil, request, nil)
+}
+
+// Revoke removes a member with a signed statement: kid may author nothing after afterSeq.
+func (client *Client) Revoke(ctx context.Context, kid string, afterSeq int64) error {
+	ts := client.now().UnixMilli()
+	body := map[string]any{"afterSeq": afterSeq, "ts": ts, "sig": SignRevocation(client.Identity, client.Room, kid, afterSeq, ts)}
+	return client.do(ctx, http.MethodPost, client.roomPath("/members/"+kid+"/revoke"), nil, body, nil)
+}
+
+// PostEvent appends an event; a fork returns an *APIError with code "conflict".
+func (client *Client) PostEvent(ctx context.Context, event Event) (Event, error) {
+	body := event
+	body.Author, body.Hash = "", ""
+	var out struct {
+		Event Event `json:"event"`
+	}
+	err := client.do(ctx, http.MethodPost, client.roomPath("/events"), nil, body, &out)
+	return out.Event, err
+}
+
+// Events fetches the chain after seq.
+func (client *Client) Events(ctx context.Context, after int64, limit int) (EventsPage, error) {
+	var page EventsPage
+	query := url.Values{"after": {strconv.FormatInt(after, 10)}, "limit": {strconv.Itoa(limit)}}
+	err := client.do(ctx, http.MethodGet, client.roomPath("/events"), query, nil, &page)
+	return page, err
+}
+
+// Message is a WebSocket push.
+type Message struct {
+	T      string `json:"t"`
+	Head   *Head  `json:"head,omitempty"`
+	Event  *Event `json:"event,omitempty"`
+	Epoch  int64  `json:"epoch,omitempty"`
+	Kid    string `json:"kid,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
+// Subscribe opens the push channel. Messages are delivered until ctx ends or
+// the connection drops; the returned channel is then closed.
+func (client *Client) Subscribe(ctx context.Context) (<-chan Message, error) {
+	path := client.roomPath("/ws")
+	target := strings.TrimRight(client.BaseURL, "/") + path
+	target = strings.Replace(strings.Replace(target, "https://", "wss://", 1), "http://", "ws://", 1)
+	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+		HTTPClient: client.httpClient(),
+		HTTPHeader: client.signedHeaders(http.MethodGet, path, "", nil),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connexion temps réel: %w", err)
+	}
+	conn.SetReadLimit(2 << 20)
+	messages := make(chan Message, 16)
+	go func() {
+		defer close(messages)
+		defer conn.CloseNow()
+		pingCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-pingCtx.Done():
+					return
+				case <-ticker.C:
+					writeCtx, cancel := context.WithTimeout(pingCtx, 10*time.Second)
+					_ = conn.Write(writeCtx, websocket.MessageText, []byte("ping"))
+					cancel()
+				}
+			}
+		}()
+		for {
+			kind, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if kind != websocket.MessageText || string(data) == "pong" {
+				continue
+			}
+			var message Message
+			if json.Unmarshal(data, &message) != nil {
+				continue
+			}
+			select {
+			case messages <- message:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return messages, nil
+}

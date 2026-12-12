@@ -1051,6 +1051,158 @@ export namespace main {
 		}
 	}
 	
+	export class RelayCreateInput {
+	    relayUrl: string;
+	    groupLabel: string;
+	    instanceLabel: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayCreateInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relayUrl = source["relayUrl"];
+	        this.groupLabel = source["groupLabel"];
+	        this.instanceLabel = source["instanceLabel"];
+	    }
+	}
+	export class RelayInvite {
+	    token: string;
+	    role: string;
+	    sites: string;
+	    maxUses: number;
+	    expiresAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayInvite(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.maxUses = source["maxUses"];
+	        this.expiresAt = source["expiresAt"];
+	    }
+	}
+	export class RelayInviteInput {
+	    role: string;
+	    sites: string[];
+	    maxUses: number;
+	    ttlHours: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayInviteInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.maxUses = source["maxUses"];
+	        this.ttlHours = source["ttlHours"];
+	    }
+	}
+	export class RelayJoinInput {
+	    token: string;
+	    instanceLabel: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayJoinInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.instanceLabel = source["instanceLabel"];
+	    }
+	}
+	export class RelayMemberView {
+	    kid: string;
+	    label: string;
+	    role: string;
+	    sites: string;
+	    status: string;
+	    joinedAt: number;
+	    lastSeenAt: number;
+	    isSelf: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayMemberView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kid = source["kid"];
+	        this.label = source["label"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.status = source["status"];
+	        this.joinedAt = source["joinedAt"];
+	        this.lastSeenAt = source["lastSeenAt"];
+	        this.isSelf = source["isSelf"];
+	    }
+	}
+	export class RelayStatusView {
+	    configured: boolean;
+	    enabled: boolean;
+	    connected: boolean;
+	    state: string;
+	    relayUrl: string;
+	    room: string;
+	    roomLabel: string;
+	    kid: string;
+	    label: string;
+	    role: string;
+	    sites: string;
+	    isOwner: boolean;
+	    epoch: number;
+	    lastSeq: number;
+	    headSeq: number;
+	    pending: number;
+	    skipped: number;
+	    lastError: string;
+	    lastSyncAt: string;
+	    rateLimitBps: number;
+	    tokenMaxUses: number;
+	    backupEnabled: boolean;
+	    defaultRelayUrl: string;
+	    contactEmail: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayStatusView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.configured = source["configured"];
+	        this.enabled = source["enabled"];
+	        this.connected = source["connected"];
+	        this.state = source["state"];
+	        this.relayUrl = source["relayUrl"];
+	        this.room = source["room"];
+	        this.roomLabel = source["roomLabel"];
+	        this.kid = source["kid"];
+	        this.label = source["label"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.isOwner = source["isOwner"];
+	        this.epoch = source["epoch"];
+	        this.lastSeq = source["lastSeq"];
+	        this.headSeq = source["headSeq"];
+	        this.pending = source["pending"];
+	        this.skipped = source["skipped"];
+	        this.lastError = source["lastError"];
+	        this.lastSyncAt = source["lastSyncAt"];
+	        this.rateLimitBps = source["rateLimitBps"];
+	        this.tokenMaxUses = source["tokenMaxUses"];
+	        this.backupEnabled = source["backupEnabled"];
+	        this.defaultRelayUrl = source["defaultRelayUrl"];
+	        this.contactEmail = source["contactEmail"];
+	    }
+	}
 	export class SignedDocumentResult {
 	    path: string;
 	
@@ -2282,6 +2434,49 @@ export namespace store {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace updater {
+	
+	export class Status {
+	    enabled: boolean;
+	    currentVersion: string;
+	    mode: string;
+	    reason?: string;
+	    state: string;
+	    availableVersion?: string;
+	    notes?: string;
+	    releaseDate?: string;
+	    downloadPage?: string;
+	    lastCheck?: string;
+	    error?: string;
+	    rolledBackFrom?: string;
+	    rolledBackTo?: string;
+	    backupPath?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.currentVersion = source["currentVersion"];
+	        this.mode = source["mode"];
+	        this.reason = source["reason"];
+	        this.state = source["state"];
+	        this.availableVersion = source["availableVersion"];
+	        this.notes = source["notes"];
+	        this.releaseDate = source["releaseDate"];
+	        this.downloadPage = source["downloadPage"];
+	        this.lastCheck = source["lastCheck"];
+	        this.error = source["error"];
+	        this.rolledBackFrom = source["rolledBackFrom"];
+	        this.rolledBackTo = source["rolledBackTo"];
+	        this.backupPath = source["backupPath"];
+	    }
 	}
 
 }

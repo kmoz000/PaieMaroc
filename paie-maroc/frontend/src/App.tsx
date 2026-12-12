@@ -88,6 +88,7 @@ import { PayItemsEditor } from "./pay-items-editor";
 import { PayslipWithData } from "./payslip";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
+import { UpdateBanner } from "./updates";
 import "./App.css";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
@@ -1296,6 +1297,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             </button>
           </div>
         </header>
+        <UpdateBanner />
         <div className="workspace">
           {loading ? (
             <div className="panel loading">

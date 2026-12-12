@@ -1,0 +1,1097 @@
+package relaysync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// OutboxItem is a local change waiting to be sent. Items are stored unsigned
+// and unencrypted (in the local database): they are sealed at send time and
+// re-sealed after a conflict.
+type OutboxItem struct {
+	ID     int64
+	Scope  string
+	Change json.RawMessage
+}
+
+// StateStore persists the applied-chain cursor and the outbox in the local
+// database, so a database restore rewinds both together with the data.
+type StateStore interface {
+	// epoch is the key epoch of the last applied event (epochs never go back).
+	RelayCursor(ctx context.Context, room string) (seq int64, hash string, epoch int64, err error)
+	SaveRelayCursor(ctx context.Context, room string, seq int64, hash string, epoch int64) error
+	EnqueueRelayChanges(ctx context.Context, room string, items []OutboxItem) error
+	RelayOutbox(ctx context.Context, room string, limit int) ([]OutboxItem, error)
+	DeleteRelayOutbox(ctx context.Context, room string, ids []int64) error
+	CountRelayOutbox(ctx context.Context, room string) (int, error)
+}
+
+// Applier writes a verified remote change into the local store.
+type Applier interface {
+	Apply(ctx context.Context, author Member, change Change) error
+}
+
+// Status is the engine state shown in the settings screen.
+type Status struct {
+	Configured  bool   `json:"configured"`
+	Enabled     bool   `json:"enabled"`
+	Connected   bool   `json:"connected"`
+	State       string `json:"state"` // off, connecting, online, pending, revoked, error
+	RelayURL    string `json:"relayUrl"`
+	Room        string `json:"room"`
+	RoomLabel   string `json:"roomLabel"`
+	Kid         string `json:"kid"`
+	Label       string `json:"label"`
+	Role        string `json:"role"`
+	Sites       string `json:"sites"`
+	IsOwner     bool   `json:"isOwner"`
+	Epoch       int64  `json:"epoch"`
+	LastSeq     int64  `json:"lastSeq"`
+	HeadSeq     int64  `json:"headSeq"`
+	Pending     int    `json:"pending"`
+	Skipped     int    `json:"skipped"`
+	LastError   string `json:"lastError"`
+	LastSyncAt  string `json:"lastSyncAt"`
+	RateLimit   int64  `json:"rateLimitBps"`
+	TokenUses   int64  `json:"tokenMaxUses"`
+	BackupReady bool   `json:"backupEnabled"`
+}
+
+// Engine keeps one instance in sync with its room.
+type Engine struct {
+	cfgPath  string
+	state    StateStore
+	applier  Applier
+	httpc    *http.Client
+	now      func() time.Time
+	logf     func(format string, args ...any)
+	maxBatch int
+
+	mu       sync.Mutex // serialises network rounds and config changes
+	cfg      *Config
+	identity *Identity
+	client   *Client
+	roster   Roster
+	cursor   Head
+	curEpoch int64 // epoch of the last applied event
+	head     int64 // relay head seq at the last refresh
+	epoch    int64
+	members  []Member
+
+	statusMu sync.RWMutex
+	status   Status
+
+	kick   chan struct{}
+	life   sync.Mutex // guards cancel/done
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Options configures an Engine.
+type Options struct {
+	ConfigPath string
+	State      StateStore
+	Applier    Applier
+	HTTP       *http.Client
+	Now        func() time.Time
+	Logf       func(format string, args ...any)
+}
+
+var (
+	errPending = errors.New("en attente d'admission par un administrateur")
+	errRevoked = errors.New("cette instance a été révoquée du groupe")
+)
+
+// NewEngine loads the identity file. It returns os.ErrNotExist when the
+// instance is not configured.
+func NewEngine(options Options) (*Engine, error) {
+	cfg, err := LoadConfig(options.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(options, cfg)
+}
+
+func newEngine(options Options, cfg *Config) (*Engine, error) {
+	identity, err := cfg.identity()
+	if err != nil {
+		return nil, err
+	}
+	engine := &Engine{
+		cfgPath: options.ConfigPath, state: options.State, applier: options.Applier, httpc: options.HTTP,
+		now: options.Now, logf: options.Logf, maxBatch: 160 << 10,
+		cfg: cfg, identity: identity, kick: make(chan struct{}, 1),
+	}
+	if engine.now == nil {
+		engine.now = time.Now
+	}
+	if engine.logf == nil {
+		engine.logf = func(string, ...any) {}
+	}
+	if engine.httpc == nil {
+		engine.httpc = &http.Client{Timeout: 30 * time.Second}
+	}
+	engine.client = &Client{BaseURL: cfg.RelayURL, Room: cfg.Room, Identity: identity, HTTP: engine.httpc, Now: engine.now}
+	engine.cursor = Head{Hash: GenesisHash}
+	engine.status = Status{Configured: true}
+	engine.syncStatusFromConfig()
+	return engine, nil
+}
+
+// CreateGroup registers a new room with this instance as owner.
+func CreateGroup(ctx context.Context, options Options, relayURL, roomLabel, memberLabel string) (*Engine, error) {
+	identity := NewIdentity()
+	salt := randomBytes(16)
+	room := RoomID(identity.Public().Sig, salt)
+	client := &Client{BaseURL: relayURL, Room: room, Identity: identity, HTTP: options.HTTP, Now: options.Now}
+	key, err := client.Register(ctx, salt, roomLabel, memberLabel)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{
+		Version: 1, RelayURL: relayURL, Room: room, RoomLabel: roomLabel, Salt: B64(salt), OwnerKid: identity.Kid(),
+		Label: memberLabel, Seeds: identity.Seeds(), Enabled: true, Status: StatusActive, Role: RoleOwner, Sites: "*",
+	}
+	cfg.setKey(1, key)
+	if err := SaveConfig(options.ConfigPath, cfg); err != nil {
+		return nil, err
+	}
+	return newEngine(options, cfg)
+}
+
+// JoinGroup presents a join token; the instance stays pending until an
+// online owner/admin admits it.
+func JoinGroup(ctx context.Context, options Options, tokenText, memberLabel string) (*Engine, error) {
+	token, err := ParseJoinToken(tokenText)
+	if err != nil {
+		return nil, err
+	}
+	identity := NewIdentity()
+	client := &Client{BaseURL: token.RelayURL, Room: token.Room, Identity: identity, HTTP: options.HTTP, Now: options.Now}
+	if err := client.Join(ctx, token, memberLabel); err != nil {
+		return nil, err
+	}
+	cfg := &Config{
+		Version: 1, RelayURL: token.RelayURL, Room: token.Room, Label: memberLabel, Seeds: identity.Seeds(),
+		Enabled: true, Status: StatusPending, Keys: map[string]string{},
+	}
+	if err := SaveConfig(options.ConfigPath, cfg); err != nil {
+		return nil, err
+	}
+	return newEngine(options, cfg)
+}
+
+// ---------------------------------------------------------------- status
+
+func (engine *Engine) syncStatusFromConfig() {
+	cfg := engine.cfg
+	engine.statusMu.Lock()
+	defer engine.statusMu.Unlock()
+	engine.status.Enabled = cfg.Enabled
+	engine.status.RelayURL = cfg.RelayURL
+	engine.status.Room = cfg.Room
+	engine.status.RoomLabel = cfg.RoomLabel
+	engine.status.Kid = engine.identity.Kid()
+	engine.status.Label = cfg.Label
+	engine.status.Role = cfg.Role
+	engine.status.Sites = cfg.Sites
+	engine.status.IsOwner = cfg.Role == RoleOwner
+	if !cfg.Enabled {
+		engine.status.State = "off"
+	} else if cfg.Status == StatusPending {
+		engine.status.State = "pending"
+	} else if cfg.Status == StatusRevoked {
+		engine.status.State = "revoked"
+	} else if engine.status.State == "" || engine.status.State == "off" || engine.status.State == "pending" {
+		engine.status.State = "connecting"
+	}
+}
+
+func (engine *Engine) setStatus(update func(*Status)) {
+	engine.statusMu.Lock()
+	update(&engine.status)
+	engine.statusMu.Unlock()
+}
+
+// Status returns a snapshot.
+func (engine *Engine) Status(ctx context.Context) Status {
+	engine.statusMu.RLock()
+	status := engine.status
+	engine.statusMu.RUnlock()
+	if engine.state != nil {
+		if pending, err := engine.state.CountRelayOutbox(ctx, status.Room); err == nil {
+			status.Pending = pending
+		}
+	}
+	return status
+}
+
+func (engine *Engine) recordError(err error) {
+	if err == nil {
+		return
+	}
+	engine.logf("relaysync: %v", err)
+	engine.setStatus(func(status *Status) { status.LastError = err.Error() })
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+// Start runs the sync loop in the background until Stop.
+func (engine *Engine) Start(parent context.Context) {
+	engine.life.Lock()
+	defer engine.life.Unlock()
+	engine.stopLocked()
+	ctx, cancel := context.WithCancel(parent)
+	engine.cancel = cancel
+	engine.done = make(chan struct{})
+	go func() {
+		defer close(engine.done)
+		engine.loop(ctx)
+	}()
+}
+
+// Stop ends the loop and waits for it.
+func (engine *Engine) Stop() {
+	engine.life.Lock()
+	defer engine.life.Unlock()
+	engine.stopLocked()
+}
+
+func (engine *Engine) stopLocked() {
+	if engine.cancel != nil {
+		engine.cancel()
+		<-engine.done
+		engine.cancel = nil
+	}
+	engine.setStatus(func(status *Status) { status.Connected = false })
+}
+
+// SetEnabled toggles synchronisation and persists the choice.
+func (engine *Engine) SetEnabled(parent context.Context, enabled bool) error {
+	engine.mu.Lock()
+	engine.cfg.Enabled = enabled
+	err := SaveConfig(engine.cfgPath, engine.cfg)
+	engine.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	engine.syncStatusFromConfig()
+	if enabled {
+		engine.Start(parent)
+	} else {
+		engine.Stop()
+		engine.syncStatusFromConfig()
+	}
+	return nil
+}
+
+// Kick asks the loop to send pending changes now.
+func (engine *Engine) Kick() {
+	select {
+	case engine.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (engine *Engine) loop(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		started := engine.now()
+		err := engine.session(ctx)
+		engine.setStatus(func(status *Status) { status.Connected = false })
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case errors.Is(err, errRevoked):
+			engine.setStatus(func(status *Status) { status.State = "revoked"; status.LastError = err.Error() })
+			return
+		case errors.Is(err, errPending):
+			engine.setStatus(func(status *Status) { status.State = "pending" })
+			backoff = 5 * time.Second
+		case err != nil:
+			engine.setStatus(func(status *Status) { status.State = "error" })
+			engine.recordError(err)
+		}
+		if engine.now().Sub(started) > time.Minute {
+			backoff = time.Second
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > backoff {
+			backoff = apiErr.RetryAfter
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < time.Minute {
+			backoff *= 2
+		}
+	}
+}
+
+func (engine *Engine) session(ctx context.Context) error {
+	engine.mu.Lock()
+	err := engine.refresh(ctx)
+	engine.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // ends the WebSocket reader of this session
+	messages, err := engine.client.Subscribe(ctx)
+	if err != nil {
+		return err
+	}
+	engine.setStatus(func(status *Status) { status.Connected = true; status.State = "online"; status.LastError = "" })
+	if err := engine.SyncOnce(ctx); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		var err error
+		select {
+		case <-ctx.Done():
+			return nil
+		case message, ok := <-messages:
+			if !ok {
+				return errors.New("connexion temps réel interrompue")
+			}
+			err = engine.handleMessage(ctx, message)
+		case <-engine.kick:
+			err = engine.locked(ctx, engine.flush)
+		case <-ticker.C:
+			err = engine.SyncOnce(ctx)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (engine *Engine) locked(ctx context.Context, step func(context.Context) error) error {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	// The database may have been restored since the last step: the cursor
+	// stored with the data is authoritative.
+	if err := engine.loadCursor(ctx); err != nil {
+		return err
+	}
+	return engine.withRateLimit(ctx, step)
+}
+
+func (engine *Engine) loadCursor(ctx context.Context) error {
+	if engine.state == nil {
+		return nil
+	}
+	seq, hash, epoch, err := engine.state.RelayCursor(ctx, engine.cfg.Room)
+	if err != nil {
+		return err
+	}
+	if hash == "" {
+		hash = GenesisHash
+	}
+	engine.cursor, engine.curEpoch = Head{Seq: seq, Hash: hash}, epoch
+	return nil
+}
+
+// withRateLimit retries a step after the relay's Retry-After.
+func (engine *Engine) withRateLimit(ctx context.Context, step func(context.Context) error) error {
+	for attempt := 0; ; attempt++ {
+		err := step(ctx)
+		var apiErr *APIError
+		if attempt >= 20 || !errors.As(err, &apiErr) || apiErr.Code != "rate_limited" {
+			return err
+		}
+		wait := apiErr.RetryAfter
+		if wait <= 0 {
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (engine *Engine) handleMessage(ctx context.Context, message Message) error {
+	switch message.T {
+	case "event":
+		if message.Event == nil {
+			return nil
+		}
+		return engine.locked(ctx, func(ctx context.Context) error {
+			if message.Event.Seq <= engine.cursor.Seq {
+				return nil
+			}
+			if message.Event.Seq == engine.cursor.Seq+1 {
+				return engine.applyEvents(ctx, []Event{*message.Event})
+			}
+			return engine.catchUp(ctx)
+		})
+	case "member", "rekey", "settings":
+		if message.T == "member" && message.Kid == engine.identity.Kid() && message.Status == StatusRevoked {
+			return errRevoked
+		}
+		return engine.SyncOnce(ctx)
+	}
+	return nil
+}
+
+// SyncOnce refreshes membership and keys, catches up, admits pending
+// members (owner/admin) and sends the outbox.
+func (engine *Engine) SyncOnce(ctx context.Context) error {
+	return engine.locked(ctx, func(ctx context.Context) error {
+		if err := engine.refresh(ctx); err != nil {
+			return err
+		}
+		if err := engine.catchUp(ctx); err != nil {
+			return err
+		}
+		if err := engine.admitPending(ctx); err != nil {
+			engine.recordError(err)
+		}
+		if engine.cfg.RekeyPending {
+			if err := engine.rekey(ctx); err != nil {
+				engine.recordError(fmt.Errorf("renouvellement de la clé du groupe: %w", err))
+			}
+		}
+		if err := engine.flush(ctx); err != nil {
+			return err
+		}
+		engine.setStatus(func(status *Status) { status.LastSyncAt = engine.now().UTC().Format(time.RFC3339) })
+		return nil
+	})
+}
+
+// ---------------------------------------------------------------- refresh
+
+// refresh loads the room state, verifies the roster and unwraps new keys.
+func (engine *Engine) refresh(ctx context.Context) error {
+	state, err := engine.client.State(ctx)
+	if err != nil {
+		if IsAPIError(err, "revoked") {
+			engine.markRevoked()
+			return errRevoked
+		}
+		return err
+	}
+	if state.Room != engine.cfg.Room {
+		return errors.New("le relais a répondu pour une autre salle")
+	}
+	if engine.cfg.Salt != "" && (state.Salt != engine.cfg.Salt || state.OwnerKid != engine.cfg.OwnerKid) {
+		return errors.New("le propriétaire de la salle a changé : relais non fiable")
+	}
+	roster, err := VerifyRoster(state.Room, state.Salt, state.OwnerKid, state.Members)
+	if err != nil {
+		return err
+	}
+	changed := false
+	// Revocations are sticky: merge verified statements into the local record
+	// and enforce the union, whatever the relay lists later.
+	if engine.cfg.Revoked == nil {
+		engine.cfg.Revoked = map[string]int64{}
+	}
+	for kid, after := range roster.Revoked {
+		if known, ok := engine.cfg.Revoked[kid]; !ok || after < known {
+			engine.cfg.Revoked[kid], changed = after, true
+		}
+	}
+	for kid, after := range engine.cfg.Revoked {
+		roster.Revoked[kid] = after
+	}
+	engine.roster, engine.members, engine.head = roster, state.Members, state.Head.Seq
+	if engine.cfg.Salt == "" {
+		engine.cfg.Salt, engine.cfg.OwnerKid, changed = state.Salt, state.OwnerKid, true
+	}
+	if engine.cfg.RoomLabel != state.Label {
+		engine.cfg.RoomLabel, changed = state.Label, true
+	}
+	if state.Me.Status == StatusRevoked {
+		engine.markRevoked()
+		return errRevoked
+	}
+	if state.Me.Status == StatusPending {
+		if changed {
+			_ = SaveConfig(engine.cfgPath, engine.cfg)
+		}
+		engine.syncStatusFromConfig()
+		return errPending
+	}
+	me, ok := roster.Members[engine.identity.Kid()]
+	if !ok {
+		return errors.New("la revendication de cette instance n'est pas vérifiable")
+	}
+	if engine.cfg.Status != StatusActive || engine.cfg.Role != me.Role || engine.cfg.Sites != me.Sites {
+		engine.cfg.Status, engine.cfg.Role, engine.cfg.Sites, changed = StatusActive, me.Role, me.Sites, true
+	}
+	if engine.cfg.key(state.Epoch) == nil || len(engine.cfg.Keys) < int(state.Epoch) {
+		wraps, err := engine.client.Keys(ctx)
+		if err != nil {
+			return err
+		}
+		for _, wrap := range wraps {
+			if engine.cfg.key(wrap.Epoch) != nil {
+				continue
+			}
+			raw, err := UnB64(wrap.Wrap)
+			if err != nil {
+				return errBadWrap
+			}
+			if err := VerifyWrap(roster, wrap.By, state.Room, wrap.Epoch, engine.identity.Kid(), raw, wrap.Sig); err != nil {
+				return err
+			}
+			key, err := engine.identity.UnwrapKey(raw, state.Room, wrap.Epoch)
+			if err != nil {
+				return err
+			}
+			engine.cfg.setKey(wrap.Epoch, key)
+			changed = true
+		}
+	}
+	if changed {
+		if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
+			return err
+		}
+	}
+	// Never go back to an older content key (a relay could otherwise make us
+	// encrypt with the key a revoked member still holds).
+	highest := engine.cfg.maxEpoch()
+	if state.Epoch < highest {
+		return fmt.Errorf("le relais annonce la clé n° %d alors que la clé n° %d est déjà en service : retour en arrière refusé", state.Epoch, highest)
+	}
+	if state.Epoch > highest {
+		return fmt.Errorf("clé de l'époque %d indisponible", state.Epoch)
+	}
+	engine.epoch = highest
+	engine.syncStatusFromConfig()
+	if err := engine.loadCursor(ctx); err != nil {
+		return err
+	}
+	engine.setStatus(func(status *Status) {
+		status.Epoch, status.HeadSeq, status.LastSeq = state.Epoch, state.Head.Seq, engine.cursor.Seq
+		status.RateLimit, status.BackupReady = state.Settings.RateLimitBps, state.Settings.BackupEnabled
+		status.TokenUses = state.Settings.TokenMaxUses
+	})
+	if state.Head.Seq < engine.cursor.Seq {
+		return errors.New("le relais a perdu des événements déjà appliqués (historique réécrit ?)")
+	}
+	return nil
+}
+
+func (engine *Engine) markRevoked() {
+	engine.cfg.Status = StatusRevoked
+	_ = SaveConfig(engine.cfgPath, engine.cfg)
+	engine.syncStatusFromConfig()
+}
+
+// ---------------------------------------------------------------- receive
+
+func (engine *Engine) catchUp(ctx context.Context) error {
+	for {
+		page, err := engine.client.Events(ctx, engine.cursor.Seq, 200)
+		if err != nil {
+			return err
+		}
+		if err := engine.applyEvents(ctx, page.Events); err != nil {
+			return err
+		}
+		engine.setStatus(func(status *Status) { status.HeadSeq = page.Head.Seq })
+		if !page.More || len(page.Events) == 0 {
+			return nil
+		}
+	}
+}
+
+func (engine *Engine) applyEvents(ctx context.Context, events []Event) error {
+	for _, event := range events {
+		if err := engine.applyEvent(ctx, event, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyEvent verifies and applies one event. Linkage and hash failures stop
+// the sync; content failures are skipped identically on every honest client.
+func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bool) error {
+	room := engine.cfg.Room
+	if err := VerifyLink(engine.cursor, event); err != nil {
+		return err
+	}
+	keys, known := engine.roster.KeysOf(event.Author)
+	if !known && mayRefresh {
+		if err := engine.refresh(ctx); err != nil {
+			return err
+		}
+		return engine.applyEvent(ctx, event, false)
+	}
+	skip := func(reason string) error {
+		engine.logf("relaysync: événement %d ignoré: %s", event.Seq, reason)
+		engine.setStatus(func(status *Status) {
+			status.Skipped++
+			status.LastError = fmt.Sprintf("événement %d ignoré : %s", event.Seq, reason)
+		})
+		return engine.advance(ctx, event, false)
+	}
+	if !known {
+		// Not skipped: skipping would let clients silently diverge.
+		err := fmt.Errorf("%w : événement %d de l'auteur %s", errUnverifiable, event.Seq, event.Author)
+		engine.recordError(err)
+		return err
+	}
+	if err := VerifyEvent(room, event, keys.Sig); err != nil {
+		if errors.Is(err, errChainBroken) {
+			return err
+		}
+		return skip(err.Error())
+	}
+	author := engine.roster.Members[event.Author]
+	if after, revoked := engine.roster.Revoked[event.Author]; revoked && event.Seq > after {
+		return skip("auteur révoqué")
+	}
+	if event.Epoch < engine.curEpoch {
+		return skip(fmt.Sprintf("clé n° %d antérieure à la clé n° %d de la chaîne", event.Epoch, engine.curEpoch))
+	}
+	if !RoleAllows(author.Role, event.Scope) {
+		return skip("rôle " + author.Role + " non autorisé pour " + event.Scope)
+	}
+	key := engine.cfg.key(event.Epoch)
+	if key == nil && mayRefresh {
+		if err := engine.refresh(ctx); err != nil {
+			return err
+		}
+		return engine.applyEvent(ctx, event, false)
+	}
+	if key == nil {
+		return fmt.Errorf("clé de l'époque %d indisponible", event.Epoch)
+	}
+	payload, err := OpenEvent(room, event, key)
+	if err != nil {
+		return skip(err.Error())
+	}
+	for _, change := range payload.Changes {
+		switch {
+		case ScopeOf(change.Kind) != event.Scope:
+			engine.recordError(fmt.Errorf("événement %d: %s hors de la portée %s", event.Seq, change.Kind, event.Scope))
+		case !SitesCover(author.Sites, change.Site):
+			engine.recordError(fmt.Errorf("événement %d: site %s non autorisé pour %s", event.Seq, change.Site, author.Label))
+		case engine.applier != nil:
+			if err := engine.applier.Apply(ctx, author, change); err != nil {
+				engine.recordError(fmt.Errorf("événement %d (%s): %w", event.Seq, change.Kind, err))
+			}
+		}
+	}
+	return engine.advance(ctx, event, true)
+}
+
+func (engine *Engine) advance(ctx context.Context, event Event, applied bool) error {
+	epoch := engine.curEpoch
+	if applied && event.Epoch > epoch {
+		epoch = event.Epoch
+	}
+	if engine.state != nil {
+		if err := engine.state.SaveRelayCursor(ctx, engine.cfg.Room, event.Seq, event.Hash, epoch); err != nil {
+			return err
+		}
+	}
+	engine.cursor, engine.curEpoch = Head{Seq: event.Seq, Hash: event.Hash}, epoch
+	engine.setStatus(func(status *Status) {
+		status.LastSeq = event.Seq
+		if status.HeadSeq < event.Seq {
+			status.HeadSeq = event.Seq
+		}
+	})
+	return nil
+}
+
+// ---------------------------------------------------------------- send
+
+// Enqueue stores local changes for sending. It refuses scopes this
+// instance's role cannot write, so a local edit is never silently lost.
+func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
+	if len(changes) == 0 || engine.state == nil {
+		return nil
+	}
+	engine.statusMu.RLock()
+	role, sites, room, enabled := engine.status.Role, engine.status.Sites, engine.status.Room, engine.status.Enabled
+	engine.statusMu.RUnlock()
+	if !enabled {
+		return nil
+	}
+	items := make([]OutboxItem, 0, len(changes))
+	for _, change := range changes {
+		scope := ScopeOf(change.Kind)
+		if scope == "" {
+			return fmt.Errorf("type de modification inconnu: %s", change.Kind)
+		}
+		if err := CheckWrite(role, sites, change); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(change)
+		if err != nil {
+			return err
+		}
+		if len(raw) > engine.maxBatch {
+			return errors.New("modification trop volumineuse pour la synchronisation")
+		}
+		items = append(items, OutboxItem{Scope: scope, Change: raw})
+	}
+	if err := engine.state.EnqueueRelayChanges(ctx, room, items); err != nil {
+		return err
+	}
+	engine.Kick()
+	return nil
+}
+
+// CheckWrite reports whether a role/sites pair may emit a change; an empty
+// role (pending instance) may not write.
+func CheckWrite(role, sites string, change Change) error {
+	scope := ScopeOf(change.Kind)
+	if !RoleAllows(role, scope) {
+		return fmt.Errorf("synchronisation : le rôle « %s » de cette instance ne permet pas de modifier %s", roleLabel(role), scopeLabel(scope))
+	}
+	if !SitesCover(sites, change.Site) {
+		return fmt.Errorf("synchronisation : le site %s n'est pas autorisé pour cette instance", change.Site)
+	}
+	return nil
+}
+
+func roleLabel(role string) string {
+	if role == "" {
+		return "en attente"
+	}
+	return role
+}
+
+func scopeLabel(scope string) string {
+	switch scope {
+	case ScopeSettings:
+		return "les paramètres société"
+	case ScopePayroll:
+		return "la paie"
+	case ScopeAttendance:
+		return "la navette"
+	}
+	return scope
+}
+
+// flush sends the outbox as events, rebasing on conflicts.
+func (engine *Engine) flush(ctx context.Context) error {
+	if engine.state == nil || engine.cfg.Status != StatusActive {
+		return nil
+	}
+	for {
+		items, err := engine.state.RelayOutbox(ctx, engine.cfg.Room, 500)
+		if err != nil || len(items) == 0 {
+			return err
+		}
+		batch, scope := engine.nextBatch(items)
+		if err := engine.send(ctx, batch, scope); err != nil {
+			return err
+		}
+	}
+}
+
+// nextBatch takes the longest prefix of one scope that fits in an event.
+func (engine *Engine) nextBatch(items []OutboxItem) ([]OutboxItem, string) {
+	scope := items[0].Scope
+	size := 0
+	end := 0
+	for end < len(items) && items[end].Scope == scope {
+		if end > 0 && size+len(items[end].Change) > engine.maxBatch {
+			break
+		}
+		size += len(items[end].Change) + 1
+		end++
+	}
+	return items[:end], scope
+}
+
+func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope string) error {
+	ids := make([]int64, len(batch))
+	changes := make([]json.RawMessage, len(batch))
+	for i, item := range batch {
+		ids[i], changes[i] = item.ID, item.Change
+	}
+	plaintext, err := json.Marshal(struct {
+		V       int               `json:"v"`
+		ID      string            `json:"id"`
+		Changes []json.RawMessage `json:"changes"`
+	}{1, B64(randomBytes(12)), changes})
+	if err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		key := engine.cfg.key(engine.epoch)
+		if key == nil {
+			return fmt.Errorf("clé de l'époque %d indisponible", engine.epoch)
+		}
+		event, err := SealEvent(engine.identity, engine.cfg.Room, engine.cursor, engine.now().UnixMilli(), engine.epoch, key, scope, plaintext)
+		if err != nil {
+			return err
+		}
+		accepted, err := engine.client.PostEvent(ctx, event)
+		var apiErr *APIError
+		switch {
+		case err == nil:
+			// Our own event is applied like any other, in chain order.
+			if err := engine.applyEvent(ctx, accepted, true); err != nil {
+				return err
+			}
+			return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
+		case errors.As(err, &apiErr) && apiErr.Code == "conflict":
+			if err := engine.catchUp(ctx); err != nil {
+				return err
+			}
+		case errors.As(err, &apiErr) && apiErr.Code == "stale_epoch":
+			if err := engine.refresh(ctx); err != nil {
+				return err
+			}
+		case errors.As(err, &apiErr) && (apiErr.Code == "forbidden_scope" || apiErr.Code == "too_large"):
+			engine.recordError(fmt.Errorf("modifications abandonnées : %w", err))
+			return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
+		default:
+			return err
+		}
+	}
+	return errors.New("trop de conflits successifs, nouvel essai plus tard")
+}
+
+// ---------------------------------------------------------------- admin
+
+// admitPending admits members whose join proof checks out (owner/admin only).
+func (engine *Engine) admitPending(ctx context.Context) error {
+	role := engine.cfg.Role
+	if role != RoleOwner && role != RoleAdmin {
+		return nil
+	}
+	var pending []Member
+	for _, member := range engine.members {
+		if member.Status == StatusPending {
+			pending = append(pending, member)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	tokens, err := engine.client.Tokens(ctx)
+	if err != nil {
+		return err
+	}
+	byID := map[string]TokenInfo{}
+	for _, token := range tokens {
+		byID[token.ID] = token
+	}
+	var errs []error
+	for _, member := range pending {
+		if err := engine.admitOne(ctx, member, byID[member.TokenID]); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (engine *Engine) admitOne(ctx context.Context, member Member, token TokenInfo) error {
+	room := engine.cfg.Room
+	if _, revoked := engine.cfg.Revoked[member.Kid]; revoked {
+		return nil
+	}
+	if token.ID == "" || !CanGrant(engine.cfg.Role, engine.cfg.Sites, member.Role, member.Sites) {
+		return nil // another administrator may admit it
+	}
+	key := engine.cfg.key(token.SealedEpoch)
+	if key == nil {
+		return nil
+	}
+	grant, err := OpenGrant(key, room, token.ID, token.Sealed)
+	if err != nil {
+		return err
+	}
+	keys, err := member.Keys()
+	reject := err != nil || grant.Role != member.Role || grant.Sites != member.Sites || grant.Role != token.Role ||
+		!CheckJoinMAC(grant.MACSecret, room, member.TokenID, member.Kid, KeysHash(keys), member.JoinMAC)
+	if reject {
+		// The joiner does not hold the client half of the token, or the
+		// relay altered the request: refuse it.
+		if err := engine.revokeMember(ctx, member.Kid); err != nil {
+			return err
+		}
+		return fmt.Errorf("demande d'adhésion %s refusée : preuve d'invitation invalide", member.Kid)
+	}
+	iat := engine.now().UnixMilli()
+	request := AdmitRequest{
+		Role: member.Role, Sites: member.Sites, IAT: iat,
+		ClaimSig: B64(SignClaim(engine.identity, room, member.Kid, member.Role, member.Sites, keys, iat)),
+	}
+	for epoch := int64(1); epoch <= engine.epoch; epoch++ {
+		epochKey := engine.cfg.key(epoch)
+		if epochKey == nil {
+			return fmt.Errorf("clé de l'époque %d indisponible", epoch)
+		}
+		wrap, sig, err := WrapFor(engine.identity, keys, room, epoch, epochKey)
+		if err != nil {
+			return err
+		}
+		request.Wraps = append(request.Wraps, KeyWrap{Epoch: epoch, Wrap: wrap, Sig: sig})
+	}
+	if err := engine.client.Admit(ctx, member.Kid, request); err != nil && !IsAPIError(err, "not_pending") {
+		return err
+	}
+	engine.logf("relaysync: membre %s (%s) admis", member.Label, member.Kid)
+	return nil
+}
+
+// IssueToken creates a join token (shown once) for a new twin instance.
+func (engine *Engine) IssueToken(ctx context.Context, role string, sites []string, maxUses int, ttl time.Duration) (string, TokenInfo, error) {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if engine.cfg.Status != StatusActive || (engine.cfg.Role != RoleOwner && engine.cfg.Role != RoleAdmin) {
+		return "", TokenInfo{}, errors.New("seul le propriétaire ou un administrateur du groupe peut inviter")
+	}
+	if err := engine.refresh(ctx); err != nil {
+		return "", TokenInfo{}, err
+	}
+	sitesText := SitesString(sites)
+	if !ValidRole(role) || role == RoleOwner || !CanGrant(engine.cfg.Role, engine.cfg.Sites, role, sitesText) {
+		return "", TokenInfo{}, errors.New("rôle ou sites non autorisés pour cette invitation")
+	}
+	token := NewJoinToken(engine.cfg.RelayURL, engine.cfg.Room)
+	sealed, err := SealGrant(engine.cfg.key(engine.epoch), engine.cfg.Room, token.TokenID, TokenGrant{MACSecret: token.MACSecret, Role: role, Sites: sitesText})
+	if err != nil {
+		return "", TokenInfo{}, err
+	}
+	info := TokenInfo{
+		ID: token.TokenID, SecretHash: token.SecretHash(), Role: role, Sites: sitesText,
+		TTLSeconds: int64(ttl / time.Second), Sealed: sealed, SealedEpoch: engine.epoch,
+	}
+	if maxUses > 0 {
+		info.MaxUses = int64(maxUses)
+	}
+	created, err := engine.client.CreateToken(ctx, info)
+	if err != nil {
+		return "", TokenInfo{}, err
+	}
+	return token.String(), created, nil
+}
+
+// Members returns the room members as last verified (refreshing first).
+func (engine *Engine) Members(ctx context.Context) ([]Member, error) {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if err := engine.refresh(ctx); err != nil && !errors.Is(err, errPending) {
+		return nil, err
+	}
+	out := make([]Member, 0, len(engine.members))
+	for _, member := range engine.members {
+		if verified, ok := engine.roster.Members[member.Kid]; ok {
+			member = verified
+		} else if member.Status != StatusPending {
+			member.Status = "unverified"
+		}
+		out = append(out, member)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].JoinedAt < out[j].JoinedAt })
+	return out, nil
+}
+
+// Revoke removes a member and rotates the content key so it cannot read
+// anything written afterwards.
+func (engine *Engine) Revoke(ctx context.Context, kid string) error {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if kid == engine.identity.Kid() {
+		return errors.New("une instance ne peut pas se révoquer elle-même")
+	}
+	if err := engine.refresh(ctx); err != nil {
+		return err
+	}
+	for _, member := range engine.members {
+		if member.Kid == kid && !CanRevoke(engine.cfg.Role, engine.cfg.Sites, member.Role, member.Sites) {
+			return errors.New("révocation hors de votre rôle ou de vos sites")
+		}
+	}
+	if err := engine.revokeMember(ctx, kid); err != nil {
+		return err
+	}
+	engine.cfg.RekeyPending = true
+	if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
+		return err
+	}
+	if err := engine.rekey(ctx); err != nil {
+		return fmt.Errorf("membre révoqué ; renouvellement de la clé en attente (nouvel essai automatique) : %w", err)
+	}
+	return nil
+}
+
+// revokeMember sends a signed revocation (no event by kid after the current
+// head is valid) and records it locally, where it stays.
+func (engine *Engine) revokeMember(ctx context.Context, kid string) error {
+	if err := engine.client.Revoke(ctx, kid, engine.head); err != nil && !IsAPIError(err, "not_member") {
+		return err
+	}
+	if engine.cfg.Revoked == nil {
+		engine.cfg.Revoked = map[string]int64{}
+	}
+	if _, known := engine.cfg.Revoked[kid]; !known {
+		engine.cfg.Revoked[kid] = engine.head
+	}
+	return SaveConfig(engine.cfgPath, engine.cfg)
+}
+
+func (engine *Engine) rekey(ctx context.Context) error {
+	if err := engine.refresh(ctx); err != nil {
+		return err
+	}
+	newEpoch := engine.epoch + 1
+	key := NewContentKey()
+	var wraps []KeyWrap
+	for _, member := range engine.members {
+		if member.Status != StatusActive {
+			continue
+		}
+		if _, revoked := engine.cfg.Revoked[member.Kid]; revoked {
+			// Never wrap a new key to a revoked member, even if the relay
+			// still lists it as active.
+			return fmt.Errorf("le relais présente le membre révoqué %s comme actif : rotation de clé refusée", member.Kid)
+		}
+		keys, ok := engine.roster.KeysOf(member.Kid)
+		if !ok {
+			return fmt.Errorf("membre %s non vérifiable : rotation de clé impossible", member.Kid)
+		}
+		wrap, sig, err := WrapFor(engine.identity, keys, engine.cfg.Room, newEpoch, key)
+		if err != nil {
+			return err
+		}
+		wraps = append(wraps, KeyWrap{Epoch: newEpoch, Kid: member.Kid, Wrap: wrap, Sig: sig})
+	}
+	// The key is stored only once the relay accepted it: if this process
+	// stops in between, our own wrap on the relay restores it at refresh.
+	if err := engine.client.Rekey(ctx, newEpoch, wraps); err != nil {
+		return err
+	}
+	engine.cfg.setKey(newEpoch, key)
+	engine.cfg.RekeyPending = false
+	if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
+		return err
+	}
+	engine.epoch = newEpoch
+	engine.setStatus(func(status *Status) { status.Epoch = newEpoch })
+	return nil
+}
+
+// RelayHost returns the host of a relay URL, for display.
+func RelayHost(relayURL string) string {
+	host := strings.TrimPrefix(strings.TrimPrefix(relayURL, "https://"), "http://")
+	return strings.TrimRight(host, "/")
+}

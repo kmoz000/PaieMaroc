@@ -16,6 +16,11 @@ import (
 var assets embed.FS
 
 func main() {
+	// Swap in a staged update (or roll back a broken one) before anything
+	// else runs, in particular before the database opens.
+	if applyUpdateAtLaunch() {
+		return
+	}
 	app := NewApp()
 
 	// Standard menus give the webview the usual copy / paste / undo shortcuts
@@ -52,6 +57,7 @@ func main() {
 		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
+		OnDomReady: app.domReady,
 		Bind: []interface{}{
 			app,
 		},

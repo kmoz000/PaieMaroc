@@ -676,6 +676,22 @@ func (store *Store) prepare() error {
 			value_json TEXT NOT NULL,
 			updated_at TEXT NOT NULL DEFAULT paie_now()
 		)`,
+		// Relay sync (internal/relaysync): applied-chain cursor and unsent changes.
+		`CREATE TABLE IF NOT EXISTS relay_cursor (
+			room_id TEXT PRIMARY KEY,
+			seq BIGINT NOT NULL,
+			hash TEXT NOT NULL,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		`CREATE TABLE IF NOT EXISTS relay_outbox (
+			id BIGSERIAL PRIMARY KEY,
+			room_id TEXT NOT NULL,
+			scope TEXT NOT NULL,
+			change_json TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		`CREATE INDEX IF NOT EXISTS relay_outbox_room ON relay_outbox (room_id, id)`,
+		`ALTER TABLE relay_cursor ADD COLUMN IF NOT EXISTS epoch BIGINT NOT NULL DEFAULT 0`,
 		// Columns added after the first releases (databases created by older versions).
 		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS hire_date TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT ''`,

@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -27,7 +28,14 @@ func (app *App) SaveCompanySettings(settings store.CompanySettings) (store.Compa
 	if _, err := app.requireAdmin(); err != nil {
 		return store.CompanySettings{}, err
 	}
-	return app.store.SaveCompanySettings(app.ctx, settings)
+	if err := app.relayAllow(relaysync.KindSettingsSave, "ALL"); err != nil {
+		return store.CompanySettings{}, err
+	}
+	saved, err := app.store.SaveCompanySettings(app.ctx, settings)
+	if err == nil {
+		app.relayEmit(relaysync.KindSettingsSave, "ALL", saved)
+	}
+	return saved, err
 }
 
 // DefaultSageConfig returns the standard CGNC payroll accounts.

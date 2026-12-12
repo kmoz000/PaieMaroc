@@ -24,6 +24,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pointerservice"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -46,6 +47,7 @@ type App struct {
 	pointerStartupErr      error
 	printingConfigPath     string
 	signatureTemplatesPath string
+	relay                  *relayRuntime
 }
 
 type AuthState struct {
@@ -141,6 +143,7 @@ func (app *App) startup(ctx context.Context) {
 			app.pointerStartupErr = applyErr
 		}
 		app.startAttendanceAutoSync(ctx)
+		app.startRelay(ctx, appDir)
 	}
 }
 
@@ -152,6 +155,7 @@ func (app *App) shutdown(context.Context) {
 	if app.pointerManager != nil {
 		app.pointerManager.Close()
 	}
+	app.stopRelay()
 	// PostgreSQL keeps running: it is an OS service shared across sessions.
 	if app.store != nil {
 		_ = app.store.Close()
@@ -259,7 +263,14 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 	if err := checkEmployeeForSave("", employee); err != nil {
 		return err
 	}
-	return app.store.Upsert(app.ctx, employee)
+	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
+		return err
+	}
+	if err := app.store.Upsert(app.ctx, employee); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
+	return nil
 }
 
 func (app *App) DeleteEmployee(id string) error {
@@ -270,7 +281,18 @@ func (app *App) DeleteEmployee(id string) error {
 	if err := app.requireEmployeeSite(user, id); err != nil {
 		return err
 	}
-	return app.store.Delete(app.ctx, id)
+	site := ""
+	if existing, err := app.store.GetEmployee(app.ctx, id); err == nil {
+		site = existing.SiteID
+	}
+	if err := app.relayAllow(relaysync.KindEmployeeDelete, site); err != nil {
+		return err
+	}
+	if err := app.store.Delete(app.ctx, id); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindEmployeeDelete, site, relaysync.EmployeeDelete{ID: id})
+	return nil
 }
 
 func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
@@ -294,7 +316,11 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
 	}
 	defer input.Close()
-	return app.store.ImportCSV(app.ctx, input)
+	stats, err := app.store.ImportCSV(app.ctx, input)
+	if err == nil {
+		app.relayEmitAfter("import", app.relayEmitAllEmployees)
+	}
+	return stats, err
 }
 
 func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, error) {
@@ -318,7 +344,13 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
 	}
 	defer input.Close()
-	return app.store.ImportCSVForPeriod(app.ctx, period, input)
+	stats, err := app.store.ImportCSVForPeriod(app.ctx, period, input)
+	if err == nil {
+		app.relayEmitAfter("import", func(ctx context.Context, engine *relaysync.Engine) error {
+			return app.relayEmitPeriodEmployees(ctx, engine, period)
+		})
+	}
+	return stats, err
 }
 
 func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchResult, error) {
@@ -603,7 +635,20 @@ func (app *App) CreatePeriod(input store.CreatePeriodInput) (store.Period, error
 	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return store.Period{}, err
 	}
-	return app.store.CreatePeriod(app.ctx, input)
+	if err := app.relayAllow(relaysync.KindPeriodCreate, "ALL"); err != nil {
+		return store.Period{}, err
+	}
+	period, err := app.store.CreatePeriod(app.ctx, input)
+	if err == nil {
+		// CopyFrom is local (twins may lack the source period); the copied
+		// amounts follow as period_employee changes.
+		app.relayEmit(relaysync.KindPeriodCreate, "ALL", store.CreatePeriodInput{Period: period.Period})
+		// The copied amounts come from this instance's previous period.
+		app.relayEmitAfter("période", func(ctx context.Context, engine *relaysync.Engine) error {
+			return app.relayEmitPeriodEmployees(ctx, engine, period.Period)
+		})
+	}
+	return period, err
 }
 
 func (app *App) ListPeriodEmployees(period, cursor, prefix string, limit int) (store.Page, error) {
@@ -629,7 +674,14 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) err
 	if err := checkEmployeeForSave(period, employee); err != nil {
 		return err
 	}
-	return app.store.SavePeriodEmployee(app.ctx, period, employee)
+	if err := app.relayAllow(relaysync.KindPeriodEmployeeSave, employee.SiteID); err != nil {
+		return err
+	}
+	if err := app.store.SavePeriodEmployee(app.ctx, period, employee); err != nil {
+		return err
+	}
+	app.relayEmit(relaysync.KindPeriodEmployeeSave, employee.SiteID, relaysync.PeriodEmployee{Period: period, Employee: employee})
+	return nil
 }
 
 func (app *App) ClosePeriod(period string) error {
@@ -1225,7 +1277,14 @@ func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
 	if err := app.requireEmployeeSite(user, entry.EmployeeID); err != nil {
 		return err
 	}
-	return app.store.SaveNavetteEntry(app.ctx, entry)
+	if err := app.relayAllow(relaysync.KindNavetteSave, entry.SiteID); err != nil {
+		return err
+	}
+	if err := app.store.SaveNavetteEntry(app.ctx, entry); err != nil {
+		return err
+	}
+	app.relayEmitNavette(entry.Month, []store.NavetteEntry{entry})
+	return nil
 }
 
 // Multi-Site & Live Sync over WireGuard
@@ -1251,7 +1310,14 @@ func (app *App) SaveSite(site store.Site) (store.Site, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.Site{}, err
 	}
-	return app.store.SaveSite(app.ctx, site)
+	if err := app.relayAllow(relaysync.KindSiteSave, site.ID); err != nil {
+		return store.Site{}, err
+	}
+	saved, err := app.store.SaveSite(app.ctx, site)
+	if err == nil {
+		app.relayEmit(relaysync.KindSiteSave, saved.ID, siteData(saved))
+	}
+	return saved, err
 }
 
 func (app *App) DeleteSite(id string) error {

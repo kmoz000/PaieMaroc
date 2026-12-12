@@ -1,0 +1,398 @@
+package relaysync
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// fakeRelay implements the relay contract of PROTOCOL.md in-process (one room).
+type fakeRelay struct {
+	t      *testing.T
+	server *httptest.Server
+
+	mu       sync.Mutex
+	room     string
+	salt     string
+	ownerKid string
+	label    string
+	epoch    int64
+	order    []string
+	members  map[string]*Member
+	tokens   map[string]*TokenInfo
+	wraps    map[string][]KeyWrap
+	events   []Event
+	head     Head
+	nonces   map[string]bool
+	subs     map[*websocket.Conn]string
+
+	// Fault injection.
+	tamperSeq      int64 // flip a ciphertext byte of this event when served
+	breakLinkSeq   int64 // serve this event with a wrong prev
+	rateLimitPosts int   // answer 429 to the next N event posts
+	substituteJoin *Identity
+	posts          int
+	failRekeys     int  // answer 503 to the next N rekeys
+	accepts        int  // WebSocket connections accepted
+	hideRevocation bool // keep listing revoked members as active
+	acceptRevoked  bool // let revoked members post (malicious relay)
+	fakeEpoch      int64
+}
+
+func newFakeRelay(t *testing.T) *fakeRelay {
+	relay := &fakeRelay{
+		t: t, members: map[string]*Member{}, tokens: map[string]*TokenInfo{}, wraps: map[string][]KeyWrap{},
+		head: Head{Hash: GenesisHash}, nonces: map[string]bool{}, subs: map[*websocket.Conn]string{}, epoch: 1,
+	}
+	relay.server = httptest.NewServer(http.HandlerFunc(relay.serve))
+	t.Cleanup(relay.server.Close)
+	return relay
+}
+
+type relayError struct {
+	status int
+	code   string
+	extra  map[string]any
+}
+
+func fail(status int, code string) *relayError { return &relayError{status: status, code: code} }
+
+var roomPath = regexp.MustCompile(`^/v1/rooms/([0-9a-f]{32})/(.+)$`)
+
+func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
+	match := roomPath.FindStringSubmatch(r.URL.Path)
+	if match == nil {
+		http.NotFound(w, r)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	if match[2] == "ws" {
+		relay.websocket(w, r)
+		return
+	}
+	relay.mu.Lock()
+	out, err := relay.handle(r, match[1], match[2], body)
+	relay.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		if err.code == "rate_limited" {
+			w.Header().Set("Retry-After", "1")
+		}
+		payload := map[string]any{"error": err.code, "message": err.code}
+		for k, v := range err.extra {
+			payload[k] = v
+		}
+		w.WriteHeader(err.status)
+		_ = json.NewEncoder(w).Encode(payload)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (relay *fakeRelay) authenticate(r *http.Request, body []byte, selfKey []byte) (*Member, *relayError) {
+	kid := r.Header.Get("X-Paie-Kid")
+	ts, _ := strconv.ParseInt(r.Header.Get("X-Paie-Ts"), 10, 64)
+	nonce := r.Header.Get("X-Paie-Nonce")
+	sig, err := UnB64(r.Header.Get("X-Paie-Sig"))
+	if err != nil || relay.nonces[nonce] {
+		return nil, fail(401, "unauthenticated")
+	}
+	key := selfKey
+	member := relay.members[kid]
+	if key == nil {
+		if member == nil {
+			return nil, fail(401, "unknown_member")
+		}
+		key, _ = UnB64(member.SigPub)
+	}
+	if !Verify(key, CanonicalRequest(r.Method, r.URL.Path, r.URL.RawQuery, ts, nonce, body), sig) || KidOf(key) != kid {
+		return nil, fail(401, "bad_signature")
+	}
+	relay.nonces[nonce] = true
+	return member, nil
+}
+
+func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) (any, *relayError) {
+	if rest == "register" {
+		var req RegisterRequest
+		_ = json.Unmarshal(body, &req)
+		sigPub, _ := UnB64(req.Member.SigPub)
+		if _, err := relay.authenticate(r, body, sigPub); err != nil {
+			return nil, err
+		}
+		salt, _ := UnB64(req.Salt)
+		if relay.room != "" || RoomID(sigPub, salt) != room {
+			return nil, fail(409, "room_exists")
+		}
+		kid := KidOf(sigPub)
+		relay.room, relay.salt, relay.ownerKid, relay.label = room, req.Salt, kid, req.Label
+		relay.addMember(&Member{Kid: kid, Label: req.Member.Label, Role: RoleOwner, Sites: "*", Status: StatusActive,
+			SigPub: req.Member.SigPub, XPub: req.Member.XPub, KEMPub: req.Member.KEMPub, Issuer: kid, IAT: req.Claim.IAT, ClaimSig: req.Claim.Sig})
+		relay.wraps[kid] = []KeyWrap{{Epoch: 1, Wrap: req.Wrap.Wrap, By: kid, Sig: req.Wrap.Sig}}
+		return map[string]any{"room": room}, nil
+	}
+	if room != relay.room {
+		return nil, fail(404, "room_not_found")
+	}
+	if rest == "join" {
+		var req struct {
+			TokenID string     `json:"tokenId"`
+			Secret  string     `json:"secret"`
+			Member  MemberKeys `json:"member"`
+			JoinMAC string     `json:"joinMac"`
+		}
+		_ = json.Unmarshal(body, &req)
+		sigPub, _ := UnB64(req.Member.SigPub)
+		if _, err := relay.authenticate(r, body, sigPub); err != nil {
+			return nil, err
+		}
+		token := relay.tokens[req.TokenID]
+		secret, _ := UnB64(req.Secret)
+		if token == nil || subtle.ConstantTimeCompare([]byte(token.SecretHash), []byte(HexSHA256(secret))) != 1 {
+			return nil, fail(403, "bad_token")
+		}
+		if token.Uses >= token.MaxUses {
+			return nil, fail(403, "token_exhausted")
+		}
+		token.Uses++
+		keys := req.Member
+		if relay.substituteJoin != nil { // a malicious relay swaps in its own keys
+			keys = KeysFor(relay.substituteJoin, keys.Label)
+			sigPub, _ = UnB64(keys.SigPub)
+		}
+		relay.addMember(&Member{Kid: KidOf(sigPub), Label: keys.Label, Role: token.Role, Sites: token.Sites, Status: StatusPending,
+			SigPub: keys.SigPub, XPub: keys.XPub, KEMPub: keys.KEMPub, TokenID: token.ID, JoinMAC: req.JoinMAC})
+		relay.broadcast(Message{T: "member", Kid: KidOf(sigPub), Status: StatusPending})
+		return map[string]any{"status": "pending"}, nil
+	}
+	caller, err := relay.authenticate(r, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	if caller.Status == StatusRevoked && !relay.acceptRevoked {
+		return nil, fail(403, "revoked")
+	}
+	switch {
+	case rest == "state" && r.Method == http.MethodGet:
+		members := make([]Member, 0, len(relay.order))
+		for _, kid := range relay.order {
+			member := *relay.members[kid]
+			if relay.hideRevocation && member.Status == StatusRevoked {
+				member.Status, member.RevokedBy, member.RevokeSig = StatusActive, "", ""
+			}
+			members = append(members, member)
+		}
+		epoch := relay.epoch
+		if relay.fakeEpoch > 0 {
+			epoch = relay.fakeEpoch
+		}
+		return RoomState{Room: relay.room, OwnerKid: relay.ownerKid, Salt: relay.salt, Label: relay.label, Epoch: epoch,
+			Head: relay.head, Settings: RoomSettings{RateLimitBps: 102400, TokenMaxUses: 3}, Me: *caller, Members: members}, nil
+	case rest == "keys" && r.Method == http.MethodGet:
+		return map[string]any{"wraps": relay.wraps[caller.Kid]}, nil
+	}
+	if caller.Status != StatusActive && !(relay.acceptRevoked && caller.Status == StatusRevoked) {
+		return nil, fail(403, "pending")
+	}
+	isAdmin := caller.Role == RoleOwner || caller.Role == RoleAdmin
+	switch {
+	case rest == "tokens" && r.Method == http.MethodPost:
+		var token TokenInfo
+		_ = json.Unmarshal(body, &token)
+		if !isAdmin || !CanGrant(caller.Role, caller.Sites, token.Role, token.Sites) {
+			return nil, fail(403, "forbidden_grant")
+		}
+		if token.MaxUses == 0 {
+			token.MaxUses = 3
+		}
+		relay.tokens[token.ID] = &token
+		return token, nil
+	case rest == "tokens" && r.Method == http.MethodGet:
+		list := []TokenInfo{}
+		for _, token := range relay.tokens {
+			copy := *token
+			copy.SecretHash = ""
+			list = append(list, copy)
+		}
+		return map[string]any{"tokens": list}, nil
+	case rest == "keys" && r.Method == http.MethodPost:
+		var req struct {
+			Epoch int64     `json:"epoch"`
+			Wraps []KeyWrap `json:"wraps"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if relay.failRekeys > 0 {
+			relay.failRekeys--
+			return nil, fail(503, "unavailable")
+		}
+		if !isAdmin || req.Epoch != relay.epoch+1 {
+			return nil, fail(409, "epoch_conflict")
+		}
+		for _, wrap := range req.Wraps {
+			wrap.By = caller.Kid
+			kid := wrap.Kid
+			wrap.Kid = ""
+			relay.wraps[kid] = append(relay.wraps[kid], wrap)
+		}
+		relay.epoch = req.Epoch
+		relay.broadcast(Message{T: "rekey", Epoch: req.Epoch})
+		return map[string]any{"epoch": req.Epoch}, nil
+	case rest == "events" && r.Method == http.MethodPost:
+		relay.posts++
+		if relay.rateLimitPosts > 0 {
+			relay.rateLimitPosts--
+			return nil, fail(429, "rate_limited")
+		}
+		var event Event
+		_ = json.Unmarshal(body, &event)
+		if !RoleAllows(caller.Role, event.Scope) {
+			return nil, fail(403, "forbidden_scope")
+		}
+		if event.Epoch != relay.epoch && !relay.acceptRevoked {
+			return nil, &relayError{409, "stale_epoch", map[string]any{"epoch": relay.epoch}}
+		}
+		if event.Seq != relay.head.Seq+1 || event.Prev != relay.head.Hash {
+			return nil, &relayError{409, "conflict", map[string]any{"head": relay.head}}
+		}
+		event.Author = caller.Kid
+		ct, _ := UnB64(event.CT)
+		sig, _ := UnB64(event.Sig)
+		canonical := CanonicalEvent(relay.room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, ct)
+		sigPub, _ := UnB64(caller.SigPub)
+		if !Verify(sigPub, canonical, sig) {
+			return nil, fail(400, "bad_signature")
+		}
+		event.Hash = EventHash(canonical, sig)
+		relay.events = append(relay.events, event)
+		relay.head = Head{Seq: event.Seq, Hash: event.Hash}
+		relay.broadcast(Message{T: "event", Event: &event})
+		return map[string]any{"event": event}, nil
+	case rest == "events" && r.Method == http.MethodGet:
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page := []Event{}
+		for _, event := range relay.events {
+			if event.Seq > after && len(page) < limit {
+				page = append(page, relay.served(event))
+			}
+		}
+		more := len(page) > 0 && page[len(page)-1].Seq < relay.head.Seq
+		return EventsPage{Events: page, Head: relay.head, More: more}, nil
+	}
+	if m := regexp.MustCompile(`^members/([0-9a-f]{32})/(admit|revoke)$`).FindStringSubmatch(rest); m != nil {
+		if !isAdmin {
+			return nil, fail(403, "forbidden")
+		}
+		target := relay.members[m[1]]
+		if target == nil || (m[2] == "revoke" && target.Status == StatusRevoked) {
+			return nil, fail(404, "not_member")
+		}
+		if m[2] == "revoke" {
+			var statement struct {
+				AfterSeq int64  `json:"afterSeq"`
+				TS       int64  `json:"ts"`
+				Sig      string `json:"sig"`
+			}
+			_ = json.Unmarshal(body, &statement)
+			target.Status = StatusRevoked
+			target.RevokedBy, target.RevokeAfter, target.RevokeTS, target.RevokeSig = caller.Kid, statement.AfterSeq, statement.TS, statement.Sig
+			for conn, kid := range relay.subs {
+				if kid == target.Kid {
+					conn.CloseNow()
+				}
+			}
+			relay.broadcast(Message{T: "member", Kid: target.Kid, Status: StatusRevoked})
+			return map[string]any{"status": "revoked"}, nil
+		}
+		var req AdmitRequest
+		_ = json.Unmarshal(body, &req)
+		if target.Status != StatusPending {
+			return nil, fail(409, "not_pending")
+		}
+		if req.Role != target.Role || req.Sites != target.Sites || !CanGrant(caller.Role, caller.Sites, req.Role, req.Sites) ||
+			len(req.Wraps) != int(relay.epoch) {
+			return nil, fail(403, "grant_mismatch")
+		}
+		target.Status, target.Issuer, target.IAT, target.ClaimSig = StatusActive, caller.Kid, req.IAT, req.ClaimSig
+		for _, wrap := range req.Wraps {
+			wrap.By = caller.Kid
+			relay.wraps[target.Kid] = append(relay.wraps[target.Kid], wrap)
+		}
+		relay.broadcast(Message{T: "member", Kid: target.Kid, Status: StatusActive})
+		return map[string]any{"status": "active"}, nil
+	}
+	return nil, fail(404, "not_found")
+}
+
+func (relay *fakeRelay) served(event Event) Event {
+	if event.Seq == relay.tamperSeq {
+		ct, _ := UnB64(event.CT)
+		ct[len(ct)-1] ^= 1
+		event.CT = B64(ct)
+	}
+	if event.Seq == relay.breakLinkSeq {
+		event.Prev = strings.Repeat("e", 64)
+	}
+	return event
+}
+
+func (relay *fakeRelay) addMember(member *Member) {
+	member.JoinedAt = time.Now().UnixMilli()
+	relay.members[member.Kid] = member
+	relay.order = append(relay.order, member.Kid)
+}
+
+func (relay *fakeRelay) broadcast(message Message) {
+	data, _ := json.Marshal(message)
+	for conn := range relay.subs {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = conn.Write(ctx, websocket.MessageText, data)
+		cancel()
+	}
+}
+
+func (relay *fakeRelay) websocket(w http.ResponseWriter, r *http.Request) {
+	relay.mu.Lock()
+	caller, err := relay.authenticate(r, nil, nil)
+	if err == nil && caller.Status != StatusActive {
+		err = fail(403, "pending")
+	}
+	if err != nil {
+		relay.mu.Unlock()
+		http.Error(w, err.code, err.status)
+		return
+	}
+	relay.mu.Unlock()
+	conn, acceptErr := websocket.Accept(w, r, nil)
+	if acceptErr != nil {
+		return
+	}
+	relay.mu.Lock()
+	relay.accepts++
+	relay.subs[conn] = caller.Kid
+	hello, _ := json.Marshal(Message{T: "hello", Head: &relay.head, Epoch: relay.epoch})
+	_ = conn.Write(r.Context(), websocket.MessageText, hello)
+	relay.mu.Unlock()
+	defer func() {
+		relay.mu.Lock()
+		delete(relay.subs, conn)
+		relay.mu.Unlock()
+		conn.CloseNow()
+	}()
+	for {
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			return
+		}
+	}
+}
