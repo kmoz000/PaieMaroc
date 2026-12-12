@@ -61,7 +61,7 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	var allowedModulesJSON, siteIDsJSON string
 	var lastLogin sql.NullString
 	err := store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, password_hash, enabled,
-		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE username = ?`, normalized).Scan(
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE lower(username) = lower(?)`, normalized).Scan(
 		&user.ID, &user.Username, &user.DisplayName, &user.Role, &hash, &enabled,
 		&paused, &allowedModulesJSON, &siteIDsJSON, &user.CreatedAt, &lastLogin,
 	)
@@ -83,7 +83,7 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	user.AllowedModules = decodeStringSlice(allowedModulesJSON, []string{"*"})
 	user.SiteIDs = decodeStringSlice(siteIDsJSON, []string{"*"})
 	user.LastLoginAt = lastLogin.String
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?`, user.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = paie_now() WHERE id = ?`, user.ID); err != nil {
 		return auth.User{}, fmt.Errorf("mise à jour de la connexion: %w", err)
 	}
 	return user, nil
@@ -144,14 +144,11 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 	}
 	modsJSON, _ := json.Marshal(mods)
 	sidsJSON, _ := json.Marshal(sids)
-	result, err := tx.ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash, allowed_modules, site_ids)
-		VALUES (?, ?, ?, ?, ?, ?)`, validated.Username, validated.DisplayName, validated.Role, hash, string(modsJSON), string(sidsJSON))
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO users (username, display_name, role, password_hash, allowed_modules, site_ids)
+		VALUES (?, ?, ?, ?, ?, ?) RETURNING id`, validated.Username, validated.DisplayName, validated.Role, hash, string(modsJSON), string(sidsJSON)).Scan(&id)
 	if err != nil {
 		return auth.User{}, fmt.Errorf("création utilisateur: %w", err)
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return auth.User{}, fmt.Errorf("identifiant utilisateur: %w", err)
 	}
 	user, err := store.userByID(ctx, tx, id)
 	if err != nil {
@@ -188,7 +185,7 @@ func (store *Store) SetUserEnabled(ctx context.Context, actorID, targetID int64,
 			return ErrLastAdmin
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, enabled, targetID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET enabled = ?, updated_at = paie_now() WHERE id = ?`, enabled, targetID); err != nil {
 		return fmt.Errorf("modification utilisateur: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -213,7 +210,7 @@ func (store *Store) ResetUserPassword(ctx context.Context, actorID, targetID int
 	if err := store.requireAdmin(ctx, tx, actorID); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, hash, targetID)
+	result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = paie_now() WHERE id = ?`, hash, targetID)
 	if err != nil {
 		return fmt.Errorf("réinitialisation du mot de passe: %w", err)
 	}
@@ -250,7 +247,7 @@ func (store *Store) SetUserPaused(ctx context.Context, actorID, targetID int64, 
 	if paused {
 		val = 1
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE users SET paused = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, val, targetID)
+	res, err := tx.ExecContext(ctx, `UPDATE users SET paused = ?, updated_at = paie_now() WHERE id = ?`, val, targetID)
 	if err != nil {
 		return fmt.Errorf("mise en pause du compte: %w", err)
 	}
@@ -277,7 +274,7 @@ func (store *Store) SetUserPermissions(ctx context.Context, actorID, targetID in
 	}
 	modRaw, _ := json.Marshal(allowedModules)
 	siteRaw, _ := json.Marshal(siteIDs)
-	res, err := tx.ExecContext(ctx, `UPDATE users SET allowed_modules = ?, site_ids = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+	res, err := tx.ExecContext(ctx, `UPDATE users SET allowed_modules = ?, site_ids = ?, updated_at = paie_now() WHERE id = ?`,
 		string(modRaw), string(siteRaw), targetID)
 	if err != nil {
 		return fmt.Errorf("mise à jour des droits: %w", err)
@@ -303,7 +300,7 @@ func (store *Store) requireAdmin(ctx context.Context, query databaseQuerier, id 
 
 func (store *Store) userByUsername(ctx context.Context, username string) (auth.User, error) {
 	return scanUser(store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, enabled,
-		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE username = ?`, username))
+		paused, allowed_modules, site_ids, created_at, last_login_at FROM users WHERE lower(username) = lower(?)`, username))
 }
 
 func (store *Store) userByID(ctx context.Context, query databaseQuerier, id int64) (auth.User, error) {

@@ -20,7 +20,7 @@ make build     # paquet natif dans build/bin/
 - **RH** : état navette mensuel, congés, attestations de travail et de salaire, certificat de travail, reçu pour solde de tout compte (indemnité de licenciement art. 53, congés non pris, préavis), tableau de bord.
 - **Paramètres société** : raison sociale, ICE, IF, RC, n° CNSS, RIB et plan de comptes Sage.
 
-Les fichiers CSV sont importés en lots de 5 000 lignes. La base SQLite utilise WAL et les listes sont paginées par curseur. Les exports massifs sont écrits en flux; SIMT500 est découpé à 99 999 opérations par fichier.
+Les fichiers CSV sont importés en lots de 5 000 lignes. La base PostgreSQL 17 (binaires épinglés, `make postgres`) tourne en service local, n'écoute que sur localhost et les listes sont paginées par curseur. Les tests Go démarrent un cluster jetable : `make test`, ou `PAIEMAROC_PG_BIN=<dossier bin> go test ./...`. Les exports massifs sont écrits en flux; SIMT500 est découpé à 99 999 opérations par fichier.
 
 La génération e-BDS demande uniquement le fichier préétabli CNSS du mois. PaieMaroc rapproche ensuite ce fichier avec la période active enregistrée, détecte les nouveaux entrants et produit le BDS contrôlé sans second fichier de saisie.
 

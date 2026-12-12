@@ -1,41 +1,695 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
-// Backup writes a consistent copy of the live database to path (SQLite VACUUM INTO).
+// Backup files are a portable logical dump: gzip'd JSON lines, one header line
+// then one line per row ({"t": table, "r": [values in header column order]}),
+// tables in appTables order. No pg_dump needed, and readable by any version
+// that knows the format.
+const (
+	BackupFormat        = "paiemaroc-backup"
+	BackupFormatVersion = 1
+	// BackupExtension is the suggested file extension for new backups.
+	BackupExtension = ".paiebak"
+)
+
+// appTables lists every application table, parents before children so rows
+// can be reloaded with foreign keys enforced.
+var appTables = []string{
+	"users",
+	"sites",
+	"employees",
+	"payroll_periods",
+	"payroll_entries",
+	"attendance_devices",
+	"attendance_employee_links",
+	"attendance_punches",
+	"attendance_punch_changes",
+	"attendance_sync_state",
+	"attendance_holidays",
+	"attendance_work_policy",
+	"employee_leaves",
+	"navette_entries",
+	"app_settings",
+}
+
+// dataTables are the tables whose content means "this database is in use".
+// sites (seeded), holidays and the work policy (filled with defaults) are not.
+var dataTables = []string{
+	"users", "employees", "payroll_periods", "payroll_entries", "attendance_devices",
+	"attendance_punches", "employee_leaves", "navette_entries", "app_settings",
+}
+
+type backupHeader struct {
+	Format    string        `json:"format"`
+	Version   int           `json:"version"`
+	CreatedAt string        `json:"createdAt"`
+	Engine    string        `json:"engine"`
+	Tables    []backupTable `json:"tables"`
+}
+
+type backupTable struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Rows    int64    `json:"rows"`
+}
+
+type backupRow struct {
+	Table  string `json:"t"`
+	Values []any  `json:"r"`
+}
+
+// BackupInfo describes a backup candidate before restoring it.
+type BackupInfo struct {
+	Employees int    `json:"employees"`
+	Periods   int    `json:"periods"`
+	LastMonth string `json:"lastMonth"`
+}
+
+// Backup writes a consistent logical dump of every application table to path.
+// An existing file is only replaced once the new dump is complete.
 func (store *Store) Backup(ctx context.Context, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("chemin de sauvegarde vide")
 	}
-	var seq int
-	var name, live string
-	if err := store.db.QueryRowContext(ctx, `PRAGMA database_list`).Scan(&seq, &name, &live); err == nil && live != "" {
-		if sameFile(path, live) || sameFile(path, live+"-wal") || sameFile(path, live+"-shm") {
-			return errors.New("la sauvegarde ne peut pas remplacer la base de paie en cours d'utilisation")
-		}
-	}
-	// Write next to the target, then rename: an existing backup is only replaced
-	// once the new copy is complete.
 	temp := path + ".tmp-" + time.Now().Format("150405.000000000")
 	defer os.Remove(temp)
-	if _, err := store.db.ExecContext(ctx, `VACUUM INTO ?`, temp); err != nil {
-		return fmt.Errorf("sauvegarde SQLite: %w", err)
+	file, err := os.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("création de la sauvegarde: %w", err)
 	}
-	_ = os.Chmod(temp, 0o600)
+	writeErr := store.withPgx(ctx, func(conn *pgx.Conn) error {
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		return writeDump(ctx, tx, file)
+	})
+	if closeErr := file.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		return fmt.Errorf("sauvegarde: %w", writeErr)
+	}
 	if err := os.Rename(temp, path); err != nil {
 		return fmt.Errorf("remplacement de la sauvegarde: %w", err)
 	}
 	return nil
 }
+
+func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer) error {
+	header := backupHeader{
+		Format: BackupFormat, Version: BackupFormatVersion,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339), Engine: "PostgreSQL",
+	}
+	for _, table := range appTables {
+		columns, err := tableColumns(ctx, tx, table)
+		if err != nil {
+			return err
+		}
+		names := make([]string, len(columns))
+		for i, column := range columns {
+			names[i] = column.name
+		}
+		var rows int64
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM `+pgx.Identifier{table}.Sanitize()).Scan(&rows); err != nil {
+			return fmt.Errorf("comptage %s: %w", table, err)
+		}
+		header.Tables = append(header.Tables, backupTable{Name: table, Columns: names, Rows: rows})
+	}
+	zipped := gzip.NewWriter(out)
+	buffered := bufio.NewWriterSize(zipped, 256*1024)
+	encoder := json.NewEncoder(buffered)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(header); err != nil {
+		return err
+	}
+	for _, table := range header.Tables {
+		quoted := make([]string, len(table.Columns))
+		for i, name := range table.Columns {
+			quoted[i] = pgx.Identifier{name}.Sanitize()
+		}
+		rows, err := tx.Query(ctx, `SELECT `+strings.Join(quoted, ", ")+` FROM `+pgx.Identifier{table.Name}.Sanitize()+` ORDER BY 1`)
+		if err != nil {
+			return fmt.Errorf("lecture %s: %w", table.Name, err)
+		}
+		var written int64
+		for rows.Next() {
+			values, err := rows.Values()
+			if err != nil {
+				rows.Close()
+				return fmt.Errorf("lecture %s: %w", table.Name, err)
+			}
+			if err := encoder.Encode(backupRow{Table: table.Name, Values: values}); err != nil {
+				rows.Close()
+				return err
+			}
+			written++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("lecture %s: %w", table.Name, err)
+		}
+		if written != table.Rows {
+			return fmt.Errorf("%s: %d lignes lues au lieu de %d", table.Name, written, table.Rows)
+		}
+	}
+	if err := buffered.Flush(); err != nil {
+		return err
+	}
+	return zipped.Close()
+}
+
+// backupKind sniffs a candidate file: a PaieMaroc dump or an old SQLite base.
+func backupKind(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("ouverture de la sauvegarde: %w", err)
+	}
+	defer file.Close()
+	magic := make([]byte, 16)
+	n, _ := io.ReadFull(file, magic)
+	magic = magic[:n]
+	switch {
+	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
+		return "dump", nil
+	case bytes.HasPrefix(magic, []byte("SQLite format 3\x00")):
+		return "sqlite", nil
+	}
+	return "", errNotABackup
+}
+
+var errNotABackup = errors.New("ce fichier n'est pas une sauvegarde PaieMaroc")
+
+// InspectBackup checks a backup (new dump or old SQLite .db) end to end and
+// summarises its content.
+func InspectBackup(ctx context.Context, path string) (BackupInfo, error) {
+	kind, err := backupKind(path)
+	if err != nil {
+		return BackupInfo{}, err
+	}
+	if kind == "sqlite" {
+		return inspectSQLite(ctx, path)
+	}
+	var info BackupInfo
+	err = readDump(path, func(header backupHeader) error {
+		for _, required := range []string{"employees", "payroll_periods"} {
+			if header.table(required) == nil {
+				return errors.New("sauvegarde PaieMaroc incomplète (" + required + " manquant)")
+			}
+		}
+		return nil
+	}, func(table *backupTable, values []any) error {
+		switch table.Name {
+		case "employees":
+			info.Employees++
+		case "payroll_periods":
+			info.Periods++
+			if index := indexOf(table.Columns, "period"); index >= 0 && index < len(values) {
+				if month, ok := values[index].(string); ok && month > info.LastMonth {
+					info.LastMonth = month
+				}
+			}
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return BackupInfo{}, err
+	}
+	return info, nil
+}
+
+func (header backupHeader) table(name string) *backupTable {
+	for i := range header.Tables {
+		if header.Tables[i].Name == name {
+			return &header.Tables[i]
+		}
+	}
+	return nil
+}
+
+func indexOf(values []string, target string) int {
+	for i, value := range values {
+		if value == target {
+			return i
+		}
+	}
+	return -1
+}
+
+// readDump validates the header, then streams every row (numbers as
+// json.Number) and checks the per-table counts and the gzip checksum.
+func readDump(path string, onHeader func(backupHeader) error, onRow func(*backupTable, []any) error) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("ouverture de la sauvegarde: %w", err)
+	}
+	defer file.Close()
+	zipped, err := gzip.NewReader(file)
+	if err != nil {
+		return errNotABackup
+	}
+	defer zipped.Close()
+	reader := bufio.NewReaderSize(zipped, 256*1024)
+	line, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return errors.New("la sauvegarde est corrompue (en-tête illisible)")
+	}
+	var header backupHeader
+	if json.Unmarshal(line, &header) != nil || header.Format != BackupFormat {
+		return errNotABackup
+	}
+	if header.Version < 1 || header.Version > BackupFormatVersion {
+		return fmt.Errorf("format de sauvegarde %d non pris en charge par cette version", header.Version)
+	}
+	if err := onHeader(header); err != nil {
+		return err
+	}
+	seen := make(map[string]int64, len(header.Tables))
+	order := 0
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			decoder := json.NewDecoder(bytes.NewReader(line))
+			decoder.UseNumber()
+			var row backupRow
+			if decoder.Decode(&row) != nil {
+				return errors.New("la sauvegarde est corrompue (ligne illisible)")
+			}
+			// Rows come grouped, in header order.
+			for order < len(header.Tables) && header.Tables[order].Name != row.Table {
+				order++
+			}
+			if order == len(header.Tables) {
+				return errors.New("la sauvegarde est corrompue (table inattendue " + row.Table + ")")
+			}
+			table := &header.Tables[order]
+			if len(row.Values) != len(table.Columns) {
+				return errors.New("la sauvegarde est corrompue (colonnes de " + row.Table + ")")
+			}
+			seen[row.Table]++
+			if err := onRow(table, row.Values); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return errors.New("la sauvegarde est corrompue (contrôle d'intégrité)")
+		}
+	}
+	for _, table := range header.Tables {
+		if seen[table.Name] != table.Rows {
+			return fmt.Errorf("sauvegarde incomplète: %s contient %d ligne(s) au lieu de %d", table.Name, seen[table.Name], table.Rows)
+		}
+	}
+	return nil
+}
+
+// Restore replaces every table by the content of a backup (new dump or old
+// SQLite .db). A safety backup of the current data is written first, next to
+// the chosen file; the replacement itself is a single transaction.
+func (store *Store) Restore(ctx context.Context, path string) (string, error) {
+	kind, err := backupKind(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err := InspectBackup(ctx, path); err != nil {
+		return "", err
+	}
+	safety := filepath.Join(filepath.Dir(path), "PaieMaroc-avant-restauration-"+time.Now().Format("20060102-150405")+BackupExtension)
+	if sameFile(safety, path) {
+		safety = strings.TrimSuffix(safety, BackupExtension) + "-2" + BackupExtension
+	}
+	if err := store.Backup(ctx, safety); err != nil {
+		return "", fmt.Errorf("copie de sécurité: %w", err)
+	}
+	err = store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
+		if kind == "sqlite" {
+			return loadSQLite(ctx, tx, path)
+		}
+		return loadDump(ctx, tx, path)
+	})
+	if err != nil {
+		return safety, fmt.Errorf("restauration: %w", err)
+	}
+	return safety, nil
+}
+
+// ErrNotEmpty means an import was refused because the database already holds data.
+var ErrNotEmpty = errors.New("la base PostgreSQL contient déjà des données")
+
+// replaceAll empties every table and reloads them with load, in one transaction.
+func (store *Store) replaceAll(ctx context.Context, onlyIfEmpty bool, load func(pgx.Tx) (map[string]int64, error)) error {
+	return store.withPgx(ctx, func(conn *pgx.Conn) error {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLockKey); err != nil {
+			return err
+		}
+		if onlyIfEmpty {
+			hasData, err := hasData(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if hasData {
+				return ErrNotEmpty
+			}
+		}
+		quoted := make([]string, len(appTables))
+		for i, table := range appTables {
+			quoted[i] = pgx.Identifier{table}.Sanitize()
+		}
+		if _, err := tx.Exec(ctx, `TRUNCATE `+strings.Join(quoted, ", ")+` RESTART IDENTITY CASCADE`); err != nil {
+			return fmt.Errorf("vidage des tables: %w", err)
+		}
+		if _, err := load(tx); err != nil {
+			return err
+		}
+		// The default site exists in every base (older backups may predate sites).
+		if _, err := tx.Exec(ctx, `INSERT INTO sites (id, name, address, is_local, use_wireguard, enabled)
+			VALUES ('SITE-01', 'Siège principal', '', 1, 1, 1) ON CONFLICT (id) DO NOTHING`); err != nil {
+			return fmt.Errorf("site par défaut: %w", err)
+		}
+		if err := resetSequences(ctx, tx); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	})
+}
+
+// HasData reports whether the database already holds payroll data (users,
+// employees, months, attendance, settings…); a fresh schema does not.
+func (store *Store) HasData(ctx context.Context) (bool, error) {
+	var result bool
+	err := store.withPgx(ctx, func(conn *pgx.Conn) error {
+		var err error
+		result, err = hasData(ctx, conn)
+		return err
+	})
+	return result, err
+}
+
+type pgQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func hasData(ctx context.Context, q pgQuerier) (bool, error) {
+	for _, table := range dataTables {
+		var exists bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+pgx.Identifier{table}.Sanitize()+`)`).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+type pgColumn struct {
+	name, dataType string
+}
+
+func tableColumns(ctx context.Context, q pgQuerier, table string) ([]pgColumn, error) {
+	rows, err := q.Query(ctx, `SELECT column_name, data_type FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position`, table)
+	if err != nil {
+		return nil, fmt.Errorf("colonnes de %s: %w", table, err)
+	}
+	defer rows.Close()
+	var columns []pgColumn
+	for rows.Next() {
+		var column pgColumn
+		if err := rows.Scan(&column.name, &column.dataType); err != nil {
+			return nil, err
+		}
+		columns = append(columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(columns) == 0 {
+		return nil, fmt.Errorf("table %s absente du schéma", table)
+	}
+	return columns, nil
+}
+
+// resetSequences moves every identity sequence past the highest stored id.
+func resetSequences(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND is_identity = 'YES'`)
+	if err != nil {
+		return err
+	}
+	type identity struct{ table, column string }
+	var identities []identity
+	for rows.Next() {
+		var item identity
+		if err := rows.Scan(&item.table, &item.column); err != nil {
+			rows.Close()
+			return err
+		}
+		identities = append(identities, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, item := range identities {
+		table, column := pgx.Identifier{item.table}.Sanitize(), pgx.Identifier{item.column}.Sanitize()
+		if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1, $2),
+			COALESCE((SELECT MAX(`+column+`) FROM `+table+`), 0) + 1, false)`, table, item.column); err != nil {
+			return fmt.Errorf("séquence %s: %w", item.table, err)
+		}
+	}
+	return nil
+}
+
+// copyTable bulk-loads rows into table; next returns nil when done. Values are
+// converted to the column types, so dumps and SQLite files load the same way.
+func copyTable(ctx context.Context, tx pgx.Tx, table string, sourceColumns []string, next func() ([]any, error)) (int64, error) {
+	columns, err := tableColumns(ctx, tx, table)
+	if err != nil {
+		return 0, err
+	}
+	types := make(map[string]string, len(columns))
+	for _, column := range columns {
+		types[column.name] = column.dataType
+	}
+	// Columns unknown to this schema are dropped; missing ones take their default.
+	var keep []int
+	var names []string
+	for i, name := range sourceColumns {
+		if _, ok := types[name]; ok {
+			keep = append(keep, i)
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		for {
+			row, err := next()
+			if err != nil || row == nil {
+				return 0, err
+			}
+		}
+	}
+	count, err := tx.CopyFrom(ctx, pgx.Identifier{table}, names, pgx.CopyFromFunc(func() ([]any, error) {
+		values, err := next()
+		if err != nil || values == nil {
+			return nil, err
+		}
+		row := make([]any, len(keep))
+		for j, i := range keep {
+			if row[j], err = coerce(values[i], types[names[j]]); err != nil {
+				return nil, fmt.Errorf("%s.%s: %w", table, names[j], err)
+			}
+		}
+		return row, nil
+	}))
+	if err != nil {
+		return count, fmt.Errorf("chargement %s: %w", table, err)
+	}
+	return count, nil
+}
+
+// coerce converts a dumped or SQLite value to the Go type matching a column.
+func coerce(value any, dataType string) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	if raw, ok := value.([]byte); ok {
+		value = string(raw)
+	}
+	switch dataType {
+	case "bigint", "integer", "smallint":
+		switch v := value.(type) {
+		case int64:
+			return v, nil
+		case int:
+			return int64(v), nil
+		case float64:
+			if v != math.Trunc(v) {
+				return nil, fmt.Errorf("entier attendu: %v", v)
+			}
+			return int64(v), nil
+		case bool:
+			if v {
+				return int64(1), nil
+			}
+			return int64(0), nil
+		case json.Number:
+			return parseInteger(string(v))
+		case string:
+			return parseInteger(strings.TrimSpace(v))
+		}
+	case "double precision", "real", "numeric":
+		switch v := value.(type) {
+		case float64:
+			return v, nil
+		case int64:
+			return float64(v), nil
+		case int:
+			return float64(v), nil
+		case json.Number:
+			return strconv.ParseFloat(string(v), 64)
+		case string:
+			return strconv.ParseFloat(strings.TrimSpace(v), 64)
+		}
+	default:
+		switch v := value.(type) {
+		case string:
+			return v, nil
+		case json.Number:
+			return string(v), nil
+		case int64:
+			return strconv.FormatInt(v, 10), nil
+		case int:
+			return strconv.Itoa(v), nil
+		case float64:
+			return strconv.FormatFloat(v, 'f', -1, 64), nil
+		case bool:
+			return strconv.FormatBool(v), nil
+		case time.Time:
+			return v.UTC().Format("2006-01-02 15:04:05"), nil
+		}
+	}
+	return nil, fmt.Errorf("valeur %T inattendue pour %s", value, dataType)
+}
+
+func parseInteger(text string) (any, error) {
+	if number, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return number, nil
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil || number != math.Trunc(number) {
+		return nil, fmt.Errorf("entier attendu: %q", text)
+	}
+	return int64(number), nil
+}
+
+// loadDump reloads a dump file table by table (the tables are already empty).
+// One goroutine streams the rows; each table's run of rows feeds one COPY.
+func loadDump(ctx context.Context, tx pgx.Tx, path string) (map[string]int64, error) {
+	var header backupHeader
+	if err := readDump(path, func(h backupHeader) error { header = h; return errStopDump }, nil); !errors.Is(err, errStopDump) {
+		return nil, err
+	}
+	type item struct {
+		table  string
+		values []any
+	}
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	items := make(chan item, 256)
+	readErr := make(chan error, 1)
+	go func() {
+		defer close(items)
+		readErr <- readDump(path, func(backupHeader) error { return nil }, func(table *backupTable, values []any) error {
+			select {
+			case items <- item{table.Name, values}:
+				return nil
+			case <-readCtx.Done():
+				return readCtx.Err()
+			}
+		})
+	}()
+	var pending *item
+	nextFor := func(table string) func() ([]any, error) {
+		return func() ([]any, error) {
+			var current item
+			if pending != nil {
+				current, pending = *pending, nil
+			} else {
+				var ok bool
+				if current, ok = <-items; !ok {
+					return nil, nil
+				}
+			}
+			if current.table != table {
+				pending = &current
+				return nil, nil
+			}
+			return current.values, nil
+		}
+	}
+	known := make(map[string]bool, len(appTables))
+	for _, table := range appTables {
+		known[table] = true
+	}
+	counts := make(map[string]int64, len(header.Tables))
+	var loadErr error
+	for _, table := range header.Tables {
+		next := nextFor(table.Name)
+		if !known[table.Name] {
+			for {
+				values, _ := next()
+				if values == nil {
+					break
+				}
+			}
+			continue
+		}
+		count, err := copyTable(ctx, tx, table.Name, table.Columns, next)
+		if err != nil {
+			loadErr = err
+			break
+		}
+		counts[table.Name] = count
+	}
+	cancel()
+	for range items {
+	}
+	if err := <-readErr; loadErr == nil && err != nil {
+		loadErr = err
+	}
+	return counts, loadErr
+}
+
+var errStopDump = errors.New("stop")
 
 // sameFile reports whether both paths resolve to the same existing file.
 func sameFile(a, b string) bool {
@@ -48,71 +702,4 @@ func sameFile(a, b string) bool {
 		return false
 	}
 	return os.SameFile(left, right)
-}
-
-// BackupInfo describes a backup candidate before restoring it.
-type BackupInfo struct {
-	Employees int    `json:"employees"`
-	Periods   int    `json:"periods"`
-	LastMonth string `json:"lastMonth"`
-}
-
-// InspectBackup opens a file read-only and checks it is a PaieMaroc database.
-func InspectBackup(ctx context.Context, path string) (BackupInfo, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	defer db.Close()
-	var info BackupInfo
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&info.Employees); err != nil {
-		return BackupInfo{}, errors.New("ce fichier n'est pas une sauvegarde PaieMaroc")
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(period), '') FROM payroll_periods`).Scan(&info.Periods, &info.LastMonth); err != nil {
-		return BackupInfo{}, errors.New("sauvegarde PaieMaroc incomplète (périodes manquantes)")
-	}
-	var integrity string
-	if err := db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&integrity); err != nil || integrity != "ok" {
-		return BackupInfo{}, errors.New("la sauvegarde est corrompue (contrôle d'intégrité)")
-	}
-	return info, nil
-}
-
-// RestoreFile replaces livePath by backupPath after keeping a safety copy of the live
-// database. The caller must close the store before and reopen it after.
-func RestoreFile(ctx context.Context, backupPath, livePath string) (string, error) {
-	if sameFile(backupPath, livePath) {
-		return "", errors.New("choisissez une sauvegarde : ce fichier est la base de paie en cours d'utilisation")
-	}
-	if _, err := InspectBackup(ctx, backupPath); err != nil {
-		return "", err
-	}
-	safety := strings.TrimSuffix(livePath, ".db") + ".avant-restauration-" + time.Now().Format("20060102-150405") + ".db"
-	if err := copyFile(livePath, safety); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("copie de sécurité: %w", err)
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		_ = os.Remove(livePath + suffix)
-	}
-	if err := copyFile(backupPath, livePath); err != nil {
-		return safety, fmt.Errorf("restauration: %w", err)
-	}
-	return safety, nil
-}
-
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }

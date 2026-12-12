@@ -10,13 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -42,24 +40,29 @@ type ImportStats struct {
 	DurationMS int64    `json:"durationMs"`
 }
 
-func Open(path string) (*Store, error) {
-	if path == "" {
-		return nil, errors.New("chemin de base vide")
+// Open connects to the PostgreSQL database dsn and creates or upgrades the schema.
+func Open(dsn string) (*Store, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errors.New("connexion PostgreSQL non configurée")
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := openPostgres(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("ouverture SQLite: %w", err)
+		return nil, err
 	}
+	// One connection, as with SQLite: operations stay serialised exactly as
+	// before (the desktop app has a single writer).
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("connexion PostgreSQL: %w", err)
+	}
 	store := &Store{db: db}
 	if err := store.prepare(); err != nil {
 		_ = db.Close()
 		return nil, err
-	}
-	if path != ":memory:" {
-		_ = os.Chmod(path, 0o600)
 	}
 	return store, nil
 }
@@ -140,7 +143,7 @@ func siteClause(column string, sites []string) (string, []any) {
 		return "", nil
 	}
 	if len(sites) == 0 {
-		return " AND 0", nil
+		return " AND FALSE", nil
 	}
 	args := make([]any, len(sites))
 	for i, site := range sites {
@@ -163,7 +166,7 @@ func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limi
 	query += siteSQL
 	args = append(args, siteArgs...)
 	if prefix != "" {
-		query += ` AND (id LIKE ? OR search_last_name LIKE ? OR cnss LIKE ?)`
+		query += ` AND (id ILIKE ? ESCAPE '' OR search_last_name ILIKE ? ESCAPE '' OR cnss ILIKE ? ESCAPE '')`
 		needle := prefix + "%"
 		args = append(args, needle, needle, needle)
 	}
@@ -212,7 +215,7 @@ func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limi
 		items = items[:limit]
 	}
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees WHERE 1`+siteSQL, siteArgs...).Scan(&total); err != nil {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees WHERE TRUE`+siteSQL, siteArgs...).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("comptage salariés: %w", err)
 	}
 	return Page{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -450,13 +453,39 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	return stats, nil
 }
 
+// schemaLockKey serialises schema setup between processes (pg_advisory_xact_lock).
+const schemaLockKey int64 = 0x5061_6965_4d61_726f // "PaieMaro"
+
+// prepare creates or upgrades the schema. Every statement is idempotent and
+// runs at each start inside one transaction holding an advisory lock.
 func (store *Store) prepare() error {
+	ctx := context.Background()
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(?)`, schemaLockKey); err != nil {
+		return fmt.Errorf("verrou de migration: %w", err)
+	}
+	// SQLite's paie_now() text format (UTC, to the second), kept for
+	// every *_at column so stored values and comparisons stay unchanged.
+	if _, err := tx.ExecContext(ctx, `CREATE OR REPLACE FUNCTION paie_now() RETURNS text
+		LANGUAGE sql STABLE AS $$ SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') $$`); err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
+	}
+	// SQLite's unixepoch(text): seconds since 1970 for an ISO-8601 time (UTC when
+	// no offset is given), NULL when the text is not a time.
+	if _, err := tx.ExecContext(ctx, `CREATE OR REPLACE FUNCTION paie_unixepoch(value text) RETURNS bigint
+		LANGUAGE plpgsql STABLE SET timezone = 'UTC' AS $$
+		BEGIN
+			RETURN floor(extract(epoch FROM value::timestamptz));
+		EXCEPTION WHEN others THEN
+			RETURN NULL;
+		END $$`); err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
+	}
 	statements := []string{
-		`PRAGMA foreign_keys = ON`,
-		`PRAGMA journal_mode = WAL`,
-		`PRAGMA synchronous = NORMAL`,
-		`PRAGMA temp_store = FILE`,
-		`PRAGMA busy_timeout = 5000`,
 		`CREATE TABLE IF NOT EXISTS employees (
 			id TEXT PRIMARY KEY,
 			first_name TEXT NOT NULL,
@@ -465,82 +494,82 @@ func (store *Store) prepare() error {
 			cin TEXT NOT NULL,
 			cnss TEXT NOT NULL,
 			rib TEXT NOT NULL,
-			days_worked INTEGER NOT NULL,
-			dependants INTEGER NOT NULL,
-			gross_centimes INTEGER NOT NULL,
-			exempt_centimes INTEGER NOT NULL,
-			advance_centimes INTEGER NOT NULL,
+			days_worked BIGINT NOT NULL,
+			dependants BIGINT NOT NULL,
+			gross_centimes BIGINT NOT NULL,
+			exempt_centimes BIGINT NOT NULL,
+			advance_centimes BIGINT NOT NULL,
 			hire_date TEXT NOT NULL DEFAULT '',
 			job_title TEXT NOT NULL DEFAULT '',
 			site_id TEXT NOT NULL DEFAULT 'SITE-01',
 			profile_json TEXT NOT NULL DEFAULT '{}',
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		) STRICT`,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
 		`CREATE INDEX IF NOT EXISTS employees_last_name_idx ON employees(search_last_name, id)`,
 		`CREATE INDEX IF NOT EXISTS employees_cnss_idx ON employees(cnss, id)`,
 		`CREATE TABLE IF NOT EXISTS users (
-			id INTEGER PRIMARY KEY,
-			username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			username TEXT NOT NULL,
 			display_name TEXT NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('admin', 'manager')),
 			password_hash TEXT NOT NULL,
-			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			enabled BIGINT NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			last_login_at TEXT
-		) STRICT`,
+		)`,
 		`CREATE INDEX IF NOT EXISTS users_role_enabled_idx ON users(role, enabled)`,
 		`CREATE TABLE IF NOT EXISTS payroll_periods (
 			period TEXT PRIMARY KEY,
 			status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'closed')),
 			copied_from TEXT,
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			closed_at TEXT,
 			FOREIGN KEY(copied_from) REFERENCES payroll_periods(period) ON DELETE SET NULL
-		) STRICT`,
+		)`,
 		`CREATE TABLE IF NOT EXISTS payroll_entries (
 			period TEXT NOT NULL,
 			employee_id TEXT NOT NULL,
-			days_worked INTEGER NOT NULL,
-			dependants INTEGER NOT NULL,
-			gross_centimes INTEGER NOT NULL,
-			exempt_centimes INTEGER NOT NULL,
-			advance_centimes INTEGER NOT NULL,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			days_worked BIGINT NOT NULL,
+			dependants BIGINT NOT NULL,
+			gross_centimes BIGINT NOT NULL,
+			exempt_centimes BIGINT NOT NULL,
+			advance_centimes BIGINT NOT NULL,
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			PRIMARY KEY(period, employee_id),
 			FOREIGN KEY(period) REFERENCES payroll_periods(period) ON DELETE CASCADE,
 			FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE RESTRICT
-		) STRICT`,
+		)`,
 		`CREATE INDEX IF NOT EXISTS payroll_entries_employee_idx ON payroll_entries(employee_id, period)`,
 		`CREATE TABLE IF NOT EXISTS attendance_devices (
-			id INTEGER PRIMARY KEY,
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			name TEXT NOT NULL,
 			model TEXT NOT NULL,
 			protocol TEXT NOT NULL CHECK(protocol IN ('standalone', 'adms', 'biotime')),
 			transport TEXT NOT NULL DEFAULT 'lan' CHECK(transport IN ('lan', 'wireguard')),
 			serial_number TEXT NOT NULL DEFAULT '',
 			host TEXT NOT NULL,
-			port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
-			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+			port BIGINT NOT NULL CHECK(port BETWEEN 1 AND 65535),
+			enabled BIGINT NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
 			last_status TEXT NOT NULL DEFAULT 'never',
 			last_checked_at TEXT,
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			UNIQUE(host, port)
-		) STRICT`,
+		)`,
 		`CREATE TABLE IF NOT EXISTS attendance_employee_links (
-			device_id INTEGER NOT NULL,
+			device_id BIGINT NOT NULL,
 			employee_id TEXT NOT NULL,
 			device_user_id TEXT NOT NULL,
 			PRIMARY KEY(device_id, employee_id),
 			UNIQUE(device_id, device_user_id),
 			FOREIGN KEY(device_id) REFERENCES attendance_devices(id) ON DELETE CASCADE,
 			FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE CASCADE
-		) STRICT`,
+		)`,
 		`CREATE TABLE IF NOT EXISTS attendance_punches (
-			id INTEGER PRIMARY KEY,
-			device_id INTEGER,
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			device_id BIGINT,
 			employee_id TEXT,
 			device_user_id TEXT NOT NULL DEFAULT '',
 			external_id TEXT,
@@ -549,72 +578,72 @@ func (store *Store) prepare() error {
 			verification TEXT NOT NULL CHECK(verification IN ('face', 'fingerprint', 'card', 'password', 'manual', 'other')),
 			source TEXT NOT NULL CHECK(source IN ('device', 'manual')),
 			note TEXT NOT NULL DEFAULT '',
-			edited INTEGER NOT NULL DEFAULT 0 CHECK(edited IN (0, 1)),
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			edited BIGINT NOT NULL DEFAULT 0 CHECK(edited IN (0, 1)),
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			UNIQUE(device_id, external_id),
 			FOREIGN KEY(device_id) REFERENCES attendance_devices(id) ON DELETE SET NULL,
 			FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE SET NULL
-		) STRICT`,
+		)`,
 		`CREATE INDEX IF NOT EXISTS attendance_punches_time_idx ON attendance_punches(occurred_at DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS attendance_punches_employee_time_idx ON attendance_punches(employee_id, occurred_at DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS attendance_punches_device_time_idx ON attendance_punches(device_id, occurred_at DESC, id DESC)`,
 		`CREATE TABLE IF NOT EXISTS attendance_punch_changes (
-			id INTEGER PRIMARY KEY,
-			punch_id INTEGER NOT NULL,
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			punch_id BIGINT NOT NULL,
 			action TEXT NOT NULL CHECK(action IN ('create', 'edit')),
 			reason TEXT NOT NULL,
-			changed_by INTEGER NOT NULL,
+			changed_by BIGINT NOT NULL,
 			before_json TEXT NOT NULL,
 			after_json TEXT NOT NULL,
-			changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			changed_at TEXT NOT NULL DEFAULT paie_now(),
 			FOREIGN KEY(punch_id) REFERENCES attendance_punches(id) ON DELETE CASCADE,
 			FOREIGN KEY(changed_by) REFERENCES users(id) ON DELETE RESTRICT
-		) STRICT`,
+		)`,
 		`CREATE INDEX IF NOT EXISTS attendance_punch_changes_punch_idx ON attendance_punch_changes(punch_id, id DESC)`,
 		`CREATE TABLE IF NOT EXISTS attendance_sync_state (
-			device_id INTEGER PRIMARY KEY,
+			device_id BIGINT PRIMARY KEY,
 			last_synced_at TEXT,
 			last_error TEXT NOT NULL DEFAULT '',
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			FOREIGN KEY(device_id) REFERENCES attendance_devices(id) ON DELETE CASCADE
-		) STRICT`,
+		)`,
 		`CREATE TABLE IF NOT EXISTS attendance_holidays (
 			date TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
 			kind TEXT NOT NULL CHECK(kind IN ('national', 'religious', 'company')),
-			paid INTEGER NOT NULL CHECK(paid IN (0, 1)),
-			premium_basis_points INTEGER NOT NULL CHECK(premium_basis_points BETWEEN 0 AND 50000),
+			paid BIGINT NOT NULL CHECK(paid IN (0, 1)),
+			premium_basis_points BIGINT NOT NULL CHECK(premium_basis_points BETWEEN 0 AND 50000),
 			status TEXT NOT NULL CHECK(status IN ('confirmed', 'provisional')),
 			source TEXT NOT NULL,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		) STRICT`,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
 		`CREATE TABLE IF NOT EXISTS attendance_work_policy (
-			id INTEGER PRIMARY KEY CHECK(id = 1),
+			id BIGINT PRIMARY KEY CHECK(id = 1),
 			sector TEXT NOT NULL CHECK(sector IN ('non_agricultural', 'agricultural')),
-			weekly_minutes INTEGER NOT NULL CHECK(weekly_minutes BETWEEN 1 AND 10080),
+			weekly_minutes BIGINT NOT NULL CHECK(weekly_minutes BETWEEN 1 AND 10080),
 			day_start TEXT NOT NULL,
 			day_end TEXT NOT NULL,
-			break_minutes INTEGER NOT NULL CHECK(break_minutes BETWEEN 0 AND 720),
-			grace_minutes INTEGER NOT NULL CHECK(grace_minutes BETWEEN 0 AND 180),
-			day_premium_basis_points INTEGER NOT NULL,
-			night_premium_basis_points INTEGER NOT NULL,
-			rest_day_premium_basis_points INTEGER NOT NULL,
-			rest_night_premium_basis_points INTEGER NOT NULL,
+			break_minutes BIGINT NOT NULL CHECK(break_minutes BETWEEN 0 AND 720),
+			grace_minutes BIGINT NOT NULL CHECK(grace_minutes BETWEEN 0 AND 180),
+			day_premium_basis_points BIGINT NOT NULL,
+			night_premium_basis_points BIGINT NOT NULL,
+			rest_day_premium_basis_points BIGINT NOT NULL,
+			rest_night_premium_basis_points BIGINT NOT NULL,
 			rules_version TEXT NOT NULL,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		) STRICT`,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
 		`CREATE TABLE IF NOT EXISTS employee_leaves (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
 			leave_type TEXT NOT NULL CHECK(leave_type IN ('conge_paye', 'maladie', 'maternite', 'exceptionnel', 'sans_solde')),
 			start_date TEXT NOT NULL,
 			end_date TEXT NOT NULL,
-			days REAL NOT NULL CHECK(days > 0),
+			days DOUBLE PRECISION NOT NULL CHECK(days > 0),
 			status TEXT NOT NULL DEFAULT 'approved' CHECK(status IN ('pending', 'approved', 'rejected')),
 			note TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		) STRICT`,
+			created_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
 		`CREATE INDEX IF NOT EXISTS employee_leaves_emp_idx ON employee_leaves(employee_id, start_date DESC)`,
 		`CREATE TABLE IF NOT EXISTS sites (
 			id TEXT PRIMARY KEY,
@@ -622,99 +651,55 @@ func (store *Store) prepare() error {
 			address TEXT NOT NULL DEFAULT '',
 			cnss_affiliate TEXT NOT NULL DEFAULT '',
 			rib TEXT NOT NULL DEFAULT '',
-			is_local INTEGER NOT NULL DEFAULT 0 CHECK(is_local IN (0, 1)),
+			is_local BIGINT NOT NULL DEFAULT 0 CHECK(is_local IN (0, 1)),
 			sync_endpoint TEXT NOT NULL DEFAULT '',
 			sync_token TEXT NOT NULL DEFAULT '',
-			use_wireguard INTEGER NOT NULL DEFAULT 1 CHECK(use_wireguard IN (0, 1)),
-			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+			use_wireguard BIGINT NOT NULL DEFAULT 1 CHECK(use_wireguard IN (0, 1)),
+			enabled BIGINT NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
 			last_sync_at TEXT NOT NULL DEFAULT '',
 			last_sync_status TEXT NOT NULL DEFAULT 'never',
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		) STRICT`,
-		`INSERT OR IGNORE INTO sites (id, name, address, is_local, use_wireguard, enabled)
-		 VALUES ('SITE-01', 'Siège principal', '', 1, 1, 1)`,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		`INSERT INTO sites (id, name, address, is_local, use_wireguard, enabled)
+		 VALUES ('SITE-01', 'Siège principal', '', 1, 1, 1) ON CONFLICT (id) DO NOTHING`,
 		`CREATE TABLE IF NOT EXISTS navette_entries (
 			site_id TEXT NOT NULL DEFAULT 'SITE-01',
 			month TEXT NOT NULL,
 			employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-			day INTEGER NOT NULL CHECK(day BETWEEN 1 AND 31),
+			day BIGINT NOT NULL CHECK(day BETWEEN 1 AND 31),
 			code TEXT NOT NULL DEFAULT '',
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			PRIMARY KEY (month, employee_id, day)
-		) STRICT`,
+		)`,
+		`CREATE TABLE IF NOT EXISTS app_settings (
+			key TEXT PRIMARY KEY,
+			value_json TEXT NOT NULL,
+			updated_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		// Columns added after the first releases (databases created by older versions).
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS hire_date TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS site_id TEXT NOT NULL DEFAULT 'SITE-01'`,
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS profile_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS variables_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS snapshot_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS paused BIGINT NOT NULL DEFAULT 0 CHECK(paused IN (0, 1))`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_modules TEXT NOT NULL DEFAULT '["*"]'`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS site_ids TEXT NOT NULL DEFAULT '["*"]'`,
+		`ALTER TABLE attendance_devices ADD COLUMN IF NOT EXISTS transport TEXT NOT NULL DEFAULT 'lan' CHECK(transport IN ('lan', 'wireguard'))`,
+		`ALTER TABLE attendance_devices ADD COLUMN IF NOT EXISTS serial_number TEXT NOT NULL DEFAULT ''`,
+		// SQLite used COLLATE NOCASE for these two unique keys.
+		`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
+			ON attendance_devices (lower(serial_number)) WHERE serial_number <> ''`,
 	}
 	for _, statement := range statements {
-		if _, err := store.db.Exec(statement); err != nil {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("initialisation base: %w", err)
 		}
 	}
-	if err := store.ensureColumn("employees", "hire_date", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("employees", "job_title", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("employees", "site_id", "TEXT NOT NULL DEFAULT 'SITE-01'"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("employees", "profile_json", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("payroll_entries", "variables_json", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("payroll_entries", "snapshot_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("users", "paused", "INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0, 1))"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("users", "allowed_modules", `TEXT NOT NULL DEFAULT '["*"]'`); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("users", "site_ids", `TEXT NOT NULL DEFAULT '["*"]'`); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("attendance_devices", "transport", "TEXT NOT NULL DEFAULT 'lan' CHECK(transport IN ('lan', 'wireguard'))"); err != nil {
-		return err
-	}
-	if err := store.ensureColumn("attendance_devices", "serial_number", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if _, err := store.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
-		ON attendance_devices(serial_number COLLATE NOCASE) WHERE serial_number <> ''`); err != nil {
-		return fmt.Errorf("index des numéros de série pointeuses: %w", err)
-	}
-	return nil
-}
-
-func (store *Store) ensureColumn(table, column, declaration string) error {
-	rows, err := store.db.Query(`PRAGMA table_info(` + table + `)`)
-	if err != nil {
-		return fmt.Errorf("lecture du schéma %s: %w", table, err)
-	}
-	found := false
-	for rows.Next() {
-		var cid int
-		var name, dataType string
-		var notNull, primaryKey int
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("lecture du schéma %s: %w", table, err)
-		}
-		if name == column {
-			found = true
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("fermeture du schéma %s: %w", table, err)
-	}
-	if found {
-		return nil
-	}
-	if _, err := store.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + declaration); err != nil {
-		return fmt.Errorf("migration %s.%s: %w", table, column, err)
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("initialisation base: %w", err)
 	}
 	return nil
 }
@@ -990,7 +975,7 @@ ON CONFLICT(id) DO UPDATE SET
 	job_title=CASE WHEN excluded.job_title <> '' THEN excluded.job_title ELSE employees.job_title END,
 	site_id=CASE WHEN ?15 <> '' THEN ?15 ELSE employees.site_id END,
 	profile_json=CASE WHEN excluded.profile_json <> '{}' THEN excluded.profile_json ELSE employees.profile_json END,
-	updated_at=CURRENT_TIMESTAMP`
+	updated_at=paie_now()`
 
 const upsertPeriodEntrySQL = `INSERT INTO payroll_entries (
 	period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
@@ -1002,7 +987,7 @@ ON CONFLICT(period, employee_id) DO UPDATE SET
 	exempt_centimes=excluded.exempt_centimes,
 	advance_centimes=excluded.advance_centimes,
 	snapshot_json='',
-	updated_at=CURRENT_TIMESTAMP`
+	updated_at=paie_now()`
 
 // checkUniqueIdentifiers refuses a CIN, CNSS number or RIB already used by another
 // employee: exports and CNSS declarations would otherwise be rejected later.

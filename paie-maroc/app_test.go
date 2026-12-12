@@ -10,6 +10,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/attendance"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver/pgtest"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -131,9 +132,12 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 	}
 }
 
+// TestMain gives the package a throwaway PostgreSQL cluster (one database per test).
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+
 func newTestApp(t *testing.T) *App {
 	t.Helper()
-	database, err := store.Open(t.TempDir() + "/paie-maroc.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
 	}

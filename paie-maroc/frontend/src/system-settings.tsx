@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   BackupDatabase,
   ChooseBackupToRestore,
+  GetDatabaseStatus,
   GetSystemPermissions,
   LoadDemoData,
   RequestSystemPermission,
@@ -212,6 +213,55 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
         </button>
       </div>
       {message && <p className="settings-message" role="status">{message}</p>}
+    </section>
+  );
+}
+
+type DatabaseStatusView = {
+  engine: string;
+  supervisor: string;
+  port: number;
+  dataDir: string;
+  legacyFile: string;
+  migration?: { migratedAt: string; source: string; backup: string; rows: number };
+};
+
+/** Read-only view of the PostgreSQL service the app runs on. */
+export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
+  const [status, setStatus] = useState<DatabaseStatusView | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    GetDatabaseStatus()
+      .then((value) => setStatus(value as DatabaseStatusView))
+      .catch((reason) => setError(errorText(reason)));
+  }, [isAdmin]);
+
+  return (
+    <section className="panel settings-section" aria-labelledby="database-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="database-title">Base de données</h3>
+          <p>PostgreSQL tourne en service d'arrière-plan sur ce poste, accessible uniquement en local.</p>
+        </div>
+      </header>
+      {!isAdmin && <p className="muted">Réservé aux administrateurs.</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {status && (
+        <dl className="settings-facts">
+          <dt>Moteur</dt><dd>{status.engine}</dd>
+          <dt>Service</dt><dd>{status.supervisor || "—"}</dd>
+          <dt>Port local</dt><dd>{status.port}</dd>
+          <dt>Dossier des données</dt><dd><code>{status.dataDir}</code></dd>
+          {status.migration && (
+            <>
+              <dt>Migration SQLite</dt>
+              <dd>{status.migration.rows} lignes importées le {status.migration.migratedAt}. Copie conservée : <code>{status.migration.backup}</code></dd>
+            </>
+          )}
+        </dl>
+      )}
     </section>
   );
 }

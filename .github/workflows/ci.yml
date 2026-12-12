@@ -42,5 +42,9 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Analyser le code Go
         run: go vet ./...
+      - name: Télécharger PostgreSQL pour les tests
+        run: |
+          go run ./scripts/fetchpostgres -platform linux-amd64 -out build/postgres
+          echo "PAIEMAROC_PG_ARCHIVE=$GITHUB_WORKSPACE/paie-maroc/build/postgres/postgres-linux-x86_64.txz" >> "$GITHUB_ENV"
       - name: Tester avec le détecteur de courses
         run: go test -race -coverprofile=coverage.out ./...

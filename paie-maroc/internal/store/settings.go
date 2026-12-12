@@ -69,14 +69,8 @@ func (settings CompanySettings) Validate() error {
 	return nil
 }
 
-func (store *Store) ensureSettingsTable(ctx context.Context) error {
-	_, err := store.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS app_settings (
-		key TEXT PRIMARY KEY,
-		value_json TEXT NOT NULL,
-		updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-	) STRICT`)
-	return err
-}
+// ensureSettingsTable is kept for callers; app_settings is created by prepare.
+func (store *Store) ensureSettingsTable(context.Context) error { return nil }
 
 // GetCompanySettings returns the saved settings, or defaults on first run.
 func (store *Store) GetCompanySettings(ctx context.Context) (CompanySettings, error) {
@@ -114,7 +108,7 @@ func (store *Store) SaveCompanySettings(ctx context.Context, settings CompanySet
 		return CompanySettings{}, err
 	}
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES ('company', ?)
-		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = CURRENT_TIMESTAMP`, string(raw)); err != nil {
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = paie_now()`, string(raw)); err != nil {
 		return CompanySettings{}, fmt.Errorf("enregistrement paramètres société: %w", err)
 	}
 	return settings, nil

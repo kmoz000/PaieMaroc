@@ -86,7 +86,7 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 		result, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
 		) SELECT ?, pe.employee_id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
-			COALESCE(json_remove(pe.variables_json, '$.overtimeHours25', '$.overtimeHours50', '$.overtimeHours100', '$.pay'), '{}')
+			COALESCE((pe.variables_json::jsonb - ARRAY['overtimeHours25', 'overtimeHours50', 'overtimeHours100', 'pay'])::text, '{}')
 			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, input.Period, input.CopyFrom)
 		if err != nil {
 			return Period{}, fmt.Errorf("recopie de la paie: %w", err)
@@ -158,7 +158,7 @@ func (store *Store) ListPeriodEmployeesInSites(ctx context.Context, period, curs
 	query += siteSQL
 	args = append(args, siteArgs...)
 	if prefix != "" {
-		query += ` AND (e.id LIKE ? OR e.search_last_name LIKE ? OR e.cnss LIKE ?)`
+		query += ` AND (e.id ILIKE ? ESCAPE '' OR e.search_last_name ILIKE ? ESCAPE '' OR e.cnss ILIKE ? ESCAPE '')`
 		needle := prefix + "%"
 		args = append(args, needle, needle, needle)
 	}
@@ -276,7 +276,7 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		gross_centimes=excluded.gross_centimes, exempt_centimes=excluded.exempt_centimes,
 		advance_centimes=excluded.advance_centimes, variables_json=excluded.variables_json,
 		snapshot_json='',
-		updated_at=CURRENT_TIMESTAMP`,
+		updated_at=paie_now()`,
 		period, employee.ID, employee.DaysWorked, employee.Dependants, employee.GrossCentimes,
 		employee.ExemptCentimes, employee.AdvanceCentimes, encodeVariablesJSON(employee)); err != nil {
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
@@ -338,7 +338,7 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE payroll_periods SET status = 'closed',
-		closed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE period = ?`, period); err != nil {
+		closed_at = paie_now(), updated_at = paie_now() WHERE period = ?`, period); err != nil {
 		return fmt.Errorf("clôture de la période: %w", err)
 	}
 	return tx.Commit()
@@ -351,7 +351,7 @@ func (store *Store) ReopenPeriod(ctx context.Context, period string) error {
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE payroll_periods SET status = 'draft',
-		closed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE period = ? AND status = 'closed'`, period)
+		closed_at = NULL, updated_at = paie_now() WHERE period = ? AND status = 'closed'`, period)
 	if err != nil {
 		return fmt.Errorf("réouverture de la période: %w", err)
 	}

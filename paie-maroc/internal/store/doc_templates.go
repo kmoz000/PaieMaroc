@@ -34,7 +34,7 @@ func (store *Store) setSetting(ctx context.Context, key string, value any) error
 		return err
 	}
 	_, err = store.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = CURRENT_TIMESTAMP`, key, string(raw))
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = paie_now()`, key, string(raw))
 	if err != nil {
 		return fmt.Errorf("enregistrement paramètre %s: %w", key, err)
 	}

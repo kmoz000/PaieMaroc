@@ -764,6 +764,66 @@ export namespace main {
 	        this.cappedCentimes = source["cappedCentimes"];
 	    }
 	}
+	export class SQLiteMigration {
+	    migratedAt: string;
+	    source: string;
+	    backup: string;
+	    rows: number;
+	    tables: Record<string, number>;
+	
+	    static createFrom(source: any = {}) {
+	        return new SQLiteMigration(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.migratedAt = source["migratedAt"];
+	        this.source = source["source"];
+	        this.backup = source["backup"];
+	        this.rows = source["rows"];
+	        this.tables = source["tables"];
+	    }
+	}
+	export class DatabaseStatus {
+	    engine: string;
+	    supervisor: string;
+	    port: number;
+	    dataDir: string;
+	    migration?: SQLiteMigration;
+	    legacyFile: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DatabaseStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.engine = source["engine"];
+	        this.supervisor = source["supervisor"];
+	        this.port = source["port"];
+	        this.dataDir = source["dataDir"];
+	        this.migration = this.convertValues(source["migration"], SQLiteMigration);
+	        this.legacyFile = source["legacyFile"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DocumentTemplateCatalog {
 	    templates: hrdocs.Template[];
 	    placeholders: hrdocs.Placeholder[];
@@ -990,6 +1050,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class SignedDocumentResult {
 	    path: string;
 	

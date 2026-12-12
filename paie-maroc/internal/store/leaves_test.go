@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver/pgtest"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
 func TestLeaveLifecycleAndMoroccanBalance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	database, err := store.Open(t.TempDir() + "/leaves.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
 	}

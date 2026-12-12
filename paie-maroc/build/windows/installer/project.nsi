@@ -59,6 +59,7 @@ VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
 ManifestDPIAware true
 
 !include "MUI.nsh"
+!include "LogicLib.nsh"
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
@@ -111,6 +112,11 @@ Section
 
     !insertmacro wails.files
 
+    ; Bundled PostgreSQL (extracted and started by the app on first launch).
+    SetOutPath "$INSTDIR\postgres"
+    File "..\..\postgres\postgres-windows-x86_64.txz"
+    SetOutPath $INSTDIR
+
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
@@ -128,6 +134,15 @@ Section "uninstall"
     !insertmacro wails.setShellContext
 
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PaieMaroc - Collecteur pointeuses"'
+
+    ; Remove the PaieMarocDB service (one UAC prompt) but keep the payroll data
+    ; in %ProgramData%\PaieMaroc\postgres: deleting it is the user's decision.
+    nsExec::ExecToStack 'sc.exe query PaieMarocDB'
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+        nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Stop-Service -Name PaieMarocDB -ErrorAction SilentlyContinue; sc.exe delete PaieMarocDB'"`
+    ${EndIf}
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 

@@ -14,6 +14,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/demo"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver/pgtest"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -170,29 +171,33 @@ func TestQA_F18_PeriodGrossDiffersFromComputedGross(t *testing.T) {
 	}
 }
 
-// F-20: Backup() deletes whatever file sits at the target path before VACUUM INTO. If the
-// admin picks the live database itself (same folder, default name), the open DB is unlinked
-// and every write made afterwards is lost at the next start.
+// F-20: with SQLite, a backup written onto the live database file unlinked it and lost
+// every later write. The PostgreSQL base is no file the user can pick, but the guarantee
+// stays: a backup never affects live data, even when it replaces an earlier backup.
 func TestQA_F20_BackupOntoLiveDatabaseLosesLaterWrites(t *testing.T) {
 	ctx := context.Background()
-	live := t.TempDir() + "/paie-maroc.db"
-	database, err := store.Open(live)
+	dsn := pgtest.DSN(t)
+	database, err := store.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
 		t.Fatal(err)
 	}
-	backupErr := database.Backup(ctx, live)
+	backup := t.TempDir() + "/paie-maroc" + store.BackupExtension
+	if err := os.WriteFile(backup, []byte("ancienne sauvegarde"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupErr := database.Backup(ctx, backup)
 	later := validEmployee("EMP-002", "213456785")
 	later.RIB = "022780000098765432109887"
 	if err := database.Upsert(ctx, later); err != nil {
 		t.Fatal(err)
 	}
 	_ = database.Close()
-	reopened, err := store.Open(live)
+	reopened, err := store.Open(dsn)
 	if err != nil {
-		t.Fatalf("live database unusable after backup onto itself (backup err=%v): %v", backupErr, err)
+		t.Fatalf("live database unusable after backup (backup err=%v): %v", backupErr, err)
 	}
 	defer reopened.Close()
 	page, err := reopened.List(ctx, "", "", 10)
@@ -200,32 +205,44 @@ func TestQA_F20_BackupOntoLiveDatabaseLosesLaterWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 2 {
-		t.Fatalf("backup onto the live path (err=%v): after restart %d employee(s) instead of 2 — later write lost", backupErr, len(page.Items))
+		t.Fatalf("backup (err=%v): after restart %d employee(s) instead of 2 — later write lost", backupErr, len(page.Items))
+	}
+	if info, err := store.InspectBackup(ctx, backup); err != nil || info.Employees != 1 {
+		t.Fatalf("replaced backup = %+v / %v", info, err)
 	}
 }
 
-// F-20 (sibling): RestoreFile(live, live) truncates the live database (copyFile opens the
-// destination with O_TRUNC before reading the same file) — restore must refuse same-file paths.
+// F-20 (sibling): with SQLite, RestoreFile(live, live) truncated the live database. A
+// restore from anything that is not a complete backup must leave the live data intact.
 func TestQA_F20_RestoreFromLivePathTruncatesDatabase(t *testing.T) {
 	ctx := context.Background()
-	live := t.TempDir() + "/paie-maroc.db"
-	database, err := store.Open(live)
+	dsn := pgtest.DSN(t)
+	database, err := store.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
 		t.Fatal(err)
 	}
+	dir := t.TempDir()
+	empty := dir + "/vide" + store.BackupExtension
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{empty, dir + "/absente.db", dir} {
+		if _, err := database.Restore(ctx, path); err == nil {
+			t.Fatalf("Restore(%s) accepted", path)
+		}
+	}
 	_ = database.Close()
-	_, restoreErr := store.RestoreFile(ctx, live, live)
-	reopened, err := store.Open(live)
+	reopened, err := store.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
 	page, _ := reopened.List(ctx, "", "", 10)
-	if restoreErr == nil && len(page.Items) != 1 {
-		t.Fatalf("restoring the live file onto itself wiped it: %d employees left", len(page.Items))
+	if len(page.Items) != 1 {
+		t.Fatalf("a refused restore wiped the base: %d employees left", len(page.Items))
 	}
 }
 

@@ -1,0 +1,473 @@
+// Package pgserver installs, starts and supervises the PostgreSQL server that
+// ships with PaieMaroc. The server listens on localhost only and keeps running
+// in the background as an OS service (launchd agent on macOS, Windows service
+// or per-user autostart on Windows) so the desktop app connects to it with pgx.
+package pgserver
+
+import (
+	"archive/tar"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ulikunitz/xz"
+)
+
+// Version is the bundled PostgreSQL build (zonky embedded-postgres-binaries).
+const Version = "17.12.0"
+
+// DefaultPort is the localhost port reserved for PaieMaroc's PostgreSQL.
+const DefaultPort = 54329
+
+// User is the superuser created by initdb; Database is the payroll database.
+const (
+	User     = "paiemaroc"
+	Database = "paiemaroc"
+)
+
+// Config locates the binaries and the cluster.
+type Config struct {
+	// Root holds the extracted binaries, the cluster (pgdata) and credentials.
+	Root string
+	// Archive is the bundled .txz; ignored when BinDir is set.
+	Archive string
+	// BinDir points at already-extracted binaries (dev, tests).
+	BinDir string
+	Port   int
+	// Mode selects how the server is kept alive: ModeService (OS service,
+	// default for the desktop app) or ModeProcess (detached pg_ctl, tests).
+	Mode Mode
+	// Log receives progress lines; may be nil.
+	Log func(string)
+}
+
+// Mode is the supervision strategy.
+type Mode int
+
+const (
+	ModeService Mode = iota
+	ModeProcess
+)
+
+// Credentials are generated once at initdb and stored next to the cluster.
+type Credentials struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+	Port     int    `json:"port"`
+	Version  string `json:"version"`
+}
+
+// Server is a running, reachable cluster.
+type Server struct {
+	cfg   Config
+	bin   string
+	data  string
+	creds Credentials
+	// How the server is kept alive, for the settings screen.
+	Supervisor string
+}
+
+// ErrNoBinaries means neither an archive nor a bin dir could be found.
+var ErrNoBinaries = errors.New("pgserver: binaires PostgreSQL introuvables")
+
+// Ensure installs (first run), starts and waits for the cluster.
+func Ensure(ctx context.Context, cfg Config) (*Server, error) {
+	if cfg.Port == 0 {
+		cfg.Port = DefaultPort
+	}
+	if cfg.Root == "" {
+		return nil, errors.New("pgserver: Root requis")
+	}
+	if err := os.MkdirAll(cfg.Root, 0o700); err != nil {
+		return nil, err
+	}
+	server := &Server{cfg: cfg, data: filepath.Join(cfg.Root, "pgdata")}
+	bin, err := server.binaries()
+	if err != nil {
+		return nil, err
+	}
+	server.bin = bin
+	if err := server.initCluster(ctx); err != nil {
+		return nil, err
+	}
+	if server.ping(ctx) == nil {
+		server.Supervisor = "déjà démarré"
+		return server, server.ensureDatabase(ctx, Database)
+	}
+	if err := server.start(ctx); err != nil {
+		return nil, err
+	}
+	if err := server.waitReady(ctx, 60*time.Second); err != nil {
+		return nil, fmt.Errorf("pgserver: PostgreSQL ne répond pas sur localhost:%d: %w%s", server.creds.Port, err, server.logTail())
+	}
+	if err := server.ensureDatabase(ctx, Database); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+
+// DSN returns a pgx connection string for database.
+func (server *Server) DSN(database string) string {
+	return DSN(server.creds, database)
+}
+
+// DSN builds a localhost connection string.
+func DSN(creds Credentials, database string) string {
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(creds.User, creds.Password),
+		Host: "127.0.0.1:" + strconv.Itoa(creds.Port), Path: "/" + database}
+	u.RawQuery = "sslmode=disable&application_name=PaieMaroc"
+	return u.String()
+}
+
+// BinDir is the directory holding postgres, initdb and pg_ctl.
+func (server *Server) BinDir() string { return server.bin }
+
+// DataDir is the cluster directory.
+func (server *Server) DataDir() string { return server.data }
+
+// Port is the listening port.
+func (server *Server) Port() int { return server.creds.Port }
+
+// CreateDatabase creates database if it does not exist (tests use one per case).
+func (server *Server) CreateDatabase(ctx context.Context, name string) error {
+	return server.ensureDatabase(ctx, name)
+}
+
+// DropDatabase removes a database, terminating its connections.
+func (server *Server) DropDatabase(ctx context.Context, name string) error {
+	conn, err := pgx.Connect(ctx, server.DSN("postgres"))
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+	return err
+}
+
+// Stop shuts the cluster down (tests and uninstall; the app leaves it running).
+func (server *Server) Stop(ctx context.Context) error {
+	_, err := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-m", "fast", "-w", "stop")
+	return err
+}
+
+func (server *Server) logf(format string, args ...any) {
+	if server.cfg.Log != nil {
+		server.cfg.Log(fmt.Sprintf(format, args...))
+	}
+}
+
+func (server *Server) tool(name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(server.bin, name)
+}
+
+// binaries returns a bin directory, extracting the bundled archive once.
+func (server *Server) binaries() (string, error) {
+	cfg := server.cfg
+	if cfg.BinDir != "" {
+		return cfg.BinDir, nil
+	}
+	archive := cfg.Archive
+	if archive == "" {
+		archive = FindArchive()
+	}
+	if archive == "" {
+		return "", ErrNoBinaries
+	}
+	server.logf("Préparation de PostgreSQL %s…", Version)
+	return InstallBinaries(archive, cfg.Root)
+}
+
+// InstallBinaries extracts archive once into root/postgres-<Version> and
+// returns its bin directory.
+func InstallBinaries(archive, root string) (string, error) {
+	target := filepath.Join(root, "postgres-"+Version)
+	bin := filepath.Join(target, "bin")
+	if _, err := os.Stat(filepath.Join(bin, exeName("postgres"))); err == nil {
+		return bin, nil
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(root, "postgres-partial-")
+	if err != nil {
+		return "", err
+	}
+	if err := extractTxz(archive, tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return "", fmt.Errorf("pgserver: extraction de %s: %w", filepath.Base(archive), err)
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.RemoveAll(tmp)
+		if _, statErr := os.Stat(filepath.Join(bin, exeName("postgres"))); statErr == nil {
+			return bin, nil // extracted concurrently by another process
+		}
+		return "", err
+	}
+	return bin, nil
+}
+
+func exeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// ArchiveName is the bundled archive name for a platform. The macOS build
+// ships universal binaries (x86_64 + arm64), so one archive serves both.
+func ArchiveName(goos, goarch string) string {
+	if goos == "darwin" {
+		return "postgres-darwin.txz"
+	}
+	arch := map[string]string{"amd64": "x86_64", "arm64": "arm_64"}[goarch]
+	return fmt.Sprintf("postgres-%s-%s.txz", goos, arch)
+}
+
+// FindArchive looks for the bundled archive next to the executable
+// (Windows: postgres\, macOS: Contents/Resources/postgres/, Debian package:
+// /usr/lib/paie-maroc/postgres/) or at
+// $PAIEMAROC_PG_ARCHIVE.
+func FindArchive() string {
+	if env := strings.TrimSpace(os.Getenv("PAIEMAROC_PG_ARCHIVE")); env != "" {
+		return env
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	name := ArchiveName(runtime.GOOS, runtime.GOARCH)
+	for _, candidate := range []string{
+		filepath.Join(dir, "postgres", name),
+		filepath.Join(dir, "..", "Resources", "postgres", name),
+		filepath.Join("/usr/lib/paie-maroc/postgres", name),
+	} {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func extractTxz(archive, target string) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	reader, err := xz.NewReader(file)
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(reader)
+	root := filepath.Clean(target) + string(os.PathSeparator)
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(target, filepath.FromSlash(header.Name))
+		if !strings.HasPrefix(path+string(os.PathSeparator), root) && path != filepath.Clean(target) {
+			return fmt.Errorf("chemin hors archive: %s", header.Name)
+		}
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(header.Mode)&0o755|0o600)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, tr)
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		case tar.TypeSymlink:
+			if filepath.IsAbs(header.Linkname) || strings.Contains(header.Linkname, "..") {
+				return fmt.Errorf("lien symbolique refusé: %s", header.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(header.Linkname, path); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (server *Server) credentialsPath() string {
+	return filepath.Join(server.cfg.Root, "pg-credentials.json")
+}
+
+// initCluster runs initdb once with a random password and C locale (no ICU).
+func (server *Server) initCluster(ctx context.Context) error {
+	if raw, err := os.ReadFile(server.credentialsPath()); err == nil {
+		if err := json.Unmarshal(raw, &server.creds); err != nil {
+			return fmt.Errorf("pgserver: identifiants illisibles: %w", err)
+		}
+		if _, err := os.Stat(filepath.Join(server.data, "PG_VERSION")); err == nil {
+			return nil
+		}
+	}
+	server.logf("Création de la base PostgreSQL…")
+	secret := make([]byte, 24)
+	if _, err := rand.Read(secret); err != nil {
+		return err
+	}
+	server.creds = Credentials{User: User, Password: hex.EncodeToString(secret), Port: server.cfg.Port, Version: Version}
+	_ = os.RemoveAll(server.data)
+	pwfile := filepath.Join(server.cfg.Root, ".pwfile")
+	if err := os.WriteFile(pwfile, []byte(server.creds.Password+"\n"), 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(pwfile)
+	if out, err := server.run(ctx, server.tool("initdb"), "-D", server.data, "-U", User, "--pwfile="+pwfile,
+		"-A", "scram-sha-256", "-E", "UTF8", "--locale=C", "--no-instructions"); err != nil {
+		_ = os.RemoveAll(server.data)
+		return fmt.Errorf("pgserver: initdb: %w\n%s", err, tail(out, 800))
+	}
+	// Localhost only, modest memory for a desktop.
+	conf := fmt.Sprintf("\n# PaieMaroc\nlisten_addresses = 'localhost'\nport = %d\nshared_buffers = 64MB\nmax_connections = 40\n"+
+		"logging_collector = on\nlog_directory = 'log'\nlog_filename = 'postgresql-%%a.log'\nlog_truncate_on_rotation = on\n", server.cfg.Port)
+	file, err := os.OpenFile(filepath.Join(server.data, "postgresql.conf"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(conf); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(server.creds, "", "  ")
+	return os.WriteFile(server.credentialsPath(), raw, 0o600)
+}
+
+func (server *Server) ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, server.DSN("postgres"))
+	if err != nil {
+		return err
+	}
+	return conn.Close(ctx)
+}
+
+func (server *Server) waitReady(ctx context.Context, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
+	var last error
+	for time.Now().Before(deadline) {
+		if last = server.ping(ctx); last == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	return last
+}
+
+// portBusy reports whether something already listens on the port.
+func portBusy(port int) bool {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+func (server *Server) start(ctx context.Context) error {
+	if portBusy(server.creds.Port) {
+		// A server answers but refuses our credentials: another program owns the port.
+		return fmt.Errorf("pgserver: le port %d est déjà utilisé par un autre programme", server.creds.Port)
+	}
+	if server.cfg.Mode == ModeService {
+		supervisor, err := server.startService(ctx)
+		if err == nil {
+			server.Supervisor = supervisor
+			return nil
+		}
+		server.logf("Service PostgreSQL indisponible (%v), démarrage en arrière-plan.", err)
+	}
+	if out, err := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-l", filepath.Join(server.cfg.Root, "postgres.log"), "-w", "-t", "60", "start"); err != nil {
+		return fmt.Errorf("pgserver: pg_ctl start: %w\n%s", err, tail(out, 800))
+	}
+	if server.Supervisor == "" {
+		server.Supervisor = "processus en arrière-plan"
+	}
+	return nil
+}
+
+func (server *Server) ensureDatabase(ctx context.Context, name string) error {
+	conn, err := pgx.Connect(ctx, server.DSN("postgres"))
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	var exists bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" ENCODING 'UTF8' TEMPLATE template0")
+	return err
+}
+
+func (server *Server) run(ctx context.Context, name string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	hideWindow(command)
+	out, err := command.CombinedOutput()
+	return string(out), err
+}
+
+func (server *Server) logTail() string {
+	for _, path := range []string{filepath.Join(server.cfg.Root, "postgres.log"), filepath.Join(server.cfg.Root, "postgres-service.log")} {
+		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+			return "\n" + tail(string(raw), 800)
+		}
+	}
+	return ""
+}
+
+func tail(text string, n int) string {
+	if len(text) > n {
+		return "…" + text[len(text)-n:]
+	}
+	return text
+}

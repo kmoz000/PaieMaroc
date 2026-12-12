@@ -70,6 +70,8 @@ export function GetCompanySettings():Promise<store.CompanySettings>;
 
 export function GetDashboard(arg1:number):Promise<store.Dashboard>;
 
+export function GetDatabaseStatus():Promise<main.DatabaseStatus>;
+
 export function GetEmployeeCumuls(arg1:string,arg2:string):Promise<store.Cumuls>;
 
 export function GetLeaveBalance(arg1:string,arg2:string):Promise<store.LeaveBalance>;

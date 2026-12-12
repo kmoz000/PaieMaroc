@@ -9,13 +9,14 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver/pgtest"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
 func TestStoreUpsertAndKeysetPagination(t *testing.T) {
 	t.Parallel()
 
-	database, err := store.Open(t.TempDir() + "/test.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -46,7 +47,7 @@ func TestStoreUpsertAndKeysetPagination(t *testing.T) {
 func TestImportCSVStreamsValidRows(t *testing.T) {
 	t.Parallel()
 
-	database, err := store.Open(t.TempDir() + "/test.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -108,12 +109,33 @@ func validEmployee(id, cnss string) payroll.Employee {
 
 func TestDeleteUnknownEmployeeReportsNotFound(t *testing.T) {
 	t.Parallel()
-	database, err := store.Open(t.TempDir() + "/test.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	if err := database.Delete(context.Background(), "NOPE-404"); err == nil {
 		t.Fatal("Delete(unknown) = nil, want salarié introuvable")
+	}
+}
+
+// SQLite's LIKE had no escape character: a search ending in a backslash is a
+// plain search, not an error.
+func TestSearchTreatsBackslashLiterally(t *testing.T) {
+	t.Parallel()
+	database, err := store.Open(pgtest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	ctx := context.Background()
+	if err := database.Upsert(ctx, validEmployee("EMP-001", "168764721")); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := database.List(ctx, "", `EMP\`, 10); err != nil || len(page.Items) != 0 {
+		t.Fatalf("List(backslash) = %d / %v", len(page.Items), err)
+	}
+	if page, err := database.List(ctx, "", "emp-0", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("List(lowercase prefix) = %d / %v", len(page.Items), err)
 	}
 }

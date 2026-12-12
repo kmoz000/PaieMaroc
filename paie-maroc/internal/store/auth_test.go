@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver/pgtest"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -91,7 +92,7 @@ func TestStoreProtectsLastAndCurrentAdmin(t *testing.T) {
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	database, err := store.Open(t.TempDir() + "/test.db")
+	database, err := store.Open(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}

@@ -4557,3 +4557,14 @@ td span small {
     white-space: normal;
   }
 }
+
+/* Database status facts (Paramètres › Sauvegarde & données) */
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.settings-facts dt { color: var(--muted, #64748b); font-weight: 500; }
+.settings-facts dd { margin: 0; overflow-wrap: anywhere; }
+.settings-section .muted { color: var(--muted, #64748b); }

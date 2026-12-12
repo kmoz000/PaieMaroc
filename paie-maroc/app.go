@@ -22,6 +22,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/cnss"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pointerservice"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -32,6 +33,9 @@ type App struct {
 	ctx                    context.Context
 	store                  *store.Store
 	startupErr             error
+	pgServer               *pgserver.Server
+	migrationInfoPath      string
+	legacyDatabasePath     string
 	sessionMu              sync.RWMutex
 	sessionID              int64
 	attendanceSyncMu       sync.Mutex
@@ -116,7 +120,8 @@ func (app *App) startup(ctx context.Context) {
 	}
 	appDir := filepath.Join(configDir, "PaieMaroc")
 	// PAIEMAROC_DATA_DIR isolates a sandbox (tests, demos, QA) from the real payroll database.
-	if override := strings.TrimSpace(os.Getenv("PAIEMAROC_DATA_DIR")); override != "" {
+	override := strings.TrimSpace(os.Getenv("PAIEMAROC_DATA_DIR"))
+	if override != "" {
 		appDir = override
 	}
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
@@ -125,7 +130,7 @@ func (app *App) startup(ctx context.Context) {
 	}
 	app.printingConfigPath = filepath.Join(appDir, "printing.json")
 	app.signatureTemplatesPath = filepath.Join(appDir, "signature-templates.json")
-	app.store, app.startupErr = store.Open(filepath.Join(appDir, "paie-maroc.db"))
+	app.store, app.startupErr = app.openDatabase(ctx, appDir, override != "")
 	if app.startupErr == nil {
 		app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
 		app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
@@ -147,6 +152,7 @@ func (app *App) shutdown(context.Context) {
 	if app.pointerManager != nil {
 		app.pointerManager.Close()
 	}
+	// PostgreSQL keeps running: it is an OS service shared across sessions.
 	if app.store != nil {
 		_ = app.store.Close()
 	}

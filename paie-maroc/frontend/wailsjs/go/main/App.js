@@ -118,6 +118,10 @@ export function GetDashboard(arg1) {
   return window['go']['main']['App']['GetDashboard'](arg1);
 }
 
+export function GetDatabaseStatus() {
+  return window['go']['main']['App']['GetDatabaseStatus']();
+}
+
 export function GetEmployeeCumuls(arg1, arg2) {
   return window['go']['main']['App']['GetEmployeeCumuls'](arg1, arg2);
 }

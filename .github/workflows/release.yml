@@ -28,12 +28,18 @@ jobs:
           - os: windows-latest
             label: Windows x64 auto-signé
             artifact: windows-amd64
+            pg_platform: windows-amd64
+            pg_archive: postgres-windows-x86_64.txz
           - os: macos-15
             label: macOS universel avec signature ad hoc
             artifact: macos-universal
+            pg_platform: darwin
+            pg_archive: postgres-darwin.txz
           - os: ubuntu-24.04
             label: Ubuntu/Debian x64
             artifact: linux-amd64
+            pg_platform: linux-amd64
+            pg_archive: postgres-linux-x86_64.txz
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -61,6 +67,12 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: paie-maroc/frontend/package-lock.json
+      - name: Télécharger PostgreSQL (binaires épinglés, SHA-256 vérifié)
+        shell: bash
+        run: |
+          go run ./scripts/fetchpostgres -platform "${{ matrix.pg_platform }}" -out build/postgres
+          echo "PAIEMAROC_PG_ARCHIVE=$GITHUB_WORKSPACE/paie-maroc/build/postgres/${{ matrix.pg_archive }}" >> "$GITHUB_ENV"
+
       - name: Injecter la version dans les paquets
         run: node scripts/set-release-version.mjs
       - name: Installer les dépendances Linux
@@ -167,6 +179,10 @@ jobs:
             throw "L'exécutable installé est introuvable: $($entry.DisplayIcon)"
           }
           & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" $entry.DisplayIcon -VerifyOnly
+          $bundledPostgres = Join-Path (Split-Path $entry.DisplayIcon) 'postgres\postgres-windows-x86_64.txz'
+          if (-not (Test-Path $bundledPostgres -PathType Leaf)) {
+            throw "PostgreSQL embarqué absent: $bundledPostgres"
+          }
 
           $uninstaller = Join-Path (Split-Path $entry.DisplayIcon) 'uninstall.exe'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
@@ -208,6 +224,8 @@ jobs:
           app="build/bin/PaieMaroc.app"
           dmg="build/bin/PaieMaroc-${GITHUB_REF_NAME}-macOS-universal-SELF-SIGNED.dmg"
           staging="$RUNNER_TEMP/paie-maroc-dmg"
+          mkdir -p "$app/Contents/Resources/postgres"
+          cp "build/postgres/${{ matrix.pg_archive }}" "$app/Contents/Resources/postgres/"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           mkdir -p "$staging"
@@ -244,6 +262,8 @@ jobs:
           cp packaging/linux/control "$package/DEBIAN/control"
           sed -i "s/^Version:.*/Version: $version/" "$package/DEBIAN/control"
           cp build/bin/paie-maroc "$package/usr/bin/paie-maroc"
+          mkdir -p "$package/usr/lib/paie-maroc/postgres"
+          cp "build/postgres/${{ matrix.pg_archive }}" "$package/usr/lib/paie-maroc/postgres/"
           cp packaging/linux/paie-maroc.desktop "$package/usr/share/applications/paie-maroc.desktop"
           cp build/appicon.png "$package/usr/share/icons/hicolor/512x512/apps/paie-maroc.png"
           dpkg-deb --build --root-owner-group "$package" "build/bin/PaieMaroc-${GITHUB_REF_NAME}-Linux-amd64.deb"

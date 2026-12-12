@@ -327,7 +327,7 @@ func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay i
 				site_id, month, employee_id, day, code
 			) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(month, employee_id, day) DO UPDATE SET
-				site_id=excluded.site_id, code=excluded.code, updated_at=CURRENT_TIMESTAMP`,
+				site_id=excluded.site_id, code=excluded.code, updated_at=paie_now()`,
 				sites[employeeID], month, employeeID, entry.Day, code)
 		}
 		if err != nil {
@@ -409,7 +409,7 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 			continue
 		}
 		result, err := tx.ExecContext(ctx,
-			`UPDATE payroll_entries SET days_worked = ?, snapshot_json = '', updated_at = CURRENT_TIMESTAMP WHERE period = ? AND employee_id = ?`,
+			`UPDATE payroll_entries SET days_worked = ?, snapshot_json = '', updated_at = paie_now() WHERE period = ? AND employee_id = ?`,
 			row.PaidDays, month, row.EmployeeID)
 		if err != nil {
 			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)

@@ -122,7 +122,7 @@ func (store *Store) SaveSite(ctx context.Context, site Site) (Site, error) {
 		name=excluded.name, address=excluded.address, cnss_affiliate=excluded.cnss_affiliate,
 		rib=excluded.rib, is_local=excluded.is_local, sync_endpoint=excluded.sync_endpoint,
 		sync_token=CASE WHEN excluded.sync_token <> '' THEN excluded.sync_token ELSE sites.sync_token END,
-		use_wireguard=excluded.use_wireguard, enabled=excluded.enabled, updated_at=CURRENT_TIMESTAMP`,
+		use_wireguard=excluded.use_wireguard, enabled=excluded.enabled, updated_at=paie_now()`,
 		site.ID, site.Name, strings.TrimSpace(site.Address), strings.TrimSpace(site.CNSSAffiliate),
 		digits(site.RIB), isLocal, strings.TrimSpace(site.SyncEndpoint), strings.TrimSpace(site.SyncToken),
 		useWG, enabled,
@@ -147,7 +147,7 @@ func (store *Store) DeleteSite(ctx context.Context, id string) error {
 }
 
 func (store *Store) RecordSiteSyncStatus(ctx context.Context, id, status string) {
-	_, _ = store.db.ExecContext(ctx, `UPDATE sites SET last_sync_at=CURRENT_TIMESTAMP, last_sync_status=? WHERE id=?`, status, id)
+	_, _ = store.db.ExecContext(ctx, `UPDATE sites SET last_sync_at=paie_now(), last_sync_status=? WHERE id=?`, status, id)
 }
 
 func (store *Store) ExportSyncSnapshot(ctx context.Context, originSiteID string) (SyncSnapshot, error) {
@@ -239,7 +239,7 @@ func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (i
 		if _, err := tx.ExecContext(ctx, `INSERT INTO navette_entries (site_id, month, employee_id, day, code)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(month, employee_id, day) DO UPDATE SET
-				site_id=excluded.site_id, code=excluded.code, updated_at=CURRENT_TIMESTAMP`,
+				site_id=excluded.site_id, code=excluded.code, updated_at=paie_now()`,
 			n.SiteID, n.Month, n.EmployeeID, n.Day, n.Code); err != nil {
 			return applied, err
 		}

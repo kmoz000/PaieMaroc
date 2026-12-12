@@ -132,15 +132,13 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	}
 
 	if input.ID == 0 {
-		res, err := store.db.ExecContext(ctx, `INSERT INTO employee_leaves (
+		err := store.db.QueryRowContext(ctx, `INSERT INTO employee_leaves (
 			employee_id, leave_type, start_date, end_date, days, status, note
-		) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			input.EmployeeID, input.LeaveType, input.StartDate, input.EndDate, input.Days, input.Status, input.Note)
+		) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			input.EmployeeID, input.LeaveType, input.StartDate, input.EndDate, input.Days, input.Status, input.Note).Scan(&input.ID)
 		if err != nil {
 			return LeaveRecord{}, fmt.Errorf("enregistrement congé: %w", err)
 		}
-		id, _ := res.LastInsertId()
-		input.ID = id
 	} else {
 		res, err := store.db.ExecContext(ctx, `UPDATE employee_leaves
 			SET leave_type=?, start_date=?, end_date=?, days=?, status=?, note=?

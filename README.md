@@ -10,7 +10,7 @@ PaieMaroc est une application de bureau libre, en français, destinée aux respo
 
 - Parcours guidé en français, avec validation avant chaque export.
 - Montants calculés en centimes entiers, jamais en virgule flottante.
-- Base SQLite locale, pagination par curseur et traitements en flux pour des volumes très importants.
+- Base PostgreSQL 17 embarquée (service local : agent launchd sur macOS, service Windows « PaieMarocDB »), migration automatique de l'ancienne base SQLite, pagination par curseur et traitements en flux pour des volumes très importants.
 - Premier compte administrateur local, rôles séparés et mots de passe Argon2id.
 - Fiche salarié unique, historique mensuel, reprise du mois précédent et clôture réversible.
 - Configuration multi-pointeuses ZKTeco, avec profil MB10-VL et liaison des identifiants salariés.

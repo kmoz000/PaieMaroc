@@ -146,7 +146,7 @@ func attendanceWhere(filter attendance.PunchFilter) (string, []any, error) {
 		args = append(args, filter.DeviceID)
 	}
 	if query := strings.ToUpper(strings.TrimSpace(filter.Query)); query != "" {
-		clauses = append(clauses, " AND (UPPER(COALESCE(p.employee_id, '')) LIKE ? OR UPPER(COALESCE(e.first_name || ' ' || e.last_name, '')) LIKE ? OR p.device_user_id LIKE ?)")
+		clauses = append(clauses, " AND (UPPER(COALESCE(p.employee_id, '')) LIKE ? ESCAPE '' OR UPPER(COALESCE(e.first_name || ' ' || e.last_name, '')) LIKE ? ESCAPE '' OR p.device_user_id ILIKE ? ESCAPE '')")
 		needle := query + "%"
 		args = append(args, needle, needle, needle)
 	}
@@ -171,16 +171,12 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 	beforeJSON := "{}"
 	action := "create"
 	if validated.ID == 0 {
-		result, err := tx.ExecContext(ctx, `INSERT INTO attendance_punches
+		err := tx.QueryRowContext(ctx, `INSERT INTO attendance_punches
 			(device_id, employee_id, occurred_at, direction, verification, source, note)
-			VALUES (NULLIF(?, 0), ?, ?, ?, ?, 'manual', ?)`, validated.DeviceID,
-			validated.EmployeeID, validated.OccurredAt, validated.Direction, validated.Verification, validated.Note)
+			VALUES (NULLIF(?, 0), ?, ?, ?, ?, 'manual', ?) RETURNING id`, validated.DeviceID,
+			validated.EmployeeID, validated.OccurredAt, validated.Direction, validated.Verification, validated.Note).Scan(&validated.ID)
 		if err != nil {
 			return attendance.Punch{}, fmt.Errorf("ajout du pointage: %w", err)
-		}
-		validated.ID, err = result.LastInsertId()
-		if err != nil {
-			return attendance.Punch{}, err
 		}
 	} else {
 		action = "edit"
@@ -192,7 +188,7 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 		beforeJSON = string(beforeBytes)
 		result, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET employee_id = ?,
 			device_id = NULLIF(?, 0), occurred_at = ?, direction = ?, verification = ?, note = ?,
-			edited = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, validated.EmployeeID,
+			edited = 1, updated_at = paie_now() WHERE id = ?`, validated.EmployeeID,
 			validated.DeviceID, validated.OccurredAt, validated.Direction, validated.Verification,
 			validated.Note, validated.ID)
 		if err != nil {
@@ -370,13 +366,13 @@ func (store *Store) CompleteAttendanceSync(ctx context.Context, deviceID int64, 
 		last_synced_at = CASE
 			WHEN excluded.last_synced_at IS NULL THEN attendance_sync_state.last_synced_at
 			WHEN attendance_sync_state.last_synced_at IS NULL THEN excluded.last_synced_at
-			WHEN unixepoch(excluded.last_synced_at) > unixepoch(attendance_sync_state.last_synced_at) THEN excluded.last_synced_at
+			WHEN paie_unixepoch(excluded.last_synced_at) > paie_unixepoch(attendance_sync_state.last_synced_at) THEN excluded.last_synced_at
 			ELSE attendance_sync_state.last_synced_at END,
-		last_error = '', updated_at = CURRENT_TIMESTAMP`, deviceID, latestValue); err != nil {
+		last_error = '', updated_at = paie_now()`, deviceID, latestValue); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE attendance_devices SET last_status = 'online',
-		last_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, deviceID); err != nil {
+		last_checked_at = paie_now(), updated_at = paie_now() WHERE id = ?`, deviceID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -409,9 +405,9 @@ func (store *Store) ImportAttendancePunches(ctx context.Context, deviceID int64,
 func (store *Store) RecordAttendanceSyncError(ctx context.Context, deviceID int64, syncErr error) {
 	_, _ = store.db.ExecContext(ctx, `INSERT INTO attendance_sync_state(device_id, last_error)
 		VALUES (?, ?) ON CONFLICT(device_id) DO UPDATE SET last_error = excluded.last_error,
-		updated_at = CURRENT_TIMESTAMP`, deviceID, syncErr.Error())
+		updated_at = paie_now()`, deviceID, syncErr.Error())
 	_, _ = store.db.ExecContext(ctx, `UPDATE attendance_devices SET last_status = 'offline',
-		last_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, deviceID)
+		last_checked_at = paie_now(), updated_at = paie_now() WHERE id = ?`, deviceID)
 }
 
 func (store *Store) AttendanceDeviceByID(ctx context.Context, id int64) (attendance.Device, error) {
@@ -468,7 +464,7 @@ func (store *Store) SaveAttendanceHoliday(ctx context.Context, holiday attendanc
 		(date, name, kind, paid, premium_basis_points, status, source) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(date) DO UPDATE SET name=excluded.name, kind=excluded.kind, paid=excluded.paid,
 		premium_basis_points=excluded.premium_basis_points, status=excluded.status,
-		source=excluded.source, updated_at=CURRENT_TIMESTAMP`, holiday.Date, holiday.Name, holiday.Kind,
+		source=excluded.source, updated_at=paie_now()`, holiday.Date, holiday.Name, holiday.Kind,
 		holiday.Paid, holiday.PremiumBasisPoints, holiday.Status, strings.TrimSpace(holiday.Source))
 	return err
 }
@@ -489,7 +485,7 @@ func (store *Store) ensureFixedHolidays(ctx context.Context, year int) error {
 	if _, err := store.db.ExecContext(ctx, `UPDATE attendance_holidays
 		SET premium_basis_points = 10000,
 			source = 'Calendrier légal intégré; contrôle annuel requis',
-			updated_at = CURRENT_TIMESTAMP
+			updated_at = paie_now()
 		WHERE source = 'Décret n° 2-04-426; calendrier légal intégré'`); err != nil {
 		return err
 	}
@@ -552,7 +548,7 @@ func (store *Store) SaveAttendanceWorkPolicy(ctx context.Context, policy attenda
 		night_premium_basis_points=excluded.night_premium_basis_points,
 		rest_day_premium_basis_points=excluded.rest_day_premium_basis_points,
 		rest_night_premium_basis_points=excluded.rest_night_premium_basis_points,
-		rules_version=excluded.rules_version, updated_at=CURRENT_TIMESTAMP`, policy.Sector,
+		rules_version=excluded.rules_version, updated_at=paie_now()`, policy.Sector,
 		policy.WeeklyMinutes, policy.DayStart, policy.DayEnd, policy.BreakMinutes, policy.GraceMinutes,
 		policy.DayPremiumBasisPoints, policy.NightPremiumBasisPoints,
 		policy.RestDayPremiumBasisPoints, policy.RestNightPremiumBasisPoints, policy.RulesVersion)

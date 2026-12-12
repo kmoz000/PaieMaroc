@@ -45,21 +45,17 @@ func (store *Store) SaveAttendanceDevice(ctx context.Context, device attendance.
 		return attendance.Device{}, err
 	}
 	if validated.ID == 0 {
-		result, err := store.db.ExecContext(ctx, `INSERT INTO attendance_devices
-			(name, model, protocol, transport, serial_number, host, port, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		err := store.db.QueryRowContext(ctx, `INSERT INTO attendance_devices
+			(name, model, protocol, transport, serial_number, host, port, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			validated.Name, validated.Model, validated.Protocol, validated.Transport, validated.SerialNumber,
-			validated.Host, validated.Port, validated.Enabled)
+			validated.Host, validated.Port, validated.Enabled).Scan(&validated.ID)
 		if err != nil {
 			return attendance.Device{}, fmt.Errorf("ajout de la pointeuse: %w", err)
-		}
-		validated.ID, err = result.LastInsertId()
-		if err != nil {
-			return attendance.Device{}, err
 		}
 	} else {
 		result, err := store.db.ExecContext(ctx, `UPDATE attendance_devices SET name = ?, model = ?,
 			protocol = ?, transport = ?, serial_number = ?, host = ?, port = ?, enabled = ?,
-			updated_at = CURRENT_TIMESTAMP WHERE id = ?`, validated.Name, validated.Model, validated.Protocol,
+			updated_at = paie_now() WHERE id = ?`, validated.Name, validated.Model, validated.Protocol,
 			validated.Transport, validated.SerialNumber, validated.Host, validated.Port, validated.Enabled, validated.ID)
 		if err != nil {
 			return attendance.Device{}, fmt.Errorf("modification de la pointeuse: %w", err)
@@ -77,7 +73,7 @@ func (store *Store) RecordDeviceProbe(ctx context.Context, id int64, result atte
 		status = "online"
 	}
 	changed, err := store.db.ExecContext(ctx, `UPDATE attendance_devices SET last_status = ?,
-		last_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, status, id)
+		last_checked_at = paie_now(), updated_at = paie_now() WHERE id = ?`, status, id)
 	if err != nil {
 		return fmt.Errorf("état de la pointeuse: %w", err)
 	}
@@ -106,7 +102,7 @@ func (store *Store) LinkAttendanceEmployee(ctx context.Context, deviceID int64, 
 	// Reconcile previously downloaded events without touching records that an
 	// administrator already linked or corrected.
 	if _, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET employee_id = ?,
-		updated_at = CURRENT_TIMESTAMP WHERE device_id = ? AND device_user_id = ?
+		updated_at = paie_now() WHERE device_id = ? AND device_user_id = ?
 		AND employee_id IS NULL`, employeeID, deviceID, deviceUserID); err != nil {
 		return fmt.Errorf("rattachement de l’historique: %w", err)
 	}
@@ -145,7 +141,7 @@ func (store *Store) AttendanceDeviceBySerial(ctx context.Context, serial string)
 		d.serial_number, d.host, d.port, d.enabled, d.last_status, d.last_checked_at,
 		COUNT(l.employee_id) FROM attendance_devices d
 		LEFT JOIN attendance_employee_links l ON l.device_id = d.id
-		WHERE d.serial_number = ? COLLATE NOCASE GROUP BY d.id`, serial).Scan(
+		WHERE lower(d.serial_number) = lower(?) GROUP BY d.id`, serial).Scan(
 		&device.ID, &device.Name, &device.Model, &device.Protocol, &device.Transport,
 		&device.SerialNumber, &device.Host, &device.Port, &enabled, &device.LastStatus,
 		&lastChecked, &device.LinkedUsers,

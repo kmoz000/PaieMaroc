@@ -1,6 +1,6 @@
 import { useState } from "react";
 import CompanySettingsPage from "./company-settings";
-import { BackupPanel, DemoDataPanel, SystemPermissionsPanel } from "./system-settings";
+import { BackupPanel, DatabaseStatusPanel, DemoDataPanel, SystemPermissionsPanel } from "./system-settings";
 import TemplateEditor from "./template-editor";
 
 const tabs = [
@@ -28,6 +28,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         {tab === "system" && <SystemPermissionsPanel isAdmin={isAdmin} />}
         {tab === "data" && (
           <div className="settings-stack">
+            <DatabaseStatusPanel isAdmin={isAdmin} />
             <BackupPanel isAdmin={isAdmin} onRestored={() => window.location.reload()} />
             <DemoDataPanel isAdmin={isAdmin} onLoaded={() => notify("Données de démonstration installées.")} />
           </div>
