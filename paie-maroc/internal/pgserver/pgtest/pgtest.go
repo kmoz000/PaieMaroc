@@ -1,7 +1,7 @@
 // Package pgtest gives each test its own PostgreSQL database on a throwaway
 // cluster started from the bundled binaries.
 //
-// Binaries come from $PAIEMAROC_PG_BIN (an extracted bin dir) or
+// Binaries come from $PAIEMAROC_PG_BIN or $RADEXPAIERH_PG_BIN (an extracted bin dir) or
 // $PAIEMAROC_PG_ARCHIVE (the zonky .txz, extracted once into the user cache).
 // $PAIEMAROC_TEST_PG_DSN points tests at an existing server instead.
 package pgtest
@@ -13,13 +13,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 )
 
@@ -48,11 +48,11 @@ func Main(m *testing.M) int {
 }
 
 func start() error {
-	if dsn := strings.TrimSpace(os.Getenv("PAIEMAROC_TEST_PG_DSN")); dsn != "" {
+	if dsn := brand.Env("TEST_PG_DSN"); dsn != "" {
 		baseDSN = dsn
 		return nil
 	}
-	bin := strings.TrimSpace(os.Getenv("PAIEMAROC_PG_BIN"))
+	bin := brand.Env("PG_BIN")
 	if bin == "" {
 		archive := pgserver.FindArchive()
 		if archive == "" {
@@ -62,12 +62,12 @@ func start() error {
 		if err != nil {
 			cache = os.TempDir()
 		}
-		if bin, err = pgserver.InstallBinaries(archive, filepath.Join(cache, "paiemaroc-pgtest")); err != nil {
+		if bin, err = pgserver.InstallBinaries(archive, filepath.Join(cache, "radexpaierh-pgtest")); err != nil {
 			return err
 		}
 	}
 	var err error
-	if root, err = os.MkdirTemp("", "paiemaroc-pgtest-"); err != nil {
+	if root, err = os.MkdirTemp("", "radexpaierh-pgtest-"); err != nil {
 		return err
 	}
 	port, err := freePort()

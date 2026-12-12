@@ -22,7 +22,7 @@ const (
 // Payload kinds: what the sha256 of a platform entry covers.
 const (
 	KindExe    = "exe"     // the signed Windows executable, byte for byte
-	KindAppTar = "app-tar" // canonical tar of PaieMaroc.app (see WriteTree)
+	KindAppTar = "app-tar" // canonical tar of the .app, rooted at BundleRootName (see WriteTree)
 )
 
 // Limits protect the client against absurd sizes in a (signed) manifest.

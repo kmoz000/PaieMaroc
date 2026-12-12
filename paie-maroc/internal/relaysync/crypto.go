@@ -1,4 +1,4 @@
-// Package relaysync synchronises PaieMaroc instances of one company through
+// Package relaysync synchronises Radex Paie & RH instances of one company through
 // the end-to-end encrypted relay described in relay/PROTOCOL.md: hybrid
 // X25519 + ML-KEM-768 key wrapping, AES-256-GCM payloads, Ed25519-signed
 // hash-chained events.

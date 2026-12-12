@@ -1,6 +1,6 @@
 // Command updateserver is the fake update bucket of the end-to-end suite.
 //
-// It generates a throwaway ed25519 key, builds an ad-hoc signed PaieMaroc.app
+// It generates a throwaway ed25519 key, builds an ad-hoc signed application bundle
 // payload (macOS codesign --verify accepts ad-hoc signatures), and serves
 // stable/manifest.json in one of three modes chosen at runtime:
 //
@@ -10,7 +10,7 @@
 //
 // GET /__mode?m=<mode> switches the mode. The public key (base64) is written
 // to -pubkey-out; the listening address to -addr-out once ready. Only the
-// e2e build of PaieMaroc (-tags e2e) accepts a key other than the embedded one.
+// e2e build of the application (-tags e2e) accepts a key other than the embedded one.
 package main
 
 import (
@@ -48,7 +48,7 @@ func main() {
 	check(err)
 
 	tarball, sum := buildPayload(*work)
-	tarName := "stable/PaieMaroc-" + *version + ".app.tar"
+	tarName := "stable/RadexPaieRH-" + *version + ".app.tar"
 	manifest := func(expires time.Time) []byte {
 		data, err := json.Marshal(updater.Manifest{
 			Schema: 1, Version: *version, ReleaseDate: time.Now().UTC().Format("2006-01-02"),
@@ -99,7 +99,8 @@ func main() {
 	check(http.Serve(listener, mux))
 }
 
-// buildPayload makes an ad-hoc signed PaieMaroc.app and returns its canonical
+// buildPayload makes an ad-hoc signed bundle (archived under
+// updater.BundleRootName, like real payloads) and returns its canonical
 // tar (updater.WriteTree) with the SHA-256 the client verifies.
 func buildPayload(work string) ([]byte, string) {
 	app := filepath.Join(work, "payload", updater.BundleRootName)
@@ -108,15 +109,15 @@ func buildPayload(work string) ([]byte, string) {
 	plist := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>PaieMaroc</string>
-<key>CFBundleIdentifier</key><string>com.paiemaroc.e2e</string>
+<key>CFBundleExecutable</key><string>RadexPaieRH</string>
+<key>CFBundleIdentifier</key><string>ma.radex.paierh.e2e</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 `
 	check(os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(plist), 0o644))
 	exe, err := os.ReadFile("/usr/bin/true")
 	check(err)
-	check(os.WriteFile(filepath.Join(app, "Contents", "MacOS", "PaieMaroc"), exe, 0o755))
+	check(os.WriteFile(filepath.Join(app, "Contents", "MacOS", "RadexPaieRH"), exe, 0o755))
 	if out, err := exec.Command("/usr/bin/codesign", "--force", "--deep", "-s", "-", app).CombinedOutput(); err != nil {
 		log.Fatalf("codesign: %v\n%s", err, out)
 	}

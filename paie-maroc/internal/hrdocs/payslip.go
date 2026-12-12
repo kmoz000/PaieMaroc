@@ -1,0 +1,499 @@
+package hrdocs
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+)
+
+// Payslip PDF: the same Sage-style bulletin as the on-screen payslip
+// (frontend/src/payslip.tsx — payslipLines there and PayslipLines here are
+// pinned by the shared fixture testdata/payslip-lines.json).
+
+// PayslipCumuls are the year-to-date totals printed under the lines.
+type PayslipCumuls struct {
+	Gross          int64 `json:"gross"`
+	NetTaxable     int64 `json:"netTaxable"`
+	EmployeeSocial int64 `json:"employeeSocial"`
+	CNSSBase       int64 `json:"cnssBase"`
+	IncomeTax      int64 `json:"incomeTax"`
+	FamilyRelief   int64 `json:"familyRelief"`
+	DaysWorked     int   `json:"daysWorked"`
+	NetPay         int64 `json:"netPay"`
+}
+
+// Payslip is one bulletin to print.
+type Payslip struct {
+	Period string         `json:"period"`
+	Row    payroll.Result `json:"row"`
+	Cumuls *PayslipCumuls `json:"cumuls,omitempty"`
+}
+
+// PayslipLine is one rubric of the bulletin.
+type PayslipLine struct {
+	Code         string `json:"code"`
+	Label        string `json:"label"`
+	Number       string `json:"number,omitempty"`
+	Base         int64  `json:"base,omitempty"`
+	Rate         string `json:"rate,omitempty"`
+	Gain         int64  `json:"gain,omitempty"`
+	Deduction    int64  `json:"deduction,omitempty"`
+	EmployerRate string `json:"employerRate,omitempty"`
+	Employer     int64  `json:"employer,omitempty"`
+	Total        bool   `json:"total,omitempty"`
+}
+
+const cnssCap = 600_000
+
+var frenchMonths = []string{"Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"}
+
+func amountFR(centimes int64) string {
+	if centimes == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(mad(centimes), " MAD")
+}
+
+func pctBP(bp int) string {
+	return strings.Replace(strconv.FormatFloat(float64(bp)/100, 'f', 3, 64), ".", ",", 1)
+}
+
+func fixed2(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+
+func baseSalary(row payroll.Result) int64 {
+	if row.BaseProrated > 0 {
+		return row.BaseProrated
+	}
+	e := row.Employee
+	return e.GrossCentimes - e.ExemptCentimes - row.TaxableGains
+}
+
+func taxableOf(row payroll.Result) int64 {
+	if row.TaxableGross != 0 {
+		return row.TaxableGross
+	}
+	return row.Employee.GrossCentimes - row.Employee.ExemptCentimes
+}
+
+// PayslipLines builds the rubric lines of a calculated row.
+func PayslipLines(row payroll.Result) []PayslipLine {
+	e := row.Employee
+	taxable := taxableOf(row)
+	cnssBase := min(taxable, cnssCap)
+	base := baseSalary(row)
+	lines := []PayslipLine{{Code: "30", Label: "Salaire de Base", Number: fixed2(float64(e.DaysWorked)), Gain: base}}
+	hours := []struct {
+		code, label string
+		h           float64
+	}{{"110", "Heures sup. 25 %", e.OvertimeHours25}, {"120", "Heures sup. 50 %", e.OvertimeHours50}, {"130", "Heures sup. 100 %", e.OvertimeHours100}}
+	if row.OvertimePay > 0 {
+		used := hours[:0:0]
+		total := 0.0
+		for _, h := range hours {
+			total += h.h
+			if h.h > 0 {
+				used = append(used, h)
+			}
+		}
+		if len(used) == 1 {
+			lines = append(lines, PayslipLine{Code: used[0].code, Label: used[0].label, Number: fixed2(used[0].h), Gain: row.OvertimePay})
+		} else {
+			lines = append(lines, PayslipLine{Code: "100", Label: "Heures supplémentaires", Number: fixed2(total), Gain: row.OvertimePay})
+		}
+	}
+	if row.SeniorityBonus > 0 {
+		lines = append(lines, PayslipLine{Code: "200", Label: "Prime d'ancienneté", Base: base + row.OvertimePay, Rate: pctBP(row.SeniorityRateBP), Gain: row.SeniorityBonus})
+	}
+	itemExempt := int64(0)
+	for _, item := range e.Items {
+		if item.Kind == "gain" {
+			label := item.Label
+			if !item.Taxable {
+				label += " (exonérée)"
+				itemExempt += item.AmountCentimes
+			}
+			lines = append(lines, PayslipLine{Code: item.Code, Label: label, Gain: item.AmountCentimes})
+		}
+	}
+	if legacy := e.ExemptCentimes - itemExempt; legacy > 0 {
+		lines = append(lines, PayslipLine{Code: "5010", Label: "Indemnité de Transport / Exonéré", Gain: legacy})
+	}
+	lines = append(lines, PayslipLine{Label: "Total Brut", Gain: e.GrossCentimes, Total: true})
+	lines = append(lines,
+		PayslipLine{Code: "7010", Label: "Cotisation CNSS", Base: cnssBase, Rate: "4,480", Deduction: row.EmployeeCNSS, EmployerRate: "8,980", Employer: row.EmployerCNSS},
+		PayslipLine{Code: "7020", Label: "Cotisation AMO", Base: taxable, Rate: "2,260", Deduction: row.EmployeeAMO, EmployerRate: "4,110", Employer: row.EmployerAMO})
+	if row.EmployeeCIMR > 0 {
+		lines = append(lines, PayslipLine{Code: "7030", Label: "Cotisation CIMR", Base: taxable, Rate: pctBP(e.CIMRRateBP), Deduction: row.EmployeeCIMR,
+			EmployerRate: pctBP(int(math.Round(float64(e.CIMRRateBP) * 13 / 10))), Employer: row.EmployerCIMR})
+	}
+	if row.MutuelleEmployee > 0 || row.MutuelleEmployer > 0 {
+		lines = append(lines, PayslipLine{Code: "7040", Label: "Mutuelle", Deduction: row.MutuelleEmployee, Employer: row.MutuelleEmployer})
+	}
+	if row.FamilyAllowance > 0 {
+		lines = append(lines, PayslipLine{Code: "7050", Label: "Allocations familiales", Base: taxable, EmployerRate: "6,400", Employer: row.FamilyAllowance})
+	}
+	if row.TrainingTax > 0 {
+		lines = append(lines, PayslipLine{Code: "7060", Label: "Taxe de formation professionnelle", Base: taxable, EmployerRate: "1,600", Employer: row.TrainingTax})
+	}
+	social := row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
+	lines = append(lines, PayslipLine{Label: "Total Cotisations", Deduction: social, Employer: row.EmployerCost - e.GrossCentimes, Total: true})
+	if row.ProfessionalExpense > 0 {
+		lines = append(lines, PayslipLine{Code: "7950", Label: "Frais professionnels (déduits de l'IR)", Number: amountFR(row.ProfessionalExpense)})
+	}
+	igr := PayslipLine{Code: "8010", Label: "Prélèvement IGR", Base: row.NetTaxable, Deduction: row.IncomeTax}
+	if e.Dependants > 0 {
+		igr.Number = fmt.Sprintf("%d pers. à charge", e.Dependants)
+	}
+	lines = append(lines, igr)
+	if e.AdvanceCentimes > 0 {
+		lines = append(lines, PayslipLine{Code: "9000", Label: "Avance sur Salaire", Deduction: e.AdvanceCentimes})
+	}
+	for _, item := range e.Items {
+		if item.Kind == "deduction" {
+			lines = append(lines, PayslipLine{Code: item.Code, Label: item.Label, Deduction: item.AmountCentimes})
+		}
+	}
+	return lines
+}
+
+// PeriodCumuls are the monthly figures in the cumuls shape.
+func PeriodCumuls(row payroll.Result) PayslipCumuls {
+	return PayslipCumuls{
+		Gross: row.Employee.GrossCentimes, NetTaxable: row.NetTaxable,
+		EmployeeSocial: row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee,
+		CNSSBase:       min(taxableOf(row), cnssCap), IncomeTax: row.IncomeTax, FamilyRelief: row.FamilyRelief,
+		DaysWorked: row.Employee.DaysWorked, NetPay: row.NetPay,
+	}
+}
+
+func shortDate(iso string) string {
+	t, err := time.Parse("2006-01-02", iso)
+	if err != nil {
+		return ""
+	}
+	return t.Format("02/01/06")
+}
+
+// PayslipFileName is the suggested file name of a payslip PDF.
+func PayslipFileName(period string, e payroll.Employee) string {
+	return SafeFileName(fmt.Sprintf("Bulletin_%s_%s_%s", period, strings.ToUpper(e.LastName), e.FirstName)) + ".pdf"
+}
+
+// RenderPayslipsPDF renders one bulletin per page.
+func RenderPayslipsPDF(company Company, letterhead Letterhead, slips []Payslip) (PDF, error) {
+	if len(slips) == 0 {
+		return PDF{}, errors.New("aucun bulletin à imprimer")
+	}
+	page := PageSetup{MarginTop: 10, MarginRight: 10, MarginBottom: 12, MarginLeft: 10, FontFamily: "Arial", FontSize: 8}
+	w := newWriter(page, company, letterhead, letterhead.OnPayslips, false)
+	w.headerEveryPage = true
+	for _, slip := range slips {
+		if _, err := time.Parse("2006-01", slip.Period); err != nil {
+			return PDF{}, fmt.Errorf("période invalide: %q", slip.Period)
+		}
+		w.newPage()
+		w.payslip(slip)
+	}
+	title := "Bulletins de paie " + slips[0].Period
+	if len(slips) == 1 {
+		e := slips[0].Row.Employee
+		title = fmt.Sprintf("Bulletin de paie %s %s %s", slips[0].Period, strings.ToUpper(e.LastName), e.FirstName)
+	}
+	return w.output(title)
+}
+
+type gridCell struct {
+	text  string
+	align string // L, C, R
+	bold  bool
+	fill  bool
+}
+
+func (w *writer) gridRow(x float64, widths []float64, cells []gridCell, height, size float64) {
+	for i, c := range cells {
+		if i >= len(widths) {
+			break
+		}
+		style := resolvedStyle{family: "Helvetica", size: size, bold: c.bold}
+		w.setFont(style)
+		w.f.SetLineWidth(0.15)
+		w.setDrawColor(colorBorder)
+		if c.fill {
+			w.setFillColor(colorHeadBg)
+		}
+		align := c.align
+		if align == "" {
+			align = "L"
+		}
+		text := w.text(c.text)
+		for w.f.GetStringWidth(text) > widths[i]-1.2 && len(text) > 1 {
+			text = text[:len(text)-1]
+		}
+		w.f.SetXY(x, w.y)
+		w.f.CellFormat(widths[i], height, text, "1", 0, align+"M", c.fill, 0, "")
+		x += widths[i]
+	}
+	w.y += height
+}
+
+func (w *writer) payslip(slip Payslip) {
+	row := slip.Row
+	e := row.Employee
+	period, _ := time.Parse("2006-01", slip.Period)
+	last := period.AddDate(0, 1, -1)
+	label := frenchMonths[period.Month()-1] + " " + strconv.Itoa(period.Year())
+	x, width := w.left, w.right-w.left
+	top := w.y
+	// Company block (left) unless the letterhead already shows it.
+	w.setTextColor(colorInk)
+	if !w.showHeader {
+		w.f.SetXY(x, top)
+		w.setFont(resolvedStyle{family: "Helvetica", size: 11, bold: true})
+		name := e.ID
+		name = w.company.Name
+		if name == "" {
+			name = "Raison sociale à renseigner"
+		}
+		w.f.CellFormat(width*0.55, 5, w.text(name), "", 2, "L", false, 0, "")
+		w.setFont(resolvedStyle{family: "Helvetica", size: 8})
+		w.setTextColor(colorMuted)
+		if a := addressLine(w.company); a != "" {
+			w.f.SetX(x)
+			w.f.CellFormat(width*0.55, 4, w.text(a), "", 2, "L", false, 0, "")
+		}
+		ids := "N° CNSS : " + orDash(w.company.AffiliateCNSS)
+		if w.company.ICE != "" {
+			ids += " · ICE : " + w.company.ICE
+		}
+		w.f.SetX(x)
+		w.f.CellFormat(width*0.55, 4, w.text(ids), "", 2, "L", false, 0, "")
+		w.setTextColor(colorInk)
+	}
+	// Title box (right).
+	boxW := width * 0.42
+	boxX := w.right - boxW
+	w.f.SetLineWidth(0.3)
+	w.setDrawColor(colorNavy)
+	w.f.Rect(boxX, top, boxW, 17, "D")
+	w.f.SetXY(boxX, top+1.5)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 12, bold: true})
+	w.setTextColor(colorNavy)
+	w.f.CellFormat(boxW, 6, w.text("BULLETIN DE PAIE"), "", 2, "C", false, 0, "")
+	w.setTextColor(colorInk)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 8})
+	w.f.SetX(boxX)
+	w.f.CellFormat(boxW, 4, w.text(fmt.Sprintf("Période du %s au %s", period.Format("02/01/06"), last.Format("02/01/06"))), "", 2, "C", false, 0, "")
+	w.f.SetX(boxX)
+	w.f.CellFormat(boxW, 4, w.text("Paie du mois de : "+label), "", 2, "C", false, 0, "")
+	w.y = top + 20
+	// Employee band.
+	civ := "M."
+	if e.Gender == "F" {
+		civ = "Mme"
+	}
+	w.setFillColor(colorHeadBg)
+	w.f.Rect(x, w.y, width, 9, "F")
+	w.f.SetXY(x+2, w.y+0.8)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 10, bold: true})
+	w.f.CellFormat(width-40, 4.2, w.text(fmt.Sprintf("%s %s %s", civ, strings.ToUpper(e.LastName), e.FirstName)), "", 2, "L", false, 0, "")
+	w.f.SetX(x + 2)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 8})
+	job := e.JobTitle
+	if e.Department != "" {
+		job += " · " + e.Department
+	}
+	w.f.CellFormat(width-40, 3.6, w.text(job), "", 0, "L", false, 0, "")
+	w.f.SetXY(w.right-38, w.y+2)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 10, bold: true})
+	w.f.CellFormat(36, 5, w.text("Matricule "+e.ID), "", 0, "R", false, 0, "")
+	w.y += 11
+	// Identification grid.
+	gender := map[string]string{"F": "Féminin", "M": "Masculin"}[e.Gender]
+	gridW := []float64{17, 13, 13, 14, 13, 33, 16, 11, 13, 12, 12, 7, 8, 8}
+	scale := width / sum(gridW)
+	for i := range gridW {
+		gridW[i] *= scale
+	}
+	head := []string{"C.N.SS", "Dt.Naiss.", "Dt.Emb.", "CIN", "M.Règ", "N° Compte", "Banque", "Contrat", "N° Mutuelle", "N° CIMR", "Sexe", "S.F", "Nb Enf", "Nb Ded"}
+	cells := []gridCell{}
+	for _, h := range head {
+		cells = append(cells, gridCell{text: h, align: "C", bold: true, fill: true})
+	}
+	w.gridRow(x, gridW, cells, 4.6, 5.8)
+	values := []string{orText(e.CNSS, "Entrant"), shortDate(e.BirthDate), shortDate(e.HireDate), e.CIN, orText(e.PaymentMethod, "Virement"), e.RIB,
+		e.BankName, orText(e.ContractType, "CDI"), orText(e.MutuelleNumber, "0"), orText(e.CIMRNumber, "0"), gender, e.MaritalStatus,
+		strconv.Itoa(e.ChildrenCount), strconv.Itoa(e.Dependants)}
+	cells = cells[:0]
+	for _, v := range values {
+		cells = append(cells, gridCell{text: v, align: "C"})
+	}
+	w.gridRow(x, gridW, cells, 5, 7)
+	w.y += 3
+	// Rubric lines.
+	lineW := []float64{11, 60, 17, 20, 12, 20, 20, 12, 18}
+	scale = width / sum(lineW)
+	for i := range lineW {
+		lineW[i] *= scale
+	}
+	// Two-row header: spanning groups drawn manually.
+	headY := w.y
+	groupX := x + lineW[0] + lineW[1] + lineW[2] + lineW[3]
+	w.gridRow(x, []float64{lineW[0], lineW[1], lineW[2], lineW[3]}, []gridCell{{text: "N°", align: "C", bold: true, fill: true},
+		{text: "Désignation", align: "C", bold: true, fill: true}, {text: "Nombre", align: "C", bold: true, fill: true}, {text: "Base", align: "C", bold: true, fill: true}}, 9, 7)
+	w.y = headY
+	w.gridRow(groupX, []float64{lineW[4] + lineW[5] + lineW[6], lineW[7] + lineW[8]}, []gridCell{{text: "Part salariale", align: "C", bold: true, fill: true},
+		{text: "Part patronale", align: "C", bold: true, fill: true}}, 4.5, 7)
+	w.gridRow(groupX, lineW[4:], []gridCell{{text: "Taux", align: "C", bold: true, fill: true}, {text: "Gain", align: "C", bold: true, fill: true},
+		{text: "Retenue", align: "C", bold: true, fill: true}, {text: "Taux", align: "C", bold: true, fill: true}, {text: "Montant", align: "C", bold: true, fill: true}}, 4.5, 7)
+	for _, l := range PayslipLines(row) {
+		w.gridRow(x, lineW, []gridCell{{text: l.Code, align: "C", fill: l.Total}, {text: l.Label, bold: l.Total, fill: l.Total}, {text: l.Number, align: "R", fill: l.Total},
+			{text: amountFR(l.Base), align: "R", fill: l.Total}, {text: l.Rate, align: "R", fill: l.Total}, {text: amountFR(l.Gain), align: "R", bold: l.Total, fill: l.Total},
+			{text: amountFR(l.Deduction), align: "R", bold: l.Total, fill: l.Total}, {text: l.EmployerRate, align: "R", fill: l.Total},
+			{text: amountFR(l.Employer), align: "R", bold: l.Total, fill: l.Total}}, 5, 7.5)
+	}
+	w.y += 3
+	// Cumuls and net to pay.
+	month := PeriodCumuls(row)
+	year := month
+	if slip.Cumuls != nil {
+		year = *slip.Cumuls
+	}
+	cumW := []float64{16, 21, 21, 21, 21, 20, 21, 16}
+	netW := 33.0
+	scale = (width - netW) / sum(cumW)
+	for i := range cumW {
+		cumW[i] *= scale
+	}
+	heads := []string{"Cumuls", "Salaire brut", "Net imposable", "Charges sal.", "Base CNSS", "Retenue IGR", "Déd. ch. fam.", "Jours trav."}
+	cells = cells[:0]
+	for _, h := range heads {
+		cells = append(cells, gridCell{text: h, align: "C", bold: true, fill: true})
+	}
+	cumY := w.y
+	w.gridRow(x, cumW, cells, 5, 7)
+	for _, r := range []struct {
+		label string
+		c     PayslipCumuls
+	}{{"Période", month}, {"Année", year}} {
+		zero := func(v int64) string {
+			if v == 0 {
+				return "0,00"
+			}
+			return amountFR(v)
+		}
+		w.gridRow(x, cumW, []gridCell{{text: r.label, bold: true, fill: true}, {text: zero(r.c.Gross), align: "R"}, {text: zero(r.c.NetTaxable), align: "R"},
+			{text: zero(r.c.EmployeeSocial), align: "R"}, {text: zero(r.c.CNSSBase), align: "R"}, {text: zero(r.c.IncomeTax), align: "R"},
+			{text: zero(r.c.FamilyRelief), align: "R"}, {text: fixed2(float64(r.c.DaysWorked)), align: "R"}}, 5, 7.5)
+	}
+	netX := w.right - netW
+	w.f.SetLineWidth(0.4)
+	w.setDrawColor(colorNavy)
+	w.setFillColor(colorHeadBg)
+	w.f.Rect(netX, cumY, netW, 15, "FD")
+	w.f.SetXY(netX, cumY+1.5)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 7.5, bold: true})
+	w.setTextColor(colorNavy)
+	w.f.CellFormat(netW, 4, w.text("NET À PAYER"), "", 2, "C", false, 0, "")
+	w.f.SetX(netX)
+	w.setFont(resolvedStyle{family: "Helvetica", size: 11, bold: true})
+	net := amountFR(row.NetPay)
+	if net == "" {
+		net = "0,00"
+	}
+	w.f.CellFormat(netW, 7, w.text(net+" MAD"), "", 2, "C", false, 0, "")
+	w.setTextColor(colorInk)
+	w.y = cumY + 17
+	// Legal mention.
+	mention := "Code du travail art. 370 · Décret 2-04-422 · Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée."
+	if row.RulesVersion != "" {
+		mention += " · Barème " + row.RulesVersion
+	}
+	w.setFont(resolvedStyle{family: "Helvetica", size: 7, italic: true})
+	w.setTextColor(colorMuted)
+	w.f.SetXY(x, w.y)
+	w.f.MultiCell(width, 3.4, w.text(mention), "", "C", false)
+	if w.showHeader && !w.letterhead.HideFooter {
+		w.f.SetXY(x, w.f.GetY()+1)
+		w.f.MultiCell(width, 3.4, w.text(FooterLine(w.company, w.letterhead)), "", "C", false)
+	}
+	w.setTextColor(colorInk)
+}
+
+func sum(values []float64) float64 {
+	total := 0.0
+	for _, v := range values {
+		total += v
+	}
+	return total
+}
+
+func orDash(v string) string { return orText(v, "—") }
+
+func orText(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+// SafeFileName keeps letters, digits, '-' and '_' (accents stripped).
+func SafeFileName(name string) string {
+	var b strings.Builder
+	lastUnderscore := false
+	for _, r := range name {
+		r = stripAccent(r)
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
+			b.WriteRune(r)
+			lastUnderscore = false
+		default:
+			if !lastUnderscore && b.Len() > 0 {
+				b.WriteRune('_')
+				lastUnderscore = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		out = "document"
+	}
+	if len(out) > 120 {
+		out = out[:120]
+	}
+	return out
+}
+
+func stripAccent(r rune) rune {
+	if r < 0x80 {
+		return r
+	}
+	const from, to = "àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝ", "aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY"
+	fromRunes := []rune(from)
+	for i, f := range fromRunes {
+		if f == r {
+			return rune(to[i])
+		}
+	}
+	return '_'
+}
+
+// DocumentFileName is the suggested name of an HR document PDF, e.g.
+// "Attestation_travail_BENNANI_Aicha_2026-12-12.pdf".
+func DocumentFileName(kind, title string, e payroll.Employee, issueDate string) string {
+	prefix := map[string]string{
+		KindAttestationTravail: "Attestation_travail", KindAttestationSalaire: "Attestation_salaire",
+		KindCertificatTravail: "Certificat_travail", KindSoldeToutCompte: "Recu_solde_tout_compte",
+	}[kind]
+	if prefix == "" {
+		prefix = title
+	}
+	if issueDate == "" {
+		issueDate = time.Now().Format("2006-01-02")
+	}
+	return SafeFileName(fmt.Sprintf("%s_%s_%s_%s", prefix, strings.ToUpper(e.LastName), e.FirstName, issueDate)) + ".pdf"
+}

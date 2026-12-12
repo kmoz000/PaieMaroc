@@ -18,6 +18,10 @@ export function CalculatePayroll(arg1) {
   return window['go']['main']['App']['CalculatePayroll'](arg1);
 }
 
+export function CheckDocumentTemplate(arg1) {
+  return window['go']['main']['App']['CheckDocumentTemplate'](arg1);
+}
+
 export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
@@ -44,6 +48,10 @@ export function CreatePeriod(arg1) {
 
 export function CreateUser(arg1) {
   return window['go']['main']['App']['CreateUser'](arg1);
+}
+
+export function DefaultDocumentTemplate(arg1) {
+  return window['go']['main']['App']['DefaultDocumentTemplate'](arg1);
 }
 
 export function DefaultSageConfig() {
@@ -142,6 +150,10 @@ export function GetLeaveBalance(arg1, arg2) {
   return window['go']['main']['App']['GetLeaveBalance'](arg1, arg2);
 }
 
+export function GetLetterhead() {
+  return window['go']['main']['App']['GetLetterhead']();
+}
+
 export function GetPointerConnectivity() {
   return window['go']['main']['App']['GetPointerConnectivity']();
 }
@@ -198,6 +210,14 @@ export function ListAttendancePunches(arg1) {
   return window['go']['main']['App']['ListAttendancePunches'](arg1);
 }
 
+export function ListDocumentPrinters() {
+  return window['go']['main']['App']['ListDocumentPrinters']();
+}
+
+export function ListDocumentTemplateHistory(arg1) {
+  return window['go']['main']['App']['ListDocumentTemplateHistory'](arg1);
+}
+
 export function ListDocumentTemplates() {
   return window['go']['main']['App']['ListDocumentTemplates']();
 }
@@ -246,6 +266,10 @@ export function Logout() {
   return window['go']['main']['App']['Logout']();
 }
 
+export function NormalizeLogo(arg1) {
+  return window['go']['main']['App']['NormalizeLogo'](arg1);
+}
+
 export function OpenNavetteCSVFile(arg1, arg2) {
   return window['go']['main']['App']['OpenNavetteCSVFile'](arg1, arg2);
 }
@@ -256,6 +280,22 @@ export function PreviewExport(arg1) {
 
 export function PreviewHRDocument(arg1, arg2) {
   return window['go']['main']['App']['PreviewHRDocument'](arg1, arg2);
+}
+
+export function PreviewHRDocumentPDF(arg1, arg2) {
+  return window['go']['main']['App']['PreviewHRDocumentPDF'](arg1, arg2);
+}
+
+export function PrintHRDocument(arg1, arg2) {
+  return window['go']['main']['App']['PrintHRDocument'](arg1, arg2);
+}
+
+export function PrintLivre(arg1, arg2) {
+  return window['go']['main']['App']['PrintLivre'](arg1, arg2);
+}
+
+export function PrintPayslips(arg1, arg2) {
+  return window['go']['main']['App']['PrintPayslips'](arg1, arg2);
 }
 
 export function PrintSignedDocument(arg1) {
@@ -316,6 +356,18 @@ export function RelaySetOwnerOnlyAdmit(arg1) {
 
 export function RelayStatus() {
   return window['go']['main']['App']['RelayStatus']();
+}
+
+export function RenderHRDocumentPDF(arg1) {
+  return window['go']['main']['App']['RenderHRDocumentPDF'](arg1);
+}
+
+export function RenderLivrePDF(arg1) {
+  return window['go']['main']['App']['RenderLivrePDF'](arg1);
+}
+
+export function RenderPayslipsPDF(arg1) {
+  return window['go']['main']['App']['RenderPayslipsPDF'](arg1);
 }
 
 export function ReopenPeriod(arg1) {
@@ -386,6 +438,18 @@ export function SaveExport(arg1) {
   return window['go']['main']['App']['SaveExport'](arg1);
 }
 
+export function SaveHRDocumentPDF(arg1) {
+  return window['go']['main']['App']['SaveHRDocumentPDF'](arg1);
+}
+
+export function SaveLetterhead(arg1) {
+  return window['go']['main']['App']['SaveLetterhead'](arg1);
+}
+
+export function SaveLivrePDF(arg1) {
+  return window['go']['main']['App']['SaveLivrePDF'](arg1);
+}
+
 export function SaveNavetteBulk(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveNavetteBulk'](arg1, arg2, arg3);
 }
@@ -396,6 +460,10 @@ export function SaveNavetteCSVFile(arg1, arg2) {
 
 export function SaveNavetteEntry(arg1) {
   return window['go']['main']['App']['SaveNavetteEntry'](arg1);
+}
+
+export function SavePayslipsPDF(arg1) {
+  return window['go']['main']['App']['SavePayslipsPDF'](arg1);
 }
 
 export function SavePeriodEmployee(arg1, arg2) {
@@ -416,6 +484,10 @@ export function SaveSignedDocument(arg1, arg2) {
 
 export function SaveSite(arg1) {
   return window['go']['main']['App']['SaveSite'](arg1);
+}
+
+export function SaveTemplatePreviewPDF(arg1, arg2) {
+  return window['go']['main']['App']['SaveTemplatePreviewPDF'](arg1, arg2);
 }
 
 export function SetDefaultPrinter(arg1) {

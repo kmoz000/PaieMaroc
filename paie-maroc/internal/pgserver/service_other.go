@@ -16,4 +16,4 @@ func (server *Server) startService(context.Context) (string, error) {
 }
 
 // RemoveService is a no-op outside macOS and Windows.
-func RemoveService(context.Context) error { return nil }
+func RemoveService(context.Context, string) error { return nil }

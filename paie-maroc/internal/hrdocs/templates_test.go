@@ -20,7 +20,7 @@ func TestCustomTemplateRendersSafely(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"<strong>ATLAS &amp; CO</strong>", "Monsieur", "&lt;B&gt;HADDAD&lt;/B&gt;", "&lt;script&gt;", "6 500,00 MAD", "<h1>Ordre de mission</h1>"} {
+	for _, want := range []string{"<strong>ATLAS &amp; CO</strong>", "Monsieur", "&lt;B&gt;HADDAD&lt;/B&gt;", "&lt;script&gt;", "6 500,00 MAD", ">ORDRE DE MISSION</h1>"} {
 		if !strings.Contains(doc.HTML, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -69,5 +69,17 @@ func TestSTCTemplateNeedsSTCInput(t *testing.T) {
 		Employee: payroll.Employee{LastName: "B", HireDate: "2020-01-01"}, ExitDate: "2026-01-01"})
 	if err == nil {
 		t.Fatal("STC without inputs must fail")
+	}
+}
+
+func TestLegacyBoldPlaceholdersRenderAsOneStrong(t *testing.T) {
+	t.Parallel()
+	custom := hrdocs.Template{ID: "attestation_e2e", Title: "Attestation E2E", Body: "Nous certifions que **{{salarie.nom}} {{salarie.prenom}}** travaille."}
+	doc, err := hrdocs.Render(hrdocs.Request{Template: &custom, Company: hrdocs.Company{Name: "A"}, Employee: payroll.Employee{LastName: "Tazi", FirstName: "Yasmine"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doc.HTML, "<strong>TAZI Yasmine</strong>") {
+		t.Errorf("html = %s", doc.HTML)
 	}
 }

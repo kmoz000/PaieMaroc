@@ -312,9 +312,9 @@ func SaveConfig(path string, config Config) error {
 func FirewallGuidance() string {
 	switch runtime.GOOS {
 	case "windows":
-		return "Windows demandera l’autorisation réseau. Autorisez PaieMaroc uniquement sur les réseaux privés."
+		return "Windows demandera l’autorisation réseau. Autorisez Radex Paie & RH uniquement sur les réseaux privés."
 	case "darwin":
-		return "macOS peut demander d’autoriser les connexions entrantes. Autorisez PaieMaroc pour recevoir les pointages."
+		return "macOS peut demander d’autoriser les connexions entrantes. Autorisez Radex Paie & RH pour recevoir les pointages."
 	default:
 		return "Autorisez le port TCP du collecteur uniquement depuis le sous-réseau des pointeuses dans votre pare-feu local."
 	}

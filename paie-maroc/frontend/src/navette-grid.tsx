@@ -182,6 +182,22 @@ type UndoEntry = { label: string; changes: Change[] };
 type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
+/** Rows kept in the DOM around the visible window (each side). */
+export const NAVETTE_OVERSCAN = 12;
+
+/**
+ * Visible row window of a virtualised grid: [start, end) row indexes for a
+ * body scrolled by `scrollTop` (header excluded) in a viewport `height` px tall.
+ */
+export function navetteWindow(count: number, rowHeight: number, scrollTop: number, height: number, overscan = NAVETTE_OVERSCAN) {
+  if (count <= 0 || rowHeight <= 0) return { start: 0, end: 0 };
+  const first = Math.floor(Math.max(scrollTop, 0) / rowHeight);
+  const visible = Math.ceil(Math.max(height, rowHeight) / rowHeight) + 1;
+  const start = Math.max(0, first - overscan);
+  const end = Math.min(count, first + visible + overscan);
+  return { start, end: Math.max(end, Math.min(count, start + 1)) };
+}
+
 const friendly = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 
 function withDays(row: NavetteGridRow, days: Record<number, string>): NavetteGridRow {
@@ -217,7 +233,7 @@ const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, sel
     );
   }
   return (
-    <tr>
+    <tr data-row={r} aria-rowindex={r + 3}>
       <th scope="row" className="ng-sticky ng-name" title={row.employeeId}>
         {row.employeeName}
         <small>{row.siteId}</small>
@@ -268,6 +284,13 @@ export function NavetteGrid({
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
+  const theadRef = useRef<HTMLTableSectionElement>(null);
+  const tfootRef = useRef<HTMLTableSectionElement>(null);
+  // Virtualised rows: only the visible window (+ overscan) is in the DOM, so a
+  // 1 500-employee site stays fast. Row height is measured once rendered.
+  const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const [rowHeight, setRowHeight] = useState(27);
+  const scrollFrame = useRef(0);
   const dragging = useRef(false);
   const pasteHandled = useRef(false);
   const rowsRef = useRef(rows);
@@ -336,6 +359,52 @@ export function NavetteGrid({
     window.addEventListener("mouseup", stop);
     return () => window.removeEventListener("mouseup", stop);
   }, []);
+
+  const headHeight = () => theadRef.current?.offsetHeight ?? 0;
+  const readViewport = useCallback(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const top = Math.max(el.scrollTop - (theadRef.current?.offsetHeight ?? 0), 0);
+    setViewport((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight }));
+  }, []);
+
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    readViewport();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(readViewport);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [readViewport]);
+
+  useEffect(() => {
+    const first = gridRef.current?.querySelector<HTMLTableRowElement>("tbody tr[data-row]");
+    const measured = first?.getBoundingClientRect().height;
+    if (measured && Math.abs(measured - rowHeight) > 0.5) setRowHeight(measured);
+  });
+
+  function onScroll() {
+    cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = requestAnimationFrame(readViewport);
+  }
+
+  // Keyboard moves keep the active cell visible (rows may not be rendered yet).
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el || !rowsRef.current.length) return;
+    const head = headHeight();
+    const foot = tfootRef.current?.offsetHeight ?? 0;
+    const top = head + active.r * rowHeight;
+    if (top - head < el.scrollTop) el.scrollTop = top - head;
+    else if (top + rowHeight > el.scrollTop + el.clientHeight - foot) el.scrollTop = top + rowHeight - el.clientHeight + foot;
+    const td = el.querySelector<HTMLElement>(`td[data-r="${active.r}"][data-c="${active.c}"]`);
+    if (td) {
+      const sticky = (el.querySelector<HTMLElement>("thead .ng-name")?.offsetWidth ?? 0) + (el.querySelector<HTMLElement>("thead .ng-restday")?.offsetWidth ?? 0);
+      if (td.offsetLeft - sticky < el.scrollLeft) el.scrollLeft = td.offsetLeft - sticky;
+      else if (td.offsetLeft + td.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = td.offsetLeft + td.offsetWidth - el.clientWidth;
+    }
+  }, [active, rowHeight]);
 
   const rMax = Math.max(rows.length - 1, 0);
   const sel = {
@@ -608,6 +677,7 @@ export function NavetteGrid({
   };
   const lastUndo = undoStack[undoStack.length - 1];
   const days = Array.from({ length: lastDay }, (_, i) => i + 1);
+  const win = navetteWindow(rows.length, rowHeight, viewport.top, viewport.height);
 
   return (
     <section className="panel table-panel navette-grid">
@@ -667,9 +737,11 @@ export function NavetteGrid({
         onMouseOver={onMouseOver}
         onCopy={onCopy}
         onPaste={onPaste}
+        onScroll={onScroll}
+        aria-rowcount={rows.length + 2}
       >
         <table className="ng-table">
-          <thead>
+          <thead ref={theadRef}>
             <tr className="ng-weekdays">
               <th className="ng-sticky ng-name" rowSpan={2}>NOM &amp; PRÉNOM</th>
               <th className="ng-sticky ng-restday" rowSpan={2}>JR Repos</th>
@@ -697,7 +769,13 @@ export function NavetteGrid({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, r) => {
+            {win.start > 0 && (
+              <tr className="ng-spacer" aria-hidden="true">
+                <td colSpan={lastDay + 14} style={{ height: win.start * rowHeight }} />
+              </tr>
+            )}
+            {rows.slice(win.start, win.end).map((row, i) => {
+              const r = win.start + i;
               const inRows = r >= sel.r1 && r <= sel.r2;
               return (
                 <GridRow
@@ -713,6 +791,11 @@ export function NavetteGrid({
                 />
               );
             })}
+            {win.end < rows.length && (
+              <tr className="ng-spacer" aria-hidden="true">
+                <td colSpan={lastDay + 14} style={{ height: (rows.length - win.end) * rowHeight }} />
+              </tr>
+            )}
             {!rows.length && (
               <tr>
                 <td colSpan={lastDay + 14} className="ng-empty">Aucun salarié pour ce site.</td>
@@ -720,7 +803,7 @@ export function NavetteGrid({
             )}
           </tbody>
           {rows.length > 0 && (
-            <tfoot>
+            <tfoot ref={tfootRef}>
               <tr>
                 <th className="ng-sticky ng-name">TOTAL ({rows.length})</th>
                 <td className="ng-sticky ng-restday" />

@@ -85,7 +85,9 @@ import { isItemized } from "./employee-validation";
 import {DateField, MonthField} from "./date-picker";
 import { parseWireGuardConfig } from "./wireguard-config";
 import { PayItemsEditor } from "./pay-items-editor";
-import { PayslipWithData } from "./payslip";
+import { formatMAD } from "./format";
+import { PayslipExportActions, PayslipWithData } from "./payslip";
+import { LivreExportActions } from "./livre-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
@@ -462,12 +464,8 @@ const defaultWorkPolicy: WorkPolicy = {
   restNightPremiumBasisPoints: 10000,
   rulesVersion: "MA-CODE-TRAVAIL-184-201",
 };
-const money = (value: number) =>
-  new Intl.NumberFormat("fr-MA", {
-    style: "currency",
-    currency: "MAD",
-    minimumFractionDigits: 2,
-  }).format(value / 100);
+// One amount format everywhere: "8 589,02 MAD" (see format.ts).
+const money = (value: number) => formatMAD(value);
 const friendlyError = (error: unknown) =>
   String(error).replace(/^Error:\s*/, "");
 const initials = (name: string) =>
@@ -727,7 +725,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
     <div className={`desktop-window ${isMac ? "platform-mac" : ""}`}>
       <header className="desktop-titlebar" onDoubleClick={toggleMaximise}>
         <div className="frame-origin">
-          <strong>PaieMaroc</strong>
+          <strong>Radex Paie & RH</strong>
           <span>POSTE LOCAL</span>
         </div>
         <div className="frame-center">
@@ -754,7 +752,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
               type="button"
               className="close-window"
               onClick={() => Quit()}
-              aria-label="Fermer PaieMaroc"
+              aria-label="Fermer Radex Paie & RH"
             >
               <i className="close" />
             </button>
@@ -773,10 +771,10 @@ function BootSequence() {
       <div className="boot-emblem">
         <img
           src={brandLogo}
-          alt="PaieMaroc — Gestion des Ressources Humaines"
+          alt="Radex Paie & RH — Gestion des Ressources Humaines"
         />
       </div>
-      <div className="boot-progress" aria-label="Chargement de PaieMaroc">
+      <div className="boot-progress" aria-label="Chargement de Radex Paie & RH">
         <i />
       </div>
       <div className="boot-stages">
@@ -858,7 +856,7 @@ function AuthScreen({
             </li>
           </ul>
         </div>
-        <small>PaieMaroc · logiciel libre pour les employeurs marocains</small>
+        <small>Radex Paie & RH · logiciel libre pour les employeurs marocains</small>
       </section>
       <main className="auth-main">
         <form className="auth-card" onSubmit={submit}>
@@ -921,7 +919,7 @@ function AuthScreen({
           <div className="secure-note">
             <Icon name="lock" size={15} />
             <span>
-              <strong>Protection locale</strong>PaieMaroc ne transmet jamais
+              <strong>Protection locale</strong>Radex Paie & RH ne transmet jamais
               votre mot de passe.
             </span>
           </div>
@@ -1250,7 +1248,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       <main className="app-main">
         <header className="topbar">
           <div className="workspace-title">
-            <span>PM/{String(activeIndex).padStart(2, "0")}</span>
+            <span>RX/{String(activeIndex).padStart(2, "0")}</span>
             <strong>{activeLabel}</strong>
             <small>Gestion de paie marocaine</small>
           </div>
@@ -1782,6 +1780,7 @@ function PayrollPage({
               >
                 {showLivre ? "Masquer le Livre de paie" : "Livre de paie (Art. 370)"}
               </button>
+              <PayslipExportActions period={active} notify={notify} disabled={!batch.rows.length} />
             </div>
           </section>
           {showLivre && (
@@ -1792,9 +1791,7 @@ function PayrollPage({
                   <p>Ventilation par salarié et rubriques Sage 100 Paie & RH ({batch.rulesVersion}) · Édition en MAD.</p>
                 </div>
                 <div className="table-actions">
-                  <button className="button secondary" onClick={() => window.print()}>
-                    Imprimer le Livre de paie
-                  </button>
+                  <LivreExportActions period={active} notify={notify} disabled={!batch.rows.length} />
                 </div>
               </div>
               <div className="table-scroll">
@@ -2032,21 +2029,11 @@ function PayrollPage({
           period={active}
           rulesVersion={batch.rulesVersion}
           close={() => setPayslipRow(null)}
+          notify={notify}
         />
       )}
     </>
   );
-}
-
-function printPayslip() {
-  const body = document.body;
-  const cleanup = () => {
-    body.classList.remove("printing-payslip");
-    window.removeEventListener("afterprint", cleanup);
-  };
-  body.classList.add("printing-payslip");
-  window.addEventListener("afterprint", cleanup);
-  window.print();
 }
 
 async function loadPayslipCompany(): Promise<PayslipCompany> {
@@ -2065,11 +2052,13 @@ function PayslipDialog({
   period,
   rulesVersion,
   close,
+  notify,
 }: {
   row: Row;
   period: string;
   rulesVersion: string;
   close: () => void;
+  notify: (value: string) => void;
 }) {
   const e = row.employee;
   return (
@@ -2090,9 +2079,7 @@ function PayslipDialog({
           <button type="button" className="button secondary" onClick={close}>
             Fermer
           </button>
-          <button type="button" className="button primary" onClick={() => printPayslip()}>
-            Imprimer / PDF
-          </button>
+          <PayslipExportActions period={period} employeeIds={[e.id]} notify={notify} />
         </div>
       </div>
     </div>
@@ -2301,7 +2288,7 @@ export function SitesPage({
               <span>
                 <strong>{s.name} {s.isLocal && <em>Local</em>}</strong>
                 <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || "Local uniquement"}</small>
-                <small>Statut : {s.lastSyncStatus || "jamais"} {s.lastSyncAt ? `(${s.lastSyncAt})` : ""}</small>
+                <small>Synchro : {siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
               </span>
               {!s.isLocal && s.syncEndpoint && (
                 <button
@@ -3257,7 +3244,7 @@ function AttendancePage({
                           .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
                           .map((p) => (
                             <span key={p.id} className="badge neutral">
-                              {p.direction === "entry" ? "Entrée" : p.direction === "exit" ? "Sortie" : "À qualifier"} · {p.occurredAt.slice(11, 16)} ({p.source})
+                              {p.direction === "entry" ? "Entrée" : p.direction === "exit" ? "Sortie" : "À qualifier"} · {p.occurredAt.slice(11, 16)} ({punchSourceLabel(p.source)})
                             </span>
                           ))}
                       </div>
@@ -3463,6 +3450,7 @@ function AttendancePage({
                 {isAdmin && holiday.kind === "company" && <button className="icon-button" onClick={() => removeHoliday(holiday.date)} aria-label={`Supprimer ${holiday.name}`}><Icon name="trash" /></button>}
               </article>
             ))}
+            {holidays.length === 0 && <div className="empty-table">Aucun jour férié ni jour spécial ce mois-ci.</div>}
           </section>
           <form className="panel holiday-form pm-side-form" onSubmit={saveHoliday}>
             <span className="eyebrow">RÈGLE EXCEPTIONNELLE</span><h2>Ajouter un jour spécial</h2>
@@ -3639,6 +3627,23 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
   );
 }
 
+/** Site sync status stored by the backend ("never", "ok (12 enregistrements)", "error: …") in French. */
+export function siteSyncLabel(value: string | undefined) {
+  if (!value || value === "never") return "jamais synchronisé";
+  if (value.startsWith("ok")) return `réussie${value.slice(2)}`;
+  if (value.startsWith("error:")) return `échec — ${value.slice(6).trim()}`;
+  return value;
+}
+
+function displayDateTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("fr-MA");
+}
+
+function punchSourceLabel(value: string) {
+  return ({ device: "pointeuse", manual: "saisie manuelle" } as Record<string, string>)[value] || value;
+}
+
 function verificationLabel(value: string) {
 
   return ({ face: "Visage", fingerprint: "Empreinte", card: "Badge", password: "Code", manual: "Manuel", other: "Autre" } as Record<string, string>)[value] || value;
@@ -3741,7 +3746,7 @@ function DevicesPage({
           <h1>Pointeuses ZKTeco</h1>
           <p>
             Connectez plusieurs terminaux sans copier les empreintes ni les
-            visages dans PaieMaroc.
+            visages dans Radex Paie & RH.
           </p>
         </div>
         <button
@@ -3798,6 +3803,9 @@ function DevicesPage({
               <b>{device.linkedUsers} lié(s)</b>
             </button>
           ))}
+          {devices.length === 0 && (
+            <div className="empty-table">Aucune pointeuse configurée. Renseignez le formulaire pour ajouter la première.</div>
+          )}
         </section>
         <form className="panel device-form" onSubmit={save}>
           <span className="eyebrow">CONFIGURATION</span>
@@ -3832,7 +3840,7 @@ function DevicesPage({
                   transport: value as Device["transport"],
                 })
               }
-              hint="Le tunnel reste interne à PaieMaroc"
+              hint="Le tunnel reste interne à Radex Paie & RH"
             >
               <option value="lan">Réseau local direct</option>
               <option value="wireguard">WireGuard espace utilisateur</option>
@@ -4186,7 +4194,7 @@ function PointerConnectivityPanel({
       <div className="pointer-paths">
         <article>
           <b>01</b><Icon name="device" />
-          <span><strong>Standalone</strong><small>PaieMaroc appelle la pointeuse. Aucun port entrant à ouvrir.</small></span>
+          <span><strong>Standalone</strong><small>Radex Paie & RH appelle la pointeuse. Aucun port entrant à ouvrir.</small></span>
         </article>
         <article>
           <b>02</b><Icon name="send" />
@@ -4194,7 +4202,7 @@ function PointerConnectivityPanel({
         </article>
         <article>
           <b>03</b><Icon name="lock" />
-          <span><strong>Site derrière NAT</strong><small>WireGuard fonctionne dans PaieMaroc, uniquement vers les plages définies.</small></span>
+          <span><strong>Site derrière NAT</strong><small>WireGuard fonctionne dans Radex Paie & RH, uniquement vers les plages définies.</small></span>
         </article>
       </div>
 
@@ -4251,7 +4259,7 @@ function PointerConnectivityPanel({
                 <button type="button" className="button secondary" onClick={importConfiguration} disabled={!importText.trim()}>Analyser et remplir</button>
               </div>
               <div className="pointer-grid wireguard-grid">
-                <TextField label="Adresse privée PaieMaroc" value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} placeholder="10.77.0.2/32" />
+                <TextField label="Adresse privée Radex Paie & RH" value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} placeholder="10.77.0.2/32" />
                 <TextField label="[Interface] PrivateKey" type="password" value={draft.wireGuard.privateKey || ""} set={(privateKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, privateKey } })} required={!status?.config.wireGuard.hasPrivateKey} autoComplete="new-password" hint={status?.config.wireGuard.hasPrivateKey ? "Laisser vide pour conserver la clé protégée" : "Clé privée de cette application"} />
                 <TextField label="[Peer] PublicKey" value={draft.wireGuard.peerPublicKey} set={(peerPublicKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, peerPublicKey } })} hint="Clé publique de la passerelle distante" />
                 <TextField label="Passerelle WireGuard · [Peer] Endpoint" value={draft.wireGuard.endpoint} set={(endpoint) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, endpoint } })} placeholder="vpn.societe.ma:51820" hint="Nom DNS ou adresse IP — résolution automatique au démarrage" />
@@ -4259,7 +4267,7 @@ function PointerConnectivityPanel({
                 <TextField label="Clé prépartagée (optionnelle)" type="password" value={draft.wireGuard.presharedKey || ""} set={(presharedKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, presharedKey } })} required={false} autoComplete="new-password" />
               </div>
               <div className="wireguard-identity">
-                <div><small>CLÉ PUBLIQUE LOCALE À COPIER SUR LA PASSERELLE</small><strong>{localPublicKey || "Générez d’abord l’identité PaieMaroc"}</strong></div>
+                <div><small>CLÉ PUBLIQUE LOCALE À COPIER SUR LA PASSERELLE</small><strong>{localPublicKey || "Générez d’abord l’identité Radex Paie & RH"}</strong></div>
                 <button type="button" className="button secondary" onClick={generateIdentity}>Générer l’identité</button>
               </div>
               <div className="pointer-grid compact-network-grid">
@@ -4906,9 +4914,11 @@ function TextField({
           max={max}
           step={step}
         />
-        <span className="control-stamp" aria-hidden="true">
-          {readOnly ? "LIÉ" : type === "month" ? "MOIS" : "PM"}
-        </span>
+        {(readOnly || type === "month") && (
+          <span className="control-stamp" aria-hidden="true">
+            {readOnly ? "LIÉ" : "MOIS"}
+          </span>
+        )}
       </span>
       {error && (
         <small className="field-error" id={errorID}>
@@ -5016,7 +5026,7 @@ function DialogHead({
         <span className="eyebrow">{eyebrow}</span>
         <h2>{title}</h2>
       </div>
-      <button type="button" onClick={close}>
+      <button type="button" onClick={close} aria-label="Fermer la fenêtre" data-dialog-close>
         ×
       </button>
     </div>
@@ -5141,7 +5151,7 @@ function CNSSWorkbench({
             <div>
               <strong>Le fichier source reste intact</strong>
               <small>
-                En cas d’erreur, PaieMaroc supprime automatiquement la sortie
+                En cas d’erreur, Radex Paie & RH supprime automatiquement la sortie
                 incomplète.
               </small>
             </div>
@@ -5236,7 +5246,7 @@ function Brand({ light = false }: { light?: boolean }) {
     <div className={`brand ${light ? "light" : ""}`}>
       <img
         src={light ? whiteBrandLogo : brandLogo}
-        alt="PaieMaroc — Gestion des Ressources Humaines"
+        alt="Radex Paie & RH — Gestion des Ressources Humaines"
       />
     </div>
   );
@@ -5246,7 +5256,7 @@ function CenteredError({ message }: { message: string }) {
   return (
     <div className="boot error">
       <Brand />
-      <h1>Impossible d’ouvrir PaieMaroc</h1>
+      <h1>Impossible d’ouvrir Radex Paie & RH</h1>
       <p>{message}</p>
     </div>
   );

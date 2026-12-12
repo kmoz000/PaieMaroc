@@ -33,7 +33,7 @@ SOFTWARE.
 The optional userspace-only tunnel in `internal/pointerservice` uses
 [wireguard-go](https://git.zx2c4.com/wireguard-go), copyright WireGuard LLC.
 The project is distributed under the MIT License. Its full license text is
-available with the source module and at the upstream repository. PaieMaroc
+available with the source module and at the upstream repository. Radex Paie & RH
 does not install or load a kernel WireGuard driver.
 
 ## gVisor netstack
@@ -59,3 +59,13 @@ Document rendering and signing on the signature page use
 [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0) and
 [html2canvas](https://github.com/niklasvh/html2canvas) (MIT). All processing
 is local to the embedded webview.
+
+## go-pdf/fpdf, golang.org/x/image
+
+HR documents and payslips are generated as PDF in `internal/hrdocs` with
+[go-pdf/fpdf](https://codeberg.org/go-pdf/fpdf) (MIT License, copyright The
+Go-PDF authors, derived from gofpdf by Kurt Jung). Text uses the PDF base-14
+fonts (Helvetica, Times, Courier) in Windows-1252 encoding, so no font file is
+embedded. Logos are resized with [golang.org/x/image](https://pkg.go.dev/golang.org/x/image)
+(BSD-3-Clause, copyright The Go Authors). Full license texts are available with
+the source modules.

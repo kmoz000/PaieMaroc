@@ -523,10 +523,74 @@ export namespace hrdocs {
 	        this.html = source["html"];
 	    }
 	}
+	export class Letterhead {
+	    logoPng: string;
+	    logoPosition: string;
+	    tagline: string;
+	    legalForm: string;
+	    capital: string;
+	    phone: string;
+	    email: string;
+	    website: string;
+	    footerLine: string;
+	    hideFooter: boolean;
+	    onPayslips: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Letterhead(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.logoPng = source["logoPng"];
+	        this.logoPosition = source["logoPosition"];
+	        this.tagline = source["tagline"];
+	        this.legalForm = source["legalForm"];
+	        this.capital = source["capital"];
+	        this.phone = source["phone"];
+	        this.email = source["email"];
+	        this.website = source["website"];
+	        this.footerLine = source["footerLine"];
+	        this.hideFooter = source["hideFooter"];
+	        this.onPayslips = source["onPayslips"];
+	    }
+	}
+	export class PageSetup {
+	    marginTop: number;
+	    marginRight: number;
+	    marginBottom: number;
+	    marginLeft: number;
+	    landscape: boolean;
+	    hideHeader: boolean;
+	    hideFooter: boolean;
+	    fontFamily: string;
+	    fontSize: number;
+	    lineHeight: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PageSetup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.marginTop = source["marginTop"];
+	        this.marginRight = source["marginRight"];
+	        this.marginBottom = source["marginBottom"];
+	        this.marginLeft = source["marginLeft"];
+	        this.landscape = source["landscape"];
+	        this.hideHeader = source["hideHeader"];
+	        this.hideFooter = source["hideFooter"];
+	        this.fontFamily = source["fontFamily"];
+	        this.fontSize = source["fontSize"];
+	        this.lineHeight = source["lineHeight"];
+	    }
+	}
 	export class Placeholder {
 	    key: string;
 	    label: string;
 	    example: string;
+	    category: string;
+	    block: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Placeholder(source);
@@ -537,6 +601,8 @@ export namespace hrdocs {
 	        this.key = source["key"];
 	        this.label = source["label"];
 	        this.example = source["example"];
+	        this.category = source["category"];
+	        this.block = source["block"];
 	    }
 	}
 	export class STCInput {
@@ -605,6 +671,8 @@ export namespace hrdocs {
 	    id: string;
 	    title: string;
 	    body: string;
+	    format: string;
+	    page: PageSetup;
 	    needsExitDate: boolean;
 	    builtin: boolean;
 	    modified: boolean;
@@ -618,9 +686,45 @@ export namespace hrdocs {
 	        this.id = source["id"];
 	        this.title = source["title"];
 	        this.body = source["body"];
+	        this.format = source["format"];
+	        this.page = this.convertValues(source["page"], PageSetup);
 	        this.needsExitDate = source["needsExitDate"];
 	        this.builtin = source["builtin"];
 	        this.modified = source["modified"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TemplateIssue {
+	    placeholder?: string;
+	    message: string;
+	    warning?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TemplateIssue(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.placeholder = source["placeholder"];
+	        this.message = source["message"];
+	        this.warning = source["warning"];
 	    }
 	}
 
@@ -827,6 +931,7 @@ export namespace main {
 	export class DocumentTemplateCatalog {
 	    templates: hrdocs.Template[];
 	    placeholders: hrdocs.Placeholder[];
+	    fonts: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new DocumentTemplateCatalog(source);
@@ -836,6 +941,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.templates = this.convertValues(source["templates"], hrdocs.Template);
 	        this.placeholders = this.convertValues(source["placeholders"], hrdocs.Placeholder);
+	        this.fonts = source["fonts"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1015,6 +1121,56 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class PDFFile {
+	    name: string;
+	    title: string;
+	    pdfBase64: string;
+	    pages: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PDFFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.title = source["title"];
+	        this.pdfBase64 = source["pdfBase64"];
+	        this.pages = source["pages"];
+	    }
+	}
+	export class PayslipExportRequest {
+	    period: string;
+	    employeeIds: string[];
+	    zip: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayslipExportRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.period = source["period"];
+	        this.employeeIds = source["employeeIds"];
+	        this.zip = source["zip"];
+	    }
+	}
+	export class PrintOptions {
+	    printer: string;
+	    copies: number;
+	    pageImages: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PrintOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.printer = source["printer"];
+	        this.copies = source["copies"];
+	        this.pageImages = source["pageImages"];
+	    }
 	}
 	export class PrinterState {
 	    printers: printing.Printer[];
@@ -1283,6 +1439,18 @@ export namespace main {
 	    }
 	}
 	
+	export class SavedFile {
+	    path: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	    }
+	}
 	export class SignedDocumentResult {
 	    path: string;
 	
@@ -2511,6 +2679,46 @@ export namespace store {
 	        this.sites = this.convertValues(source["sites"], Site);
 	        this.employees = this.convertValues(source["employees"], payroll.Employee);
 	        this.navette = this.convertValues(source["navette"], NavetteEntry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TemplateVersion {
+	    savedAt: string;
+	    author: string;
+	    title: string;
+	    body: string;
+	    format: string;
+	    page: hrdocs.PageSetup;
+	
+	    static createFrom(source: any = {}) {
+	        return new TemplateVersion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.savedAt = source["savedAt"];
+	        this.author = source["author"];
+	        this.title = source["title"];
+	        this.body = source["body"];
+	        this.format = source["format"];
+	        this.page = this.convertValues(source["page"], hrdocs.PageSetup);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

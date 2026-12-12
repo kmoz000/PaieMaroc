@@ -1,5 +1,5 @@
 // Package pgserver installs, starts and supervises the PostgreSQL server that
-// ships with PaieMaroc. The server listens on localhost only and keeps running
+// ships with Radex Paie & RH. The server listens on localhost only and keeps running
 // in the background as an OS service (launchd agent on macOS, Windows service
 // or per-user autostart on Windows) so the desktop app connects to it with pgx.
 package pgserver
@@ -24,16 +24,19 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/ulikunitz/xz"
 )
 
 // Version is the bundled PostgreSQL build (zonky embedded-postgres-binaries).
 const Version = "17.12.0"
 
-// DefaultPort is the localhost port reserved for PaieMaroc's PostgreSQL.
+// DefaultPort is the localhost port reserved for the application's PostgreSQL.
 const DefaultPort = 54329
 
 // User is the superuser created by initdb; Database is the payroll database.
+// Both keep their pre-rename names: they live inside existing clusters and
+// are never shown to users.
 const (
 	User     = "paiemaroc"
 	Database = "paiemaroc"
@@ -53,6 +56,11 @@ type Config struct {
 	Mode Mode
 	// Log receives progress lines; may be nil.
 	Log func(string)
+	// Service names the launchd agent (macOS) or Windows service supervising
+	// the cluster; "" means the current name (LaunchAgentLabel / ServiceName).
+	// Installations still running on their pre-rename folder pass the legacy
+	// name so that one cluster never has two supervisors.
+	Service string
 }
 
 // Mode is the supervision strategy.
@@ -69,6 +77,24 @@ type Credentials struct {
 	Password string `json:"password"`
 	Port     int    `json:"port"`
 	Version  string `json:"version"`
+}
+
+// Names of the OS services supervising the cluster, current and pre-rename.
+const (
+	LaunchAgentLabel       = "ma.radex.paierh.postgres"
+	LegacyLaunchAgentLabel = "ma.paiemaroc.postgres"
+	ServiceName            = "RadexPaieRHDB"
+	LegacyServiceName      = "PaieMarocDB"
+)
+
+func (server *Server) serviceName() string {
+	if server.cfg.Service != "" {
+		return server.cfg.Service
+	}
+	if runtime.GOOS == "windows" {
+		return ServiceName
+	}
+	return LaunchAgentLabel
 }
 
 // Server is a running, reachable cluster.
@@ -129,7 +155,7 @@ func (server *Server) DSN(database string) string {
 func DSN(creds Credentials, database string) string {
 	u := url.URL{Scheme: "postgres", User: url.UserPassword(creds.User, creds.Password),
 		Host: "127.0.0.1:" + strconv.Itoa(creds.Port), Path: "/" + database}
-	u.RawQuery = "sslmode=disable&application_name=PaieMaroc"
+	u.RawQuery = "sslmode=disable&application_name=RadexPaieRH"
 	return u.String()
 }
 
@@ -242,10 +268,10 @@ func ArchiveName(goos, goarch string) string {
 
 // FindArchive looks for the bundled archive next to the executable
 // (Windows: postgres\, macOS: Contents/Resources/postgres/, Debian package:
-// /usr/lib/paie-maroc/postgres/) or at
-// $PAIEMAROC_PG_ARCHIVE.
+// /usr/lib/radex-paierh/postgres/, or /usr/lib/paie-maroc/postgres/ for the
+// pre-rename package) or at $RADEXPAIERH_PG_ARCHIVE / $PAIEMAROC_PG_ARCHIVE.
 func FindArchive() string {
-	if env := strings.TrimSpace(os.Getenv("PAIEMAROC_PG_ARCHIVE")); env != "" {
+	if env := brand.Env("PG_ARCHIVE"); env != "" {
 		return env
 	}
 	exe, err := os.Executable()
@@ -263,6 +289,7 @@ func findArchiveNear(dir, name string) string {
 	for _, candidate := range []string{
 		filepath.Join(dir, "postgres", name),
 		filepath.Join(dir, "..", "Resources", "postgres", name),
+		filepath.Join("/usr/lib/radex-paierh/postgres", name),
 		filepath.Join("/usr/lib/paie-maroc/postgres", name),
 	} {
 		if _, err := os.Stat(candidate); err == nil {
@@ -363,7 +390,7 @@ func (server *Server) initCluster(ctx context.Context) error {
 		return fmt.Errorf("pgserver: initdb: %w\n%s", err, tail(out, 800))
 	}
 	// Localhost only, modest memory for a desktop.
-	conf := fmt.Sprintf("\n# PaieMaroc\nlisten_addresses = 'localhost'\nport = %d\nshared_buffers = 64MB\nmax_connections = 40\n"+
+	conf := fmt.Sprintf("\n# Radex Paie & RH\nlisten_addresses = 'localhost'\nport = %d\nshared_buffers = 64MB\nmax_connections = 40\n"+
 		"logging_collector = on\nlog_directory = 'log'\nlog_filename = 'postgresql-%%a.log'\nlog_truncate_on_rotation = on\n", server.cfg.Port)
 	file, err := os.OpenFile(filepath.Join(server.data, "postgresql.conf"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -459,7 +486,7 @@ func (server *Server) ensureDatabase(ctx context.Context, name string) error {
 // start leaves the postmaster holding inherited handles, and on Windows a pipe
 // would keep Wait blocked for as long as the server runs.
 func (server *Server) run(ctx context.Context, name string, args ...string) (string, error) {
-	output, err := os.CreateTemp("", "paiemaroc-pg-*.log")
+	output, err := os.CreateTemp("", "radexpaierh-pg-*.log")
 	if err != nil {
 		return "", err
 	}

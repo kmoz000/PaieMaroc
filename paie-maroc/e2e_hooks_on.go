@@ -36,6 +36,19 @@ func postgresPort() int {
 
 func startHidden() bool { return os.Getenv("PAIEMAROC_E2E_SHOW_WINDOW") != "1" }
 
+// userConfigDir is <PAIEMAROC_E2E_CONFIG_DIR> when set, so that the
+// data-folder migration runs on a sandbox and never on the real folder.
+func userConfigDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_CONFIG_DIR")); dir != "" {
+		return dir, nil
+	}
+	return os.UserConfigDir()
+}
+
+// migrationAllowed: e2e builds carry a release version, so they migrate only
+// a sandbox config dir, never the real <config>/PaieMaroc.
+func migrationAllowed() bool { return strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_CONFIG_DIR")) != "" }
+
 // e2eDialogAnswer pops <PAIEMAROC_E2E_DIALOG_DIR>/<name> (one path written by
 // the test before calling a binding). Missing file = no prepared answer.
 func e2eDialogAnswer(name string) (string, bool) {

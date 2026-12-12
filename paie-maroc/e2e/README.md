@@ -1,9 +1,9 @@
-# PaieMaroc end-to-end suite (local only)
+# Radex Paie & RH end-to-end suite (local only)
 
 Full-stack tests on this Mac: the real Go backend, a fresh bundled PostgreSQL
 17 cluster per instance, the React UI driven in headless Chrome, the sync relay
 Worker run locally, and a fake update server. Nothing touches
-`~/Library/Application Support/PaieMaroc`, the launchd service or the network.
+`~/Library/Application Support/PaieMaroc` (or `RadexPaieRH`), the launchd service or the network.
 
 ## Run
 
@@ -53,6 +53,7 @@ adds test-only hooks, all driven by environment variables:
 | `PAIEMAROC_E2E_DIALOG_DIR` | file dialogs answer without a human: `next-save` / `next-open` files hold the next answer; saves default to `<dir>/<default file name>` |
 | `PAIEMAROC_E2E_UPDATE_URL`, `PAIEMAROC_E2E_UPDATE_PUBKEY` | update bucket and public key (default: a closed local port, so no real check) |
 | `PAIEMAROC_E2E_SHOW_WINDOW=1` | show the native window (hidden by default) |
+| `PAIEMAROC_E2E_CONFIG_DIR` | replaces the user configuration directory, so the data-folder migration (`<config>/PaieMaroc` → `<config>/RadexPaieRH`, spec 60) runs on a sandbox; the harness sets it with `startInstance(name, { configDir })` and clears the data-dir override |
 
 Release builds never contain these overrides: the updater still uses the
 embedded key and `https://updates.valorisystems.com/`.
@@ -69,7 +70,9 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/10-core.test.mjs` | first run, company, sites, restricted user (server-side checks), employees (form, validation, CSV), payroll month (variables, net→brut, navette, payslip/print, close/reopen/copy), every export format, HR documents/templates/STC, dashboard totals, settings pages without console errors |
 | `specs/20-backup-migration.test.mjs` | SQLite → PostgreSQL import at first start, `.paiebak` backup and restore (UI), legacy `.db` restore |
 | `specs/30-sync.test.mjs` | relay group, 3-use join token, two-way sync (employees, settings, navette, monthly variables), revocation |
+| `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
+| `specs/60-rebrand-migration.test.mjs` | a pre-rename `<config>/PaieMaroc` (cluster left running) is moved to `<config>/RadexPaieRH` on start; login, employee count and an edited record survive |
 
 Known noise ignored by the console check: the Wails dev overlay error
 `Cannot read properties of null (reading 'nodes')`.

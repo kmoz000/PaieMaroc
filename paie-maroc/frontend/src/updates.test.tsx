@@ -8,7 +8,7 @@ describe("updates", () => {
   it("describes each updater state in French", () => {
     expect(describeUpdate({ ...base, enabled: false, reason: "Version de développement" })).toBe("Version de développement");
     expect(describeUpdate({ ...base, state: "ready", availableVersion: "1.1.0" })).toContain("1.1.0 prête");
-    expect(describeUpdate({ ...base, state: "uptodate" })).toBe("PaieMaroc est à jour.");
+    expect(describeUpdate({ ...base, state: "uptodate" })).toBe("Radex Paie & RH est à jour.");
     expect(describeUpdate({ ...base, state: "stale" })).toContain("périmées");
     expect(describeUpdate({ ...base, state: "error", error: "hors ligne" })).toContain("hors ligne");
     expect(formatCheckDate(undefined)).toBe("jamais");
@@ -81,7 +81,7 @@ describe("silent updates and MSIX", () => {
   it("leaves MSIX updates to Windows", () => {
     const managed: UpdateStatus = {
       ...base, enabled: false, mode: "managed", state: "disabled", currentVersion: "1.2.3",
-      reason: "Mises à jour gérées par Windows (App Installer) : PaieMaroc est installé en paquet MSIX.",
+      reason: "Mises à jour gérées par Windows (App Installer) : Radex Paie & RH est installé en paquet MSIX.",
     };
     expect(isManagedByWindows(managed)).toBe(true);
     render(<UpdatesPanelView status={managed} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);

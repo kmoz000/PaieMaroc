@@ -17,7 +17,7 @@ Vérifiez la branche principale, puis poussez un tag annoté :
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v0.1.0 -m "PaieMaroc 0.1.0"
+git tag -a v0.1.0 -m "Radex Paie & RH 0.1.0"
 git push origin v0.1.0
 ```
 

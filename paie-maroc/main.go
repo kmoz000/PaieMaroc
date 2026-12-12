@@ -4,6 +4,7 @@ import (
 	"embed"
 	"runtime"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -16,9 +17,15 @@ import (
 var assets embed.FS
 
 func main() {
+	// Move the pre-rename data folder first: the updater state lives in it.
+	prepareDataDir()
 	// Swap in a staged update (or roll back a broken one) before anything
 	// else runs, in particular before the database opens.
 	if applyUpdateAtLaunch() {
+		return
+	}
+	// Pre-rename installations take the new name once proven healthy.
+	if rebrandInstallAtLaunch() {
 		return
 	}
 	app := NewApp()
@@ -34,7 +41,7 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:       "PaieMaroc — Paie, CNSS et virements",
+		Title:       brand.DisplayName + " — Paie, CNSS et virements",
 		Width:       1440,
 		Height:      920,
 		MinWidth:    1120,

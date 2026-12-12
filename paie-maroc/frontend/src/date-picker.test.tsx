@@ -4,7 +4,7 @@ import {useState} from "react";
 import {describe, expect, it} from "vitest";
 import {DateField, MonthField, formatDateInput, parseDateInput, parseMonthInput} from "./date-picker";
 
-describe("PaieMaroc date picker", () => {
+describe("Radex Paie & RH date picker", () => {
   it("parses fast Moroccan date input without timezone conversion", () => {
     expect(parseDateInput("10/10/2026")).toBe("2026-10-10");
     expect(parseDateInput("10102026")).toBe("2026-10-10");

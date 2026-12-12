@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"os"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -20,6 +21,13 @@ func updatePublicKey() string { return updater.PublicKey }
 func postgresPort() int { return 0 }
 
 func startHidden() bool { return false }
+
+// userConfigDir is where the per-user data folder lives.
+func userConfigDir() (string, error) { return os.UserConfigDir() }
+
+// migrationAllowed: release builds migrate the pre-rename data folder;
+// development builds (wails dev, go test) never do.
+func migrationAllowed() bool { return version != updater.DevVersion }
 
 func saveFileDialog(ctx context.Context, options runtime.SaveDialogOptions) (string, error) {
 	return runtime.SaveFileDialog(ctx, options)

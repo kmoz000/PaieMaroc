@@ -17,8 +17,8 @@ func (app *App) BackupDatabase() (string, error) {
 	}
 	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
 		Title:           "Sauvegarder la base de paie",
-		DefaultFilename: "PaieMaroc-sauvegarde-" + time.Now().Format("2006-01-02") + store.BackupExtension,
-		Filters:         []runtime.FileFilter{{DisplayName: "Sauvegarde PaieMaroc (*" + store.BackupExtension + ")", Pattern: "*" + store.BackupExtension}},
+		DefaultFilename: "RadexPaieRH-sauvegarde-" + time.Now().Format("2006-01-02") + store.BackupExtension,
+		Filters:         []runtime.FileFilter{{DisplayName: "Sauvegarde Radex Paie & RH (*" + store.BackupExtension + ")", Pattern: "*" + store.BackupExtension}},
 	})
 	if err != nil {
 		return "", fmt.Errorf("ouverture du dialogue: %w", err)
@@ -44,10 +44,10 @@ func (app *App) ChooseBackupToRestore() (BackupCandidate, error) {
 		return BackupCandidate{}, err
 	}
 	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
-		Title: "Choisir une sauvegarde PaieMaroc",
+		Title: "Choisir une sauvegarde Radex Paie & RH",
 		// New dumps and SQLite-era .db backups are both accepted.
 		Filters: []runtime.FileFilter{{
-			DisplayName: "Sauvegarde PaieMaroc (*" + store.BackupExtension + ", *.db)",
+			DisplayName: "Sauvegarde Radex Paie & RH (*" + store.BackupExtension + ", *.db)",
 			Pattern:     "*" + store.BackupExtension + ";*.db",
 		}},
 	})

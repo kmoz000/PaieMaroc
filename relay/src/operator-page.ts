@@ -41,11 +41,11 @@ if (sessionStorage.getItem("op")) load();
 
 export function operatorPage(): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Relais PaieMaroc — opérateur</title>
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Relais Radex Paie &amp; RH — opérateur</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style nonce="${nonce}">body{font:14px system-ui,sans-serif;margin:24px;color:#1f2933}table{border-collapse:collapse;width:100%}
 td,th{border-bottom:1px solid #e4e7eb;padding:6px;text-align:left;vertical-align:top}#error{color:#b42318}code{font-size:12px}</style></head>
-<body><h1>Relais PaieMaroc</h1><form id="login"><input id="token" type="password" placeholder="Jeton opérateur" autocomplete="off">
+<body><h1>Relais Radex Paie &amp; RH</h1><form id="login"><input id="token" type="password" placeholder="Jeton opérateur" autocomplete="off">
 <button>Connexion</button></form><p id="stats"></p><p id="error"></p>
 <table><thead><tr><th>Salle</th><th>Actifs / attente / révoqués</th><th>Vu</th><th>Volume</th><th>Débit &amp; jetons</th><th>Sauvegarde premium</th><th>État</th></tr></thead>
 <tbody id="rooms"></tbody></table><script nonce="${nonce}">${SCRIPT}</script></body></html>`;

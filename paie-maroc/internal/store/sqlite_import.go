@@ -21,7 +21,7 @@ type ImportReport struct {
 	DurationMS int64            `json:"durationMs"`
 }
 
-// ImportSQLite copies a SQLite-era PaieMaroc database into PostgreSQL. It only
+// ImportSQLite copies a SQLite-era database into PostgreSQL. It only
 // runs on a database without data (ErrNotEmpty otherwise) and is all or
 // nothing: one transaction, the SQLite file is opened read-only.
 func (store *Store) ImportSQLite(ctx context.Context, sqlitePath string) (ImportReport, error) {
@@ -74,7 +74,7 @@ func inspectSQLite(ctx context.Context, path string) (BackupInfo, error) {
 		return BackupInfo{}, errNotABackup
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(period), '') FROM payroll_periods`).Scan(&info.Periods, &info.LastMonth); err != nil {
-		return BackupInfo{}, errors.New("sauvegarde PaieMaroc incomplète (périodes manquantes)")
+		return BackupInfo{}, errors.New("sauvegarde Radex Paie & RH incomplète (périodes manquantes)")
 	}
 	var integrity string
 	if err := db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&integrity); err != nil || integrity != "ok" {

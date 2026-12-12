@@ -1,0 +1,215 @@
+package hrdocs
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"html"
+	"image"
+	"image/draw"
+	_ "image/jpeg" // logo uploads
+	"image/png"
+	"strings"
+
+	xdraw "golang.org/x/image/draw"
+)
+
+// Letterhead is the company « en-tête » printed on HR documents (and on
+// payslips when OnPayslips is set). It is stored apart from the company
+// settings (app_settings key "letterhead") because the logo is large.
+type Letterhead struct {
+	LogoPNG      string `json:"logoPng"`      // base64 PNG, normalised by NormalizeLogo
+	LogoPosition string `json:"logoPosition"` // "left" (default) or "center"
+	Tagline      string `json:"tagline"`
+	LegalForm    string `json:"legalForm"` // SARL, SA, SARL AU…
+	Capital      string `json:"capital"`   // free text or amount in dirhams
+	Phone        string `json:"phone"`
+	Email        string `json:"email"`
+	Website      string `json:"website"`
+	FooterLine   string `json:"footerLine"` // empty = built from the company identifiers
+	HideFooter   bool   `json:"hideFooter"`
+	OnPayslips   bool   `json:"onPayslips"`
+}
+
+const (
+	maxLogoUploadBytes = 2 << 20 // 2 MB before normalisation
+	maxLogoPixels      = 600     // longest side after normalisation
+)
+
+// Validate checks the text fields of the letterhead.
+func (l Letterhead) Validate() error {
+	for label, value := range map[string]string{"Le slogan": l.Tagline, "La forme juridique": l.LegalForm, "Le capital": l.Capital,
+		"Le téléphone": l.Phone, "L'e-mail": l.Email, "Le site web": l.Website} {
+		if len([]rune(value)) > 120 {
+			return fmt.Errorf("%s est trop long (120 caractères maximum)", label)
+		}
+	}
+	if len([]rune(l.FooterLine)) > 400 {
+		return errors.New("le pied de page est trop long (400 caractères maximum)")
+	}
+	if l.LogoPosition != "" && l.LogoPosition != "left" && l.LogoPosition != "center" {
+		return errors.New("position du logo invalide")
+	}
+	if l.Email != "" && !strings.Contains(l.Email, "@") {
+		return errors.New("adresse e-mail invalide")
+	}
+	if l.LogoPNG != "" {
+		data, err := base64.StdEncoding.DecodeString(l.LogoPNG)
+		if err != nil {
+			return errors.New("logo illisible")
+		}
+		if len(data) > maxImageBytes {
+			return errors.New("logo trop volumineux")
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+			return errors.New("le logo doit être une image PNG")
+		}
+	}
+	return nil
+}
+
+// NormalizeLogo decodes a PNG or JPEG upload (SVG is rasterised by the UI),
+// scales it down to 600 px and re-encodes it as an 8-bit RGBA PNG, a form
+// every PDF reader and the PDF writer accept.
+func NormalizeLogo(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("fichier vide")
+	}
+	if len(data) > maxLogoUploadBytes {
+		return nil, errors.New("logo trop volumineux (2 Mo maximum)")
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("format de logo non reconnu (PNG, JPEG ou SVG)")
+	}
+	if config.Width*config.Height > 40_000_000 {
+		return nil, errors.New("image trop grande")
+	}
+	source, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("lecture du logo: %w", err)
+	}
+	bounds := source.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width == 0 || height == 0 {
+		return nil, errors.New("logo vide")
+	}
+	scale := 1.0
+	if longest := max(width, height); longest > maxLogoPixels {
+		scale = float64(maxLogoPixels) / float64(longest)
+	}
+	target := image.NewNRGBA(image.Rect(0, 0, max(1, int(float64(width)*scale)), max(1, int(float64(height)*scale))))
+	if scale == 1 {
+		draw.Draw(target, target.Bounds(), source, bounds.Min, draw.Src)
+	} else {
+		xdraw.CatmullRom.Scale(target, target.Bounds(), source, bounds, draw.Src, nil)
+	}
+	var out bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.BestCompression}
+	if err := encoder.Encode(&out, target); err != nil {
+		return nil, err
+	}
+	if out.Len() > maxImageBytes {
+		return nil, errors.New("logo trop détaillé : utilisez une image plus simple")
+	}
+	return out.Bytes(), nil
+}
+
+func capitalText(capital string) string {
+	capital = strings.TrimSpace(capital)
+	if capital == "" {
+		return ""
+	}
+	digits := strings.NewReplacer(" ", "", " ", "", ".", "", ",", "").Replace(capital)
+	allDigits := digits != ""
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			allDigits = false
+		}
+	}
+	if allDigits && !strings.ContainsAny(capital, ",.") {
+		var value int64
+		fmt.Sscan(digits, &value)
+		return strings.TrimSuffix(mad(value*100), ",00 MAD") + " MAD"
+	}
+	return capital
+}
+
+// FooterLine builds the legal footer: raison sociale · forme · capital · RC ·
+// IF · ICE · CNSS · patente · adresse (or the custom line when set).
+func FooterLine(c Company, l Letterhead) string {
+	if strings.TrimSpace(l.FooterLine) != "" {
+		return strings.TrimSpace(l.FooterLine)
+	}
+	parts := []string{}
+	add := func(prefix, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			parts = append(parts, prefix+value)
+		}
+	}
+	add("", c.Name)
+	add("", l.LegalForm)
+	add("au capital de ", capitalText(l.Capital))
+	add("RC ", c.RC)
+	add("IF ", c.IF)
+	add("ICE ", c.ICE)
+	add("CNSS ", c.AffiliateCNSS)
+	add("Patente ", c.Patente)
+	address := strings.TrimSpace(c.Address)
+	if c.City != "" {
+		if address != "" {
+			address += ", "
+		}
+		address += c.City
+	}
+	add("", address)
+	return strings.Join(parts, " · ")
+}
+
+func contactLine(l Letterhead) string {
+	parts := []string{}
+	if l.Phone != "" {
+		parts = append(parts, "Tél. "+l.Phone)
+	}
+	if l.Email != "" {
+		parts = append(parts, l.Email)
+	}
+	if l.Website != "" {
+		parts = append(parts, l.Website)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func addressLine(c Company) string {
+	address := strings.TrimSpace(c.Address)
+	if c.City != "" {
+		if address != "" {
+			address += " — "
+		}
+		address += c.City
+	}
+	return address
+}
+
+func letterheadHTML(c Company, l Letterhead) string {
+	align := ""
+	if l.LogoPosition == "center" {
+		align = ` style="text-align:center"`
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="letterhead"` + align + `>`)
+	if l.LogoPNG != "" {
+		b.WriteString(`<img alt="" style="max-height:18mm;max-width:45mm" src="data:image/png;base64,` + l.LogoPNG + `"><br>`)
+	}
+	b.WriteString(`<strong>` + html.EscapeString(c.Name) + `</strong>`)
+	for _, line := range []string{l.Tagline, addressLine(c), contactLine(l)} {
+		if strings.TrimSpace(line) != "" {
+			b.WriteString(`<small>` + html.EscapeString(line) + `</small>`)
+		}
+	}
+	b.WriteString(`</div>`)
+	return b.String()
+}
+
+func encodeBase64(data []byte) string { return base64.StdEncoding.EncodeToString(data) }

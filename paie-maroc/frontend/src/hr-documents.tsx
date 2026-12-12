@@ -1,5 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ComputeSTC, GenerateHRDocument, GetLeaveBalance, ListEmployees } from "../wailsjs/go/main/App";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ComputeSTC,
+  GetLeaveBalance,
+  ListDocumentPrinters,
+  ListEmployees,
+  PrintHRDocument,
+  RenderHRDocumentPDF,
+  SaveHRDocumentPDF,
+} from "../wailsjs/go/main/App";
+import { PDFPages, PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
+import type { PDFFile, PrinterState } from "./document-output";
 import type { Employee } from "./employee-validation";
 import { Input, Select } from "./form-controls";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
@@ -118,7 +128,7 @@ export function filterEmployees(employees: Employee[], query: string) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
-const friendly = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+const friendly = friendlyError;
 
 type STCResult = {
   seniorityYears: number;
@@ -157,9 +167,10 @@ export default function HRDocumentsPage({
   const [preview, setPreview] = useState<STCResult | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [leaveAuto, setLeaveAuto] = useState<number | null>(null);
-  const [doc, setDoc] = useState<{ title: string; html: string } | null>(null);
+  const [doc, setDoc] = useState<PDFFile | null>(null);
   const [busy, setBusy] = useState(false);
-  const frame = useRef<HTMLIFrameElement>(null);
+  const [working, setWorking] = useState("");
+  const [printing, setPrinting] = useState(false);
   const [roster, setRoster] = useState<Employee[] | null>(null);
 
   // Full employee master list (the workspace list is scoped to the active period).
@@ -241,8 +252,8 @@ export default function HRDocumentsPage({
     }
     setBusy(true);
     try {
-      const result = await GenerateHRDocument(toHRDocumentInput(form) as never);
-      setDoc({ title: result.title, html: result.html });
+      const result = (await RenderHRDocumentPDF(toHRDocumentInput(form) as never)) as PDFFile;
+      setDoc(result);
       notify(`${result.title} généré`);
     } catch (error) {
       notify(friendly(error));
@@ -251,12 +262,34 @@ export default function HRDocumentsPage({
     }
   }
 
-  function print() {
-    const win = frame.current?.contentWindow;
-    if (!win) return;
-    win.focus();
-    win.print();
+  async function savePDF() {
+    setWorking("Enregistrement…");
+    try {
+      const saved = await SaveHRDocumentPDF(toHRDocumentInput(form) as never);
+      notify(`PDF enregistré : ${saved.path}`);
+    } catch (error) {
+      if (!isCancelled(error)) notify(friendly(error));
+    } finally {
+      setWorking("");
+    }
   }
+
+  async function printDocument(printer: string, copies: number) {
+    setPrinting(false);
+    setWorking("Envoi à l’imprimante…");
+    try {
+      const input = toHRDocumentInput(form);
+      const options = await printOptionsFor(printer, copies, async () => doc ?? ((await RenderHRDocumentPDF(input as never)) as PDFFile));
+      await PrintHRDocument(input as never, options as never);
+      notify(`Document envoyé à ${printer} (${copies} exemplaire${copies > 1 ? "s" : ""}).`);
+    } catch (error) {
+      notify(friendly(error));
+    } finally {
+      setWorking("");
+    }
+  }
+
+  const loadPrinters = useCallback(() => ListDocumentPrinters() as Promise<PrinterState>, []);
 
   return (
     <div className="hrdocs">
@@ -368,18 +401,32 @@ export default function HRDocumentsPage({
           {doc ? (
             <>
               <header>
-                <h2>{doc.title}</h2>
-                <button type="button" className="button primary" onClick={print}>
-                  Imprimer
-                </button>
+                <h2>
+                  {doc.title}
+                  <small>
+                    {" "}· {doc.pages} page{doc.pages > 1 ? "s" : ""} · A4
+                  </small>
+                </h2>
+                <div className="docout-actions">
+                  <button type="button" className="button secondary" onClick={savePDF} disabled={Boolean(working)}>
+                    Enregistrer en PDF
+                  </button>
+                  <button type="button" className="button primary" onClick={() => setPrinting(true)} disabled={Boolean(working)}>
+                    Imprimer…
+                  </button>
+                </div>
               </header>
-              <iframe ref={frame} title={`Aperçu · ${doc.title}`} srcDoc={doc.html} sandbox="allow-same-origin allow-modals" />
+              {working && <p className="docout-muted" role="status">{working}</p>}
+              <PDFPages file={doc} label={doc.title} />
             </>
           ) : (
             <p className="hrdocs-placeholder">Renseignez le formulaire puis cliquez sur « Générer » pour afficher l’aperçu A4.</p>
           )}
         </section>
       </div>
+      {printing && (
+        <PrintDialog title={`Imprimer · ${doc?.title ?? "document"}`} load={loadPrinters} close={() => setPrinting(false)} confirm={printDocument} />
+      )}
     </div>
   );
 }

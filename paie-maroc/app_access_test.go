@@ -46,7 +46,24 @@ func TestModulePermissionsAreEnforcedServerSide(t *testing.T) {
 			_, err := app.GenerateHRDocument(HRDocumentInput{Kind: "attestation_travail", EmployeeID: "EMP-0001"})
 			return err
 		},
-		"SetDefaultPrinter": func() error { _, err := app.SetDefaultPrinter("rt"); return err },
+		"RenderHRDocumentPDF": func() error {
+			_, err := app.RenderHRDocumentPDF(HRDocumentInput{Kind: "attestation_travail", EmployeeID: "EMP-0001"})
+			return err
+		},
+		"SaveHRDocumentPDF": func() error {
+			_, err := app.SaveHRDocumentPDF(HRDocumentInput{Kind: "attestation_travail", EmployeeID: "EMP-0001"})
+			return err
+		},
+		"PrintHRDocument": func() error {
+			return app.PrintHRDocument(HRDocumentInput{Kind: "attestation_travail", EmployeeID: "EMP-0001"}, PrintOptions{Printer: "x"})
+		},
+		"SavePayslipsPDF": func() error { _, err := app.SavePayslipsPDF(PayslipExportRequest{Period: "2026-10"}); return err },
+		"PrintPayslips": func() error {
+			return app.PrintPayslips(PayslipExportRequest{Period: "2026-10"}, PrintOptions{Printer: "x"})
+		},
+		"ListDocumentPrinters": func() error { _, err := app.ListDocumentPrinters(); return err },
+		"GetLetterhead":        func() error { _, err := app.GetLetterhead(); return err },
+		"SetDefaultPrinter":    func() error { _, err := app.SetDefaultPrinter("rt"); return err },
 		"ListSignatureTemplates": func() error {
 			_, err := app.ListSignatureTemplates()
 			return err

@@ -1,11 +1,22 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/printing"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
 // HRDocumentInput is what the UI sends to generate an HR document.
@@ -19,73 +30,189 @@ type HRDocumentInput struct {
 	STC            *hrdocs.STCInput `json:"stc,omitempty"`
 }
 
-// GenerateHRDocument renders an HR document (built-in or custom template) as printable HTML.
+// PDFFile is a generated PDF sent to the UI (preview, Windows print rasterisation).
+type PDFFile struct {
+	Name      string `json:"name"`
+	Title     string `json:"title"`
+	PDFBase64 string `json:"pdfBase64"`
+	Pages     int    `json:"pages"`
+}
+
+// SavedFile is where a document was written.
+type SavedFile struct {
+	Path string `json:"path"`
+}
+
+// PrintOptions selects the printer. PageImages (JPEG base64, one per page) are
+// only needed on Windows, where the print spooler prints images.
+type PrintOptions struct {
+	Printer    string   `json:"printer"`
+	Copies     int      `json:"copies"`
+	PageImages []string `json:"pageImages"`
+}
+
+// GenerateHRDocument renders an HR document (built-in or custom template) as HTML.
 func (app *App) GenerateHRDocument(input HRDocumentInput) (hrdocs.Document, error) {
-	user, err := app.requireAnyModule(modulesHRDocs...)
+	request, err := app.hrDocumentRequest(input, nil)
 	if err != nil {
 		return hrdocs.Document{}, err
 	}
-	if err := app.requireEmployeeSite(user, input.EmployeeID); err != nil {
-		return hrdocs.Document{}, err
-	}
-	template, err := app.store.DocumentTemplate(app.ctx, input.Kind)
-	if err != nil {
-		return hrdocs.Document{}, err
-	}
-	return app.renderHRDocument(input, template)
+	return hrdocs.Render(request)
 }
 
 // PreviewHRDocument renders an unsaved template being edited.
 func (app *App) PreviewHRDocument(input HRDocumentInput, template hrdocs.Template) (hrdocs.Document, error) {
-	// Renders real employee data through an arbitrary template: HR documents only.
-	if _, err := app.requireAnyModule(modulesHRDocs...); err != nil {
+	request, err := app.hrDocumentRequest(input, &template)
+	if err != nil {
 		return hrdocs.Document{}, err
 	}
-	return app.renderHRDocument(input, template)
+	return hrdocs.Render(request)
 }
 
-// DocumentTemplateCatalog is what the template editor needs.
-type DocumentTemplateCatalog struct {
-	Templates    []hrdocs.Template    `json:"templates"`
-	Placeholders []hrdocs.Placeholder `json:"placeholders"`
-}
-
-// ListDocumentTemplates returns every HR document template and the usable placeholders.
-func (app *App) ListDocumentTemplates() (DocumentTemplateCatalog, error) {
-	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
-		return DocumentTemplateCatalog{}, err
-	}
-	templates, err := app.store.ListDocumentTemplates(app.ctx)
+// RenderHRDocumentPDF returns the A4 PDF of a document (preview and Windows printing).
+func (app *App) RenderHRDocumentPDF(input HRDocumentInput) (PDFFile, error) {
+	request, err := app.hrDocumentRequest(input, nil)
 	if err != nil {
-		return DocumentTemplateCatalog{}, err
+		return PDFFile{}, err
 	}
-	return DocumentTemplateCatalog{Templates: templates, Placeholders: hrdocs.Placeholders()}, nil
+	return renderHRPDF(request, input)
 }
 
-// SaveDocumentTemplate saves a custom template or an edited built-in (administrators only).
-func (app *App) SaveDocumentTemplate(template hrdocs.Template) (hrdocs.Template, error) {
-	if _, err := app.requireAdmin(); err != nil {
-		return hrdocs.Template{}, err
+// PreviewHRDocumentPDF renders an unsaved template as a PDF with real data.
+func (app *App) PreviewHRDocumentPDF(input HRDocumentInput, template hrdocs.Template) (PDFFile, error) {
+	request, err := app.hrDocumentRequest(input, &template)
+	if err != nil {
+		return PDFFile{}, err
 	}
-	return app.store.SaveDocumentTemplate(app.ctx, template)
+	return renderHRPDF(request, input)
 }
 
-// DeleteDocumentTemplate deletes a custom template or resets a built-in one.
-func (app *App) DeleteDocumentTemplate(id string) error {
-	if _, err := app.requireAdmin(); err != nil {
+// SaveHRDocumentPDF generates the PDF and asks where to save it.
+func (app *App) SaveHRDocumentPDF(input HRDocumentInput) (SavedFile, error) {
+	request, err := app.hrDocumentRequest(input, nil)
+	if err != nil {
+		return SavedFile{}, err
+	}
+	file, err := renderHRPDF(request, input)
+	if err != nil {
+		return SavedFile{}, err
+	}
+	return app.savePDF("Enregistrer le document RH", file)
+}
+
+// SaveTemplatePreviewPDF exports an unsaved template filled with an employee's data.
+func (app *App) SaveTemplatePreviewPDF(input HRDocumentInput, template hrdocs.Template) (SavedFile, error) {
+	file, err := app.PreviewHRDocumentPDF(input, template)
+	if err != nil {
+		return SavedFile{}, err
+	}
+	return app.savePDF("Exporter le modèle en PDF", file)
+}
+
+// PrintHRDocument sends the document to a printer (default printer when empty).
+func (app *App) PrintHRDocument(input HRDocumentInput, options PrintOptions) error {
+	request, err := app.hrDocumentRequest(input, nil)
+	if err != nil {
 		return err
 	}
-	return app.store.DeleteDocumentTemplate(app.ctx, id)
+	file, err := renderHRPDF(request, input)
+	if err != nil {
+		return err
+	}
+	return app.printPDF(file, options)
 }
 
-func (app *App) renderHRDocument(input HRDocumentInput, template hrdocs.Template) (hrdocs.Document, error) {
+func renderHRPDF(request hrdocs.Request, input HRDocumentInput) (PDFFile, error) {
+	pdf, err := hrdocs.RenderPDF(request)
+	if err != nil {
+		return PDFFile{}, err
+	}
+	return PDFFile{
+		Name:      hrdocs.DocumentFileName(input.Kind, pdf.Title, request.Employee, request.IssueDate),
+		Title:     pdf.Title,
+		PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data),
+		Pages:     pdf.Pages,
+	}, nil
+}
+
+func (app *App) savePDF(title string, file PDFFile) (SavedFile, error) {
+	return app.saveBytes(title, file.Name, "PDF", "*.pdf", func() ([]byte, error) {
+		return base64.StdEncoding.DecodeString(file.PDFBase64)
+	})
+}
+
+func (app *App) saveBytes(title, name, filterName, pattern string, content func() ([]byte, error)) (SavedFile, error) {
+	data, err := content()
+	if err != nil {
+		return SavedFile{}, err
+	}
+	if len(data) == 0 {
+		return SavedFile{}, errors.New("document vide")
+	}
+	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+		Title:           title,
+		DefaultFilename: name,
+		Filters:         []runtime.FileFilter{{DisplayName: filterName, Pattern: pattern}},
+	})
+	if err != nil {
+		return SavedFile{}, fmt.Errorf("ouverture du dialogue d'enregistrement: %w", err)
+	}
+	if path == "" {
+		return SavedFile{}, errors.New("enregistrement annulé")
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		if osperm.IsPermissionError(err) {
+			return SavedFile{}, errors.New("écriture refusée par le système dans ce dossier : autorisez l'accès aux fichiers dans Paramètres › Autorisations système, ou choisissez un autre dossier")
+		}
+		return SavedFile{}, fmt.Errorf("écriture du fichier: %w", err)
+	}
+	return SavedFile{Path: path}, nil
+}
+
+func (app *App) printPDF(file PDFFile, options PrintOptions) error {
+	printer := strings.TrimSpace(options.Printer)
+	if printer == "" {
+		settings, err := printing.LoadSettings(app.printingConfigPath)
+		if err != nil {
+			return err
+		}
+		printer = settings.DefaultPrinter
+	}
+	if printer == "" {
+		return errors.New("aucune imprimante par défaut : choisissez une imprimante")
+	}
+	return printing.Print(printing.Request{
+		DocumentName: strings.TrimSuffix(file.Name, ".pdf"),
+		Printer:      printer,
+		Copies:       options.Copies,
+		PDFBase64:    file.PDFBase64,
+		PageImages:   options.PageImages,
+	})
+}
+
+// hrDocumentRequest checks access and gathers employee, company and letterhead.
+func (app *App) hrDocumentRequest(input HRDocumentInput, template *hrdocs.Template) (hrdocs.Request, error) {
+	user, err := app.requireAnyModule(modulesHRDocs...)
+	if err != nil {
+		return hrdocs.Request{}, err
+	}
+	if err := app.requireEmployeeSite(user, input.EmployeeID); err != nil {
+		return hrdocs.Request{}, err
+	}
+	if template == nil {
+		saved, err := app.store.DocumentTemplate(app.ctx, input.Kind)
+		if err != nil {
+			return hrdocs.Request{}, err
+		}
+		template = &saved
+	}
 	employee, err := app.store.GetEmployee(app.ctx, input.EmployeeID)
 	if err != nil {
-		return hrdocs.Document{}, err
+		return hrdocs.Request{}, err
 	}
-	settings, err := app.store.GetCompanySettings(app.ctx)
+	company, letterhead, err := app.documentIdentity()
 	if err != nil {
-		return hrdocs.Document{}, err
+		return hrdocs.Request{}, err
 	}
 	employee.Period = time.Now().Format("2006-01")
 	if employee.DaysWorked == 0 {
@@ -93,11 +220,9 @@ func (app *App) renderHRDocument(input HRDocumentInput, template hrdocs.Template
 	}
 	monthly, calcErr := payroll.Calculate(employee)
 	request := hrdocs.Request{
-		Kind: input.Kind,
-		Company: hrdocs.Company{
-			Name: settings.Name, Address: settings.Address, City: settings.City,
-			ICE: settings.ICE, IF: settings.IF, RC: settings.RC, AffiliateCNSS: settings.AffiliateCNSS,
-		},
+		Kind:           input.Kind,
+		Company:        company,
+		Letterhead:     letterhead,
 		Employee:       employee,
 		IssueDate:      input.IssueDate,
 		ExitDate:       input.ExitDate,
@@ -108,19 +233,113 @@ func (app *App) renderHRDocument(input HRDocumentInput, template hrdocs.Template
 	if calcErr == nil {
 		request.MonthlyGross = monthly.Employee.GrossCentimes
 		request.MonthlyNet = monthly.NetPay + monthly.Employee.AdvanceCentimes + monthly.OtherDeductions
-	} else if input.Kind == hrdocs.KindAttestationSalaire {
-		return hrdocs.Document{}, errors.New("salaire non calculable : " + calcErr.Error())
+	} else if input.Kind == hrdocs.KindAttestationSalaire || strings.Contains(template.Body, "tableau_salaire") || strings.Contains(template.Body, "salaire_") {
+		return hrdocs.Request{}, errors.New("salaire non calculable : " + calcErr.Error())
 	}
 	if request.STC != nil && request.STC.MonthlyGrossCentimes == 0 {
 		request.STC.MonthlyGrossCentimes = request.MonthlyGross
 	}
-	if input.Kind == hrdocs.KindSoldeToutCompte && request.STC != nil && request.STC.RemainingLeaveDays == 0 {
+	if request.STC != nil && request.STC.RemainingLeaveDays == 0 && input.ExitDate != "" {
 		if balance, err := app.store.GetLeaveBalance(app.ctx, employee.ID, input.ExitDate); err == nil && balance.RemainingDays > 0 {
 			request.STC.RemainingLeaveDays = balance.RemainingDays
 		}
 	}
-	request.Template = &template
-	return hrdocs.Render(request)
+	request.Template = template
+	return request, nil
+}
+
+func (app *App) documentIdentity() (hrdocs.Company, hrdocs.Letterhead, error) {
+	settings, err := app.store.GetCompanySettings(app.ctx)
+	if err != nil {
+		return hrdocs.Company{}, hrdocs.Letterhead{}, err
+	}
+	letterhead, err := app.store.GetLetterhead(app.ctx)
+	if err != nil {
+		return hrdocs.Company{}, hrdocs.Letterhead{}, err
+	}
+	return hrdocs.Company{
+		Name: settings.Name, Address: settings.Address, City: settings.City, ICE: settings.ICE, IF: settings.IF,
+		RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS,
+	}, letterhead, nil
+}
+
+// ---------- Templates ----------
+
+// DocumentTemplateCatalog is what the template editor needs.
+type DocumentTemplateCatalog struct {
+	Templates    []hrdocs.Template    `json:"templates"`
+	Placeholders []hrdocs.Placeholder `json:"placeholders"`
+	Fonts        []string             `json:"fonts"`
+}
+
+// ListDocumentTemplates returns every HR document template (rich-text format;
+// plain-text ones are converted on load) and the usable placeholders.
+func (app *App) ListDocumentTemplates() (DocumentTemplateCatalog, error) {
+	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
+		return DocumentTemplateCatalog{}, err
+	}
+	templates, err := app.store.ListDocumentTemplates(app.ctx)
+	if err != nil {
+		return DocumentTemplateCatalog{}, err
+	}
+	for i := range templates {
+		templates[i] = hrdocs.UpgradeTemplate(templates[i])
+		templates[i].Body = hrdocs.SanitizeHTML(templates[i].Body)
+	}
+	return DocumentTemplateCatalog{Templates: templates, Placeholders: hrdocs.Placeholders(), Fonts: hrdocs.FontFamilies}, nil
+}
+
+// DefaultDocumentTemplate returns the built-in version of a template (« Rétablir le modèle par défaut » preview).
+func (app *App) DefaultDocumentTemplate(id string) (hrdocs.Template, error) {
+	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
+		return hrdocs.Template{}, err
+	}
+	for _, t := range hrdocs.DefaultTemplates() {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return hrdocs.Template{}, fmt.Errorf("modèle %q sans version par défaut", id)
+}
+
+// CheckDocumentTemplate lists the problems of an edited template.
+func (app *App) CheckDocumentTemplate(template hrdocs.Template) ([]hrdocs.TemplateIssue, error) {
+	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
+		return nil, err
+	}
+	return hrdocs.CheckTemplate(template), nil
+}
+
+// SaveDocumentTemplate saves a custom template or an edited built-in (administrators only).
+// The body is sanitized and the previous state kept in the version history.
+func (app *App) SaveDocumentTemplate(template hrdocs.Template) (hrdocs.Template, error) {
+	user, err := app.requireAdmin()
+	if err != nil {
+		return hrdocs.Template{}, err
+	}
+	saved, err := app.store.SaveDocumentTemplateVersioned(app.ctx, template, user.DisplayName)
+	if err != nil {
+		return hrdocs.Template{}, err
+	}
+	saved = hrdocs.UpgradeTemplate(saved)
+	saved.Body = hrdocs.SanitizeHTML(saved.Body)
+	return saved, nil
+}
+
+// ListDocumentTemplateHistory returns the last ten saves of a template.
+func (app *App) ListDocumentTemplateHistory(id string) ([]store.TemplateVersion, error) {
+	if _, err := app.requireAnyModule(modulesTemplates...); err != nil {
+		return nil, err
+	}
+	return app.store.DocumentTemplateHistory(app.ctx, id)
+}
+
+// DeleteDocumentTemplate deletes a custom template or resets a built-in one.
+func (app *App) DeleteDocumentTemplate(id string) error {
+	if _, err := app.requireAdmin(); err != nil {
+		return err
+	}
+	return app.store.DeleteDocumentTemplate(app.ctx, id)
 }
 
 // ComputeSTC previews the solde de tout compte amounts.
@@ -129,4 +348,232 @@ func (app *App) ComputeSTC(input hrdocs.STCInput) (hrdocs.STCResult, error) {
 		return hrdocs.STCResult{}, err
 	}
 	return hrdocs.ComputeSTC(input)
+}
+
+// ---------- Letterhead ----------
+
+// GetLetterhead returns the company letterhead (any user who prints documents).
+func (app *App) GetLetterhead() (hrdocs.Letterhead, error) {
+	if _, err := app.requireAnyModule(modulesCompany...); err != nil {
+		return hrdocs.Letterhead{}, err
+	}
+	return app.store.GetLetterhead(app.ctx)
+}
+
+// SaveLetterhead stores the letterhead (administrators only).
+func (app *App) SaveLetterhead(letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return hrdocs.Letterhead{}, err
+	}
+	return app.store.SaveLetterhead(app.ctx, letterhead)
+}
+
+// NormalizeLogo converts an uploaded PNG/JPEG (base64) to the stored PNG form.
+func (app *App) NormalizeLogo(contentBase64 string) (string, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return "", err
+	}
+	if comma := strings.Index(contentBase64, ","); strings.HasPrefix(contentBase64, "data:") && comma > 0 {
+		contentBase64 = contentBase64[comma+1:]
+	}
+	data, err := base64.StdEncoding.DecodeString(contentBase64)
+	if err != nil {
+		return "", errors.New("fichier illisible")
+	}
+	normalized, err := hrdocs.NormalizeLogo(data)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(normalized), nil
+}
+
+// ---------- Payslips ----------
+
+// PayslipExportRequest selects the payslips of a month (all when EmployeeIDs is empty).
+type PayslipExportRequest struct {
+	Period      string   `json:"period"`
+	EmployeeIDs []string `json:"employeeIds"`
+	Zip         bool     `json:"zip"` // save one PDF per employee in a ZIP archive
+}
+
+func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs.Company, hrdocs.Letterhead, error) {
+	user, err := app.requireAnyModule(modulesPayrollCalc...)
+	if err != nil {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+	}
+	wanted := map[string]bool{}
+	for _, id := range request.EmployeeIDs {
+		wanted[id] = true
+	}
+	employees := []payroll.Employee{}
+	if err := app.store.WalkPeriodEmployees(app.ctx, request.Period, func(employee payroll.Employee) error {
+		if (len(wanted) == 0 || wanted[employee.ID]) && siteAllowed(user, employee.SiteID) {
+			employees = append(employees, employee)
+		}
+		return nil
+	}); err != nil {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+	}
+	if len(employees) == 0 {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, errors.New("aucun bulletin pour cette sélection")
+	}
+	batch, issues := payroll.CalculateBatch(employees)
+	if len(issues) > 0 {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("%s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
+	}
+	slips := make([]hrdocs.Payslip, 0, len(batch.Rows))
+	for _, row := range batch.Rows {
+		slip := hrdocs.Payslip{Period: request.Period, Row: row}
+		if cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID); err == nil && cumuls.Months > 0 {
+			slip.Cumuls = &hrdocs.PayslipCumuls{Gross: cumuls.Gross, NetTaxable: cumuls.NetTaxable, EmployeeSocial: cumuls.EmployeeSocial,
+				CNSSBase: cumuls.CNSSBase, IncomeTax: cumuls.IncomeTax, FamilyRelief: cumuls.FamilyRelief, DaysWorked: cumuls.DaysWorked, NetPay: cumuls.NetPay}
+		}
+		slips = append(slips, slip)
+	}
+	company, letterhead, err := app.documentIdentity()
+	return slips, company, letterhead, err
+}
+
+func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []hrdocs.Payslip, period string) (PDFFile, error) {
+	pdf, err := hrdocs.RenderPayslipsPDF(company, letterhead, slips)
+	if err != nil {
+		return PDFFile{}, err
+	}
+	name := hrdocs.SafeFileName("Bulletins_de_paie_"+period) + ".pdf"
+	if len(slips) == 1 {
+		name = hrdocs.PayslipFileName(period, slips[0].Row.Employee)
+	}
+	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages}, nil
+}
+
+// RenderPayslipsPDF returns the payslips of a month as one PDF (one page each).
+func (app *App) RenderPayslipsPDF(request PayslipExportRequest) (PDFFile, error) {
+	slips, company, letterhead, err := app.payslips(request)
+	if err != nil {
+		return PDFFile{}, err
+	}
+	return payslipFile(company, letterhead, slips, request.Period)
+}
+
+// SavePayslipsPDF saves the payslips as one PDF, or as a ZIP of one PDF per employee.
+func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error) {
+	slips, company, letterhead, err := app.payslips(request)
+	if err != nil {
+		return SavedFile{}, err
+	}
+	if !request.Zip || len(slips) == 1 {
+		file, err := payslipFile(company, letterhead, slips, request.Period)
+		if err != nil {
+			return SavedFile{}, err
+		}
+		return app.savePDF("Enregistrer les bulletins de paie", file)
+	}
+	name := hrdocs.SafeFileName("Bulletins_de_paie_"+request.Period) + ".zip"
+	return app.saveBytes("Enregistrer les bulletins de paie (ZIP)", name, "Archive ZIP", "*.zip", func() ([]byte, error) {
+		var buf bytes.Buffer
+		archive := zip.NewWriter(&buf)
+		for _, slip := range slips {
+			pdf, err := hrdocs.RenderPayslipsPDF(company, letterhead, []hrdocs.Payslip{slip})
+			if err != nil {
+				return nil, err
+			}
+			entry, err := archive.CreateHeader(&zip.FileHeader{Name: hrdocs.PayslipFileName(request.Period, slip.Row.Employee), Method: zip.Deflate, Modified: time.Now()})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := entry.Write(pdf.Data); err != nil {
+				return nil, err
+			}
+		}
+		if err := archive.Close(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	})
+}
+
+// PrintPayslips prints the payslips of a month on the chosen printer.
+func (app *App) PrintPayslips(request PayslipExportRequest, options PrintOptions) error {
+	file, err := app.RenderPayslipsPDF(request)
+	if err != nil {
+		return err
+	}
+	return app.printPDF(file, options)
+}
+
+// ---------- Livre de paie ----------
+
+// livreFile renders the monthly Livre de paie (landscape A4) of the employees
+// the user may see.
+func (app *App) livreFile(period string) (PDFFile, error) {
+	user, err := app.requireAnyModule(modulesPayrollCalc...)
+	if err != nil {
+		return PDFFile{}, err
+	}
+	employees := []payroll.Employee{}
+	if err := app.store.WalkPeriodEmployees(app.ctx, period, func(employee payroll.Employee) error {
+		if siteAllowed(user, employee.SiteID) {
+			employees = append(employees, employee)
+		}
+		return nil
+	}); err != nil {
+		return PDFFile{}, err
+	}
+	if len(employees) == 0 {
+		return PDFFile{}, errors.New("aucun salarié dans cette période")
+	}
+	batch, issues := payroll.CalculateBatch(employees)
+	if len(issues) > 0 {
+		return PDFFile{}, fmt.Errorf("%s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
+	}
+	company, letterhead, err := app.documentIdentity()
+	if err != nil {
+		return PDFFile{}, err
+	}
+	pdf, err := hrdocs.RenderLivrePDF(company, letterhead, period, batch.RulesVersion, batch.Rows)
+	if err != nil {
+		return PDFFile{}, err
+	}
+	name := hrdocs.SafeFileName("Livre_de_paie_"+period) + ".pdf"
+	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages}, nil
+}
+
+// RenderLivrePDF returns the Livre de paie of a month as a landscape A4 PDF.
+func (app *App) RenderLivrePDF(period string) (PDFFile, error) {
+	return app.livreFile(period)
+}
+
+// SaveLivrePDF saves the Livre de paie PDF through the native save dialog.
+func (app *App) SaveLivrePDF(period string) (SavedFile, error) {
+	file, err := app.livreFile(period)
+	if err != nil {
+		return SavedFile{}, err
+	}
+	return app.savePDF("Enregistrer le Livre de paie", file)
+}
+
+// PrintLivre prints the Livre de paie on the chosen printer.
+func (app *App) PrintLivre(period string, options PrintOptions) error {
+	file, err := app.livreFile(period)
+	if err != nil {
+		return err
+	}
+	return app.printPDF(file, options)
+}
+
+// ListDocumentPrinters lists the printers for HR documents and payslips
+// (the stored default is shared with the signature module).
+func (app *App) ListDocumentPrinters() (PrinterState, error) {
+	if _, err := app.requireAnyModule(append(append([]string{}, modulesHRDocs...), modulesPayrollCalc...)...); err != nil {
+		return PrinterState{}, err
+	}
+	settings, err := printing.LoadSettings(app.printingConfigPath)
+	if err != nil {
+		return PrinterState{}, err
+	}
+	printers, err := printing.List(settings.DefaultPrinter)
+	if err != nil {
+		return PrinterState{}, err
+	}
+	return PrinterState{Printers: printers, DefaultPrinter: settings.DefaultPrinter, Configured: settings.DefaultPrinter != ""}, nil
 }

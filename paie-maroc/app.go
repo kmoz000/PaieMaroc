@@ -115,24 +115,21 @@ func NewApp() *App {
 
 func (app *App) startup(ctx context.Context) {
 	app.ctx = ctx
-	configDir, err := os.UserConfigDir()
+	// <config>/RadexPaieRH (migrated from <config>/PaieMaroc by main), or a
+	// sandbox set by RADEXPAIERH_DATA_DIR / PAIEMAROC_DATA_DIR.
+	resolved, override, err := resolveDataDir(false)
 	if err != nil {
 		app.startupErr = fmt.Errorf("dossier de configuration: %w", err)
 		return
 	}
-	appDir := filepath.Join(configDir, "PaieMaroc")
-	// PAIEMAROC_DATA_DIR isolates a sandbox (tests, demos, QA) from the real payroll database.
-	override := strings.TrimSpace(os.Getenv("PAIEMAROC_DATA_DIR"))
-	if override != "" {
-		appDir = override
-	}
+	appDir := resolved.Dir
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		app.startupErr = fmt.Errorf("création du dossier de données: %w", err)
 		return
 	}
 	app.printingConfigPath = filepath.Join(appDir, "printing.json")
 	app.signatureTemplatesPath = filepath.Join(appDir, "signature-templates.json")
-	app.store, app.startupErr = app.openDatabase(ctx, appDir, override != "")
+	app.store, app.startupErr = app.openDatabase(ctx, appDir, override)
 	if app.startupErr == nil {
 		app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
 		app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
@@ -535,7 +532,7 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 		return CNSSResult{}, fmt.Errorf("ouverture du préétabli: %w", err)
 	}
 	defer preEstablished.Close()
-	temporary, err := os.CreateTemp("", "paie-maroc-cnss-*.db")
+	temporary, err := os.CreateTemp("", "radexpaierh-cnss-*.db")
 	if err != nil {
 		return CNSSResult{}, fmt.Errorf("création de l'index CNSS: %w", err)
 	}

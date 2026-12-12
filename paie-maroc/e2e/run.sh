@@ -28,7 +28,7 @@ REUSE="${E2E_REUSE_BUILD:-}"   # dir of a previous build (bin/, dist/) to skip b
 
 export E2E_RUN_DIR="$(mktemp -d "$TMP/paie-e2e-run.XXXXXX")"
 BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"
-export E2E_BIN="$BUILD_DIR/bin/PaieMaroc"
+export E2E_BIN="$BUILD_DIR/bin/RadexPaieRH"
 export E2E_ASSETS="$BUILD_DIR/dist"
 export E2E_UPDATESERVER="$BUILD_DIR/bin/updateserver"
 STATUS=1
@@ -51,7 +51,7 @@ cleanup() {
   if [ "$STATUS" -ne 0 ] || [ "$KEEP" = "1" ]; then
     echo "e2e: run dir kept for inspection: $E2E_RUN_DIR (screenshots/, */app.log)"
     # Drop the heavy parts, keep logs and screenshots.
-    rm -rf "$E2E_RUN_DIR/build" "$E2E_RUN_DIR"/*/data/postgres "$E2E_RUN_DIR"/*/app/PaieMaroc.app
+    rm -rf "$E2E_RUN_DIR/build" "$E2E_RUN_DIR"/*/data/postgres "$E2E_RUN_DIR"/*/app/*.app "$E2E_RUN_DIR"/*/config/*/postgres
   else
     rm -rf "$E2E_RUN_DIR"
   fi
@@ -62,7 +62,7 @@ trap 'exit 130' INT TERM
 
 [ -x "$PAIEMAROC_PG_BIN/pg_ctl" ] || { echo "e2e: PostgreSQL binaries not found in $PAIEMAROC_PG_BIN (set PAIEMAROC_PG_BIN)"; exit 1; }
 swap_mb="$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/' | cut -d. -f1)"
-if [ "${swap_mb:-0}" -gt 2500 ]; then
+if [ "${swap_mb:-0}" -gt 2500 ] && [ "${E2E_IGNORE_SWAP:-}" != 1 ]; then
   echo "e2e: swap used ${swap_mb} MB > 2.5 GB, try again later"; exit 1
 fi
 

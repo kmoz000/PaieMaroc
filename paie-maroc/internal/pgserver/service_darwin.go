@@ -12,9 +12,6 @@ import (
 	"strings"
 )
 
-// LaunchAgentLabel identifies the per-user launchd job running PostgreSQL.
-const LaunchAgentLabel = "ma.paiemaroc.postgres"
-
 func hideWindow(*exec.Cmd) {}
 
 // startService installs a launchd agent (no admin rights needed) that starts
@@ -24,16 +21,17 @@ func (server *Server) startService(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", LaunchAgentLabel+".plist")
+	label := server.serviceName()
+	plist := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
 		return "", err
 	}
-	content := LaunchAgentPlist(server.tool("postgres"), server.data, filepath.Join(server.cfg.Root, "postgres-service.log"))
+	content := LaunchAgentPlist(label, server.tool("postgres"), server.data, filepath.Join(server.cfg.Root, "postgres-service.log"))
 	current, _ := os.ReadFile(plist)
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	if string(current) != content {
 		// Replace an outdated agent (new binaries path after an upgrade).
-		_, _ = server.run(ctx, "launchctl", "bootout", domain+"/"+LaunchAgentLabel)
+		_, _ = server.run(ctx, "launchctl", "bootout", domain+"/"+label)
 		if err := os.WriteFile(plist, []byte(content), 0o644); err != nil {
 			return "", err
 		}
@@ -41,14 +39,14 @@ func (server *Server) startService(ctx context.Context) (string, error) {
 	if out, err := server.run(ctx, "launchctl", "bootstrap", domain, plist); err != nil && !strings.Contains(out, "already") && !strings.Contains(out, "5:") {
 		return "", fmt.Errorf("launchctl bootstrap: %v %s", err, strings.TrimSpace(out))
 	}
-	if out, err := server.run(ctx, "launchctl", "kickstart", domain+"/"+LaunchAgentLabel); err != nil {
+	if out, err := server.run(ctx, "launchctl", "kickstart", domain+"/"+label); err != nil {
 		return "", fmt.Errorf("launchctl kickstart: %v %s", err, strings.TrimSpace(out))
 	}
-	return "agent launchd " + LaunchAgentLabel, nil
+	return "agent launchd " + label, nil
 }
 
 // LaunchAgentPlist renders the agent definition.
-func LaunchAgentPlist(postgres, data, logPath string) string {
+func LaunchAgentPlist(label, postgres, data, logPath string) string {
 	esc := func(value string) string {
 		return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(value)
 	}
@@ -56,7 +54,7 @@ func LaunchAgentPlist(postgres, data, logPath string) string {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>` + LaunchAgentLabel + `</string>
+  <key>Label</key><string>` + esc(label) + `</string>
   <key>ProgramArguments</key>
   <array>
     <string>` + esc(postgres) + `</string>
@@ -74,11 +72,11 @@ func LaunchAgentPlist(postgres, data, logPath string) string {
 }
 
 // RemoveService unloads and deletes the agent (uninstall).
-func RemoveService(ctx context.Context) error {
+func RemoveService(ctx context.Context, label string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	_ = exec.CommandContext(ctx, "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+LaunchAgentLabel).Run()
-	return os.Remove(filepath.Join(home, "Library", "LaunchAgents", LaunchAgentLabel+".plist"))
+	_ = exec.CommandContext(ctx, "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
+	return os.Remove(filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
 }

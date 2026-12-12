@@ -8,10 +8,10 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
 const configPath = new URL("../wails.json", import.meta.url);
 const config = JSON.parse(readFileSync(configPath, "utf8"));
 config.info = {
-  companyName: "PaieMaroc",
-  productName: "PaieMaroc",
+  companyName: "Radex",
+  productName: "Radex Paie & RH",
   productVersion: version,
-  copyright: `Copyright ${new Date().getUTCFullYear()} PaieMaroc`,
+  copyright: `Copyright © ${new Date().getUTCFullYear()} Radex`,
   comments: "Paie et déclarations sociales pour les équipes RH au Maroc",
 };
 writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);

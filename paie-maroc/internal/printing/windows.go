@@ -114,7 +114,7 @@ func printWindows(request Request, printer string) error {
 	if err != nil {
 		return err
 	}
-	directory, err := os.MkdirTemp("", "paie-maroc-impression-*")
+	directory, err := os.MkdirTemp("", "radexpaierh-impression-*")
 	if err != nil {
 		return fmt.Errorf("préparation de l'impression: %w", err)
 	}

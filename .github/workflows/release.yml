@@ -146,13 +146,13 @@ jobs:
           Write-Host 'Création OpenSSL de la clé Authenticode provisoire'
           & $openssl req -x509 -newkey rsa:2048 -sha256 -days 1095 -nodes `
             -keyout $privateKey -out $pemCertificate `
-            -subj '/C=MA/O=PaieMaroc/CN=PaieMaroc Provisional Release' `
+            -subj '/C=MA/O=Radex/CN=Radex Paie RH Provisional Release' `
             -addext 'keyUsage=critical,digitalSignature' `
             -addext 'extendedKeyUsage=codeSigning'
           if ($LASTEXITCODE -ne 0) { throw "Impossible de créer le certificat provisoire." }
           & $openssl pkcs12 -export -out $certificate -inkey $privateKey `
             -in $pemCertificate -passout "pass:$passwordPlain" `
-            -name 'PaieMaroc Provisional Release'
+            -name 'Radex Paie RH Provisional Release'
           if ($LASTEXITCODE -ne 0) { throw "Impossible de créer le paquet PFX." }
           & $openssl x509 -in $pemCertificate -outform der -out $publicCertificate
           if ($LASTEXITCODE -ne 0) { throw "Impossible d'exporter le certificat public." }
@@ -170,18 +170,18 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:RELEASE_TAG.TrimStart('v')
-          wails build -clean -trimpath -nsis -installscope user -ldflags "-X main.version=$version" -o PaieMaroc.exe
+          wails build -clean -trimpath -nsis -installscope user -ldflags "-X main.version=$version" -o RadexPaieRH.exe
           $installers = @(Get-ChildItem build/bin/*-installer.exe)
           if ($installers.Count -ne 1) { throw "Installateur NSIS introuvable ou ambigu." }
           $installer = $installers[0]
-          Rename-Item $installer.FullName "PaieMaroc-$env:RELEASE_TAG-Windows-x64-SELF-SIGNED-Setup.exe"
+          Rename-Item $installer.FullName "RadexPaieRH-$env:RELEASE_TAG-Windows-x64-SELF-SIGNED-Setup.exe"
           # The exe signed by NSIS (ephemeral certificate, cannot be rebuilt)
           # is the update payload and the base of future patches: keep it.
-          & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" (Resolve-Path build/bin/PaieMaroc.exe).Path -VerifyOnly
+          & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" (Resolve-Path build/bin/RadexPaieRH.exe).Path -VerifyOnly
           $payload = Join-Path $env:RUNNER_TEMP 'update-payload'
           New-Item -ItemType Directory -Force -Path $payload | Out-Null
-          Copy-Item build/bin/PaieMaroc.exe (Join-Path $payload 'PaieMaroc.exe')
-          Remove-Item build/bin/PaieMaroc.exe
+          Copy-Item build/bin/RadexPaieRH.exe (Join-Path $payload 'RadexPaieRH.exe')
+          Remove-Item build/bin/RadexPaieRH.exe
 
       - name: Vérifier l'installateur Windows
         if: runner.os == 'Windows'
@@ -205,12 +205,12 @@ jobs:
           $uninstallRoots = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')
           $entry = $uninstallRoots |
             Get-ItemProperty |
-            Where-Object { $_.DisplayName -eq 'PaieMaroc' } |
+            Where-Object { $_.DisplayName -eq 'Radex Paie & RH' } |
             Select-Object -First 1
           if ($null -eq $entry) {
-            throw "PaieMaroc n'est pas enregistré comme application de l'utilisateur courant."
+            throw "Radex Paie & RH n'est pas enregistré comme application de l'utilisateur courant."
           }
-          if (-not $entry.DisplayIcon.StartsWith("$env:LOCALAPPDATA\Programs\PaieMaroc\")) {
+          if ($entry.DisplayIcon -ne "$env:LOCALAPPDATA\Programs\RadexPaieRH\RadexPaieRH.exe") {
             throw "Dossier d'installation inattendu: $($entry.DisplayIcon)"
           }
           if (-not (Test-Path $entry.DisplayIcon -PathType Leaf)) {
@@ -220,7 +220,7 @@ jobs:
           # Patches are computed against the uploaded payload: the installed
           # exe must be byte-identical to it.
           $installedHash = (Get-FileHash $entry.DisplayIcon -Algorithm SHA256).Hash
-          $payloadHash = (Get-FileHash (Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe') -Algorithm SHA256).Hash
+          $payloadHash = (Get-FileHash (Join-Path $env:RUNNER_TEMP 'update-payload\RadexPaieRH.exe') -Algorithm SHA256).Hash
           if ($installedHash -ne $payloadHash) {
             throw "L'exécutable installé diffère du paquet de mise à jour ($installedHash / $payloadHash)."
           }
@@ -254,16 +254,16 @@ jobs:
             "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             exit 0
           }
-          $publicCer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\PaieMaroc.cer'
+          $publicCer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\RadexPaieRH.cer'
           if (-not (Test-Path $publicCer -PathType Leaf)) {
-            throw "build/windows/PaieMaroc.cer est absent du dépôt : il doit être publié avec les paquets."
+            throw "build/windows/RadexPaieRH.cer est absent du dépôt : il doit être publié avec les paquets."
           }
           $pfx = Join-Path $env:RUNNER_TEMP 'paie-maroc-msix.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_CERT_PFX_B64))
           $signer = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MSIX_CERT_PASSWORD)
           $public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCer)
           if ($signer.Thumbprint -ne $public.Thumbprint) {
-            throw "PaieMaroc.cer ne correspond pas au certificat MSIX_CERT_PFX_B64 ($($public.Thumbprint) / $($signer.Thumbprint))."
+            throw "RadexPaieRH.cer ne correspond pas au certificat MSIX_CERT_PFX_B64 ($($public.Thumbprint) / $($signer.Thumbprint))."
           }
           if (-not $signer.HasPrivateKey) { throw "Le PFX MSIX ne contient pas de clé privée." }
           if ($signer.NotAfter -lt (Get-Date).AddDays(30)) {
@@ -302,7 +302,7 @@ jobs:
           $layout = Join-Path $env:RUNNER_TEMP 'msix-layout'
           Remove-Item $layout -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path (Join-Path $layout 'postgres') | Out-Null
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe') (Join-Path $layout 'PaieMaroc.exe')
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'update-payload\RadexPaieRH.exe') (Join-Path $layout 'RadexPaieRH.exe')
           Copy-Item $env:PAIEMAROC_PG_ARCHIVE (Join-Path $layout 'postgres\postgres-windows-x86_64.txz')
           Copy-Item build/windows/msix/Assets (Join-Path $layout 'Assets') -Recurse
           $publisher = [System.Security.SecurityElement]::Escape($env:PAIEMAROC_MSIX_PUBLISHER)
@@ -319,7 +319,7 @@ jobs:
 
           $out = Join-Path $env:RUNNER_TEMP 'msix-out'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $msix = Join-Path $out "PaieMaroc-$env:RELEASE_TAG-Windows-x64.msix"
+          $msix = Join-Path $out "RadexPaieRH-$env:RELEASE_TAG-Windows-x64.msix"
           & $makeappx pack /d $layout /p $msix /o
           if ($LASTEXITCODE -ne 0) { throw "makeappx pack a échoué." }
 
@@ -345,7 +345,7 @@ jobs:
           $signtool = (Get-ChildItem $kits -Recurse -Filter signtool.exe |
             Where-Object { $_.Directory.Name -eq 'x64' -and $_.Directory.Parent.Name -match '^10\.' } |
             Sort-Object { [version] $_.Directory.Parent.Name } -Descending | Select-Object -First 1).FullName
-          $cer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\PaieMaroc.cer'
+          $cer = Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\RadexPaieRH.cer'
           $thumbprint = ([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)).Thumbprint
           # signtool /pa needs a trusted root: trust the self-signed
           # certificate as a root only for this check (ephemeral runner).
@@ -362,28 +362,28 @@ jobs:
           $verification | ForEach-Object { Write-Host $_ }
           if ($verifyExitCode -ne 0) { throw "signtool verify /pa a échoué." }
           if ((($verification -join '') -replace '\s', '') -notmatch [regex]::Escape($thumbprint)) {
-            throw "Le paquet MSIX n'est pas signé par PaieMaroc.cer ($thumbprint)."
+            throw "Le paquet MSIX n'est pas signé par RadexPaieRH.cer ($thumbprint)."
           }
 
           # The IT trust step from the README (TrustedPeople only), then a real install.
           Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 
           Add-AppxPackage -Path $env:PAIEMAROC_MSIX
-          $package = Get-AppxPackage -Name 'PaieMaroc*' | Select-Object -First 1
+          $package = Get-AppxPackage -Name 'Radex.PaieRH' | Select-Object -First 1
           if ($null -eq $package) { throw "Le paquet MSIX n'est pas installé." }
           Write-Host "Installé : $($package.PackageFullName) → $($package.InstallLocation)"
           $expected = $env:RELEASE_TAG.TrimStart('v') + '.0'
           if ($package.Version -ne $expected) { throw "Version installée $($package.Version), attendue $expected." }
-          $exe = Join-Path $package.InstallLocation 'PaieMaroc.exe'
+          $exe = Join-Path $package.InstallLocation 'RadexPaieRH.exe'
           if (-not (Test-Path $exe -PathType Leaf)) { throw "Exécutable absent du paquet : $exe" }
-          $payload = Join-Path $env:RUNNER_TEMP 'update-payload\PaieMaroc.exe'
+          $payload = Join-Path $env:RUNNER_TEMP 'update-payload\RadexPaieRH.exe'
           if ((Get-FileHash $exe).Hash -ne (Get-FileHash $payload).Hash) {
             throw "L'exécutable du paquet MSIX diffère de celui du programme d'installation."
           }
           $pg = Join-Path $package.InstallLocation 'postgres\postgres-windows-x86_64.txz'
           if (-not (Test-Path $pg -PathType Leaf)) { throw "PostgreSQL embarqué absent du paquet : $pg" }
           Remove-AppxPackage -Package $package.PackageFullName
-          if (Get-AppxPackage -Name 'PaieMaroc*') { throw "Le paquet MSIX est encore installé après suppression." }
+          if (Get-AppxPackage -Name 'Radex.PaieRH') { throw "Le paquet MSIX est encore installé après suppression." }
 
       - name: Supprimer le certificat MSIX
         if: always() && runner.os == 'Windows'
@@ -409,7 +409,7 @@ jobs:
 
       - name: Compiler macOS universel
         if: runner.os == 'macOS'
-        run: wails build -clean -trimpath -platform darwin/universal -ldflags "-X main.version=${RELEASE_TAG#v}" -o PaieMaroc
+        run: wails build -clean -trimpath -platform darwin/universal -ldflags "-X main.version=${RELEASE_TAG#v}" -o RadexPaieRH
 
       - name: Auto-signer et emballer macOS
         if: runner.os == 'macOS'
@@ -420,22 +420,23 @@ jobs:
           go clean -cache -modcache 2>/dev/null || true
           rm -rf frontend/node_modules 2>/dev/null || true
           df -h /
-          app="build/bin/PaieMaroc.app"
-          dmg="build/bin/PaieMaroc-${RELEASE_TAG}-macOS-universal-SELF-SIGNED.dmg"
+          app="build/bin/RadexPaieRH.app"
+          dmg="build/bin/RadexPaieRH-${RELEASE_TAG}-macOS-universal-SELF-SIGNED.dmg"
           staging="$RUNNER_TEMP/paie-maroc-dmg"
           mkdir -p "$app/Contents/Resources/postgres"
           cp "build/postgres/${{ matrix.pg_archive }}" "$app/Contents/Resources/postgres/"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           mkdir -p "$staging"
-          cp -R "$app" "$staging/PaieMaroc.app"
+          # Installed as "Radex Paie & RH.app" (Finder, Launchpad and Dock show the file name).
+          cp -R "$app" "$staging/Radex Paie & RH.app"
           ln -s /Applications "$staging/Applications"
           # hdiutil échoue par intermittence sur les runners GitHub macOS avec
           # « No space left on device » alors que le disque est loin d'être
           # plein (actions/runner-images#7522) : on réessaie plusieurs fois.
           created=0
           for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname "PaieMaroc" -srcfolder "$staging" -ov -format UDZO "$dmg"; then
+            if hdiutil create -volname "Radex Paie & RH" -srcfolder "$staging" -ov -format UDZO "$dmg"; then
               created=1
               break
             fi
@@ -449,29 +450,29 @@ jobs:
           rm -rf "$staging"
           # Canonical tar of the signed bundle: update payload and patch base.
           mkdir -p "$RUNNER_TEMP/update-payload"
-          "$RUNNER_TEMP/mkupdate" tar -app "$app" -out "$RUNNER_TEMP/update-payload/PaieMaroc.app.tar"
+          "$RUNNER_TEMP/mkupdate" tar -app "$app" -out "$RUNNER_TEMP/update-payload/RadexPaieRH.app.tar"
           rm -rf "$app"
 
       - name: Compiler Linux
         if: runner.os == 'Linux'
-        run: wails build -clean -trimpath -tags webkit2_41 -ldflags "-X main.version=${RELEASE_TAG#v}" -o paie-maroc
+        run: wails build -clean -trimpath -tags webkit2_41 -ldflags "-X main.version=${RELEASE_TAG#v}" -o radex-paierh
       - name: Construire le paquet Debian
         if: runner.os == 'Linux'
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
-          package="$RUNNER_TEMP/paie-maroc-package"
+          package="$RUNNER_TEMP/radex-paierh-package"
           mkdir -p "$package/DEBIAN" "$package/usr/bin" "$package/usr/share/applications" "$package/usr/share/icons/hicolor/512x512/apps"
           cp packaging/linux/control "$package/DEBIAN/control"
           sed -i "s/^Version:.*/Version: $version/" "$package/DEBIAN/control"
-          cp build/bin/paie-maroc "$package/usr/bin/paie-maroc"
-          mkdir -p "$package/usr/lib/paie-maroc/postgres"
-          cp "build/postgres/${{ matrix.pg_archive }}" "$package/usr/lib/paie-maroc/postgres/"
-          cp packaging/linux/paie-maroc.desktop "$package/usr/share/applications/paie-maroc.desktop"
-          cp build/appicon.png "$package/usr/share/icons/hicolor/512x512/apps/paie-maroc.png"
-          dpkg-deb --build --root-owner-group "$package" "build/bin/PaieMaroc-${RELEASE_TAG}-Linux-amd64.deb"
-          dpkg-deb --info "build/bin/PaieMaroc-${RELEASE_TAG}-Linux-amd64.deb"
-          rm build/bin/paie-maroc
+          cp build/bin/radex-paierh "$package/usr/bin/radex-paierh"
+          mkdir -p "$package/usr/lib/radex-paierh/postgres"
+          cp "build/postgres/${{ matrix.pg_archive }}" "$package/usr/lib/radex-paierh/postgres/"
+          cp packaging/linux/radex-paierh.desktop "$package/usr/share/applications/radex-paierh.desktop"
+          cp build/appicon.png "$package/usr/share/icons/hicolor/512x512/apps/radex-paierh.png"
+          dpkg-deb --build --root-owner-group "$package" "build/bin/RadexPaieRH-${RELEASE_TAG}-Linux-amd64.deb"
+          dpkg-deb --info "build/bin/RadexPaieRH-${RELEASE_TAG}-Linux-amd64.deb"
+          rm build/bin/radex-paierh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -558,13 +559,21 @@ jobs:
 
           Cette release contient l'installateur Windows x64, le DMG macOS
           universel et le paquet Debian x64.
+
+          > [!NOTE]
+          > PaieMaroc s'appelle désormais **Radex Paie & RH** (éditeur Radex).
+          > Les données (base, réglages, modèles, synchronisation) sont migrées
+          > automatiquement au premier démarrage validé ; voir « Changement de
+          > nom » dans le README. Les installations MSIX doivent installer une
+          > fois le nouveau paquet (`RadexPaieRH.appinstaller`), puis peuvent
+          > supprimer l'ancien paquet « PaieMaroc ».
           EOF
           gh release create "${RELEASE_TAG}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --prerelease \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --title "PaieMaroc ${RELEASE_TAG} · auto-signée"
+            --title "Radex Paie & RH ${RELEASE_TAG} · auto-signée"
 
   updates:
     name: Publier la mise à jour automatique (R2)
@@ -646,8 +655,10 @@ jobs:
             done
             "$mkupdate" release -version "$version" -platform "$platform" -payload "$payload" -out "$dist" "${args[@]}"
           }
-          build_platform windows-amd64 "$payloads/update-windows-amd64/PaieMaroc.exe" PaieMaroc.exe.xz
-          build_platform darwin-universal "$payloads/update-macos-universal/PaieMaroc.app.tar" PaieMaroc.app.tar.xz
+          # PaieMaroc.exe.xz / PaieMaroc.app.tar.xz are update-channel object names
+          # (older releases are fetched by these names): they never change.
+          build_platform windows-amd64 "$payloads/update-windows-amd64/RadexPaieRH.exe" PaieMaroc.exe.xz
+          build_platform darwin-universal "$payloads/update-macos-universal/RadexPaieRH.app.tar" PaieMaroc.app.tar.xz
 
           notes="$RUNNER_TEMP/notes.txt"
           : > "$notes"
@@ -657,7 +668,7 @@ jobs:
             git tag -l --format='%(contents)' "$RELEASE_TAG" | sed '/-----BEGIN/,$d' > "$notes"
           fi
           if ! grep -q '[^[:space:]]' "$notes"; then
-            echo "PaieMaroc $version : corrections et améliorations." > "$notes"
+            echo "Radex Paie & RH $version : corrections et améliorations." > "$notes"
           fi
           "$mkupdate" manifest -version "$version" -notes-file "$notes" -entries "$dist/entries" \
             -download-page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" \
@@ -710,7 +721,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: paie-maroc/build/windows/PaieMaroc.cer
+          sparse-checkout: paie-maroc/build/windows/RadexPaieRH.cer
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -751,15 +762,15 @@ jobs:
             fi
             cp "${matches[0]}" "$versioned/$name"
           }
-          take PaieMaroc-Windows-x64-Setup.exe "$in"/windows/*-Windows-x64-SELF-SIGNED-Setup.exe
-          take PaieMaroc-macOS-universal.dmg "$in"/macos/*-macOS-universal-SELF-SIGNED.dmg
-          take PaieMaroc-Linux-amd64.deb "$in"/linux/*-Linux-amd64.deb
-          cp paie-maroc/build/windows/PaieMaroc.cer "$versioned/PaieMaroc.cer"
+          take RadexPaieRH-Windows-x64-Setup.exe "$in"/windows/*-Windows-x64-SELF-SIGNED-Setup.exe
+          take RadexPaieRH-macOS-universal.dmg "$in"/macos/*-macOS-universal-SELF-SIGNED.dmg
+          take RadexPaieRH-Linux-amd64.deb "$in"/linux/*-Linux-amd64.deb
+          cp paie-maroc/build/windows/RadexPaieRH.cer "$versioned/RadexPaieRH.cer"
           msix=("$in"/msix/*-Windows-x64.msix)
           if [ "${#msix[@]}" -eq 1 ]; then
-            cp "${msix[0]}" "$versioned/PaieMaroc-Windows-x64.msix"
+            cp "${msix[0]}" "$versioned/RadexPaieRH-Windows-x64.msix"
           else
-            echo "::notice::Pas de paquet MSIX dans cette version : PaieMaroc.appinstaller non généré."
+            echo "::notice::Pas de paquet MSIX dans cette version : RadexPaieRH.appinstaller non généré."
           fi
           sums() { # sums <dir>: SHA256SUMS.txt of every other file in dir
             (cd "$1" && sha256sum -- * | grep -v ' SHA256SUMS.txt$' | sort -k2 > "$RUNNER_TEMP/sums.txt")
@@ -768,14 +779,14 @@ jobs:
           sums "$versioned"
           cp "$versioned"/* "$latest/"
 
-          if [ -f "$versioned/PaieMaroc-Windows-x64.msix" ]; then
+          if [ -f "$versioned/RadexPaieRH-Windows-x64.msix" ]; then
             # Identity read from the signed package itself, so the
             # .appinstaller can never drift from it. MainPackage points to the
             # immutable versioned URL; the .appinstaller lives in latest/.
-            unzip -p "$versioned/PaieMaroc-Windows-x64.msix" AppxManifest.xml > "$RUNNER_TEMP/AppxManifest.xml"
-            python3 -I - "$RUNNER_TEMP/AppxManifest.xml" "$latest/PaieMaroc.appinstaller" \
-              "$DOWNLOAD_BASE_URL/latest/PaieMaroc.appinstaller" \
-              "$DOWNLOAD_BASE_URL/v$version/PaieMaroc-Windows-x64.msix" "$version.0" <<'PY'
+            unzip -p "$versioned/RadexPaieRH-Windows-x64.msix" AppxManifest.xml > "$RUNNER_TEMP/AppxManifest.xml"
+            python3 -I - "$RUNNER_TEMP/AppxManifest.xml" "$latest/RadexPaieRH.appinstaller" \
+              "$DOWNLOAD_BASE_URL/latest/RadexPaieRH.appinstaller" \
+              "$DOWNLOAD_BASE_URL/v$version/RadexPaieRH-Windows-x64.msix" "$version.0" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
           from xml.sax.saxutils import quoteattr
@@ -867,9 +878,11 @@ jobs:
             put "$file" "paie-rh/v$version/$(basename "$file")" "public, max-age=31536000, immutable"
           done
           for file in "$tree/latest"/*; do
-            [ "$(basename "$file")" = "PaieMaroc.appinstaller" ] && continue
+            [ "$(basename "$file")" = "RadexPaieRH.appinstaller" ] && continue
             put "$file" "paie-rh/latest/$(basename "$file")" "public, max-age=300"
           done
-          if [ -f "$tree/latest/PaieMaroc.appinstaller" ]; then
-            put "$tree/latest/PaieMaroc.appinstaller" "paie-rh/latest/PaieMaroc.appinstaller" "public, max-age=300"
+          # The pre-rename latest/PaieMaroc.appinstaller (old "PaieMaroc" MSIX
+          # identity) is left untouched: a new identity must never be served there.
+          if [ -f "$tree/latest/RadexPaieRH.appinstaller" ]; then
+            put "$tree/latest/RadexPaieRH.appinstaller" "paie-rh/latest/RadexPaieRH.appinstaller" "public, max-age=300"
           fi

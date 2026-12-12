@@ -174,7 +174,7 @@ func printCUPS(request Request, printer string) error {
 	if err != nil {
 		return errors.New("la commande d'impression CUPS (lp) est introuvable sur ce poste")
 	}
-	directory, err := os.MkdirTemp("", "paie-maroc-impression-*")
+	directory, err := os.MkdirTemp("", "radexpaierh-impression-*")
 	if err != nil {
 		return fmt.Errorf("préparation de l'impression: %w", err)
 	}
@@ -200,7 +200,7 @@ func printCUPS(request Request, printer string) error {
 func jobTitle(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "PaieMaroc"
+		return "Radex Paie & RH"
 	}
 	if len(name) > 120 {
 		name = name[:120]

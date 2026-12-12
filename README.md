@@ -1,8 +1,8 @@
-# PaieMaroc
+# Radex Paie & RH
 
-PaieMaroc est une application de bureau libre, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
+Radex Paie & RH (anciennement PaieMaroc), édité par Radex, est une application de bureau libre, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
 
-[Télécharger la dernière version](https://kmoz000.github.io/PaieMaroc/) · [Voir les versions](https://github.com/kmoz000/PaieMaroc/releases) · [Signaler un problème](https://github.com/kmoz000/PaieMaroc/issues)
+[Télécharger la dernière version](https://paie.radex.ma/telecharger/) · [Voir les versions](https://github.com/kmoz000/PaieMaroc/releases) · [Signaler un problème](https://github.com/kmoz000/PaieMaroc/issues)
 
 > Les premiers paquets sont des préversions auto-signées. SmartScreen ou Gatekeeper peut afficher un avertissement ; vérifiez `SHA256SUMS.txt` et l’attestation GitHub fournis avec chaque release.
 
@@ -10,13 +10,17 @@ PaieMaroc est une application de bureau libre, en français, destinée aux respo
 
 - Parcours guidé en français, avec validation avant chaque export.
 - Montants calculés en centimes entiers, jamais en virgule flottante.
-- Base PostgreSQL 17 embarquée (service local : agent launchd sur macOS, service Windows « PaieMarocDB »), migration automatique de l'ancienne base SQLite, pagination par curseur et traitements en flux pour des volumes très importants.
+- Base PostgreSQL 17 embarquée (service local : agent launchd sur macOS, service Windows « RadexPaieRHDB »), migration automatique de l'ancienne base SQLite, pagination par curseur et traitements en flux pour des volumes très importants.
 - Premier compte administrateur local, rôles séparés et mots de passe Argon2id.
 - Fiche salarié unique, historique mensuel, reprise du mois précédent et clôture réversible.
 - Configuration multi-pointeuses ZKTeco, avec profil MB10-VL et liaison des identifiants salariés.
 - Exports CSV, SIMT500 segmenté et ISO 20022, à confirmer avec la banque destinataire.
 - Moteur CNSS e-BDS A00–A03 vers B00–B06, y compris entrants, sorties et cas particuliers.
 - Tests unitaires des calculs, contrôles de longueur, totaux et sommes de contrôle.
+
+## Changement de nom
+
+PaieMaroc devient **Radex Paie & RH**. Les installations existantes sont migrées automatiquement (données, base PostgreSQL, service, raccourcis) au premier démarrage validé de la nouvelle version ; les installations MSIX installent une fois le nouveau paquet puis peuvent retirer l’ancien. Détails : [paie-maroc/README.md](paie-maroc/README.md#changement-de-nom-paiemaroc--radex-paie--rh).
 
 ## Développement
 

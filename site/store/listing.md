@@ -1,0 +1,268 @@
+# Microsoft Store kit — Radex Paie & RH
+
+Everything needed to fill in the Partner Center submission (Apps and games ›
+Windows app, MSIX). Copy each block into the matching field. Limits are the
+Partner Center limits at the time of writing; re-check them in the form.
+
+- Package identity (from `paie-maroc/build/windows/msix/AppxManifest.xml`):
+  `Name="Radex.PaieRH"`, `PublisherDisplayName="Radex"`, x64,
+  `MinVersion 10.0.18362.0` (Windows 10 1903). **For a Store submission, the
+  `Identity Name` and `Publisher` must be replaced by the values Partner Center
+  assigns when you reserve the name** (Product management › Product identity);
+  Microsoft re-signs Store packages, so the self-signed certificate is not used.
+- Restricted capabilities declared: `runFullTrust` (Win32 desktop app),
+  `unvirtualizedResources` (needs to write the real `%APPDATA%` and
+  `%ProgramData%` so data survives uninstall and is shared with the .exe
+  edition). Justification text is in [Certification notes](#certification-notes).
+
+---
+
+## 1. Store listing — Français (fr-FR, primary)
+
+**Product name** (reserved name): `Radex Paie & RH`
+
+**Short description** (≤ 1 000 chars, shown at the top on Windows 10/11):
+
+> Logiciel de paie et RH pour les entreprises marocaines : calcul CNSS, AMO et IR 2026, bulletins de paie, déclaration CNSS e-BDS, virements SIMT 500 et ISO 20022, export Sage 100 i7, pointeuses ZKTeco et documents RH. Vos données restent sur votre poste.
+
+**Description** (≤ 10 000 chars):
+
+> Radex Paie & RH (anciennement PaieMaroc) est un logiciel de bureau, en français, conçu pour les responsables RH et paie au Maroc. Il calcule et contrôle la paie, prépare vos déclarations CNSS et vos remises bancaires, et conserve toutes vos données dans une base PostgreSQL locale : vos données de paie ne quittent jamais vos postes en clair (la synchronisation multi-sites optionnelle ne transporte que des copies chiffrées de bout en bout).
+>
+> PAIE CONFORME 2026
+> • CNSS (4,48 % / 8,98 %, plafond 6 000 MAD), AMO (2,26 % / 4,11 %), allocations familiales, TFP, CIMR, mutuelle.
+> • IR au barème annuel 2026, frais professionnels, réduction pour charges de famille.
+> • Salaire de base au prorata, heures supplémentaires 25/50/100 %, prime d’ancienneté, primes et indemnités, calcul net → brut.
+> • Montants calculés en centimes entiers ; clôture mensuelle réversible ; reprise du mois précédent.
+>
+> DÉCLARATIONS ET SORTIES
+> • Déclaration CNSS e-BDS générée depuis le préétabli Damancom, avec détection des entrants et contrôles complets.
+> • Virements de masse SIMT 500 et ISO 20022 (pain.001), CSV sécurisé.
+> • OD de paie pour Sage 100 Comptabilité i7, livre de paie, bulletins avec cumuls annuels, impression et PDF.
+>
+> RH ET PRÉSENCE
+> • État navette, congés, calendrier des jours fériés, journal de pointage auditable.
+> • Pointeuses ZKTeco (Standalone, PUSH/ADMS, MB10-VL), accès distant par WireGuard intégré.
+> • Attestations de travail et de salaire, certificat de travail, solde de tout compte, avec un éditeur de modèles façon traitement de texte.
+>
+> MULTI-SITES ET SÉCURITÉ
+> • Synchronisation optionnelle entre siège et établissements, chiffrée de bout en bout : le relais ne peut pas lire vos données.
+> • Comptes locaux, rôles et droits par site, mots de passe Argon2id.
+> • Sauvegardes et restauration ; sauvegarde automatique avant chaque nouvelle version.
+> • Aucune télémétrie. Fonctionne entièrement hors ligne.
+>
+> Radex Paie & RH est un outil d’aide : faites valider votre premier fichier bancaire par votre banque et votre première déclaration par la CNSS.
+
+**What's new in this version** (≤ 1 500 chars):
+
+> PaieMaroc devient Radex Paie & RH : nouveau nom et nouvelle icône. Vos données, votre base et vos réglages sont repris automatiquement. Cette version comprend aussi la synchronisation multi-sites chiffrée de bout en bout, les sauvegardes chiffrées, un démarrage plus rapide et des contrôles renforcés à l’import CSV (clés CNSS).
+
+**Product features** (≤ 20, ≤ 200 chars each):
+
+1. Calcul de la paie marocaine 2026 : CNSS, AMO, IR, allocations familiales, TFP, CIMR
+2. Bulletins de paie détaillés avec cumuls annuels, impression et PDF
+3. Déclaration CNSS e-BDS générée depuis le préétabli Damancom
+4. Virements de masse SIMT 500 et ISO 20022 (pain.001)
+5. Export de l’OD de paie pour Sage 100 Comptabilité i7
+6. Livre de paie mensuel et état annuel
+7. Calcul net → brut et prime d’ancienneté automatique
+8. Heures supplémentaires 25 / 50 / 100 % et jours fériés
+9. État navette, congés et journal de pointage auditable
+10. Pointeuses ZKTeco : Standalone, PUSH/ADMS, MB10-VL
+11. Attestations, certificat de travail et solde de tout compte
+12. Éditeur de modèles de documents façon Word
+13. Signature de documents PDF et images
+14. Multi-sites : synchronisation chiffrée de bout en bout
+15. Comptes locaux, rôles et droits par site
+16. Base PostgreSQL locale : vos données restent chez vous
+17. Fonctionne hors ligne, sans télémétrie
+18. Import CSV contrôlé de gros effectifs
+19. Thème clair et sombre
+20. Sauvegarde automatique avant chaque mise à jour
+
+**Search terms / keywords** (≤ 7 terms, ≤ 30 chars each — fill the 7 boxes):
+
+`paie maroc` · `logiciel de paie` · `CNSS` · `bulletin de paie` · `e-BDS Damancom` · `ressources humaines` · `IR 2026`
+
+**Additional system requirements** (Minimum):
+- OS: Windows 10 version 1903 (build 18362) or later, x64
+- Memory: 4 GB · Recommended: 8 GB
+- WebView2 Runtime (built into Windows 11; install on Windows 10)
+
+**Copyright and trademark info:** `© 2026 Radex. Radex Paie & RH est une marque de Radex. Logiciel distribué sous licence MIT.`
+
+**Additional license terms:** `https://paie.radex.ma/conditions/`
+
+**Developed by:** `Radex`
+
+**Privacy policy URL:** `https://paie.radex.ma/confidentialite`
+**Website:** `https://paie.radex.ma`
+**Support contact info:** `https://paie.radex.ma/support` (or `karim@radex.ma`)
+
+**Screenshot captions** (≤ 200 chars, see §4): use the `store.fr` texts in
+`site/config/shots.mjs`, in file order.
+
+---
+
+## 2. Store listing — English (en-US, secondary)
+
+**Product name:** `Radex Paie & RH`
+
+**Short description:**
+
+> Payroll and HR software for Moroccan companies: CNSS, AMO and 2026 income tax (IR) calculation, payslips, CNSS e-BDS filing, SIMT 500 and ISO 20022 bulk transfers, Sage 100 i7 export, ZKTeco time clocks and HR documents. Your data stays on your PC.
+
+**Description:**
+
+> Radex Paie & RH (formerly PaieMaroc) is a French-language desktop application for HR and payroll teams in Morocco. It calculates and checks payroll, prepares CNSS filings and bank transfer files, and keeps all data in a local PostgreSQL database: payroll data never leaves your PCs in readable form (the optional multi-site sync only carries end-to-end encrypted copies).
+>
+> 2026-COMPLIANT PAYROLL
+> • CNSS (4.48% / 8.98%, MAD 6,000 ceiling), AMO (2.26% / 4.11%), family allowances, vocational training tax, CIMR, health insurance.
+> • Income tax (IR) on the 2026 annual scale, professional expenses, family deductions.
+> • Pro-rata base salary, 25/50/100% overtime, seniority bonus, allowances, net-to-gross calculation.
+> • Amounts computed in integer cents; reversible monthly closing; month-to-month carry-over.
+>
+> FILINGS AND OUTPUTS
+> • CNSS e-BDS generated from the Damancom pre-filled file, with new-hire detection and full validation.
+> • SIMT 500 and ISO 20022 (pain.001) bulk transfers, injection-safe CSV.
+> • Payroll journal entry for Sage 100 Accounting i7, payroll ledger, payslips with year-to-date totals, print and PDF.
+>
+> HR AND ATTENDANCE
+> • Monthly attendance sheet, leave, public holidays calendar, auditable time log.
+> • ZKTeco time clocks (Standalone, PUSH/ADMS, MB10-VL), built-in WireGuard remote access.
+> • Employment and salary certificates, final settlement, with a word-processor-style template editor.
+>
+> MULTI-SITE AND SECURITY
+> • Optional end-to-end encrypted sync between head office and branches: the relay cannot read your data.
+> • Local accounts, roles and per-site permissions, Argon2id passwords.
+> • Backup and restore; automatic backup before every new version.
+> • No telemetry. Works fully offline.
+>
+> The user interface is in French. Radex Paie & RH is an assistance tool: have your bank validate your first transfer file and the CNSS your first filing.
+
+**What's new:**
+
+> PaieMaroc is now Radex Paie & RH: new name and icon. Your data, database and settings are migrated automatically. This version also brings end-to-end encrypted multi-site sync, encrypted backups, faster startup and stricter CSV import checks (CNSS keys).
+
+**Product features:**
+
+1. Moroccan 2026 payroll: CNSS, AMO, income tax, family allowances, training tax, CIMR
+2. Detailed payslips with year-to-date totals, print and PDF
+3. CNSS e-BDS filing generated from the Damancom pre-filled file
+4. SIMT 500 and ISO 20022 (pain.001) bulk transfers
+5. Payroll journal export for Sage 100 Accounting i7
+6. Monthly payroll ledger and annual statement
+7. Net-to-gross calculation and automatic seniority bonus
+8. 25 / 50 / 100% overtime and public holidays
+9. Attendance sheet, leave and auditable time log
+10. ZKTeco time clocks: Standalone, PUSH/ADMS, MB10-VL
+11. Employment certificates and final settlement
+12. Word-like HR document template editor
+13. PDF and image document signing
+14. Multi-site: end-to-end encrypted synchronisation
+15. Local accounts, roles and per-site permissions
+16. Local PostgreSQL database: your data stays with you
+17. Works offline, no telemetry
+18. Validated CSV import for large workforces
+19. Light and dark themes
+20. Automatic backup before every update
+
+**Keywords:** `Morocco payroll` · `payroll software` · `CNSS` · `payslip` · `HR software` · `Damancom` · `Sage 100`
+
+**Copyright:** `© 2026 Radex. Radex Paie & RH is a trademark of Radex. Software licensed under the MIT License.`
+
+**Screenshot captions:** the `store.en` texts in `site/config/shots.mjs`.
+
+---
+
+## 3. Properties
+
+| Field | Value |
+|---|---|
+| Category | **Business** › Subcategory **Accounting & finance** |
+| Secondary category | Productivity (optional) |
+| Privacy policy | Required — the app accesses the Internet (updates, optional sync): `https://paie.radex.ma/confidentialite` |
+| Website | `https://paie.radex.ma` |
+| Support contact | `https://paie.radex.ma/support` |
+| Display mode | Desktop only |
+| Product declarations | ☐ uses Cortana · ☐ Xbox · ☐ accessibility tested (tick only after an audit) · ☑ **This app depends on non-Microsoft drivers or NT services** — it registers a local PostgreSQL Windows service (`RadexPaieRHDB`) on first run (UAC prompt). · ☐ allows users to make purchases (no in-app purchase). Leave the other declarations at their defaults. |
+| System requirements | Minimum: Windows 10 1903+, x64, 4 GB RAM, Internet optional; Recommended: 8 GB RAM |
+| Markets | Morocco at minimum (all markets possible: the UI is French) |
+| Pricing | Free (MIT licence) |
+| Languages | Package declares `fr-FR`; listings fr-FR (primary) and en-US |
+
+## 4. Age rating (IARC questionnaire)
+
+Category to choose: **"Utility, productivity, communication, or other"** (not a game).
+
+| Question | Answer |
+|---|---|
+| Violence, blood, sexual content, nudity, crude humour, profanity | No |
+| Controlled substances (drugs, alcohol, tobacco) | No |
+| Gambling / simulated gambling | No |
+| Does the app allow users to interact or exchange content with other users? | **No** (the multi-site sync only exchanges the company’s own payroll data between its own PCs; no user-to-user communication, chat or public content) |
+| Does the app share the user’s current physical location with other users? | No |
+| Does the app allow purchases of digital goods? | No |
+| Unrestricted Internet access (web browser / search engine)? | No |
+| Collects personal information shared with third parties? | No |
+
+Expected rating: **IARC 3+ / PEGI 3 / ESRB Everyone**.
+
+## 5. Images
+
+### Generated in this kit
+
+| File | Size | Use |
+|---|---|---|
+| `screenshots/01-overview-1920x1080.png` … `08-sites-1920x1080.png` (07-templates is 1366×768) | 1920×1080 (7) and 1366×768 (1), 16:9 PNG, < 1 MB each | **Desktop screenshots** (required: 1 minimum, 10 maximum; ≥ 1366×768; PNG; ≤ 50 MB) |
+| `logos/app-tile-icon-300x300.png` | 300×300 | **1:1 App tile icon** (Store logos) |
+| `logos/box-art-1080x1080.png`, `logos/box-art-2160x2160.png` | 1:1 | **1:1 Box art** (recommended for Windows 10/11 display) |
+| `logos/poster-art-720x1080.png`, `logos/poster-art-1440x2160.png` | 2:3 | **2:3 Poster art** (Windows 10/11 and Xbox; recommended) |
+
+Regenerate: `npm run images` (all) or `node scripts/images.mjs --only store|brand`.
+Source icon: `site/src/static/assets/brand/icon.svg` (copied from
+`paie-maroc/build/branding/appicon.svg`).
+
+> **Before submitting:** the screenshots were captured before the rebrand and
+> still show « PaieMaroc » in the title bar. Re-capture them once the app shows
+> « Radex Paie & RH » (same file names, see `site/config/shots.mjs`) and run
+> `npm run images` — a name mismatch between listing and screenshots is a
+> certification risk.
+
+### Package images (inside the MSIX, not uploaded separately)
+
+Produced by `paie-maroc/scripts/make-icons.mjs` into
+`paie-maroc/build/windows/msix/Assets/`: `StoreLogo.png`,
+`Square44x44Logo.png` (+ `targetsize-16/24/32/44/256`, plated and unplated),
+`Square150x150Logo.png`, `Wide310x150Logo.png`. Optional, not generated:
+`Square71x71Logo.png`, `Square310x310Logo.png` and `scale-*` variants.
+
+### Optional listing assets (not generated)
+
+Trailers (MP4, 1920×1080) and the 16:9 "Super hero art" (1920×1080) — only
+used for featured placement.
+
+## 6. Certification notes {#certification-notes}
+
+Paste into **Submission options › Notes for certification**:
+
+> Radex Paie & RH is a local desktop payroll application for Moroccan companies (UI in French). No account or server login is needed: on first launch the app asks the tester to create a local administrator account (any username / password of at least the required length). No test account is therefore provided.
+>
+> First run: the app registers and starts a local PostgreSQL database service ("RadexPaieRHDB", listening on localhost only); Windows shows a UAC prompt once — please accept it. Without it the app cannot store data.
+>
+> To see data quickly: Paramètres société › fill the company name, then Collaborateurs › Ajouter to create an employee, then Préparer la paie to compute a payslip. CNSS and bank exports need a CNSS pre-filled file and bank details; they can be skipped.
+>
+> Restricted capabilities: runFullTrust — Win32 desktop application (Wails/WebView2). unvirtualizedResources — the app stores its database and settings in the real %APPDATA%\RadexPaieRH and %ProgramData%\RadexPaieRH so that data is preserved across reinstallations and shared with the standalone installer edition; it does not write elsewhere.
+>
+> Network: internetClient for the optional end-to-end encrypted multi-site sync (the built-in updater is disabled in the MSIX/Store package; updates come from the Store); internetClientServer / privateNetworkClientServer for the optional ZKTeco time-clock collector on the local network (a firewall rule restricted to private/domain networks is declared in the manifest). No telemetry, no ads, no in-app purchases.
+>
+> Privacy policy: https://paie.radex.ma/confidentialite — Support: https://paie.radex.ma/support
+
+## 7. Checklist before the first submission
+
+- [ ] Reserve the name « Radex Paie & RH » in Partner Center; copy the assigned `Identity Name` / `Publisher` into the Store build of `AppxManifest.xml` (keep the sideload identity for the self-signed channel, or ship the Store build separately).
+- [ ] Confirm the built-in updater stays disabled inside the Store package (already the case for any MSIX: detection via `GetCurrentPackageFullName`).
+- [ ] WebView2: the Store package does not install it; Windows 11 has it, Windows 10 may need it — mention in the description (done) or bundle the bootstrapper.
+- [ ] Re-capture screenshots with the new name; run `npm run images`.
+- [ ] Publish the site (privacy policy URL must be live before submission).
+- [ ] Fill the legal placeholders on the site (`site/README.md` lists them).

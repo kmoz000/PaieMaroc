@@ -36,7 +36,7 @@ func (app *App) permissionOptions() osperm.Options {
 	return options
 }
 
-// GetSystemPermissions lists the OS permissions PaieMaroc relies on and their state.
+// GetSystemPermissions lists the OS permissions the application relies on and their state.
 func (app *App) GetSystemPermissions() ([]osperm.Check, error) {
 	if _, err := app.requireAuthenticated(); err != nil {
 		return nil, err

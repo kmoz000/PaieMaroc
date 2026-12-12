@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "radex-paie-site",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  // Custom domain: the radex.ma zone must be on the same Cloudflare account.
+  "routes": [{ "pattern": "paie.radex.ma", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    // Every request goes through the Worker so that security headers are set
+    // on HTML too; the Worker then serves files through env.ASSETS.
+    "run_worker_first": true
+  },
+  "vars": {
+    // Public Turnstile site key (Turnstile > Add widget, hostname paie.radex.ma).
+    // Production widget "paie.radex.ma contact".
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGsoxlk1FCeSiUFY",
+    // The secret is NOT here: `npx wrangler secret put TURNSTILE_SECRET_KEY`.
+    "CONTACT_TO": "karim@radex.ma",
+    // Sender: Email Sending is enabled on paie.radex.ma only (radex.ma mail stays on Zoho).
+    "CONTACT_FROM": "contact@paie.radex.ma"
+  },
+  "send_email": [
+    // Restricted to one destination. With Email Routing it must be a verified
+    // destination address (Email > Email Routing > Destination addresses).
+    { "name": "SEND_EMAIL", "destination_address": "karim@radex.ma" }
+  ],
+  "ratelimits": [
+    // Built-in Workers Rate Limiting: 5 contact submissions per minute per IP.
+    // namespace_id is any account-unique positive integer you choose.
+    { "name": "CONTACT_LIMITER", "namespace_id": "1701", "simple": { "limit": 5, "period": 60 } }
+  ],
+  "observability": { "enabled": true }
+}

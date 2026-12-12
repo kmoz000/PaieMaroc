@@ -67,8 +67,8 @@ func TestPrintWindowsRequiresPages(t *testing.T) {
 }
 
 func TestJobTitleFallsBack(t *testing.T) {
-	if jobTitle("   ") != "PaieMaroc" {
-		t.Fatal("un titre vide doit retomber sur PaieMaroc")
+	if jobTitle("   ") != "Radex Paie & RH" {
+		t.Fatal("un titre vide doit retomber sur le nom de l'application")
 	}
 	long := strings.Repeat("a", 200)
 	if len(jobTitle(long)) != 120 {

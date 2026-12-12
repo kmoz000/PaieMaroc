@@ -56,7 +56,7 @@ const baseStatus: RelayStatusInfo = {
 
 describe("encrypted relay backups", () => {
   const list = {
-    backups: [{ name: "auto-PaieMaroc-1.paiebak", size: 2048, createdAt: 1, createdBy: "a", automatic: true }],
+    backups: [{ name: "auto-RadexPaieRH-1.paiebak", size: 2048, createdAt: 1, createdBy: "a", automatic: true }],
     usedBytes: 2048, quotaBytes: 1 << 30, canManage: true,
   };
   const handlers = { onUpload: vi.fn(), onRestore: vi.fn(), onDelete: vi.fn(), onDaily: vi.fn() };

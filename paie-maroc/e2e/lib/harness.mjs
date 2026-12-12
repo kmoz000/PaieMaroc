@@ -1,4 +1,4 @@
-// Harness of the PaieMaroc end-to-end suite: starts e2e builds of the app
+// Harness of the Radex Paie & RH end-to-end suite: starts e2e builds of the app
 // (real Go backend + bundled PostgreSQL in a temp data dir), drives them in
 // headless Chrome, and tears everything down. See ../README.md.
 //
@@ -112,20 +112,22 @@ const openPages = new Set();
 /**
  * Starts one app instance in its own data dir and ports.
  * options.prepare(dataDir) runs before launch (e.g. drop a legacy .db fixture).
- * options.bundle: run the binary from <dir>/PaieMaroc.app/Contents/MacOS (updater swap layout).
+ * options.bundle: run the binary from <dir>/Radex Paie & RH.app/Contents/MacOS (updater swap layout).
+ * options.configDir: no data-dir override; the app resolves (and migrates)
+ *   <configDir>/PaieMaroc → <configDir>/RadexPaieRH like a real installation.
  */
-export async function startInstance(name, { env = {}, prepare, bundle = false } = {}) {
+export async function startInstance(name, { env = {}, prepare, bundle = false, configDir } = {}) {
   const root = join(RUN_DIR, name);
-  const dataDir = join(root, "data");
+  const dataDir = configDir ? join(configDir, "RadexPaieRH") : join(root, "data");
   const dialogs = join(root, "dialogs");
-  mkdirSync(dataDir, { recursive: true });
+  if (!configDir) mkdirSync(dataDir, { recursive: true });
   mkdirSync(dialogs, { recursive: true });
   if (prepare) await prepare(dataDir);
   let exe = BIN;
   if (bundle) {
-    const macos = join(root, "app", "PaieMaroc.app", "Contents", "MacOS");
+    const macos = join(root, "app", "Radex Paie & RH.app", "Contents", "MacOS");
     mkdirSync(macos, { recursive: true });
-    exe = join(macos, "PaieMaroc");
+    exe = join(macos, "RadexPaieRH");
     // A hard link (not a symlink): the updater resolves symlinks to find its bundle.
     if (!existsSync(exe)) linkSync(BIN, exe);
   }
@@ -133,6 +135,7 @@ export async function startInstance(name, { env = {}, prepare, bundle = false } 
   const pgPort = await freePort();
   const pgdata = join(dataDir, "postgres", "pgdata");
   appendFileSync(PGDATAS, pgdata + "\n");
+  if (configDir) appendFileSync(PGDATAS, join(configDir, "PaieMaroc", "postgres", "pgdata") + "\n");
   const logFile = join(root, "app.log");
   const out = openSync(logFile, "a");
   const child = track(name, spawn(exe, ["-assetdir", ASSETS, "-devserver", `127.0.0.1:${port}`, "-loglevel", "Warning"], {
@@ -143,6 +146,7 @@ export async function startInstance(name, { env = {}, prepare, bundle = false } 
       PAIEMAROC_PG_BIN: PG_BIN,
       PAIEMAROC_E2E_PG_PORT: String(pgPort),
       PAIEMAROC_E2E_DIALOG_DIR: dialogs,
+      ...(configDir ? { PAIEMAROC_DATA_DIR: "", RADEXPAIERH_DATA_DIR: "", PAIEMAROC_E2E_CONFIG_DIR: configDir } : {}),
       ...env,
     },
     stdio: ["ignore", out, out],

@@ -30,11 +30,12 @@ export const statusLabel: Record<string, string> = {
   warning: "À vérifier",
   missing: "Action requise",
   unknown: "Inconnu",
+  unchecked: "Non vérifié",
 };
 
 /** Orders checks so blocking problems come first. */
 export function sortChecks(checks: PermissionCheck[]) {
-  const rank: Record<string, number> = { missing: 0, warning: 1, unknown: 2, ok: 3 };
+  const rank: Record<string, number> = { missing: 0, warning: 1, unchecked: 2, unknown: 2, ok: 3 };
   return [...checks].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
 }
 
@@ -79,7 +80,7 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
       <header className="settings-section-head">
         <div>
           <h3 id="perm-title">Autorisations système</h3>
-          <p>Pare-feu, réseau local, imprimantes et dossier de données utilisés par PaieMaroc sur cet ordinateur.</p>
+          <p>Pare-feu, réseau local, imprimantes et dossier de données utilisés par Radex Paie & RH sur cet ordinateur.</p>
         </div>
         <button type="button" className="button secondary" onClick={() => void refresh()} disabled={busy !== ""}>
           {busy === "refresh" ? "Vérification…" : "Vérifier à nouveau"}

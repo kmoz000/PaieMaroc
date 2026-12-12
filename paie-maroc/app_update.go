@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,18 +32,6 @@ var updates struct {
 	once    sync.Once
 	running sync.Once // the page can reload (restore): start checks once
 	service *updater.Service
-}
-
-// appDataDir mirrors startup: <config dir>/PaieMaroc or $PAIEMAROC_DATA_DIR.
-func appDataDir() (string, error) {
-	if override := strings.TrimSpace(os.Getenv("PAIEMAROC_DATA_DIR")); override != "" {
-		return override, nil
-	}
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(configDir, "PaieMaroc"), nil
 }
 
 func updateStateDir() (string, error) {
@@ -139,7 +126,7 @@ func versionUpgradeBackup(ctx context.Context, appDir, current, dsn string, back
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", err
 		}
-		path := filepath.Join(dir, fmt.Sprintf("PaieMaroc-avant-%s-%s%s", current, now().Format("20060102-150405"), store.BackupExtension))
+		path := filepath.Join(dir, fmt.Sprintf("RadexPaieRH-avant-%s-%s%s", current, now().Format("20060102-150405"), store.BackupExtension))
 		written, err := backup(ctx, dsn, path)
 		if err != nil {
 			return "", fmt.Errorf("sauvegarde avant mise à jour impossible, base non modifiée: %w", err)
@@ -282,7 +269,7 @@ func (app *App) CheckForUpdates() updater.Status {
 
 // SetSilentUpdates stores "Installer les mises à jour automatiquement":
 // a ready update is installed at the next start without the banner prompt.
-// Refused when an IT policy (registry or PAIEMAROC_SILENT_UPDATES) forces it.
+// Refused when an IT policy (registry or RADEXPAIERH_SILENT_UPDATES) forces it.
 func (app *App) SetSilentUpdates(enabled bool) (updater.Status, error) {
 	return app.updateService().SetSilentUpdates(enabled)
 }

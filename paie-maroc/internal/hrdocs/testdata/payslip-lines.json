@@ -1,0 +1,186 @@
+{
+  "row": {
+    "employee": {
+      "id": "00042",
+      "firstName": "Omar",
+      "lastName": "Haddad",
+      "cin": "BK123456",
+      "cnss": "123456789",
+      "rib": "011780000012345678901234",
+      "daysWorked": 26,
+      "dependants": 3,
+      "grossCentimes": 1544188,
+      "exemptCentimes": 30000,
+      "advanceCentimes": 50000,
+      "hireDate": "2012-03-01",
+      "cimrRateBp": 600,
+      "period": "2026-11",
+      "baseSalaryCentimes": 1200000,
+      "overtimeHours25": 6,
+      "items": [
+        {
+          "code": "2100",
+          "label": "Prime de rendement",
+          "kind": "gain",
+          "amountCentimes": 80000,
+          "taxable": true
+        },
+        {
+          "code": "5020",
+          "label": "Indemnité de panier",
+          "kind": "gain",
+          "amountCentimes": 30000,
+          "taxable": false
+        },
+        {
+          "code": "9100",
+          "label": "Prêt logement",
+          "kind": "deduction",
+          "amountCentimes": 40000,
+          "taxable": false
+        }
+      ],
+      "mutuelleEmployeeCentimes": 15000,
+      "mutuelleEmployerCentimes": 15000
+    },
+    "taxableGross": 1514188,
+    "employeeCnss": 26880,
+    "employeeAmo": 34221,
+    "employeeCimr": 90851,
+    "professionalExpense": 291667,
+    "incomeTax": 160560,
+    "netPay": 1126676,
+    "employerCnss": 53880,
+    "employerAmo": 62233,
+    "employerCimr": 118107,
+    "familyAllowance": 96908,
+    "trainingTax": 24227,
+    "employerCost": 1914543,
+    "seniorityYears": 14,
+    "seniorityRateBp": 1500,
+    "rulesVersion": "MA-2026.2",
+    "baseProrated": 1200000,
+    "overtimePay": 47120,
+    "seniorityBonus": 187068,
+    "taxableGains": 80000,
+    "exemptGains": 30000,
+    "otherDeductions": 40000,
+    "mutuelleEmployee": 15000,
+    "mutuelleEmployer": 15000,
+    "netTaxable": 1055569,
+    "familyRelief": 15000
+  },
+  "lines": [
+    {
+      "code": "30",
+      "label": "Salaire de Base",
+      "number": "26.00",
+      "gain": 1200000
+    },
+    {
+      "code": "110",
+      "label": "Heures sup. 25 %",
+      "number": "6.00",
+      "gain": 47120
+    },
+    {
+      "code": "200",
+      "label": "Prime d'ancienneté",
+      "base": 1247120,
+      "rate": "15,000",
+      "gain": 187068
+    },
+    {
+      "code": "2100",
+      "label": "Prime de rendement",
+      "gain": 80000
+    },
+    {
+      "code": "5020",
+      "label": "Indemnité de panier (exonérée)",
+      "gain": 30000
+    },
+    {
+      "code": "",
+      "label": "Total Brut",
+      "gain": 1544188,
+      "total": true
+    },
+    {
+      "code": "7010",
+      "label": "Cotisation CNSS",
+      "base": 600000,
+      "rate": "4,480",
+      "deduction": 26880,
+      "employerRate": "8,980",
+      "employer": 53880
+    },
+    {
+      "code": "7020",
+      "label": "Cotisation AMO",
+      "base": 1514188,
+      "rate": "2,260",
+      "deduction": 34221,
+      "employerRate": "4,110",
+      "employer": 62233
+    },
+    {
+      "code": "7030",
+      "label": "Cotisation CIMR",
+      "base": 1514188,
+      "rate": "6,000",
+      "deduction": 90851,
+      "employerRate": "7,800",
+      "employer": 118107
+    },
+    {
+      "code": "7040",
+      "label": "Mutuelle",
+      "deduction": 15000,
+      "employer": 15000
+    },
+    {
+      "code": "7050",
+      "label": "Allocations familiales",
+      "base": 1514188,
+      "employerRate": "6,400",
+      "employer": 96908
+    },
+    {
+      "code": "7060",
+      "label": "Taxe de formation professionnelle",
+      "base": 1514188,
+      "employerRate": "1,600",
+      "employer": 24227
+    },
+    {
+      "code": "",
+      "label": "Total Cotisations",
+      "deduction": 166952,
+      "employer": 370355,
+      "total": true
+    },
+    {
+      "code": "7950",
+      "label": "Frais professionnels (déduits de l'IR)",
+      "number": "2 916,67"
+    },
+    {
+      "code": "8010",
+      "label": "Prélèvement IGR",
+      "number": "3 pers. à charge",
+      "base": 1055569,
+      "deduction": 160560
+    },
+    {
+      "code": "9000",
+      "label": "Avance sur Salaire",
+      "deduction": 50000
+    },
+    {
+      "code": "9100",
+      "label": "Prêt logement",
+      "deduction": 40000
+    }
+  ]
+}

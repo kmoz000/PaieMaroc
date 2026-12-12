@@ -1,7 +1,7 @@
-# PaieMaroc sync relay
+# Radex Paie & RH sync relay
 
 Cloudflare Worker that relays end-to-end encrypted changes between the
-PaieMaroc instances of a company (head office, sites, twin PCs). The protocol,
+Radex Paie & RH instances of a company (head office, sites, twin PCs). The protocol,
 crypto and threat model are in [PROTOCOL.md](PROTOCOL.md).
 
 * `src/index.ts`: edge router, operator API (`/v1/operator/*`) and the operator page (`/operator`).

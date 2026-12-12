@@ -4,8 +4,12 @@ package updater
 
 import "golang.org/x/sys/windows/registry"
 
-// PolicyKey is the Group Policy / Intune location of PaieMaroc overrides.
-const PolicyKey = `Software\Policies\PaieMaroc`
+// PolicyKey is the Group Policy / Intune location of the application's
+// overrides; LegacyPolicyKey (pre-rename) is read when PolicyKey is absent.
+const (
+	PolicyKey       = `Software\Policies\RadexPaieRH`
+	LegacyPolicyKey = `Software\Policies\PaieMaroc`
+)
 
 func registryPolicies() []PolicySource {
 	return []PolicySource{
@@ -19,7 +23,9 @@ func registryPolicies() []PolicySource {
 func readPolicyDWORD(root registry.Key) (bool, bool) {
 	key, err := registry.OpenKey(root, PolicyKey, registry.QUERY_VALUE)
 	if err != nil {
-		return false, false
+		if key, err = registry.OpenKey(root, LegacyPolicyKey, registry.QUERY_VALUE); err != nil {
+			return false, false
+		}
 	}
 	defer key.Close()
 	value, kind, err := key.GetIntegerValue("SilentUpdates")

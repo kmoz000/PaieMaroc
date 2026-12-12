@@ -31,7 +31,7 @@ func openPostgres(dsn string) (*sql.DB, error) {
 	}
 	config.RuntimeParams["timezone"] = "UTC"
 	if _, ok := config.RuntimeParams["application_name"]; !ok {
-		config.RuntimeParams["application_name"] = "PaieMaroc"
+		config.RuntimeParams["application_name"] = "RadexPaieRH"
 	}
 	return sql.OpenDB(rebindConnector{inner: stdlib.GetConnector(*config)}), nil
 }

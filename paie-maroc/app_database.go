@@ -13,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/appdata"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
 )
 
 const (
@@ -43,36 +46,96 @@ type DatabaseStatus struct {
 	LegacyFile string `json:"legacyFile"`
 }
 
-// postgresRoot is where the bundled cluster lives. On Windows the service runs
-// as NetworkService, which cannot read the user profile, so the cluster goes
-// to ProgramData unless a sandbox data dir is forced.
-func postgresRoot(appDir string, dataDirOverride bool) string {
-	if goruntime.GOOS == "windows" && !dataDirOverride {
-		programData := strings.TrimSpace(os.Getenv("ProgramData"))
-		if programData == "" {
-			programData = `C:\ProgramData`
+// clusterPlace is where the bundled cluster lives and which OS service
+// supervises it.
+type clusterPlace struct {
+	Root    string
+	Service string // "" = current name
+	Note    string // why a pre-rename location is still used
+}
+
+// postgresPlace locates the cluster. On Windows the service runs as
+// NetworkService, which cannot read the user profile, so the cluster goes to
+// ProgramData unless a sandbox data dir is forced; the pre-rename
+// %ProgramData%\PaieMaroc\postgres is migrated there (one UAC prompt) and kept
+// in place, with its PaieMarocDB service, whenever that fails.
+func postgresPlace(ctx context.Context, appDir string, dataDirOverride bool) clusterPlace {
+	legacy := legacyDataDir() && !dataDirOverride
+	if goruntime.GOOS != "windows" || dataDirOverride {
+		place := clusterPlace{Root: filepath.Join(appDir, "postgres")}
+		if legacy {
+			place.Service = pgserver.LegacyLaunchAgentLabel
 		}
-		return filepath.Join(programData, "PaieMaroc", "postgres")
+		return place
 	}
-	return filepath.Join(appDir, "postgres")
+	programData := strings.TrimSpace(os.Getenv("ProgramData"))
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	return windowsClusterPlace(ctx, programData, legacy || version == updater.DevVersion, elevatePowerShell)
+}
+
+// windowsClusterPlace decides between the current and pre-rename ProgramData
+// roots and runs the elevated migration when it is safe to.
+func windowsClusterPlace(ctx context.Context, programData string, keepLegacy bool, elevate func(ctx context.Context, script string) error) clusterPlace {
+	current := filepath.Join(programData, brand.DataDirName, "postgres")
+	old := filepath.Join(programData, brand.LegacyDataDirName, "postgres")
+	legacyPlace := func(note string) clusterPlace {
+		log.Println("postgres:", note)
+		return clusterPlace{Root: old, Service: pgserver.LegacyServiceName, Note: note}
+	}
+	if appdata.ClusterExists(current) || !appdata.ClusterExists(old) {
+		return clusterPlace{Root: current}
+	}
+	if keepLegacy {
+		return legacyPlace("base conservée dans " + old + " jusqu'à la validation de la mise à jour")
+	}
+	binRel := pgserver.BinRel(old)
+	if binRel == "" {
+		return legacyPlace("binaires PostgreSQL introuvables dans " + old)
+	}
+	script := pgserver.MigrationScript(pgserver.MigrationPlan{
+		OldRoot: old, NewRoot: current,
+		OldService: pgserver.LegacyServiceName, NewService: pgserver.ServiceName,
+		BinRel: binRel,
+	})
+	if err := elevate(ctx, script); err != nil {
+		return legacyPlace("migration de la base vers " + current + " annulée: " + err.Error())
+	}
+	if !appdata.ClusterExists(current) {
+		return legacyPlace("migration de la base vers " + current + " non effectuée")
+	}
+	log.Println("postgres: base migrée vers", current)
+	return clusterPlace{Root: current}
+}
+
+// elevatePowerShell runs script elevated (UAC) and fails on a non-zero exit.
+func elevatePowerShell(ctx context.Context, script string) error {
+	out, err := runCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", pgserver.ElevatedCommand(script))
+	if err != nil {
+		return fmt.Errorf("%v %s", err, strings.TrimSpace(out))
+	}
+	return nil
 }
 
 // openDatabase starts (or reuses) the bundled PostgreSQL, opens the store and
 // imports the SQLite-era base once.
 func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride bool) (*store.Store, error) {
 	mode := pgserver.ModeService
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PAIEMAROC_PG_MODE")), "process") {
+	if strings.EqualFold(brand.Env("PG_MODE"), "process") {
 		mode = pgserver.ModeProcess
 	}
+	place := postgresPlace(ctx, appDir, dataDirOverride)
 	server, err := pgserver.Ensure(ctx, pgserver.Config{
-		Root:   postgresRoot(appDir, dataDirOverride),
-		BinDir: strings.TrimSpace(os.Getenv("PAIEMAROC_PG_BIN")),
-		Mode:   mode,
-		Port:   postgresPort(),
-		Log:    func(line string) { log.Println("postgres:", line) },
+		Root:    place.Root,
+		Service: place.Service,
+		BinDir:  brand.Env("PG_BIN"),
+		Mode:    mode,
+		Port:    postgresPort(),
+		Log:     func(line string) { log.Println("postgres:", line) },
 	})
 	if errors.Is(err, pgserver.ErrNoBinaries) {
-		return nil, errors.New("PostgreSQL est introuvable dans l'installation de PaieMaroc : réinstallez l'application")
+		return nil, errors.New("PostgreSQL est introuvable dans l'installation de " + brand.DisplayName + " : réinstallez l'application")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("démarrage de la base PostgreSQL: %w", err)

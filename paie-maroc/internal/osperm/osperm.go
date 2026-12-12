@@ -1,5 +1,5 @@
-// Package osperm checks and requests the operating-system permissions PaieMaroc
-// relies on: a writable data folder, inbound firewall access for the ZKTeco PUSH/ADMS
+// Package osperm checks and requests the operating-system permissions Radex Paie & RH
+// relies on: a writable data folder, writable Documents/Desktop/Downloads, inbound firewall access for the ZKTeco PUSH/ADMS
 // collector, the network profile (Windows) or Local Network privacy (macOS), and
 // printers. Requests always go through an explicit OS prompt (UAC elevation on
 // Windows, System Settings on macOS); nothing is changed silently.
@@ -22,6 +22,8 @@ const (
 	StatusWarning = "warning"
 	StatusMissing = "missing"
 	StatusUnknown = "unknown"
+	// StatusUnchecked: not probed yet because probing would show an OS prompt.
+	StatusUnchecked = "unchecked"
 )
 
 // Identifiers of checks.
@@ -33,8 +35,13 @@ const (
 	CheckPrinters       = "printers"
 )
 
-// FirewallRuleName is shared with the Windows installer (project.nsi).
-const FirewallRuleName = "PaieMaroc - Collecteur pointeuses"
+// FirewallRuleName is the inbound rule created by the Windows installer
+// (project.nsi, keep in sync);
+// LegacyFirewallRuleName is the rule of pre-rename installations.
+const (
+	FirewallRuleName       = "Radex Paie & RH - Collecteur pointeuses"
+	LegacyFirewallRuleName = "PaieMaroc - Collecteur pointeuses"
+)
 
 // Check is one permission line shown in the UI.
 type Check struct {
@@ -53,20 +60,28 @@ type Options struct {
 	Executable    string   // absolute path of the running executable
 	CollectorPort int      // ADMS/PUSH port (0 when the collector is disabled)
 	DeviceHosts   []string // host:port of configured LAN attendance devices
+	// ProbeFiles allows touching the user folders on macOS, which shows the
+	// privacy (TCC) prompts: only for an explicit « Vérifier / Autoriser ».
+	ProbeFiles bool
 }
 
 // Runner executes an external command and returns its combined output.
 type Runner func(ctx context.Context, name string, args ...string) (string, error)
 
-// System is the permission service; Run is replaceable in tests.
+// System is the permission service; every field is replaceable in tests.
+// UserFolders and ProbeWrite drive the files check: when either is nil no user
+// folder is probed (tests build System literals and never touch the real home).
 type System struct {
-	Run  Runner
-	Dial func(ctx context.Context, address string) error
+	Run         Runner
+	Dial        func(ctx context.Context, address string) error
+	UserFolders func() []Folder
+	ProbeWrite  func(dir string) error
 }
 
-// New returns a System backed by real commands.
+// New returns a System backed by real commands and the real user folders
+// (none in e2e builds, see userfolders_e2e.go).
 func New() *System {
-	return &System{Run: runCommand, Dial: dialTCP}
+	return &System{Run: runCommand, Dial: dialTCP, UserFolders: defaultUserFolders, ProbeWrite: ProbeWrite}
 }
 
 func dialTCP(ctx context.Context, address string) error {
@@ -81,7 +96,7 @@ func dialTCP(ctx context.Context, address string) error {
 
 // Checks returns every check relevant on the current OS.
 func (system *System) Checks(ctx context.Context, options Options) []Check {
-	checks := []Check{checkDataDir(options.DataDir)}
+	checks := []Check{checkDataDir(options.DataDir), system.filesCheck(ctx, options)}
 	switch options.OS {
 	case "windows":
 		checks = append(checks,
@@ -105,6 +120,10 @@ func (system *System) Request(ctx context.Context, id string, options Options) (
 	switch {
 	case options.OS == "windows" && id == CheckFirewall:
 		err = system.requestWindowsFirewall(ctx, options)
+	case options.OS == "windows" && id == CheckFiles:
+		err = system.requestWindowsFiles(ctx, options)
+	case options.OS == "darwin" && id == CheckFiles:
+		err = system.requestMacFiles(ctx, options)
 	case options.OS == "windows" && id == CheckNetworkProfile:
 		_, err = system.Run(ctx, "cmd", "/c", "start", "", "ms-settings:network-status")
 	case options.OS == "windows" && id == CheckPrinters:
@@ -139,7 +158,7 @@ func checkDataDir(dir string) Check {
 		check.Status, check.Detail = StatusUnknown, "Dossier de données non initialisé."
 		return check
 	}
-	probe := filepath.Join(dir, ".paiemaroc-write-test")
+	probe := filepath.Join(dir, ".radexpaierh-write-test")
 	if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
 		check.Status = StatusMissing
 		check.Detail = fmt.Sprintf("Écriture impossible dans %s : %v. Vérifiez les droits du dossier ou l'antivirus (accès contrôlé aux dossiers).", dir, err)
@@ -233,10 +252,12 @@ func elevatedPowerShell(args []string) string {
 
 func (system *System) windowsFirewall(ctx context.Context, options Options) Check {
 	check := Check{ID: CheckFirewall, Label: "Pare-feu Windows (collecteur PUSH/ADMS)", ActionLabel: "Autoriser (UAC)", CanRequest: true}
-	out, err := system.Run(ctx, "netsh", "advfirewall", "firewall", "show", "rule", "name="+FirewallRuleName)
-	if err == nil && strings.Contains(out, FirewallRuleName) {
-		check.Status, check.Detail, check.CanRequest = StatusOK, "Règle entrante active sur les réseaux privés et de domaine.", false
-		return check
+	for _, name := range []string{FirewallRuleName, LegacyFirewallRuleName} {
+		out, err := system.Run(ctx, "netsh", "advfirewall", "firewall", "show", "rule", "name="+name)
+		if err == nil && strings.Contains(out, name) {
+			check.Status, check.Detail, check.CanRequest = StatusOK, "Règle entrante active sur les réseaux privés et de domaine.", false
+			return check
+		}
 	}
 	if options.CollectorPort == 0 {
 		check.Status = StatusWarning
@@ -252,7 +273,9 @@ func (system *System) requestWindowsFirewall(ctx context.Context, options Option
 	if strings.TrimSpace(options.Executable) == "" {
 		return errors.New("chemin de l'application inconnu")
 	}
-	_, _ = system.Run(ctx, "netsh", "advfirewall", "firewall", "delete", "rule", "name="+FirewallRuleName)
+	for _, name := range []string{FirewallRuleName, LegacyFirewallRuleName} {
+		_, _ = system.Run(ctx, "netsh", "advfirewall", "firewall", "delete", "rule", "name="+name)
+	}
 	if _, err := system.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
 		elevatedPowerShell(FirewallRuleArgs(options.Executable))); err != nil {
 		return fmt.Errorf("autorisation pare-feu refusée ou annulée : %w", err)
@@ -303,7 +326,7 @@ func (system *System) macLocalNetwork(ctx context.Context, options Options) Chec
 	message := strings.ToLower(fmt.Sprint(lastErr))
 	if strings.Contains(message, "no route to host") || strings.Contains(message, "permission denied") {
 		check.Status = StatusMissing
-		check.Detail = "macOS bloque l'accès au réseau local. Activez PaieMaroc dans Réglages ▸ Confidentialité et sécurité ▸ Réseau local."
+		check.Detail = "macOS bloque l'accès au réseau local. Activez Radex Paie & RH dans Réglages ▸ Confidentialité et sécurité ▸ Réseau local."
 		return check
 	}
 	check.Status = StatusWarning
@@ -326,9 +349,9 @@ func (system *System) macFirewall(ctx context.Context, options Options) Check {
 		blocked, _ := system.Run(ctx, "/usr/libexec/ApplicationFirewall/socketfilterfw", "--getappblocked", options.Executable)
 		if strings.Contains(strings.ToLower(blocked), "blocked") && !strings.Contains(strings.ToLower(blocked), "permitted") {
 			check.Status = StatusMissing
-			check.Detail = "Le coupe-feu bloque les connexions entrantes vers PaieMaroc. Autorisez l'application dans les réglages du coupe-feu."
+			check.Detail = "Le coupe-feu bloque les connexions entrantes vers Radex Paie & RH. Autorisez l'application dans les réglages du coupe-feu."
 		} else {
-			check.Status, check.Detail, check.CanRequest = StatusOK, "Coupe-feu actif, PaieMaroc autorisé.", false
+			check.Status, check.Detail, check.CanRequest = StatusOK, "Coupe-feu actif, Radex Paie & RH autorisé.", false
 		}
 	}
 	return check

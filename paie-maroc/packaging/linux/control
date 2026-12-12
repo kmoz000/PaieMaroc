@@ -1,9 +1,12 @@
-Package: paie-maroc
+Package: radex-paierh
 Version: 0.0.0
 Section: office
 Priority: optional
 Architecture: amd64
-Maintainer: PaieMaroc contributors
+Maintainer: Radex <karim@radex.ma>
 Depends: libgtk-3-0, libwebkit2gtk-4.1-0
-Description: Paie et exports CNSS et bancaires pour le Maroc
+Replaces: paie-maroc
+Conflicts: paie-maroc
+Provides: paie-maroc
+Description: Radex Paie & RH : paie et exports CNSS et bancaires pour le Maroc
  Application de bureau locale destinée aux responsables des ressources humaines.

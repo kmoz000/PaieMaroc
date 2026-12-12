@@ -15,11 +15,11 @@ Sources vérifiées le 11 octobre 2026 :
 - [go-zkteco — Fariz Fadian](https://github.com/farizfadian/go-zkteco) : base MIT de l’adaptateur TCP Standalone en lecture seule, intégrée et durcie dans `internal/attendance/device.go`; attribution complète dans `THIRD_PARTY_NOTICES.md`.
 - [ZK protocol — community reference](https://github.com/adrobinoga/zk-protocol/blob/master/protocol.md) : cadrage TCP, commandes et encodage temporel recoupés pour les tests du décodeur.
 - [WireGuard Quick Start — WireGuard](https://www.wireguard.com/quickstart/) : modèle de pairs, `AllowedIPs` et maintien NAT; 25 secondes est la valeur conseillée lorsque le pair se trouve derrière un NAT ou pare-feu.
-- [wireguard-go netstack — WireGuard](https://git.zx2c4.com/wireguard-go/tree/tun/netstack/tun.go) : pile TCP/IP en espace utilisateur employée par PaieMaroc sans interface noyau.
+- [wireguard-go netstack — WireGuard](https://git.zx2c4.com/wireguard-go/tree/tun/netstack/tun.go) : pile TCP/IP en espace utilisateur employée par Radex Paie & RH sans interface noyau.
 - [Application Firewall et signature — Apple](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html) : macOS utilise la signature de l’application pour décider des connexions entrantes et peut demander l’accord de l’utilisateur.
 - [Windows Firewall — Microsoft](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/configure-with-command-line) : conserver le pare-feu actif et limiter toute règle entrante au programme, au port et au réseau privé nécessaires.
 
-Les taux sociaux combinés utilisés sont versionnés dans `internal/payroll/payroll.go`. Le format exact d’une remise dépend du contrat de télétransmission de la banque : l’application exige donc une validation bancaire avant le premier envoi réel. Une validation réussie dans PaieMaroc ne remplace ni l’accusé de contrôle CNSS ni l’acceptation bancaire.
+Les taux sociaux combinés utilisés sont versionnés dans `internal/payroll/payroll.go`. Le format exact d’une remise dépend du contrat de télétransmission de la banque : l’application exige donc une validation bancaire avant le premier envoi réel. Une validation réussie dans Radex Paie & RH ne remplace ni l’accusé de contrôle CNSS ni l’acceptation bancaire.
 
 La compatibilité ZKTeco est sélectionnée par protocole et firmware. Les tests automatisés couvrent le cadrage TCP et les journaux de 8, 16 et 40 octets, mais ne remplacent pas une recette sur la pointeuse et le firmware réels. L’adaptateur Standalone ne lit que les pointages; il ne modifie ni utilisateurs ni gabarits biométriques. PUSH/ADMS et ZKBio Time nécessitent toujours leur adaptateur serveur.
 

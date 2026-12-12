@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   keyToNavetteCode,
+  navetteWindow,
   navetteWeekday,
   normalizeNavetteCode,
   parseNavettePaste,
@@ -85,5 +86,20 @@ describe("summarizeNavetteDays", () => {
   it("computes French weekday abbreviations", () => {
     expect(navetteWeekday("2026-12", 1)).toBe("MAR");
     expect(navetteWeekday("2026-12", 6)).toBe("DIM");
+  });
+});
+
+describe("navetteWindow (row virtualisation)", () => {
+  it("renders only the visible rows plus overscan", () => {
+    expect(navetteWindow(1500, 27, 0, 540, 10)).toEqual({ start: 0, end: 31 });
+    const mid = navetteWindow(1500, 27, 27 * 700, 540, 10);
+    expect(mid.start).toBe(690);
+    expect(mid.end).toBe(731);
+  });
+
+  it("clamps at the end and handles tiny or empty grids", () => {
+    expect(navetteWindow(1500, 27, 27 * 1499, 540, 10)).toEqual({ start: 1489, end: 1500 });
+    expect(navetteWindow(3, 27, 0, 540)).toEqual({ start: 0, end: 3 });
+    expect(navetteWindow(0, 27, 0, 540)).toEqual({ start: 0, end: 0 });
   });
 });

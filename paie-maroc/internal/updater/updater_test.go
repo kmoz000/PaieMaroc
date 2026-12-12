@@ -332,7 +332,7 @@ func TestWindowsUpdateViaPatchSwapHealthAndRequests(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "full.xz") {
 			t.Fatal("full download despite a matching patch")
 		}
-		if r.URL.RawQuery != "" || r.Header.Get("Cookie") != "" || r.Header.Get("User-Agent") != "PaieMaroc/1.0.0" {
+		if r.URL.RawQuery != "" || r.Header.Get("Cookie") != "" || r.Header.Get("User-Agent") != "RadexPaieRH/1.0.0" {
 			t.Fatalf("unexpected request %s %v", r.URL, r.Header)
 		}
 	}

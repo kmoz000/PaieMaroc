@@ -13,6 +13,8 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
   font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
 }
@@ -23,12 +25,44 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+textarea {
+  font-weight: 400;
+}
+/* UA "smaller" shrinks 12px text to 10px; meta text never goes below the scale. */
+:where(small) {
+  font-size: var(--fs-xs);
+}
+:where(.sage-payslip, .payslip-sheet) small {
+  font-size: smaller;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+  opacity: 1;
+}
+/* Figures line up in every table and numeric cell. */
+table,
+.num,
+.n,
+time {
+  font-variant-numeric: tabular-nums;
+}
+h1,
+h2,
+h3,
+h4 {
+  line-height: var(--lh-tight);
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--brand-blue);
   outline-offset: 2px;
 }

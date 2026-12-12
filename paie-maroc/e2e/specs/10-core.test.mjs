@@ -266,9 +266,11 @@ describe("core: one instance, demo company", () => {
     const text = normalizeSpaces(await sheet.innerText());
     assert.match(text, madPattern(result.netPay), "net à payer du bulletin");
     assert.match(text, /BK123456/);
-    await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
-    await page.locator("[role=dialog]").getByRole("button").filter({ hasText: /Imprimer/ }).first().click();
-    assert.equal(await page.evaluate(() => window.__printed), 1);
+    // window.print() does nothing in WKWebView: the payslip is saved as a backend-generated PDF.
+    const payslipPDF = join(app.dialogs, "bulletin-e2e.pdf");
+    app.answerSave(payslipPDF);
+    await page.locator("[role=dialog]").getByRole("button", { name: "Enregistrer en PDF" }).click();
+    await waitFor("bulletin PDF enregistré", async () => existsSync(payslipPDF) && readFileSync(payslipPDF).subarray(0, 5).toString() === "%PDF-");
     await page.emulateMedia({ media: "print" });
     await page.evaluate(() => document.body.classList.add("printing-payslip"));
     assert.equal(await page.locator(".sidebar").isVisible(), false, "la barre latérale ne doit pas être imprimée");
@@ -276,7 +278,7 @@ describe("core: one instance, demo company", () => {
     await ui.shot("payslip-print");
     await page.evaluate(() => document.body.classList.remove("printing-payslip"));
     await page.emulateMedia({ media: "screen" });
-    await page.locator("[role=dialog]").getByRole("button", { name: "Fermer" }).click();
+    await page.locator("[role=dialog]").getByRole("button", { name: "Fermer", exact: true }).click();
     await sheet.waitFor({ state: "detached" });
   }));
 
@@ -364,7 +366,7 @@ describe("core: one instance, demo company", () => {
     await page.getByRole("button", { name: /SIMT 500/ }).first().click();
     await page.getByRole("button", { name: "Contrôler et exporter" }).click();
     const saved = await waitFor("fichier SIMT500 enregistré", async () =>
-      readdirSync(app.dialogs).find((f) => !f.startsWith("next-") && f.length > 0));
+      readdirSync(app.dialogs).find((f) => /SIMT500.*\.txt$/i.test(f)));
     assert.ok(readFileSync(join(app.dialogs, saved)).toString("latin1").split("\r\n")[0].length === 500);
 
     // Streaming export (ZIP) and annual summary.
@@ -409,7 +411,10 @@ describe("core: one instance, demo company", () => {
     });
     await page.getByLabel("Signataire").fill("Admin E2E");
     await page.getByRole("button", { name: "Générer" }).click();
-    await page.frameLocator("iframe[title^='Aperçu']").getByText(/BK123456/).first().waitFor({ timeout: 10000 });
+    await page.locator(".hrdocs-preview .docout-page").first().waitFor({ timeout: 20000 });
+    const preview = await ui.call("RenderHRDocumentPDF", { kind: "attestation_travail", employeeId: "E2E-001", issueDate: "2026-10-31", exitDate: "", signatoryName: "Admin E2E", signatoryTitle: "" });
+    assert.ok(preview.pages >= 1 && Buffer.from(preview.pdfBase64, "base64").subarray(0, 5).toString() === "%PDF-");
+    assert.match((await ui.call("GenerateHRDocument", { kind: "attestation_travail", employeeId: "E2E-001", issueDate: "2026-10-31", exitDate: "", signatoryName: "Admin E2E", signatoryTitle: "" })).html, /BK123456/);
 
     const catalog = await ui.call("ListDocumentTemplates");
     const templates = catalog.templates || catalog;

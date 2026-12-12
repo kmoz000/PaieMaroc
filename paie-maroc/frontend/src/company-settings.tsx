@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { DefaultSageConfig, GetCompanySettings, SaveCompanySettings } from "../wailsjs/go/main/App";
+import {
+  DefaultSageConfig,
+  GetCompanySettings,
+  GetLetterhead,
+  NormalizeLogo,
+  SaveCompanySettings,
+  SaveLetterhead,
+} from "../wailsjs/go/main/App";
 import { Input, Select, Toggle } from "./form-controls";
+import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./letterhead-settings";
+import type { Letterhead } from "./letterhead-settings";
 
 export type SageAccount = { account: string; tiers: string };
 export type SageConfig = {
@@ -144,6 +153,9 @@ export default function CompanySettingsPage({
   const [settings, setSettings] = useState<CompanySettings>(blankCompany);
   const [loading, setLoading] = useState(isNative());
   const [saving, setSaving] = useState(false);
+  const [letterhead, setLetterhead] = useState<Letterhead>(blankLetterhead);
+  // Never overwrite the stored letterhead (logo) when it could not be read.
+  const [letterheadLoaded, setLetterheadLoaded] = useState(false);
   const errors = validateCompanySettings(settings);
   const hasErrors = Object.keys(errors).length > 0;
 
@@ -153,6 +165,12 @@ export default function CompanySettingsPage({
       .then((value) => setSettings(normalize(value)))
       .catch((error) => notify(String(error).replace(/^Error:\s*/, "")))
       .finally(() => setLoading(false));
+    GetLetterhead()
+      .then((value) => {
+        setLetterhead(normalizeLetterhead(value));
+        setLetterheadLoaded(true);
+      })
+      .catch((error) => notify(`En-tête des documents : ${String(error).replace(/^Error:\s*/, "")}`));
   }, [notify]);
 
   const set = <K extends keyof CompanySettings>(key: K) => (value: CompanySettings[K]) =>
@@ -192,7 +210,10 @@ export default function CompanySettingsPage({
         affiliateCnss: digits(settings.affiliateCnss),
         sage: { ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() },
       };
-      if (isNative()) setSettings(normalize(await SaveCompanySettings(payload as never)));
+      if (isNative()) {
+        setSettings(normalize(await SaveCompanySettings(payload as never)));
+        if (letterheadLoaded) setLetterhead(normalizeLetterhead(await SaveLetterhead(letterhead as never)));
+      }
       notify("Paramètres société enregistrés");
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
@@ -254,6 +275,15 @@ export default function CompanySettingsPage({
           </fieldset>
         </div>
       </section>
+
+      <LetterheadSection
+        value={letterhead}
+        set={setLetterhead}
+        company={settings}
+        readOnly={ro || !letterheadLoaded}
+        normalizeLogo={(dataURL) => NormalizeLogo(dataURL)}
+        notify={notify}
+      />
 
       <section className="panel settings-section">
         <header>

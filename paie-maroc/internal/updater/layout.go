@@ -19,7 +19,7 @@ const (
 )
 
 // ManagedReason is shown in Paramètres when Windows updates the package.
-const ManagedReason = "Mises à jour gérées par Windows (App Installer) : PaieMaroc est installé en paquet MSIX."
+const ManagedReason = "Mises à jour gérées par Windows (App Installer) : Radex Paie & RH est installé en paquet MSIX."
 
 // ManagedLayout is the layout of an MSIX installation: the package folder
 // is read-only and Windows App Installer applies new versions.
@@ -45,7 +45,11 @@ func (l Layout) Old() string    { return l.Target + ".old" }
 func (l Layout) Failed() string { return l.Target + ".failed" }
 
 // BundleRootName is the root of every macOS payload archive, whatever the
-// installed bundle is called (a renamed app still updates).
+// installed bundle is called (a renamed app still updates). It is part of the
+// update format: pre-rename clients hash the payload under this exact root,
+// so it keeps the historical name. It is part of the
+// update format: pre-rename clients hash the payload under this exact root,
+// so it keeps the historical name.
 const BundleRootName = "PaieMaroc.app"
 
 // RootName is the archive root name of a bundle payload.
@@ -67,15 +71,15 @@ func DetectLayout(exe, goos, goarch string) Layout {
 		layout := Layout{Mode: ModeNotice, PlatformKey: PlatformMac, Kind: KindAppTar}
 		bundle := filepath.Dir(filepath.Dir(filepath.Dir(exe))) // X.app/Contents/MacOS/exe
 		if !strings.HasSuffix(bundle, ".app") || filepath.Base(filepath.Dir(exe)) != "MacOS" {
-			layout.Reason = "PaieMaroc ne s'exécute pas depuis un paquet .app."
+			layout.Reason = "Radex Paie & RH ne s'exécute pas depuis un paquet .app."
 			return layout
 		}
 		layout.Target = bundle
 		switch {
 		case strings.Contains(bundle, "/AppTranslocation/"):
-			layout.Reason = "macOS exécute PaieMaroc depuis un emplacement temporaire : déplacez l'application dans Applications puis relancez-la."
+			layout.Reason = "macOS exécute Radex Paie & RH depuis un emplacement temporaire : déplacez l'application dans Applications puis relancez-la."
 		case strings.HasPrefix(bundle, "/Volumes/"):
-			layout.Reason = "PaieMaroc s'exécute depuis l'image disque : copiez-la dans Applications."
+			layout.Reason = "Radex Paie & RH s'exécute depuis l'image disque : copiez-la dans Applications."
 		case !dirWritable(filepath.Dir(bundle)):
 			layout.Reason = "Le dossier de l'application n'est pas modifiable : installez la nouvelle version manuellement."
 		default:
@@ -90,7 +94,7 @@ func DetectLayout(exe, goos, goarch string) Layout {
 }
 
 func dirWritable(dir string) bool {
-	file, err := os.CreateTemp(dir, ".paiemaroc-write-test-*")
+	file, err := os.CreateTemp(dir, ".radexpaierh-write-test-*")
 	if err != nil {
 		return false
 	}

@@ -4,11 +4,13 @@
         <key>CFBundlePackageType</key>
         <string>APPL</string>
         <key>CFBundleName</key>
-        <string>{{.Info.ProductName}}</string>
+        <string>Radex Paie &amp; RH</string>
+        <key>CFBundleDisplayName</key>
+        <string>Radex Paie &amp; RH</string>
         <key>CFBundleExecutable</key>
         <string>{{.OutputFilename}}</string>
         <key>CFBundleIdentifier</key>
-        <string>io.github.kmoz000.PaieMaroc</string>
+        <string>ma.radex.paierh</string>
         <key>CFBundleVersion</key>
         <string>{{.Info.ProductVersion}}</string>
         <key>CFBundleGetInfoString</key>
@@ -23,8 +25,18 @@
         <string>true</string>
         <key>NSHumanReadableCopyright</key>
         <string>{{.Info.Copyright}}</string>
+        <key>NSDocumentsFolderUsageDescription</key>
+        <string>Radex Paie &amp; RH enregistre dans vos Documents les bulletins de paie et documents RH en PDF, les exports (CNSS, comptabilité, Excel) et les sauvegardes que vous choisissez d'y placer.</string>
+        <key>NSDesktopFolderUsageDescription</key>
+        <string>Radex Paie &amp; RH enregistre sur le Bureau les bulletins de paie et documents RH en PDF, les exports et les sauvegardes que vous choisissez d'y placer.</string>
+        <key>NSDownloadsFolderUsageDescription</key>
+        <string>Radex Paie &amp; RH enregistre dans Téléchargements les bulletins de paie et documents RH en PDF, les exports et les sauvegardes que vous choisissez d'y placer.</string>
+        <key>NSRemovableVolumesUsageDescription</key>
+        <string>Radex Paie &amp; RH enregistre sur une clé USB ou un disque externe les sauvegardes, exports et documents PDF (bulletins, documents RH) que vous y destinez.</string>
+        <key>NSNetworkVolumesUsageDescription</key>
+        <string>Radex Paie &amp; RH enregistre sur un dossier réseau partagé les sauvegardes, exports et documents PDF (bulletins, documents RH) que vous y destinez.</string>
         <key>NSLocalNetworkUsageDescription</key>
-        <string>PaieMaroc accède uniquement aux pointeuses configurées sur votre réseau local afin de recevoir et synchroniser les journaux de présence.</string>
+        <string>Radex Paie &amp; RH accède uniquement aux pointeuses configurées sur votre réseau local afin de recevoir et synchroniser les journaux de présence.</string>
         <key>NSAppTransportSecurity</key>
         <dict>
             <key>NSAllowsLocalNetworking</key>

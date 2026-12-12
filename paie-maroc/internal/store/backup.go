@@ -24,7 +24,7 @@ import (
 // tables in appTables order. No pg_dump needed, and readable by any version
 // that knows the format.
 const (
-	BackupFormat        = "paiemaroc-backup"
+	BackupFormat        = "paiemaroc-backup" // file format identifier: never renamed
 	BackupFormatVersion = 1
 	// BackupExtension is the suggested file extension for new backups.
 	BackupExtension = ".paiebak"
@@ -197,7 +197,7 @@ func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool) 
 	return zipped.Close()
 }
 
-// backupKind sniffs a candidate file: a PaieMaroc dump or an old SQLite base.
+// backupKind sniffs a candidate file: an application dump or an old SQLite base.
 func backupKind(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -216,7 +216,7 @@ func backupKind(path string) (string, error) {
 	return "", errNotABackup
 }
 
-var errNotABackup = errors.New("ce fichier n'est pas une sauvegarde PaieMaroc")
+var errNotABackup = errors.New("ce fichier n'est pas une sauvegarde Radex Paie & RH")
 
 // InspectBackup checks a backup (new dump or old SQLite .db) end to end and
 // summarises its content.
@@ -232,7 +232,7 @@ func InspectBackup(ctx context.Context, path string) (BackupInfo, error) {
 	err = readDump(path, func(header backupHeader) error {
 		for _, required := range []string{"employees", "payroll_periods"} {
 			if header.table(required) == nil {
-				return errors.New("sauvegarde PaieMaroc incomplète (" + required + " manquant)")
+				return errors.New("sauvegarde Radex Paie & RH incomplète (" + required + " manquant)")
 			}
 		}
 		return nil
@@ -355,7 +355,7 @@ func (store *Store) Restore(ctx context.Context, path string) (string, error) {
 	if _, err := InspectBackup(ctx, path); err != nil {
 		return "", err
 	}
-	safety := filepath.Join(filepath.Dir(path), "PaieMaroc-avant-restauration-"+time.Now().Format("20060102-150405")+BackupExtension)
+	safety := filepath.Join(filepath.Dir(path), "RadexPaieRH-avant-restauration-"+time.Now().Format("20060102-150405")+BackupExtension)
 	if sameFile(safety, path) {
 		safety = strings.TrimSuffix(safety, BackupExtension) + "-2" + BackupExtension
 	}

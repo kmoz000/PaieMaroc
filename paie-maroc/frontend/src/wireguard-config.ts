@@ -36,7 +36,7 @@ export function parseWireGuardConfig(input: string): ImportedWireGuardConfig {
       if (key === "privatekey") values.privateKey = value;
       if (key === "address") {
         const addresses = splitList(value);
-        if (addresses.length !== 1) throw new Error("PaieMaroc attend une seule adresse dans [Interface] Address.");
+        if (addresses.length !== 1) throw new Error("Radex Paie & RH attend une seule adresse dans [Interface] Address.");
         values.address = addresses[0];
       }
       if (key === "mtu") values.mtu = parseInteger(value, "MTU");

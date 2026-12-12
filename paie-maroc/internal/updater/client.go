@@ -37,7 +37,7 @@ func NewClient(baseURL string, key ed25519.PublicKey, version string) (*Client, 
 	return &Client{
 		Base:      base,
 		Key:       key,
-		UserAgent: "PaieMaroc/" + version,
+		UserAgent: "RadexPaieRH/" + version,
 		HTTP:      &http.Client{Timeout: 30 * time.Minute},
 	}, nil
 }

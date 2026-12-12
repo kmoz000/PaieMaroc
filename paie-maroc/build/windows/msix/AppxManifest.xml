@@ -4,6 +4,9 @@
   __PUBLISHER__ (subject of the signing certificate, read from the PFX so the
   two always match). Identity Name and Publisher are permanent: changing
   either makes a different package family that cannot update this one.
+  "Radex.PaieRH" (publisher.product, like other Radex mini-apps) replaced the
+  pre-rename "PaieMaroc" identity: that package is a different app; users
+  install this one once and may remove the old one (data is shared, see below).
 
   MinVersion 10.0.18362.0 (Windows 10 1903): the desktop6 write-virtualization
   switches need it. With virtualization disabled, %APPDATA% and %ProgramData%
@@ -22,14 +25,14 @@
   IgnorableNamespaces="uap rescap desktop2 desktop6">
 
   <Identity
-    Name="PaieMaroc"
+    Name="Radex.PaieRH"
     Publisher="__PUBLISHER__"
     Version="__VERSION__"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>PaieMaroc</DisplayName>
-    <PublisherDisplayName>PaieMaroc</PublisherDisplayName>
+    <DisplayName>Radex Paie &amp; RH</DisplayName>
+    <PublisherDisplayName>Radex</PublisherDisplayName>
     <Description>Paie et déclarations sociales pour les équipes RH au Maroc</Description>
     <Logo>Assets\StoreLogo.png</Logo>
     <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
@@ -53,24 +56,26 @@
   </Capabilities>
 
   <Extensions>
-    <!-- Same rule as the NSIS installer: inbound TCP to PaieMaroc.exe on
+    <!-- Same rule as the NSIS installer: inbound TCP to RadexPaieRH.exe on
          private and domain networks, any port (the ZKTeco/ADMS collector
          port is configurable, 8088 by default). -->
     <desktop2:Extension Category="windows.firewallRules">
-      <desktop2:FirewallRules Executable="PaieMaroc.exe">
+      <desktop2:FirewallRules Executable="RadexPaieRH.exe">
         <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" />
       </desktop2:FirewallRules>
     </desktop2:Extension>
   </Extensions>
 
   <Applications>
-    <Application Id="PaieMaroc" Executable="PaieMaroc.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="RadexPaieRH" Executable="RadexPaieRH.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="PaieMaroc"
+        DisplayName="Radex Paie &amp; RH"
         Description="Paie et déclarations sociales pour les équipes RH au Maroc"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png" />
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
     </Application>
   </Applications>
 </Package>

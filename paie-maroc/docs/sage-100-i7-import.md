@@ -1,6 +1,6 @@
 # Import de l'OD de paie dans Sage 100 Comptabilité i7
 
-PaieMaroc génère une écriture d'opérations diverses (OD) de paie équilibrée, au plan comptable CGNC marocain,
+Radex Paie & RH génère une écriture d'opérations diverses (OD) de paie équilibrée, au plan comptable CGNC marocain,
 sous forme de fichier texte délimité à importer avec un **format paramétrable** Sage.
 
 ## Fichier produit

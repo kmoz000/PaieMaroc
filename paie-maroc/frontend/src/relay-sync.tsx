@@ -114,7 +114,7 @@ export function parseSites(text: string): string[] {
 }
 
 export function contactURL(email: string): string {
-  const subject = encodeURIComponent("Déployer notre propre relais PaieMaroc");
+  const subject = encodeURIComponent("Déployer notre propre relais Radex Paie & RH");
   return `mailto:${email}?subject=${subject}`;
 }
 
@@ -305,7 +305,7 @@ export function RelayBackupSectionView({
           <span className="badge neutral">Non activé</span>
         </header>
         <div className="settings-actions">
-          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent("Activer les sauvegardes chiffrées PaieMaroc")}`)}>
+          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent("Activer les sauvegardes chiffrées Radex Paie & RH")}`)}>
             Demander l'activation
           </button>
         </div>

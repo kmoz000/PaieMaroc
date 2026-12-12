@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Radex Paie & RH
+Comment=Paie, CNSS et remises bancaires au Maroc
+Exec=/usr/bin/radex-paierh
+Icon=radex-paierh
+Terminal=false
+Categories=Office;Finance;
+StartupWMClass=radex-paierh

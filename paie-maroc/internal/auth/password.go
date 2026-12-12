@@ -1,4 +1,4 @@
-// Package auth defines local identities and password handling for PaieMaroc.
+// Package auth defines local identities and password handling for Radex Paie & RH.
 package auth
 
 import (

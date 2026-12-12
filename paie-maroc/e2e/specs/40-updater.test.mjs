@@ -1,6 +1,6 @@
 // Scenario 10: the updater against a local fake bucket signed with a
 // throwaway key (accepted only by the -tags e2e build). The instance runs from
-// <run>/updater/app/PaieMaroc.app/Contents/MacOS so the updater is in swap mode.
+// <run>/updater/app/Radex Paie & RH.app/Contents/MacOS so the updater is in swap mode.
 // RestartToUpdate is never called: the staged bundle is only checked on disk.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -87,7 +87,7 @@ describe("updater: fake update server with a test key", () => {
     assert.equal(status.state, "ready", status.error);
     assert.equal(status.availableVersion, "1.0.1");
     assert.match(text, /Version 1\.0\.1 prête/);
-    assert.ok(existsSync(join(app.root, "app", "PaieMaroc.app.new", "Contents", "Info.plist")), "paquet préparé absent");
+    assert.ok(existsSync(join(app.root, "app", "Radex Paie & RH.app.new", "Contents", "Info.plist")), "paquet préparé absent");
     await ui.page.getByText("Mise à jour prête — redémarrer").waitFor({ timeout: 15000 }).catch(async () => {
       await ui.reload(); // the banner reads the status at load if the event was missed
       await ui.page.getByText("Mise à jour prête — redémarrer").waitFor();

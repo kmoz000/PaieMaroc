@@ -47,7 +47,7 @@ func newUserspaceTunnel(config WireGuardConfig) (*userspaceTunnel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("création du réseau WireGuard en espace utilisateur: %w", err)
 	}
-	wgDevice := device.NewDevice(tunDevice, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, "PaieMaroc"))
+	wgDevice := device.NewDevice(tunDevice, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, "RadexPaieRH"))
 	privateKey, err := keyHex(config.PrivateKey, "clé privée WireGuard")
 	if err != nil {
 		wgDevice.Close()

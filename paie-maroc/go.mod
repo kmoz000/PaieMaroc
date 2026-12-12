@@ -3,11 +3,13 @@ module github.com/kmoz000/PaieMaroc/paie-maroc
 go 1.27.2
 
 require (
+	codeberg.org/go-pdf/fpdf v0.12.0
 	github.com/coder/websocket v1.8.16
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/ulikunitz/xz v0.5.18
 	github.com/wailsapp/wails/v2 v2.15.0
 	golang.org/x/crypto v0.53.0
+	golang.org/x/image v0.41.0
 	golang.org/x/net v0.56.0
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.41.0

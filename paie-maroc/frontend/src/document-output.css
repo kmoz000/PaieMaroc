@@ -1,0 +1,51 @@
+/* Document preview and printing. The A4 pages stay white in dark mode: they
+   are the printed document. */
+.docout-pages { display: grid; gap: var(--space-3, 12px); }
+.docout-pages-host { display: grid; gap: var(--space-4, 16px); justify-items: center; }
+.docout-page {
+  width: 100%;
+  max-width: 210mm;
+  height: auto;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.18), 0 8px 24px rgb(15 23 42 / 0.12);
+}
+.docout-print { width: min(420px, 92vw); display: grid; gap: var(--space-3, 12px); padding: var(--space-5, 20px); }
+.docout-print h3 { margin: 0; font-size: var(--fs-xl, 18px); color: var(--text-primary); }
+.docout-field { display: grid; gap: 4px; font-size: var(--fs-label, 13px); color: var(--text-secondary); }
+.docout-field select, .docout-field input {
+  font: inherit; font-size: var(--fs-base, 14px); color: var(--text-primary);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control, 6px); padding: 6px 8px;
+}
+.docout-muted { margin: 0; font-size: var(--fs-sm, 12px); color: var(--text-muted); }
+.docout-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); justify-content: flex-end; }
+
+/* Letterhead settings */
+.letterhead-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: var(--space-4, 16px); align-items: start; }
+@media (max-width: 1100px) { .letterhead-settings { grid-template-columns: 1fr; } }
+.letterhead-logo-field { display: grid; gap: 6px; grid-column: 1 / -1; }
+.letterhead-label { font-size: var(--fs-label, 13px); font-weight: 600; color: var(--text-secondary); }
+.letterhead-logo-row { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap; }
+.letterhead-logo-thumb { max-height: 48px; max-width: 140px; background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 4px; }
+.letterhead-logo-empty { font-size: var(--fs-sm, 12px); color: var(--text-muted); }
+.letterhead-upload { cursor: pointer; }
+.letterhead-preview { margin: 0; display: grid; gap: 6px; padding: 14px; background: #fff; color: #111827; border-radius: 4px;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.18); font-family: Helvetica, Arial, sans-serif; }
+.letterhead-sheet { display: flex; gap: 10px; align-items: flex-start; border-bottom: 1.5px solid #1b2a4a; padding-bottom: 8px; }
+.letterhead-sheet.is-center { flex-direction: column; align-items: center; text-align: center; }
+.letterhead-sheet img { max-height: 40px; max-width: 110px; }
+.letterhead-sheet div { display: grid; gap: 1px; }
+.letterhead-sheet strong { color: #1b2a4a; font-size: 14px; }
+.letterhead-sheet em, .letterhead-sheet span { font-size: 9.5px; color: #55607a; }
+.letterhead-sheet-foot { margin-top: 18px; padding-top: 4px; border-top: 1px solid #c9cfdb; font-size: 8px; color: #55607a; text-align: center; }
+.letterhead-preview figcaption { font-size: 10px; color: #7a8499; }
+
+/* Documents RH: compact UI type scale (the A4 preview is true scale). */
+.hrdocs .page-title h1 { font-size: var(--fs-page-title); line-height: 1.2; }
+.hrdocs .page-title p { font-size: var(--fs-base); }
+.hrdocs .pm-control .control-label, .hrdocs .hrdocs-stc legend { font-size: var(--fs-label); }
+.hrdocs .pm-control input, .hrdocs .pm-control select { font-size: var(--fs-base); }
+.hrdocs .hrdocs-form h2, .hrdocs .hrdocs-preview header h2 { font-size: var(--fs-section-title); }
+.hrdocs .hrdocs-preview header h2 small { font-weight: 400; color: var(--text-muted); font-size: var(--fs-xs); }
+.hrdocs .hrdocs-preview { max-height: calc(100vh - 96px); overflow: auto; background: var(--surface-muted, var(--surface)); }
+.hrdocs .hrdocs-preview header { position: sticky; top: calc(-1 * var(--space-4, 16px)); z-index: 1; background: inherit; padding: 4px 0; flex-wrap: wrap; }

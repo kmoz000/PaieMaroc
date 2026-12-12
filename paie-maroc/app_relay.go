@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -208,7 +209,7 @@ func (app *App) RelayCreateGroup(input RelayCreateInput) (RelayStatusView, error
 	if err != nil {
 		return RelayStatusView{}, err
 	}
-	groupLabel, err := checkRelayLabel(input.GroupLabel, "PaieMaroc")
+	groupLabel, err := checkRelayLabel(input.GroupLabel, brand.DisplayName)
 	if err != nil {
 		return RelayStatusView{}, err
 	}

@@ -1,0 +1,27 @@
+{
+  "name": "radex-paie-site",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Public website of Radex Paie & RH (https://paie.radex.ma), served by a Cloudflare Worker with static assets.",
+  "scripts": {
+    "images": "node scripts/images.mjs",
+    "build": "node scripts/build.mjs",
+    "check-links": "node scripts/check-links.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && vitest run --maxWorkers=2 && node scripts/check-links.mjs",
+    "dev": "npm run build && wrangler dev",
+    "dry-run": "npm run build && wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "review": "node scripts/review.mjs",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "marked": "^18.4.1",
+    "playwright-core": "1.65.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  }
+}

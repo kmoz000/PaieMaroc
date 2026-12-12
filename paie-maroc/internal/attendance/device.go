@@ -104,7 +104,7 @@ func MB10VLProfile() Profile {
 		FaceCapacity:   100,
 		FingerCapacity: 500,
 		MaxEvents:      50_000,
-		Notes:          "Profil prioritaire PaieMaroc; les gabarits biométriques restent dans la pointeuse.",
+		Notes:          "Profil prioritaire Radex Paie & RH; les gabarits biométriques restent dans la pointeuse.",
 	}
 }
 
@@ -187,7 +187,7 @@ func ProbeWithDialer(ctx context.Context, device Device, dialer ContextDialer) (
 // slice. This keeps live memory bounded independently of the device log size.
 //
 // The narrow protocol implementation is adapted from the MIT-licensed
-// github.com/farizfadian/go-zkteco project. PaieMaroc intentionally includes
+// github.com/farizfadian/go-zkteco project. Radex Paie & RH intentionally includes
 // only read-only attendance operations; see THIRD_PARTY_NOTICES.md.
 func StreamStandalone(ctx context.Context, device Device, since time.Time, yield func([]RawPunch) error) (StandaloneReadStats, error) {
 	return StreamStandaloneWithDialer(ctx, device, since, &net.Dialer{Timeout: standaloneTimeout}, yield)

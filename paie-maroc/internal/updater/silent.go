@@ -44,7 +44,11 @@ func ResolveSilent(preference bool, sources []PolicySource) SilentSetting {
 
 // SilentPolicyEnv forces silent updates on ("1") or off ("0"); meant for
 // tests and scripted environments. Registry policies take precedence.
-const SilentPolicyEnv = "PAIEMAROC_SILENT_UPDATES"
+// LegacySilentPolicyEnv, the pre-rename name, is still honoured.
+const (
+	SilentPolicyEnv       = "RADEXPAIERH_SILENT_UPDATES"
+	LegacySilentPolicyEnv = "PAIEMAROC_SILENT_UPDATES"
+)
 
 // ParsePolicyFlag reads a "1"/"0" policy value; anything else is unset.
 func ParsePolicyFlag(value string) (on bool, set bool) {
@@ -60,12 +64,16 @@ func ParsePolicyFlag(value string) (on bool, set bool) {
 // EnvPolicy reads SilentPolicyEnv.
 func EnvPolicy() PolicySource {
 	return PolicySource{Name: "variable " + SilentPolicyEnv, Read: func() (bool, bool) {
-		return ParsePolicyFlag(os.Getenv(SilentPolicyEnv))
+		if on, set := ParsePolicyFlag(os.Getenv(SilentPolicyEnv)); set {
+			return on, set
+		}
+		return ParsePolicyFlag(os.Getenv(LegacySilentPolicyEnv))
 	}}
 }
 
 // DefaultPolicySources lists the IT overrides in precedence order: on
-// Windows HKLM then HKCU (Software\Policies\PaieMaroc, DWORD SilentUpdates),
+// Windows HKLM then HKCU (Software\Policies\RadexPaieRH, else the pre-rename
+// Software\Policies\PaieMaroc; DWORD SilentUpdates),
 // then the environment variable.
 func DefaultPolicySources() []PolicySource {
 	return append(registryPolicies(), EnvPolicy())

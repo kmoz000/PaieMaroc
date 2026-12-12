@@ -32,6 +32,15 @@ Unicode true
 ####
 ## Include the wails tools
 ####
+## Radex Paie & RH: fixed identifiers (the product name contains "&" and spaces).
+!define UNINST_KEY_NAME "RadexPaieRH"
+!define PRODUCT_EXECUTABLE "RadexPaieRH.exe"
+!define FIREWALL_RULE "Radex Paie & RH - Collecteur pointeuses"
+## Pre-rename installation (PaieMaroc 0.4.x and earlier), removed by this installer.
+!define LEGACY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PaieMarocPaieMaroc"
+!define LEGACY_SHORTCUT "PaieMaroc.lnk"
+!define LEGACY_FIREWALL_RULE "PaieMaroc - Collecteur pointeuses"
+
 !include "wails_tools.nsh"
 
 ## Sign the application before NSIS embeds it in the installer.
@@ -75,7 +84,7 @@ ManifestDPIAware true
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uinstalling page
 
-!insertmacro MUI_LANGUAGE "French" # Interface d'installation PaieMaroc
+!insertmacro MUI_LANGUAGE "French" # Interface d'installation Radex Paie & RH
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 ## The release workflow sets PAIEMAROC_SIGN_SCRIPT. Both executables must be
@@ -85,17 +94,17 @@ ManifestDPIAware true
 !finalize 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$%PAIEMAROC_SIGN_SCRIPT%" "%1"' = 0
 !endif
 
-Name "${INFO_PRODUCTNAME}"
+Name "${INFO_PRODUCTNAME}" "Radex Paie && RH"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
     # A non-elevated installer must only write inside the current user's profile.
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+    InstallDir "$LOCALAPPDATA\Programs\RadexPaieRH"
   !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    InstallDir "$PROGRAMFILES64\Radex\RadexPaieRH"
   !endif
 !else
-  InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+  InstallDir "$PROGRAMFILES64\Radex\RadexPaieRH"
 !endif
 ShowInstDetails show # This will always show the installation details.
 
@@ -103,8 +112,31 @@ Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
 
+; Removes the program files, shortcuts, firewall rule and uninstall entry of
+; a pre-rename (PaieMaroc) per-user installation. Payroll data is never
+; touched: it lives in %APPDATA% and %ProgramData%, and the application
+; migrates it (and the PaieMarocDB service) on its first start.
+Function RemoveLegacyInstall
+    ReadRegStr $0 HKCU "${LEGACY_UNINST_KEY}" "DisplayIcon"
+    ${If} $0 == ""
+        Return
+    ${EndIf}
+    ${If} $0 == "$LOCALAPPDATA\Programs\PaieMaroc\PaieMaroc.exe"
+        ; Ask a running pre-rename instance to close (it holds its folder).
+        nsExec::ExecToLog 'taskkill /IM PaieMaroc.exe'
+        Sleep 1000
+        RMDir /r "$LOCALAPPDATA\Programs\PaieMaroc"
+    ${EndIf}
+    Delete "$SMPROGRAMS\${LEGACY_SHORTCUT}"
+    Delete "$DESKTOP\${LEGACY_SHORTCUT}"
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${LEGACY_FIREWALL_RULE}"'
+    DeleteRegKey HKCU "${LEGACY_UNINST_KEY}"
+FunctionEnd
+
 Section
     !insertmacro wails.setShellContext
+
+    Call RemoveLegacyInstall
 
     !insertmacro wails.webview2runtime
 
@@ -124,8 +156,8 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     ; Allow the ZKTeco PUSH/ADMS collector on private/domain networks only (never public Wi-Fi).
-    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PaieMaroc - Collecteur pointeuses"'
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="PaieMaroc - Collecteur pointeuses" dir=in action=allow program="$INSTDIR\${PRODUCT_EXECUTABLE}" protocol=TCP profile=private,domain enable=yes'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FIREWALL_RULE}"'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${FIREWALL_RULE}" dir=in action=allow program="$INSTDIR\${PRODUCT_EXECUTABLE}" protocol=TCP profile=private,domain enable=yes'
 
     !insertmacro wails.writeUninstaller
 SectionEnd
@@ -133,15 +165,28 @@ SectionEnd
 Section "uninstall"
     !insertmacro wails.setShellContext
 
-    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="PaieMaroc - Collecteur pointeuses"'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FIREWALL_RULE}"'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${LEGACY_FIREWALL_RULE}"'
 
-    ; Remove the PaieMarocDB service (one UAC prompt) but keep the payroll data
-    ; in %ProgramData%\PaieMaroc\postgres: deleting it is the user's decision.
+    ; Remove the RadexPaieRHDB service (and PaieMarocDB, used by installations
+    ; whose data was not migrated yet) with one UAC prompt, but keep the
+    ; payroll data in %ProgramData%\RadexPaieRH\postgres (or
+    ; %ProgramData%\PaieMaroc\postgres): deleting it is the user's decision.
+    StrCpy $2 0
+    nsExec::ExecToStack 'sc.exe query RadexPaieRHDB'
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+        StrCpy $2 1
+    ${EndIf}
     nsExec::ExecToStack 'sc.exe query PaieMarocDB'
     Pop $0
     Pop $1
     ${If} $0 == 0
-        nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Stop-Service -Name PaieMarocDB -ErrorAction SilentlyContinue; sc.exe delete PaieMarocDB'"`
+        StrCpy $2 1
+    ${EndIf}
+    ${If} $2 == 1
+        nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','foreach ($$n in @(''RadexPaieRHDB'',''PaieMarocDB'')) { Stop-Service -Name $$n -ErrorAction SilentlyContinue; sc.exe delete $$n }'"`
     ${EndIf}
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
@@ -150,6 +195,8 @@ Section "uninstall"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_SHORTCUT}"
+    Delete "$DESKTOP\${LEGACY_SHORTCUT}"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols

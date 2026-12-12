@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 )
 
 func TestWindowsUserInstallerUsesPerUserStorage(t *testing.T) {
@@ -16,7 +18,16 @@ func TestWindowsUserInstallerUsesPerUserStorage(t *testing.T) {
 	installer := string(project)
 	for _, expected := range []string{
 		`!if "${WAILS_INSTALL_SCOPE}" == "user"`,
-		`InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"`,
+		`InstallDir "$LOCALAPPDATA\Programs\RadexPaieRH"`,
+		`!define UNINST_KEY_NAME "RadexPaieRH"`,
+		`!define PRODUCT_EXECUTABLE "RadexPaieRH.exe"`,
+		// Same rule name as the application's permission check.
+		`!define FIREWALL_RULE "` + osperm.FirewallRuleName + `"`,
+		`!define LEGACY_FIREWALL_RULE "` + osperm.LegacyFirewallRuleName + `"`,
+		// The pre-rename installation is removed, its data kept.
+		`!define LEGACY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PaieMarocPaieMaroc"`,
+		`Call RemoveLegacyInstall`,
+		`Name "${INFO_PRODUCTNAME}" "Radex Paie && RH"`,
 	} {
 		if !strings.Contains(installer, expected) {
 			t.Fatalf("project.nsi does not contain %q", expected)

@@ -23,7 +23,7 @@ export type UpdateStatus = {
   silentUpdatesPolicy?: string;
 };
 
-/** MSIX installs: Windows App Installer updates the package, not PaieMaroc. */
+/** MSIX installs: Windows App Installer updates the package, not Radex Paie & RH. */
 export const isManagedByWindows = (status: UpdateStatus) => status.mode === "managed";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
@@ -47,7 +47,7 @@ export function describeUpdate(status: UpdateStatus): string {
     case "available":
       return `Version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
     case "uptodate":
-      return "PaieMaroc est à jour.";
+      return "Radex Paie & RH est à jour.";
     case "stale":
       return "Impossible de confirmer qu’aucune nouvelle version n’existe : les informations du serveur de mises à jour sont périmées. Réessayez plus tard.";
     case "error":
@@ -118,7 +118,7 @@ export function UpdateBannerView({
     <div className="banner update-banner" role="status">
       <div>
         <strong>Mise à jour prête — redémarrer</strong>
-        <small>{error || `PaieMaroc ${status.availableVersion} est téléchargée et vérifiée. Enregistrez votre travail avant de redémarrer.`}</small>
+        <small>{error || `Radex Paie & RH ${status.availableVersion} est téléchargée et vérifiée. Enregistrez votre travail avant de redémarrer.`}</small>
       </div>
       <div className="update-banner-actions">
         <button type="button" className="button secondary" onClick={onLater} disabled={busy}>Plus tard</button>
@@ -135,7 +135,7 @@ export function UpgradeBackupNoticeView({ notice, onClose }: { notice: UpgradeBa
     <div className="banner update-banner" role="status">
       <div>
         <strong>
-          PaieMaroc {notice.version} : les données ont été sauvegardées avant leur première ouverture
+          Radex Paie & RH {notice.version} : les données ont été sauvegardées avant leur première ouverture
           {notice.fromVersion ? ` (version précédente ${notice.fromVersion})` : ""}.
         </strong>
         <small>Sauvegarde : {notice.path}</small>

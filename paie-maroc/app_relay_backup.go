@@ -114,7 +114,7 @@ func (app *App) relayUploadBackup(ctx context.Context, engine *relaysync.Engine,
 		return RelayBackupItem{}, err
 	}
 	status := engine.Status(ctx)
-	name := fmt.Sprintf("%sPaieMaroc-%s-%s%s", prefix, time.Now().UTC().Format("20060102-150405"), shortKid(status.Kid), store.BackupExtension)
+	name := fmt.Sprintf("%sRadexPaieRH-%s-%s%s", prefix, time.Now().UTC().Format("20060102-150405"), shortKid(status.Kid), store.BackupExtension)
 	path := filepath.Join(dir, name)
 	defer os.Remove(path)
 	if err := app.store.Backup(ctx, path); err != nil {

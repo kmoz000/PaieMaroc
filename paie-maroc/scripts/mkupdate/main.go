@@ -1,11 +1,11 @@
-// Command mkupdate builds PaieMaroc update payloads, binary patches and the
+// Command mkupdate builds Radex Paie & RH update payloads, binary patches and the
 // signed manifest. It uses the same packages as the in-app updater
 // (internal/updater and internal/updater/delta), so what CI produces is
 // exactly what clients verify and apply.
 //
 //	mkupdate keygen
-//	mkupdate tar      -app build/bin/PaieMaroc.app -out PaieMaroc.app.tar
-//	mkupdate release  -version 1.4.0 -platform windows-amd64 -payload PaieMaroc.exe \
+//	mkupdate tar      -app build/bin/RadexPaieRH.app -out PaieMaroc.app.tar
+//	mkupdate release  -version 1.4.0 -platform windows-amd64 -payload RadexPaieRH.exe \
 //	                  [-prev 1.3.0=old.exe.xz ...] -out dist
 //	mkupdate manifest -version 1.4.0 -notes-file notes.txt -entries dist/entries -out manifest.json
 //	mkupdate sign     -in manifest.json -out dist/stable/manifest.json   (key in $UPDATE_SIGNING_KEY)
@@ -81,7 +81,7 @@ func keygen([]string) error {
 
 func tarCmd(args []string) error {
 	fs := flag.NewFlagSet("tar", flag.ExitOnError)
-	app := fs.String("app", "", "path to PaieMaroc.app")
+	app := fs.String("app", "", "path to the .app bundle (archived under updater.BundleRootName)")
 	out := fs.String("out", "", "output tar")
 	fs.Parse(args)
 	if *app == "" || *out == "" {
@@ -102,7 +102,7 @@ func release(args []string) error {
 	fs := flag.NewFlagSet("release", flag.ExitOnError)
 	version := fs.String("version", "", "release version x.y.z")
 	platform := fs.String("platform", "", "windows-amd64 or darwin-universal")
-	payload := fs.String("payload", "", "payload: signed PaieMaroc.exe, or PaieMaroc.app.tar from `mkupdate tar`")
+	payload := fs.String("payload", "", "payload: signed RadexPaieRH.exe, or PaieMaroc.app.tar from `mkupdate tar`")
 	out := fs.String("out", "dist", "output directory (mirrors the bucket layout)")
 	var prev multiFlag
 	fs.Var(&prev, "prev", "previous payload as version=path (raw or .xz); repeatable")
@@ -124,6 +124,9 @@ func release(args []string) error {
 	}
 	entry := updater.Platform{Kind: kind, Size: int64(len(newData)), SHA256: sum(newData)}
 
+	// Object names in the update bucket: part of the update channel layout
+	// (CI fetches older releases by these names to build patches), not shown
+	// to users, so they keep their pre-rename names.
 	fullName := map[string]string{updater.KindExe: "PaieMaroc.exe.xz", updater.KindAppTar: "PaieMaroc.app.tar.xz"}[kind]
 	fullURL := path.Join(dir, fullName)
 	full, err := compressTo(filepath.Join(*out, filepath.FromSlash(fullURL)), newData)

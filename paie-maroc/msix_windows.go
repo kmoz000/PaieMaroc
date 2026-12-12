@@ -10,7 +10,7 @@ import (
 
 var procGetCurrentPackageFullName = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetCurrentPackageFullName")
 
-// runningAsPackage reports whether PaieMaroc runs from an MSIX package.
+// runningAsPackage reports whether the application runs from an MSIX package.
 func runningAsPackage() bool {
 	if procGetCurrentPackageFullName.Find() != nil {
 		return false // Windows without package identity support
