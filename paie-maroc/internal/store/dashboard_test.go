@@ -102,3 +102,14 @@ func TestLoadDemoData(t *testing.T) {
 		t.Fatalf("dashboard after seed = %+v / %v", dashboard.Trend, err)
 	}
 }
+
+// Demo hire dates never follow the first seeded month, also for other months
+// than the default ones (SavePeriodEmployee refused them).
+func TestLoadDemoDataHireDatesPrecedeTheSeededMonths(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	result, err := database.LoadDemoData(context.Background(), 300, []string{"2025-02"})
+	if err != nil || result.Employees != 300 {
+		t.Fatalf("LoadDemoData = %+v, %v", result, err)
+	}
+}

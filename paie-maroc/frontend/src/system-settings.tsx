@@ -3,6 +3,7 @@ import {
   BackupDatabase,
   ChooseBackupToRestore,
   GetDatabaseStatus,
+  InstallDatabaseService,
   GetSystemPermissions,
   LoadDemoData,
   RequestSystemPermission,
@@ -224,19 +225,63 @@ type DatabaseStatusView = {
   port: number;
   dataDir: string;
   legacyFile: string;
+  serviceInstallable?: boolean;
   migration?: { migratedAt: string; source: string; backup: string; rows: number };
+  health?: { state: string; message: string; restarts: number; lastRestart?: string; lastError?: string; nextAttempt?: string } | null;
 };
+
+/** Watchdog state shown as « État » (ok / restarting / down). */
+export function databaseHealthText(health: DatabaseStatusView["health"]): string {
+  if (!health) return "—";
+  const restarts = health.restarts > 0
+    ? ` · ${health.restarts} redémarrage(s) automatique(s)${health.lastRestart ? `, dernier le ${new Date(health.lastRestart).toLocaleString("fr-FR")}` : ""}`
+    : "";
+  const detail = health.state === "down" && health.lastError ? ` (${health.lastError})` : "";
+  return `${health.message}${detail}${restarts}`;
+}
 
 /** Read-only view of the PostgreSQL service the app runs on. */
 export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
   const [status, setStatus] = useState<DatabaseStatusView | null>(null);
   const [error, setError] = useState("");
+  const [installing, setInstalling] = useState(false);
+  const [installMessage, setInstallMessage] = useState("");
+
+  async function installService() {
+    setInstalling(true);
+    setInstallMessage("Autorisation administrateur demandée (90 s au plus)…");
+    try {
+      setStatus((await InstallDatabaseService()) as DatabaseStatusView);
+      setInstallMessage("Service Windows installé : PostgreSQL démarre désormais avec Windows.");
+    } catch (reason) {
+      setInstallMessage(errorText(reason));
+    } finally {
+      setInstalling(false);
+    }
+  }
 
   useEffect(() => {
     if (!isAdmin) return;
-    GetDatabaseStatus()
-      .then((value) => setStatus(value as DatabaseStatusView))
-      .catch((reason) => setError(errorText(reason)));
+    let alive = true;
+    const load = () =>
+      GetDatabaseStatus()
+        .then((value) => {
+          if (!alive) return;
+          setError("");
+          // During an outage only the health is known: keep the other facts.
+          setStatus((previous) => {
+            const next = value as DatabaseStatusView;
+            return previous && !next.dataDir ? { ...previous, health: next.health } : next;
+          });
+        })
+        .catch((reason) => alive && setError(errorText(reason)));
+    load();
+    // The watchdog state changes on its own (PostgreSQL restarted): refresh.
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [isAdmin]);
 
   return (
@@ -253,8 +298,21 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
         <dl className="settings-facts">
           <dt>Moteur</dt><dd>{status.engine}</dd>
           <dt>Service</dt><dd>{status.supervisor || "—"}</dd>
+          <dt>État</dt>
+          <dd className={`database-health database-health-${status.health?.state ?? "unknown"}`} role="status">{databaseHealthText(status.health)}</dd>
           <dt>Port local</dt><dd>{status.port}</dd>
           <dt>Dossier des données</dt><dd><code>{status.dataDir}</code></dd>
+          {status.serviceInstallable && (
+            <>
+              <dt>Service Windows</dt>
+              <dd>
+                <p className="muted">PostgreSQL tourne pour votre seule session (compte standard ou autorisation refusée). Un administrateur peut l'installer comme service Windows, démarré avec le système.</p>
+                <button type="button" className="button secondary" disabled={installing} onClick={installService}>
+                  Installer le service Windows (administrateur)
+                </button>
+              </dd>
+            </>
+          )}
           {status.migration && (
             <>
               <dt>Migration SQLite</dt>
@@ -263,6 +321,7 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
           )}
         </dl>
       )}
+      {installMessage && <p className="settings-message" role="status">{installMessage}</p>}
     </section>
   );
 }

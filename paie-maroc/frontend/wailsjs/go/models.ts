@@ -895,6 +895,8 @@ export namespace main {
 	    dataDir: string;
 	    migration?: SQLiteMigration;
 	    legacyFile: string;
+	    serviceInstallable: boolean;
+	    health?: pgserver.Health;
 	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseStatus(source);
@@ -908,6 +910,8 @@ export namespace main {
 	        this.dataDir = source["dataDir"];
 	        this.migration = this.convertValues(source["migration"], SQLiteMigration);
 	        this.legacyFile = source["legacyFile"];
+	        this.serviceInstallable = source["serviceInstallable"];
+	        this.health = this.convertValues(source["health"], pgserver.Health);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1778,6 +1782,33 @@ export namespace payroll {
 	        this.employeeId = source["employeeId"];
 	        this.field = source["field"];
 	        this.message = source["message"];
+	    }
+	}
+
+}
+
+export namespace pgserver {
+	
+	export class Health {
+	    state: string;
+	    message: string;
+	    restarts: number;
+	    lastRestart?: string;
+	    lastError?: string;
+	    nextAttempt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Health(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.restarts = source["restarts"];
+	        this.lastRestart = source["lastRestart"];
+	        this.lastError = source["lastError"];
+	        this.nextAttempt = source["nextAttempt"];
 	    }
 	}
 

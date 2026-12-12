@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
+import { NAVETTE_OVERSCAN, navetteWindow } from "./virtual-rows";
 import {
   ApplyNavetteToPeriod,
   FillNavetteDefaults,
@@ -182,21 +183,7 @@ type UndoEntry = { label: string; changes: Change[] };
 type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
-/** Rows kept in the DOM around the visible window (each side). */
-export const NAVETTE_OVERSCAN = 12;
-
-/**
- * Visible row window of a virtualised grid: [start, end) row indexes for a
- * body scrolled by `scrollTop` (header excluded) in a viewport `height` px tall.
- */
-export function navetteWindow(count: number, rowHeight: number, scrollTop: number, height: number, overscan = NAVETTE_OVERSCAN) {
-  if (count <= 0 || rowHeight <= 0) return { start: 0, end: 0 };
-  const first = Math.floor(Math.max(scrollTop, 0) / rowHeight);
-  const visible = Math.ceil(Math.max(height, rowHeight) / rowHeight) + 1;
-  const start = Math.max(0, first - overscan);
-  const end = Math.min(count, first + visible + overscan);
-  return { start, end: Math.max(end, Math.min(count, start + 1)) };
-}
+export { NAVETTE_OVERSCAN, navetteWindow };
 
 const friendly = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 

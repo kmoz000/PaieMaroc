@@ -99,6 +99,11 @@ func addedColumn(statement string) (table, column string, ok bool) {
 	return fields[2], fields[8], true
 }
 
+// Ping checks the pooled connection (the PostgreSQL watchdog's probe).
+func (store *Store) Ping(ctx context.Context) error {
+	return store.db.PingContext(ctx)
+}
+
 func (store *Store) Close() error {
 	return store.db.Close()
 }

@@ -17,3 +17,9 @@ func (server *Server) startService(context.Context) (string, error) {
 
 // RemoveService is a no-op outside macOS and Windows.
 func RemoveService(context.Context, string) error { return nil }
+
+const canStartWithPgCtl = true
+
+func (server *Server) kickService(context.Context) error {
+	return errors.New("service non pris en charge sur ce système")
+}

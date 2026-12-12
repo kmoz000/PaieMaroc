@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/demo"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
@@ -52,7 +53,8 @@ func (store *Store) LoadDemoData(ctx context.Context, employeeCount int, months 
 		}
 		result.Sites++
 	}
-	employees := demo.Employees(employeeCount)
+	first := slices.Min(months)
+	employees := demo.HiredBy(demo.Employees(employeeCount), first)
 	for _, employee := range employees {
 		if err := store.Upsert(ctx, employee); err != nil {
 			return result, fmt.Errorf("salarié %s: %w", employee.ID, err)

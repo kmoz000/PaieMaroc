@@ -1,14 +1,14 @@
 {
   "suite": "resilience",
-  "date": "2026-12-12T21:39:49.702Z",
-  "durationS": 550.1,
+  "date": "2026-12-12T22:53:45.568Z",
+  "durationS": 231.8,
   "host": {
-    "availableMemoryMB": 6180,
-    "swapUsedMB": 3131
+    "availableMemoryMB": 6470,
+    "swapUsedMB": 3107
   },
   "scale": 1,
-  "availableMemoryMBAtStart": 6210,
-  "soakMinutes": 5,
+  "availableMemoryMBAtStart": 6051,
+  "soakMinutes": 0,
   "outcomes": [
     {
       "scenario": "kill-mid-save",
@@ -31,21 +31,6 @@
       "detail": ""
     },
     {
-      "scenario": "kill-postgres-autorecover",
-      "result": "gap",
-      "detail": "PostgreSQL tué en mode processus : rien ne le relance tant que l'application n'est pas redémarrée"
-    },
-    {
-      "scenario": "kill-postgres-message",
-      "result": "gap",
-      "detail": "base arrêtée signalée comme « connexion requise » et session effacée (app.go:1316-1321 currentUser)"
-    },
-    {
-      "scenario": "kill-postgres-ui",
-      "result": "gap",
-      "detail": "écran d'erreur avec le message pgx anglais brut (« failed to connect to user=… »)"
-    },
-    {
       "scenario": "kill-postgres",
       "result": "pass",
       "detail": ""
@@ -59,11 +44,6 @@
       "scenario": "schema-lock",
       "result": "pass",
       "detail": ""
-    },
-    {
-      "scenario": "disk-full-message",
-      "result": "gap",
-      "detail": "message système anglais non traduit : création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device"
     },
     {
       "scenario": "disk-full",
@@ -116,36 +96,23 @@
       "detail": ""
     },
     {
-      "scenario": "update-slow-timeout",
-      "result": "gap",
-      "detail": "aucun délai court sur le manifeste (http.Client Timeout 30 min, internal/updater/client.go:41) : « Recherche… » reste affiché"
-    },
-    {
       "scenario": "update-slow",
-      "result": "pass",
-      "detail": ""
-    },
-    {
-      "scenario": "demo-hire-dates",
-      "result": "gap",
-      "detail": "4/300 salariés de démo embauchés après 2026-10 mais présents dans le mois : SavePeriodEmployee les refuse"
-    },
-    {
-      "scenario": "soak",
       "result": "pass",
       "detail": ""
     }
   ],
-  "previousRun": null,
+  "previousRun": "2026-12-12T21:39:49.702Z",
   "notes": [],
   "violations": [],
   "metrics": [
     {
       "id": "crash.saves_committed_before_kill",
-      "value": 213,
+      "value": 215,
       "unit": "count",
       "size": "-",
-      "budgetless": true
+      "budgetless": true,
+      "previous": 213,
+      "regressionPct": 0.9
     },
     {
       "id": "scenario.kill-mid-save",
@@ -156,10 +123,12 @@
     },
     {
       "id": "crash.close_ms",
-      "value": 123.3,
+      "value": 122.9,
       "unit": "ms",
       "size": "1000",
-      "statuses": "draft,draft"
+      "statuses": "draft,draft",
+      "previous": 123.3,
+      "regressionPct": -0.3
     },
     {
       "id": "scenario.kill-mid-close",
@@ -174,7 +143,9 @@
       "unit": "rows",
       "size": "-",
       "budgetless": true,
-      "finishedBeforeKill": false
+      "finishedBeforeKill": false,
+      "previous": 5000,
+      "regressionPct": 0
     },
     {
       "id": "scenario.kill-mid-import",
@@ -185,9 +156,11 @@
     },
     {
       "id": "crash.restart_after_power_loss",
-      "value": 1029.9,
+      "value": 1048.2,
       "unit": "ms",
-      "size": "1000"
+      "size": "1000",
+      "previous": 1029.9,
+      "regressionPct": 1.8
     },
     {
       "id": "scenario.power-loss",
@@ -198,45 +171,24 @@
     },
     {
       "id": "pgkill.error_message",
-      "value": "connexion requise",
+      "value": "Base de données indisponible — nouvel essai en cours, réessayez dans quelques secondes.",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
       "id": "pgkill.ui_text",
-      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH vérification des comptes: failed to connect to `user=paiemaroc database=paiemaroc`: 127.0.0.1:59580 (127.0.0.1):",
+      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH Base de données indisponible — nouvel essai en cours, réessayez dans quelques secondes.",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
       "id": "pgkill.recovers_without_restart",
-      "value": "non",
+      "value": "oui",
       "unit": "text",
       "size": "-",
       "budgetless": true
-    },
-    {
-      "id": "scenario.kill-postgres-autorecover",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "PostgreSQL tué en mode processus : rien ne le relance tant que l'application n'est pas redémarrée"
-    },
-    {
-      "id": "scenario.kill-postgres-message",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "base arrêtée signalée comme « connexion requise » et session effacée (app.go:1316-1321 currentUser)"
-    },
-    {
-      "id": "scenario.kill-postgres-ui",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "écran d'erreur avec le message pgx anglais brut (« failed to connect to user=… »)"
     },
     {
       "id": "scenario.kill-postgres",
@@ -247,9 +199,11 @@
     },
     {
       "id": "twoinstances.second_ready",
-      "value": 399.6,
+      "value": 406.9,
       "unit": "ms",
-      "size": "1000"
+      "size": "1000",
+      "previous": 399.6,
+      "regressionPct": 1.8
     },
     {
       "id": "scenario.two-instances",
@@ -260,9 +214,11 @@
     },
     {
       "id": "schemalock.start_with_writer_busy",
-      "value": 363.3,
+      "value": 366.7,
       "unit": "ms",
-      "size": "1000"
+      "size": "1000",
+      "previous": 363.3,
+      "regressionPct": 0.9
     },
     {
       "id": "scenario.schema-lock",
@@ -273,24 +229,17 @@
     },
     {
       "id": "diskfull.backup_error",
-      "value": "création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device",
+      "value": "création de la sauvegarde: disque plein : libérez de l'espace ou choisissez un autre emplacement (/Volumes/PaieE2EFull83408/sauvegarde.paiebak.tmp-225408.613130000)",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
       "id": "diskfull.pdf_error",
-      "value": "écriture du fichier: open /Volumes/PaieE2EFull14520/bulletins.pdf: no space left on device",
+      "value": "écriture du fichier: disque plein : libérez de l'espace ou choisissez un autre emplacement (/Volumes/PaieE2EFull83408/bulletins.pdf)",
       "unit": "text",
       "size": "-",
       "budgetless": true
-    },
-    {
-      "id": "scenario.disk-full-message",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "message système anglais non traduit : création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device"
     },
     {
       "id": "scenario.disk-full",
@@ -301,14 +250,14 @@
     },
     {
       "id": "readonly.error",
-      "value": "démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res-readonly/data/postgres: permission denied",
+      "value": "démarrage de la base PostgreSQL: accès refusé : vérifiez les droits sur ce dossier ou choisissez un autre emplacement (/var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.J0ML9w/res-readonly",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
       "id": "readonly.ui_text",
-      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res-",
+      "value": "Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH démarrage de la base PostgreSQL: accès refusé : vérifiez les droits sur ce dossier ou choisissez un autre emplac",
       "unit": "text",
       "size": "-",
       "budgetless": true
@@ -326,13 +275,17 @@
       "unit": "changes",
       "size": "-",
       "budgetless": true,
-      "state": "error"
+      "state": "error",
+      "previous": 20,
+      "regressionPct": 0
     },
     {
       "id": "relay.converge_after_outage",
-      "value": 7105.3,
+      "value": 7093.6,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 7105.3,
+      "regressionPct": -0.2
     },
     {
       "id": "scenario.relay-down",
@@ -343,9 +296,11 @@
     },
     {
       "id": "relay.converge_slow",
-      "value": 2061,
+      "value": 2064.4,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 2061,
+      "regressionPct": 0.2
     },
     {
       "id": "scenario.relay-slow",
@@ -356,9 +311,11 @@
     },
     {
       "id": "relay.converge_after_flapping",
-      "value": 36377.5,
+      "value": 36231,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 36377.5,
+      "regressionPct": -0.4
     },
     {
       "id": "scenario.relay-flapping",
@@ -369,9 +326,11 @@
     },
     {
       "id": "relay.converge_after_restart",
-      "value": 75689.7,
+      "value": 75558.1,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 75689.7,
+      "regressionPct": -0.2
     },
     {
       "id": "scenario.relay-restart",
@@ -382,17 +341,21 @@
     },
     {
       "id": "relay.converge_after_429",
-      "value": 3078.2,
+      "value": 3073.4,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 3078.2,
+      "regressionPct": -0.2
     },
     {
       "id": "relay.min_gap_after_429",
-      "value": 3005,
+      "value": 3004,
       "unit": "ms",
       "size": "-",
       "budgetless": true,
-      "attempts": 4
+      "attempts": 4,
+      "previous": 3005,
+      "regressionPct": 0
     },
     {
       "id": "scenario.relay-429",
@@ -431,7 +394,7 @@
     },
     {
       "id": "update.down_state",
-      "value": "error: serveur de mises à jour injoignable: Get \"http://127.0.0.1:60028/stable/manifest.json\": EOF",
+      "value": "error: serveur de mises à jour injoignable: Get \"http://127.0.0.1:65461/stable/manifest.json\": EOF",
       "unit": "text",
       "size": "-",
       "budgetless": true
@@ -445,73 +408,28 @@
     },
     {
       "id": "update.binding_latency_during_hang",
-      "value": 12.5,
+      "value": 13.1,
       "unit": "ms",
-      "size": "-"
+      "size": "-",
+      "previous": 12.5,
+      "regressionPct": 4.8
     },
     {
       "id": "update.state_after_17s_hang",
-      "value": "checking",
+      "value": "error",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
-      "id": "scenario.update-slow-timeout",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "aucun délai court sur le manifeste (http.Client Timeout 30 min, internal/updater/client.go:41) : « Recherche… » reste affiché"
-    },
-    {
       "id": "update.ui_status",
-      "value": "Mises à jour Version installée : — · Dernière recherche : jamais © 2026 Radex. Tous droits réservés. · Licences tierces Disponible dans l’application bureau. Re",
+      "value": "Dernière recherche impossible : serveur de mises à jour injoignable : aucune réponse pour le manifeste en 15 s, réessayez plus tard.",
       "unit": "text",
       "size": "-",
       "budgetless": true
     },
     {
       "id": "scenario.update-slow",
-      "value": "pass",
-      "unit": "result",
-      "size": "-",
-      "detail": ""
-    },
-    {
-      "id": "scenario.demo-hire-dates",
-      "value": "gap",
-      "unit": "result",
-      "size": "-",
-      "detail": "4/300 salariés de démo embauchés après 2026-10 mais présents dans le mois : SavePeriodEmployee les refuse"
-    },
-    {
-      "id": "soak.actions",
-      "value": 2473,
-      "unit": "count",
-      "size": "-",
-      "budgetless": true,
-      "minutes": 5
-    },
-    {
-      "id": "soak.app_rss_growth",
-      "value": 0,
-      "unit": "MB",
-      "size": "-",
-      "first": 249,
-      "last": 130,
-      "max": 249
-    },
-    {
-      "id": "soak.pg_rss_growth",
-      "value": 0,
-      "unit": "MB",
-      "size": "-",
-      "first": 70,
-      "last": 61,
-      "max": 72
-    },
-    {
-      "id": "scenario.soak",
       "value": "pass",
       "unit": "result",
       "size": "-",

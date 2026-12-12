@@ -105,6 +105,8 @@ type Server struct {
 	creds Credentials
 	// How the server is kept alive, for the settings screen.
 	Supervisor string
+	// runFn replaces run in tests (fake runner).
+	runFn func(ctx context.Context, name string, args ...string) (string, error)
 }
 
 // ErrNoBinaries means neither an archive nor a bin dir could be found.
@@ -122,6 +124,12 @@ func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	server := &Server{cfg: cfg, data: filepath.Join(cfg.Root, "pgdata")}
+	// Before any file (credentials, pgdata) is written: on Windows the root
+	// would otherwise inherit ProgramData's ACL, readable by every user.
+	// Re-applied on every start to repair older installs.
+	if err := secureRootHook(ctx, server); err != nil {
+		server.logf("Droits du dossier PostgreSQL non restreints: %v", err)
+	}
 	bin, err := server.binaries()
 	if err != nil {
 		return nil, err
@@ -486,6 +494,9 @@ func (server *Server) ensureDatabase(ctx context.Context, name string) error {
 // start leaves the postmaster holding inherited handles, and on Windows a pipe
 // would keep Wait blocked for as long as the server runs.
 func (server *Server) run(ctx context.Context, name string, args ...string) (string, error) {
+	if server.runFn != nil {
+		return server.runFn(ctx, name, args...)
+	}
 	output, err := os.CreateTemp("", "radexpaierh-pg-*.log")
 	if err != nil {
 		return "", err

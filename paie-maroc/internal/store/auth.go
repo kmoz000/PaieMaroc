@@ -89,6 +89,9 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	return user, nil
 }
 
+// ErrUserNotFound means the account no longer exists (deleted meanwhile).
+var ErrUserNotFound = errors.New("utilisateur introuvable")
+
 func (store *Store) GetUser(ctx context.Context, id int64) (auth.User, error) {
 	return store.userByID(ctx, store.db, id)
 }
@@ -319,7 +322,7 @@ func scanUser(row rowScanner) (auth.User, error) {
 	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &enabled,
 		&paused, &allowedModulesJSON, &siteIDsJSON, &user.CreatedAt, &lastLogin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return auth.User{}, errors.New("utilisateur introuvable")
+			return auth.User{}, ErrUserNotFound
 		}
 		return auth.User{}, fmt.Errorf("décodage utilisateur: %w", err)
 	}

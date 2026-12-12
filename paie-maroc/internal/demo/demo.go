@@ -67,6 +67,32 @@ func Company() CompanyInfo {
 	}
 }
 
+// FirstSeededMonth is the earliest payroll month seeded with the demo data
+// (store.LoadDemoData default): every demo hire date falls on or before it.
+const FirstSeededMonth = "2026-08"
+
+// hireDate keeps the random draw but never lands after FirstSeededMonth,
+// which payroll validation would refuse ("postérieure au mois de paie").
+func hireDate(year, month, day int) string {
+	value := fmt.Sprintf("%04d-%02d-%02d", year, month, day)
+	if limit := FirstSeededMonth + "-01"; value > limit {
+		return limit
+	}
+	return value
+}
+
+// HiredBy moves every hire date after the first day of month (YYYY-MM) back to
+// that day, for demo data seeded on other months than the default ones.
+func HiredBy(employees []payroll.Employee, month string) []payroll.Employee {
+	limit := month + "-01"
+	for i := range employees {
+		if employees[i].HireDate > limit {
+			employees[i].HireDate = limit
+		}
+	}
+	return employees
+}
+
 // Employees returns n deterministic employees mixing every pay mode: typed gross,
 // base salary with seniority / overtime, net → brut, CIMR, mutuelle, exempt
 // indemnities, deductions and advances.
@@ -102,7 +128,7 @@ func Employees(n int) []payroll.Employee {
 			RIB:           RIB(b.code, cityCodes[r.IntN(len(cityCodes))], int64(1_000_000_000+r.IntN(8_999_999_999))),
 			DaysWorked:    26,
 			Dependants:    dependants,
-			HireDate:      fmt.Sprintf("%04d-%02d-%02d", hireYear, 1+r.IntN(12), 1+r.IntN(28)),
+			HireDate:      hireDate(hireYear, 1+r.IntN(12), 1+r.IntN(28)),
 			BirthDate:     fmt.Sprintf("%04d-%02d-%02d", birthYear, 1+r.IntN(12), 1+r.IntN(28)),
 			JobTitle:      job.title,
 			Department:    job.department,

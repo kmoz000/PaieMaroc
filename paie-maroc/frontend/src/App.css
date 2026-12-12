@@ -1713,6 +1713,14 @@ button:disabled {
   top: 0;
   z-index: 1;
 }
+/* Virtualised tables (virtual-rows.tsx): offsetTop is measured against the scroll box. */
+.table-scroll.virtual-scroll {
+  position: relative;
+}
+tbody tr.virtual-spacer,
+tbody tr.virtual-spacer:hover {
+  background: transparent;
+}
 th.num,
 td.num {
   text-align: right;

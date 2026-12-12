@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func hideWindow(*exec.Cmd) {}
@@ -79,4 +80,19 @@ func RemoveService(ctx context.Context, label string) error {
 	}
 	_ = exec.CommandContext(ctx, "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
 	return os.Remove(filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
+}
+
+// canStartWithPgCtl: the per-user agent's cluster belongs to the user, so
+// pg_ctl may start it when the agent cannot.
+const canStartWithPgCtl = true
+
+// kickService asks launchd to start the agent now (no admin rights needed).
+func (server *Server) kickService(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	target := "gui/" + strconv.Itoa(os.Getuid()) + "/" + server.serviceName()
+	if out, err := server.run(ctx, "launchctl", "kickstart", target); err != nil {
+		return fmt.Errorf("launchctl kickstart: %v %s", err, strings.TrimSpace(out))
+	}
+	return nil
 }

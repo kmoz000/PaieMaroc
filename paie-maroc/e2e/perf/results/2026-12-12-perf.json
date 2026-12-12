@@ -1,60 +1,66 @@
 {
   "suite": "perf",
-  "date": "2026-12-12T21:35:00.015Z",
-  "durationS": 278.9,
+  "date": "2026-12-12T22:58:26.770Z",
+  "durationS": 238.9,
   "host": {
-    "availableMemoryMB": 6191,
-    "swapUsedMB": 3131
+    "availableMemoryMB": 6132,
+    "swapUsedMB": 3107
   },
   "scale": 1,
-  "availableMemoryMBAtStart": 6025,
+  "availableMemoryMBAtStart": 6120,
   "sizes": {
     "N2": 2000,
     "N5": 5000,
     "PUNCHES": 100000
   },
   "reps": 3,
-  "previousRun": null,
-  "notes": [
-    "BUG navette : ListNavette/ApplyNavetteToPeriod s'arrêtent à 500 salariés sur 2000 pour un site (internal/store/navette.go:193 LIMIT 500) — 1500 salariés jamais appliqués à la paie"
-  ],
+  "previousRun": "2026-12-12T21:35:00.015Z",
+  "notes": [],
   "violations": [],
   "metrics": [
     {
       "id": "startup.first_run_initdb",
-      "value": 1673.2,
+      "value": 2072.4,
       "unit": "ms",
       "size": "0",
-      "budget": 2510,
-      "withinBudget": true
+      "budget": 3523,
+      "withinBudget": true,
+      "previous": 1673.2,
+      "regressionPct": 23.9
     },
     {
       "id": "startup.launch_to_login",
-      "value": 1347.1,
+      "value": 1355.8,
       "unit": "ms",
       "size": "0",
-      "p95": 1359.284667,
+      "p95": 1365.3655840000001,
       "n": 3,
-      "budget": 2021,
-      "withinBudget": true
+      "budget": 2224,
+      "withinBudget": true,
+      "previous": 1347.1,
+      "regressionPct": 0.6
     },
     {
       "id": "startup.login_to_dashboard",
-      "value": 862.6,
+      "value": 858.9,
       "unit": "ms",
       "size": "0",
-      "p95": 871.2516250000003,
+      "p95": 881.1251670000001,
       "n": 3,
       "budget": 1294,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 862.6,
+      "regressionPct": -0.4
     },
     {
       "id": "idle.rss.app",
-      "value": 183,
+      "value": 182,
       "unit": "MB",
       "size": "0",
       "budget": 275,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 183,
+      "regressionPct": -0.5
     },
     {
       "id": "idle.rss.pg",
@@ -62,45 +68,55 @@
       "unit": "MB",
       "size": "0",
       "budget": 81,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 54,
+      "regressionPct": 0
     },
     {
       "id": "seed.load_demo_data",
-      "value": 8102.3,
+      "value": 8008.4,
       "unit": "ms",
       "size": "2000",
-      "p95": 8102.3,
+      "p95": 8008.4,
       "n": 1,
-      "budget": 12154,
-      "withinBudget": true
+      "budget": 15755,
+      "withinBudget": true,
+      "previous": 8102.3,
+      "regressionPct": -1.2
     },
     {
       "id": "period.create_from_master",
-      "value": 228.6,
+      "value": 223,
       "unit": "ms",
       "size": "2000",
-      "p95": 263.1834999999992,
+      "p95": 248.86770800000158,
       "n": 9,
-      "budget": 343,
-      "withinBudget": true
+      "budget": 373,
+      "withinBudget": true,
+      "previous": 228.6,
+      "regressionPct": -2.4
     },
     {
       "id": "period.close_month",
-      "value": 203.2,
+      "value": 198.7,
       "unit": "ms",
       "size": "2000",
-      "p95": 285.3258330000026,
+      "p95": 204.31275000000096,
       "n": 9,
-      "budget": 305,
-      "withinBudget": true
+      "budget": 321,
+      "withinBudget": true,
+      "previous": 203.2,
+      "regressionPct": -2.2
     },
     {
       "id": "seeded.rss.app",
-      "value": 247,
+      "value": 248,
       "unit": "MB",
       "size": "2000",
       "budget": 371,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 247,
+      "regressionPct": 0.4
     },
     {
       "id": "seeded.rss.pg",
@@ -108,738 +124,875 @@
       "unit": "MB",
       "size": "2000",
       "budget": 152,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 101,
+      "regressionPct": 0
     },
     {
       "id": "startup.launch_to_login",
-      "value": 1330.9,
+      "value": 1344.2,
       "unit": "ms",
       "size": "2000",
-      "p95": 1353.1844999999994,
+      "p95": 1347.0703329999997,
       "n": 3,
-      "budget": 1997,
-      "withinBudget": true
+      "budget": 2154,
+      "withinBudget": true,
+      "previous": 1330.9,
+      "regressionPct": 1
     },
     {
       "id": "startup.login_to_dashboard",
-      "value": 1360.7,
+      "value": 1357.1,
       "unit": "ms",
       "size": "2000",
-      "p95": 1363.4500420000004,
+      "p95": 1361.7805000000008,
       "n": 3,
-      "budget": 2042,
-      "withinBudget": true
+      "budget": 2773,
+      "withinBudget": true,
+      "previous": 1360.7,
+      "regressionPct": -0.3
     },
     {
       "id": "idle.rss.app",
-      "value": 248,
+      "value": 249,
       "unit": "MB",
       "size": "2000",
-      "budget": 372,
-      "withinBudget": true
+      "budget": 374,
+      "withinBudget": true,
+      "previous": 248,
+      "regressionPct": 0.4
     },
     {
       "id": "idle.rss.pg",
-      "value": 95,
+      "value": 94,
       "unit": "MB",
       "size": "2000",
       "budget": 143,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 95,
+      "regressionPct": -1.1
     },
     {
       "id": "employees.first_row",
-      "value": 300.4,
+      "value": 50.8,
       "unit": "ms",
       "size": "2000",
-      "p95": 354.16295799999716,
+      "p95": 59.20045899999968,
       "n": 3,
-      "budget": 451,
-      "withinBudget": true
+      "budget": 533,
+      "withinBudget": true,
+      "previous": 300.4,
+      "regressionPct": -83.1
     },
     {
       "id": "employees.all_rows",
-      "value": 301.9,
+      "value": 52.8,
       "unit": "ms",
       "size": "2000",
-      "p95": 356.06779099999767,
+      "p95": 60.96429200000057,
       "n": 3,
-      "budget": 453,
-      "withinBudget": true
+      "budget": 536,
+      "withinBudget": true,
+      "previous": 301.9,
+      "regressionPct": -82.5
     },
     {
       "id": "employees.search",
-      "value": 6.8,
+      "value": 21.8,
       "unit": "ms",
       "size": "2000",
-      "p95": 7.400000095367432,
+      "p95": 23,
       "n": 3,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 6.8,
+      "regressionPct": 220.6
     },
     {
       "id": "employees.search_clear",
-      "value": 208.4,
+      "value": 17.9,
       "unit": "ms",
       "size": "2000",
-      "p95": 219.69999992847443,
+      "p95": 18.399999976158142,
       "n": 3,
-      "budget": 313,
-      "withinBudget": true
+      "budget": 365,
+      "withinBudget": true,
+      "previous": 208.4,
+      "regressionPct": -91.4
     },
     {
       "id": "employees.scroll_to_end",
-      "value": 25.3,
+      "value": 30.1,
       "unit": "ms",
       "size": "2000",
-      "p95": 30,
+      "p95": 30.899999976158142,
       "n": 3,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 25.3,
+      "regressionPct": 19
     },
     {
       "id": "employees.open_form",
-      "value": 100.4,
+      "value": 109.2,
       "unit": "ms",
       "size": "2000",
-      "p95": 121.945334,
+      "p95": 121.32870899999762,
       "n": 3,
-      "budget": 151,
-      "withinBudget": true
+      "budget": 195,
+      "withinBudget": true,
+      "previous": 100.4,
+      "regressionPct": 8.8
     },
     {
       "id": "employees.save_form",
-      "value": 411.2,
+      "value": 243.9,
       "unit": "ms",
       "size": "2000",
-      "p95": 423.7069160000028,
+      "p95": 247.518250000001,
       "n": 3,
-      "budget": 617,
-      "withinBudget": true
+      "budget": 651,
+      "withinBudget": true,
+      "previous": 411.2,
+      "regressionPct": -40.7
     },
     {
       "id": "payroll.calculate",
-      "value": 164.1,
+      "value": 162.9,
       "unit": "ms",
       "size": "2000",
-      "p95": 169.9,
+      "p95": 167.9,
       "n": 5,
-      "budget": 247,
-      "withinBudget": true
+      "budget": 259,
+      "withinBudget": true,
+      "previous": 164.1,
+      "regressionPct": -0.7
     },
     {
       "id": "after_calculate.rss.app",
-      "value": 248,
+      "value": 249,
       "unit": "MB",
       "size": "2000",
-      "budget": 372,
-      "withinBudget": true
+      "budget": 374,
+      "withinBudget": true,
+      "previous": 248,
+      "regressionPct": 0.4
     },
     {
       "id": "after_calculate.rss.pg",
-      "value": 99,
+      "value": 98,
       "unit": "MB",
       "size": "2000",
       "budget": 149,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 99,
+      "regressionPct": -1
     },
     {
       "id": "payroll.list_periods",
-      "value": 130.1,
+      "value": 127.4,
       "unit": "ms",
       "size": "2000",
-      "p95": 135.3,
+      "p95": 130.3,
       "n": 10,
-      "budget": 196,
-      "withinBudget": true
+      "budget": 201,
+      "withinBudget": true,
+      "previous": 130.1,
+      "regressionPct": -2.1
     },
     {
       "id": "payroll.dashboard_12_months",
-      "value": 810.5,
+      "value": 827.1,
       "unit": "ms",
       "size": "2000",
-      "p95": 917.1,
+      "p95": 840,
       "n": 5,
-      "budget": 1216,
-      "withinBudget": true
+      "budget": 1351,
+      "withinBudget": true,
+      "previous": 810.5,
+      "regressionPct": 2
     },
     {
       "id": "ui.dashboard_render",
-      "value": 1397.3,
+      "value": 1311.2,
       "unit": "ms",
       "size": "2000",
-      "p95": 1397.372000000003,
+      "p95": 1312.9230830000015,
       "n": 3,
-      "budget": 2096,
-      "withinBudget": true
+      "budget": 2150,
+      "withinBudget": true,
+      "previous": 1397.3,
+      "regressionPct": -6.2
     },
     {
       "id": "period.close_and_reopen",
-      "value": 249.6,
+      "value": 220.4,
       "unit": "ms",
       "size": "2000",
-      "p95": 254.3,
+      "p95": 234.1,
       "n": 3,
-      "budget": 375,
-      "withinBudget": true
+      "budget": 401,
+      "withinBudget": true,
+      "previous": 249.6,
+      "regressionPct": -11.7
     },
     {
       "id": "period.copy_month_and_delete",
-      "value": 269,
+      "value": 249,
       "unit": "ms",
       "size": "2000",
-      "p95": 288.3,
+      "p95": 250.9,
       "n": 3,
-      "budget": 404,
-      "withinBudget": true
+      "budget": 551,
+      "withinBudget": true,
+      "previous": 269,
+      "regressionPct": -7.4
     },
     {
       "id": "navette.save_bulk_cells",
-      "value": 4108.6,
+      "value": 607.1,
       "unit": "ms",
       "size": "2000x26",
-      "p95": 4108.6,
+      "p95": 607.1,
       "n": 1,
       "changed": 52000,
-      "budget": 6163,
-      "withinBudget": true
+      "budget": 9173,
+      "withinBudget": true,
+      "previous": 4108.6,
+      "regressionPct": -85.2
     },
     {
       "id": "navette.list",
-      "value": 22.9,
+      "value": 41.1,
       "unit": "ms",
       "size": "2000",
-      "p95": 23.1,
+      "p95": 41.8,
       "n": 3,
-      "budget": 100,
-      "withinBudget": true
+      "rowsReturned": 2000,
+      "budget": 128,
+      "withinBudget": true,
+      "previous": 22.9,
+      "regressionPct": 79.5
     },
     {
       "id": "navette.rows_listed",
-      "value": 500,
+      "value": 2000,
       "unit": "rows",
-      "size": "2000"
+      "size": "2000",
+      "budgetless": true,
+      "previous": 500,
+      "regressionPct": 300
     },
     {
       "id": "navette.apply_to_payroll",
-      "value": 106.7,
+      "value": 272.8,
       "unit": "ms",
       "size": "2000",
-      "p95": 106.7,
+      "p95": 272.8,
       "n": 1,
-      "budget": 161,
-      "withinBudget": true
+      "budget": 447,
+      "withinBudget": true,
+      "previous": 106.7,
+      "regressionPct": 155.7
     },
     {
       "id": "navette.rows_applied",
-      "value": 500,
+      "value": 2000,
       "unit": "rows",
-      "size": "2000"
+      "size": "2000",
+      "budgetless": true,
+      "previous": 500,
+      "regressionPct": 300
     },
     {
       "id": "navette.grid_render",
-      "value": 145.2,
+      "value": 120.3,
       "unit": "ms",
       "size": "2000",
       "budget": 218,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 145.2,
+      "regressionPct": -17.1
     },
     {
       "id": "navette.grid_rows",
-      "value": 500,
+      "value": 2000,
       "unit": "rows",
-      "size": "2000"
+      "size": "2000",
+      "budgetless": true,
+      "previous": 500,
+      "regressionPct": 300
     },
     {
       "id": "navette.keyboard_move",
-      "value": 16.8,
+      "value": 16.7,
       "unit": "ms",
       "size": "2000",
-      "p95": 18.600000023841858,
+      "p95": 17.799999952316284,
       "n": 100,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 16.8,
+      "regressionPct": -0.6
     },
     {
       "id": "navette.grid_paste_and_save",
-      "value": 1836.4,
+      "value": 1331.7,
       "unit": "ms",
       "size": "2000x26",
-      "cells": 52000,
-      "budget": 2755,
-      "withinBudget": true
+      "cellsInClipboard": 52000,
+      "budget": 4278,
+      "withinBudget": true,
+      "previous": 1836.4,
+      "regressionPct": -27.5
     },
     {
       "id": "punches.seed_sql",
-      "value": 11503.5,
+      "value": 11655.3,
       "unit": "ms",
       "size": "100000",
-      "budget": 17256,
-      "withinBudget": true
+      "budget": 19603,
+      "withinBudget": true,
+      "previous": 11503.5,
+      "regressionPct": 1.3
     },
     {
       "id": "punches.journal_page",
-      "value": 62.1,
+      "value": 62.2,
       "unit": "ms",
       "size": "100000",
-      "p95": 65.7,
+      "p95": 64.2,
       "n": 5,
-      "budget": 100,
-      "withinBudget": true
+      "budget": 134,
+      "withinBudget": true,
+      "previous": 62.1,
+      "regressionPct": 0.2
     },
     {
       "id": "punches.month_summary",
-      "value": 1027.2,
+      "value": 1383.7,
       "unit": "ms",
       "size": "100000",
-      "p95": 1300.4,
+      "p95": 1449.7,
       "n": 2,
-      "budget": 1541,
-      "withinBudget": true
+      "budget": 2089,
+      "withinBudget": true,
+      "previous": 1027.2,
+      "regressionPct": 34.7
     },
     {
       "id": "after_punches.rss.app",
-      "value": 230,
+      "value": 258,
       "unit": "MB",
       "size": "2000",
       "budget": 345,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 230,
+      "regressionPct": 12.2
     },
     {
       "id": "after_punches.rss.pg",
-      "value": 141,
+      "value": 155,
       "unit": "MB",
       "size": "2000",
-      "budget": 212,
-      "withinBudget": true
+      "budget": 243,
+      "withinBudget": true,
+      "previous": 141,
+      "regressionPct": 9.9
     },
     {
       "id": "export.simt500",
-      "value": 448.5,
+      "value": 470.7,
       "unit": "ms",
       "size": "2000",
-      "p95": 448.5,
+      "p95": 470.7,
       "n": 1,
       "bytes": 1005004,
-      "budget": 673,
-      "withinBudget": true
+      "budget": 704,
+      "withinBudget": true,
+      "previous": 448.5,
+      "regressionPct": 4.9
     },
     {
       "id": "export.iso20022",
-      "value": 299,
+      "value": 381,
       "unit": "ms",
       "size": "2000",
-      "p95": 299,
+      "p95": 381,
       "n": 1,
-      "bytes": 1232070,
-      "budget": 449,
-      "withinBudget": true
+      "bytes": 1232056,
+      "budget": 518,
+      "withinBudget": true,
+      "previous": 299,
+      "regressionPct": 27.4
     },
     {
       "id": "export.sage100",
-      "value": 298.2,
+      "value": 350.5,
       "unit": "ms",
       "size": "2000",
-      "p95": 298.2,
+      "p95": 350.5,
       "n": 1,
-      "bytes": 2653,
-      "budget": 448,
-      "withinBudget": true
+      "bytes": 863,
+      "budget": 502,
+      "withinBudget": true,
+      "previous": 298.2,
+      "regressionPct": 17.5
     },
     {
       "id": "export.cnss-control",
-      "value": 322.8,
+      "value": 310.6,
       "unit": "ms",
       "size": "2000",
-      "p95": 322.8,
+      "p95": 310.6,
       "n": 1,
-      "bytes": 134520,
-      "budget": 485,
-      "withinBudget": true
+      "bytes": 134508,
+      "budget": 496,
+      "withinBudget": true,
+      "previous": 322.8,
+      "regressionPct": -3.8
     },
     {
       "id": "export.livre",
-      "value": 410.5,
+      "value": 382.7,
       "unit": "ms",
       "size": "2000",
-      "p95": 410.5,
+      "p95": 382.7,
       "n": 1,
-      "bytes": 412668,
+      "bytes": 412440,
       "budget": 616,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 410.5,
+      "regressionPct": -6.8
     },
     {
       "id": "export.cnss_ebds",
-      "value": 368.9,
+      "value": 291.3,
       "unit": "ms",
       "size": "2000",
-      "p95": 368.9,
+      "p95": 291.3,
       "n": 1,
       "bytes": 523305,
-      "budget": 554,
-      "withinBudget": true
+      "budget": 1048,
+      "withinBudget": true,
+      "previous": 368.9,
+      "regressionPct": -21
     },
     {
       "id": "pdf.livre_de_paie",
-      "value": 488.7,
+      "value": 696.3,
       "unit": "ms",
       "size": "2000",
-      "p95": 488.7,
+      "p95": 696.3,
       "n": 1,
-      "bytes": 466791,
-      "budget": 734,
-      "withinBudget": true
+      "bytes": 466012,
+      "budget": 794,
+      "withinBudget": true,
+      "previous": 488.7,
+      "regressionPct": 42.5
     },
     {
       "id": "pdf.payslips_pdf",
-      "value": 1802.8,
+      "value": 1933.1,
       "unit": "ms",
       "size": "500",
-      "p95": 1802.8,
+      "p95": 1933.1,
       "n": 1,
-      "bytes": 2126219,
+      "bytes": 2126816,
       "budget": 2705,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 1802.8,
+      "regressionPct": 7.2
     },
     {
       "id": "pdf.payslips_zip",
-      "value": 2485.2,
+      "value": 2683.6,
       "unit": "ms",
       "size": "500",
-      "p95": 2485.2,
+      "p95": 2683.6,
       "n": 1,
-      "bytes": 2616565,
-      "budget": 3728,
-      "withinBudget": true
+      "bytes": 2613775,
+      "budget": 3740,
+      "withinBudget": true,
+      "previous": 2485.2,
+      "regressionPct": 8
     },
     {
       "id": "after_payslips.rss.app",
-      "value": 235,
+      "value": 262,
       "unit": "MB",
       "size": "500",
       "budget": 353,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 235,
+      "regressionPct": 11.5
     },
     {
       "id": "after_payslips.rss.pg",
-      "value": 169,
+      "value": 177,
       "unit": "MB",
       "size": "500",
-      "budget": 254,
-      "withinBudget": true
+      "budget": 263,
+      "withinBudget": true,
+      "previous": 169,
+      "regressionPct": 4.7
     },
     {
       "id": "pdf.payslips_pdf",
-      "value": 7221.7,
+      "value": 6861.4,
       "unit": "ms",
       "size": "2000",
-      "p95": 7221.7,
+      "p95": 6861.4,
       "n": 1,
-      "bytes": 8513041,
+      "bytes": 8514226,
       "budget": 10833,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 7221.7,
+      "regressionPct": -5
     },
     {
       "id": "pdf.payslips_zip",
-      "value": 10886.6,
+      "value": 10288.1,
       "unit": "ms",
       "size": "2000",
-      "p95": 10886.6,
+      "p95": 10288.1,
       "n": 1,
-      "bytes": 10461723,
+      "bytes": 10463636,
       "budget": 16330,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 10886.6,
+      "regressionPct": -5.5
     },
     {
       "id": "after_payslips.rss.app",
-      "value": 371,
+      "value": 381,
       "unit": "MB",
       "size": "2000",
       "budget": 557,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 371,
+      "regressionPct": 2.7
     },
     {
       "id": "after_payslips.rss.pg",
-      "value": 172,
+      "value": 186,
       "unit": "MB",
       "size": "2000",
-      "budget": 258,
-      "withinBudget": true
+      "budget": 263,
+      "withinBudget": true,
+      "previous": 172,
+      "regressionPct": 8.1
     },
     {
       "id": "pdf.hr_document",
-      "value": 8.2,
+      "value": 7.3,
       "unit": "ms",
       "size": "100",
-      "p95": 11.5,
+      "p95": 10.299999952316284,
       "n": 100,
-      "totalMs": 818,
+      "totalMs": 732,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 8.2,
+      "regressionPct": -11
     },
     {
       "id": "ui.heap_after_round1",
-      "value": 8.5,
+      "value": 8.6,
       "unit": "MB",
       "size": "2000",
-      "budget": 13,
-      "withinBudget": true
+      "budget": 14,
+      "withinBudget": true,
+      "previous": 8.5,
+      "regressionPct": 1.2
     },
     {
       "id": "ui.heap_growth_10_rounds",
-      "value": 2.6,
+      "value": 4.8,
       "unit": "MB",
       "size": "2000",
-      "heap10": 11.1,
+      "heap10": 13.4,
       "budget": 10,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 2.6,
+      "regressionPct": 84.6
     },
     {
       "id": "ui.app_rss_growth_10_rounds",
       "value": 0,
       "unit": "MB",
       "size": "2000",
-      "rss1": 356,
-      "rss10": 277,
-      "budget": 10,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.longtask_on_open.Collaborateurs",
-      "value": 1137,
-      "unit": "ms",
-      "size": "2000",
-      "budget": 1706,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.longtask_on_open.Journal_de_pointage",
-      "value": 639,
-      "unit": "ms",
-      "size": "2000",
-      "budget": 959,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.longtask_on_open.Mois_clôtures",
-      "value": 53,
-      "unit": "ms",
-      "size": "2000",
-      "budget": 100,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.input_latency_search_p95",
-      "value": 280,
-      "unit": "ms",
-      "size": "2000",
-      "max": 280,
-      "interactionsOver16ms": 8,
-      "budget": 420,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.input_latency_navette_p95",
-      "value": 280,
-      "unit": "ms",
-      "size": "2000",
-      "interactionsOver16ms": 22,
-      "max": 816,
-      "budget": 420,
-      "withinBudget": true
-    },
-    {
-      "id": "ui.longtask_count_during_input",
-      "value": 4,
-      "unit": "count",
-      "size": "2000",
+      "rss1": 381,
+      "rss10": 367,
       "budgetless": true
     },
     {
-      "id": "ui.longtask_max_during_input",
-      "value": 751,
+      "id": "ui.longtask_on_open.Journal_de_pointage",
+      "value": 70,
       "unit": "ms",
       "size": "2000",
-      "totalMs": 1362,
-      "budget": 1127,
-      "withinBudget": true
+      "budgetless": true,
+      "previous": 639,
+      "regressionPct": -89
+    },
+    {
+      "id": "ui.input_latency_search_p95",
+      "value": 48,
+      "unit": "ms",
+      "size": "2000",
+      "max": 48,
+      "interactionsOver16ms": 8,
+      "budget": 420,
+      "withinBudget": true,
+      "previous": 280,
+      "regressionPct": -82.9
+    },
+    {
+      "id": "ui.input_latency_navette_p95",
+      "value": 40,
+      "unit": "ms",
+      "size": "2000",
+      "interactionsOver16ms": 23,
+      "max": 56,
+      "budget": 420,
+      "withinBudget": true,
+      "previous": 280,
+      "regressionPct": -85.7
+    },
+    {
+      "id": "ui.longtask_count_during_input",
+      "value": 0,
+      "unit": "count",
+      "size": "2000",
+      "budgetless": true,
+      "previous": 4,
+      "regressionPct": -100
+    },
+    {
+      "id": "ui.longtask_max_during_input",
+      "value": 0,
+      "unit": "ms",
+      "size": "2000",
+      "budgetless": true,
+      "totalMs": 0,
+      "previous": 751,
+      "regressionPct": -100
     },
     {
       "id": "after_ui_rounds.rss.app",
-      "value": 277,
+      "value": 327,
       "unit": "MB",
       "size": "2000",
       "budget": 416,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 277,
+      "regressionPct": 18.1
     },
     {
       "id": "after_ui_rounds.rss.pg",
-      "value": 178,
+      "value": 180,
       "unit": "MB",
       "size": "2000",
       "budget": 267,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 178,
+      "regressionPct": 1.1
     },
     {
       "id": "seed.load_demo_data",
-      "value": 41304.2,
+      "value": 39617.8,
       "unit": "ms",
       "size": "5000",
-      "p95": 41304.2,
+      "p95": 39617.8,
       "n": 1,
-      "budget": 61957,
-      "withinBudget": true
+      "budget": 102760,
+      "withinBudget": true,
+      "previous": 41304.2,
+      "regressionPct": -4.1
     },
     {
       "id": "startup.launch_to_login",
-      "value": 1319.7,
+      "value": 1318.7,
       "unit": "ms",
       "size": "5000",
-      "p95": 1374.325708999997,
+      "p95": 1358.2109170000185,
       "n": 2,
-      "budget": 1980,
-      "withinBudget": true
+      "budget": 2242,
+      "withinBudget": true,
+      "previous": 1319.7,
+      "regressionPct": -0.1
     },
     {
       "id": "startup.login_to_dashboard",
-      "value": 1344.1,
+      "value": 1591.7,
       "unit": "ms",
       "size": "5000",
-      "p95": 1346.871959000011,
+      "p95": 1592.5603330000013,
       "n": 2,
-      "budget": 2017,
-      "withinBudget": true
+      "budget": 2771,
+      "withinBudget": true,
+      "previous": 1344.1,
+      "regressionPct": 18.4
     },
     {
       "id": "idle.rss.app",
-      "value": 243,
+      "value": 247,
       "unit": "MB",
       "size": "5000",
-      "budget": 365,
-      "withinBudget": true
+      "budget": 371,
+      "withinBudget": true,
+      "previous": 243,
+      "regressionPct": 1.6
     },
     {
       "id": "idle.rss.pg",
-      "value": 95,
+      "value": 93,
       "unit": "MB",
       "size": "5000",
-      "budget": 143,
-      "withinBudget": true
+      "budget": 144,
+      "withinBudget": true,
+      "previous": 95,
+      "regressionPct": -2.1
     },
     {
       "id": "employees.first_row",
-      "value": 820.1,
+      "value": 31,
       "unit": "ms",
       "size": "5000",
-      "p95": 820.079166999989,
+      "p95": 31.013291999988724,
       "n": 1,
-      "budget": 1231,
-      "withinBudget": true
+      "budget": 1299,
+      "withinBudget": true,
+      "previous": 820.1,
+      "regressionPct": -96.2
     },
     {
       "id": "employees.all_rows",
-      "value": 830.9,
+      "value": 33,
       "unit": "ms",
       "size": "5000",
-      "p95": 830.9403330000059,
+      "p95": 32.993874999985565,
       "n": 1,
-      "budget": 1247,
-      "withinBudget": true
+      "budget": 1315,
+      "withinBudget": true,
+      "previous": 830.9,
+      "regressionPct": -96
     },
     {
       "id": "employees.search",
-      "value": 16.5,
+      "value": 12.1,
       "unit": "ms",
       "size": "5000",
-      "p95": 16.5,
+      "p95": 12.100000023841858,
       "n": 1,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 16.5,
+      "regressionPct": -26.7
     },
     {
       "id": "employees.search_clear",
-      "value": 478.3,
+      "value": 13.4,
       "unit": "ms",
       "size": "5000",
-      "p95": 478.2999999523163,
+      "p95": 13.400000095367432,
       "n": 1,
-      "budget": 718,
-      "withinBudget": true
+      "budget": 772,
+      "withinBudget": true,
+      "previous": 478.3,
+      "regressionPct": -97.2
     },
     {
       "id": "employees.scroll_to_end",
-      "value": 13.3,
+      "value": 31.5,
       "unit": "ms",
       "size": "5000",
-      "p95": 13.300000071525574,
+      "p95": 31.5,
       "n": 1,
       "budget": 100,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 13.3,
+      "regressionPct": 136.8
     },
     {
       "id": "employees.open_form",
-      "value": 200.1,
+      "value": 113.6,
       "unit": "ms",
       "size": "5000",
-      "p95": 200.1097080000036,
+      "p95": 113.58100000000559,
       "n": 1,
-      "budget": 301,
-      "withinBudget": true
+      "budget": 448,
+      "withinBudget": true,
+      "previous": 200.1,
+      "regressionPct": -43.2
     },
     {
       "id": "employees.save_form",
-      "value": 608.4,
+      "value": 266.9,
       "unit": "ms",
       "size": "5000",
-      "p95": 608.4287079999922,
+      "p95": 266.8565419999941,
       "n": 1,
-      "budget": 913,
-      "withinBudget": true
+      "budget": 1253,
+      "withinBudget": true,
+      "previous": 608.4,
+      "regressionPct": -56.1
     },
     {
       "id": "payroll.calculate",
-      "value": 401.1,
+      "value": 390.9,
       "unit": "ms",
       "size": "5000",
-      "p95": 410,
+      "p95": 408.1,
       "n": 3,
-      "budget": 602,
-      "withinBudget": true
+      "budget": 722,
+      "withinBudget": true,
+      "previous": 401.1,
+      "regressionPct": -2.5
     },
     {
       "id": "payroll.dashboard_12_months",
-      "value": 613.7,
+      "value": 581,
       "unit": "ms",
       "size": "5000",
-      "p95": 614.9,
+      "p95": 585.1,
       "n": 3,
-      "budget": 921,
-      "withinBudget": true
+      "budget": 1242,
+      "withinBudget": true,
+      "previous": 613.7,
+      "regressionPct": -5.3
     },
     {
       "id": "period.close_and_reopen",
-      "value": 529.7,
+      "value": 586.3,
       "unit": "ms",
       "size": "5000",
-      "p95": 529.7,
+      "p95": 586.3,
       "n": 1,
-      "budget": 795,
-      "withinBudget": true
+      "budget": 1064,
+      "withinBudget": true,
+      "previous": 529.7,
+      "regressionPct": 10.7
     },
     {
       "id": "after_calculate.rss.app",
-      "value": 158,
+      "value": 247,
       "unit": "MB",
       "size": "5000",
-      "budget": 237,
-      "withinBudget": true
+      "budget": 281,
+      "withinBudget": true,
+      "previous": 158,
+      "regressionPct": 56.3
     },
     {
       "id": "after_calculate.rss.pg",
-      "value": 91,
+      "value": 108,
       "unit": "MB",
       "size": "5000",
-      "budget": 137,
-      "withinBudget": true
+      "budget": 146,
+      "withinBudget": true,
+      "previous": 91,
+      "regressionPct": 18.7
     },
     {
       "id": "backup.paiebak",
@@ -848,8 +1001,10 @@
       "size": "5000",
       "p95": 229.9,
       "n": 1,
-      "budget": 345,
-      "withinBudget": true
+      "budget": 419,
+      "withinBudget": true,
+      "previous": 229.9,
+      "regressionPct": 0
     },
     {
       "id": "backup.paiebak_size",
@@ -857,33 +1012,41 @@
       "unit": "MB",
       "size": "5000",
       "budget": 10,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 2.1,
+      "regressionPct": 0
     },
     {
       "id": "backup.restore",
-      "value": 898.6,
+      "value": 1123.4,
       "unit": "ms",
       "size": "5000",
-      "p95": 898.6,
+      "p95": 1123.4,
       "n": 1,
-      "budget": 1348,
-      "withinBudget": true
+      "budget": 1603,
+      "withinBudget": true,
+      "previous": 898.6,
+      "regressionPct": 25
     },
     {
       "id": "after_restore.rss.app",
-      "value": 223,
+      "value": 300,
       "unit": "MB",
       "size": "5000",
-      "budget": 335,
-      "withinBudget": true
+      "budget": 369,
+      "withinBudget": true,
+      "previous": 223,
+      "regressionPct": 34.5
     },
     {
       "id": "after_restore.rss.pg",
-      "value": 123,
+      "value": 138,
       "unit": "MB",
       "size": "5000",
-      "budget": 185,
-      "withinBudget": true
+      "budget": 192,
+      "withinBudget": true,
+      "previous": 123,
+      "regressionPct": 12.2
     },
     {
       "id": "sync.initial_push_converge",
@@ -891,7 +1054,9 @@
       "unit": "s",
       "size": "2000",
       "budget": 50,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 32.7,
+      "regressionPct": 0
     },
     {
       "id": "sync.events_per_s",
@@ -899,40 +1064,50 @@
       "unit": "events/s",
       "size": "2000",
       "budgetless": true,
-      "events": 17
+      "events": 17,
+      "previous": 0.5,
+      "regressionPct": 0
     },
     {
       "id": "sync.upload_kbps",
-      "value": 127.7,
+      "value": 128.1,
       "unit": "KB/s",
       "size": "2000",
       "budgetless": true,
       "uploadedKB": 4079,
       "posts": 21,
-      "rateLimited": 14
+      "rateLimited": 14,
+      "previous": 127.7,
+      "regressionPct": 0.3
     },
     {
       "id": "sync.rate_limit_ratio",
       "value": 1,
       "unit": "ratio",
       "size": "2000",
-      "budgetless": true
+      "budgetless": true,
+      "previous": 1,
+      "regressionPct": 0
     },
     {
       "id": "sync_sender.rss.app",
-      "value": 247,
+      "value": 236,
       "unit": "MB",
       "size": "2000",
       "budget": 371,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 247,
+      "regressionPct": -4.5
     },
     {
       "id": "sync_sender.rss.pg",
-      "value": 85,
+      "value": 72,
       "unit": "MB",
       "size": "2000",
       "budget": 128,
-      "withinBudget": true
+      "withinBudget": true,
+      "previous": 85,
+      "regressionPct": -15.3
     }
   ]
 }

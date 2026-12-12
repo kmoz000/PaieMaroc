@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -63,9 +64,13 @@ func main() {
 			DisableFramelessWindowDecorations: false,
 			BackdropType:                      windows.Mica,
 		},
-		OnStartup:  app.startup,
-		OnShutdown: app.shutdown,
-		OnDomReady: app.domReady,
+		// Every error returned to the UI goes through one translation: lost
+		// database connections and OS failures (disk full, access denied…)
+		// never show raw English driver or system text.
+		ErrorFormatter: func(err error) any { return usererr.Message(err) },
+		OnStartup:      app.startup,
+		OnShutdown:     app.shutdown,
+		OnDomReady:     app.domReady,
 		Bind: []interface{}{
 			app,
 		},

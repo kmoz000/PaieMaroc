@@ -18,6 +18,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 )
 
 const (
@@ -41,6 +42,11 @@ type DatabaseStatus struct {
 	Port       int              `json:"port"`
 	DataDir    string           `json:"dataDir"`
 	Migration  *SQLiteMigration `json:"migration"`
+	// ServiceInstallable: Windows cluster run as the user's process (standard
+	// user, or UAC declined); an administrator may install the service.
+	ServiceInstallable bool `json:"serviceInstallable"`
+	// Health is the watchdog's state (nil before the database started).
+	Health *pgserver.Health `json:"health"`
 	// LegacyFile is a SQLite database still waiting next to the data (not imported
 	// because PostgreSQL already held data).
 	LegacyFile string `json:"legacyFile"`
@@ -110,7 +116,11 @@ func windowsClusterPlace(ctx context.Context, programData string, keepLegacy boo
 }
 
 // elevatePowerShell runs script elevated (UAC) and fails on a non-zero exit.
+// The prompt is bounded by pgserver.ElevationTimeout: left open (or without a
+// desktop) it must not block the start.
 func elevatePowerShell(ctx context.Context, script string) error {
+	ctx, cancel := context.WithTimeout(ctx, pgserver.ElevationTimeout)
+	defer cancel()
 	out, err := runCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", pgserver.ElevatedCommand(script))
 	if err != nil {
 		return fmt.Errorf("%v %s", err, strings.TrimSpace(out))
@@ -152,7 +162,19 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 		_ = database.Close()
 		return nil, err
 	}
+	// Restart PostgreSQL if it dies while the app runs (pg_ctl in process
+	// mode, the OS service otherwise); the pool reconnects by itself.
+	app.pgWatchdog = server.Watch(ctx, watchConfig(database))
 	return database, nil
+}
+
+func watchConfig(database *store.Store) pgserver.WatchConfig {
+	return pgserver.WatchConfig{
+		Check: database.Ping,
+		OnChange: func(health pgserver.Health) {
+			log.Printf("postgres: surveillance %s — %s %s", health.State, health.Message, health.LastError)
+		},
+	}
 }
 
 // migrateLegacyDatabase imports <appDir>/paie-maroc.db into an empty
@@ -240,7 +262,36 @@ func copyFileIfExists(from, to string) error {
 // GetDatabaseStatus describes the database engine for the settings screen.
 func (app *App) GetDatabaseStatus() (DatabaseStatus, error) {
 	if _, err := app.requireAdmin(); err != nil {
+		// While PostgreSQL is down the role cannot be read: an open session
+		// still sees the watchdog state (nothing else) to know what happens.
+		if usererr.IsDatabaseUnavailable(err) && app.sessionStillOpen() && app.pgWatchdog != nil {
+			health := app.pgWatchdog.Health()
+			return DatabaseStatus{Engine: "PostgreSQL " + strings.TrimSuffix(pgserver.Version, ".0"), Health: &health}, nil
+		}
 		return DatabaseStatus{}, err
+	}
+	return app.databaseStatus()
+}
+
+// InstallDatabaseService moves PostgreSQL under the Windows service
+// (« Installer le service Windows (administrateur) »): one UAC prompt, bounded
+// by pgserver.ElevationTimeout; on refusal the cluster keeps running as the
+// user's process.
+func (app *App) InstallDatabaseService() (DatabaseStatus, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return DatabaseStatus{}, err
+	}
+	if app.pgServer == nil || !app.pgServer.ServiceInstallable() {
+		return DatabaseStatus{}, errors.New("le service Windows est déjà en place ou n'est pas disponible sur ce système")
+	}
+	// The watchdog would restart the cluster while it changes hands.
+	if app.pgWatchdog != nil {
+		app.pgWatchdog.Stop()
+	}
+	err := app.pgServer.InstallService(app.ctx)
+	app.pgWatchdog = app.pgServer.Watch(app.ctx, watchConfig(app.store))
+	if err != nil {
+		return DatabaseStatus{}, fmt.Errorf("installation du service Windows: %w", err)
 	}
 	return app.databaseStatus()
 }
@@ -254,6 +305,11 @@ func (app *App) databaseStatus() (DatabaseStatus, error) {
 		status.Supervisor = app.pgServer.Supervisor
 		status.Port = app.pgServer.Port()
 		status.DataDir = app.pgServer.DataDir()
+		status.ServiceInstallable = app.pgServer.ServiceInstallable()
+	}
+	if app.pgWatchdog != nil {
+		health := app.pgWatchdog.Health()
+		status.Health = &health
 	}
 	if app.migrationInfoPath != "" {
 		if raw, err := os.ReadFile(app.migrationInfoPath); err == nil {

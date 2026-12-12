@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useId, useMemo, useState } from "react";
+import { Suspense, lazy, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
 import type { FormEvent, ReactElement, ReactNode } from "react";
 import {
   AttendanceProfiles,
@@ -90,6 +90,7 @@ import { PayslipExportActions, PayslipWithData } from "./payslip";
 import { LivreExportActions } from "./livre-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
+import { VirtualTable } from "./virtual-rows";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import "./App.css";
 
@@ -1407,6 +1408,107 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   );
 }
 
+/** Collaborateurs table: virtualised (see virtual-rows) once it holds many employees. */
+export function PayrollEmployeeTable({
+  rows,
+  canEdit,
+  onPayslip,
+  onEdit,
+}: {
+  rows: Row[];
+  canEdit: boolean;
+  onPayslip: (row: Row) => void;
+  onEdit: (employee: Employee) => void;
+}) {
+  return (
+    <VirtualTable
+      scrollClassName="table-scroll tall"
+      tableClassName="payroll-table"
+      colSpan={7}
+      count={rows.length}
+      estimate={57}
+      head={
+        <thead>
+          <tr>
+            <th>COLLABORATEUR</th>
+            <th className="num">JOURS</th>
+            <th className="num">BRUT</th>
+            <th className="num">RETENUES</th>
+            <th className="num">NET</th>
+            <th>ÉTAT</th>
+            <th><span className="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+      }
+      renderRow={(index, rowProps) => {
+        const row = rows[index];
+        return (
+          <tr key={row.employee.id} {...rowProps}>
+            <td>
+              <div className="person-cell">
+                <b className="avatar">
+                  {initials(
+                    `${row.employee.firstName} ${row.employee.lastName}`,
+                  )}
+                </b>
+                <span>
+                  <strong>
+                    {row.employee.firstName} {row.employee.lastName}
+                  </strong>
+                  <small>
+                    {row.employee.id} · CNSS {row.employee.cnss}
+                  </small>
+                </span>
+              </div>
+            </td>
+            <td className="num">{row.employee.daysWorked}</td>
+            <td className="num">{money(row.employee.grossCentimes)}</td>
+            <td className="num negative">
+              −{" "}
+              {money(
+                row.employeeCnss +
+                  row.employeeAmo +
+                  row.incomeTax +
+                  row.employee.advanceCentimes,
+              )}
+            </td>
+            <td className="num">
+              <strong>{money(row.netPay)}</strong>
+            </td>
+            <td>
+              <em className="badge success">Prêt</em>
+            </td>
+            <td>
+              <div className="row-actions">
+                <button
+                  className="button secondary small"
+                  onClick={() => onPayslip(row)}
+                  title="Afficher et imprimer le bulletin de paie"
+                >
+                  Bulletin
+                </button>
+                <button
+                  className="icon-button"
+                  disabled={!canEdit}
+                  onClick={() => onEdit(row.employee)}
+                  title="Modifier la fiche"
+                >
+                  <Icon name="more" />
+                </button>
+              </div>
+            </td>
+          </tr>
+        );
+      }}
+      after={
+        rows.length === 0 && (
+          <div className="empty-table">Aucun salarié dans cette période.</div>
+        )
+      }
+    />
+  );
+}
+
 function PayrollPage({
   route,
   period,
@@ -1437,8 +1539,10 @@ function PayrollPage({
     [cnssIssue, setCNSSIssue] = useState<CNSSErrorNotice | null>(null),
     [payslipRow, setPayslipRow] = useState<Row | null>(null),
     [showLivre, setShowLivre] = useState(false);
+  // Typing stays responsive: the 2000-row filter re-runs at lower priority.
+  const deferredSearch = useDeferredValue(search);
   const rows = useMemo(() => {
-    const query = search.toLowerCase().trim();
+    const query = deferredSearch.toLowerCase().trim();
     return query
       ? batch.rows.filter((row) =>
           `${row.employee.firstName} ${row.employee.lastName} ${row.employee.id}`
@@ -1446,7 +1550,7 @@ function PayrollPage({
             .includes(query),
         )
       : batch.rows;
-  }, [batch, search]);
+  }, [batch, deferredSearch]);
   const cnssReadiness = useMemo(
     () =>
       buildCNSSReadiness(
@@ -1915,85 +2019,12 @@ function PayrollPage({
                 </button>
               </div>
             </div>
-            <div className="table-scroll tall">
-              <table className="payroll-table">
-                <thead>
-                  <tr>
-                    <th>COLLABORATEUR</th>
-                    <th className="num">JOURS</th>
-                    <th className="num">BRUT</th>
-                    <th className="num">RETENUES</th>
-                    <th className="num">NET</th>
-                    <th>ÉTAT</th>
-                    <th><span className="visually-hidden">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.employee.id}>
-                      <td>
-                        <div className="person-cell">
-                          <b className="avatar">
-                            {initials(
-                              `${row.employee.firstName} ${row.employee.lastName}`,
-                            )}
-                          </b>
-                          <span>
-                            <strong>
-                              {row.employee.firstName} {row.employee.lastName}
-                            </strong>
-                            <small>
-                              {row.employee.id} · CNSS {row.employee.cnss}
-                            </small>
-                          </span>
-                        </div>
-                      </td>
-                      <td className="num">{row.employee.daysWorked}</td>
-                      <td className="num">{money(row.employee.grossCentimes)}</td>
-                      <td className="num negative">
-                        −{" "}
-                        {money(
-                          row.employeeCnss +
-                            row.employeeAmo +
-                            row.incomeTax +
-                            row.employee.advanceCentimes,
-                        )}
-                      </td>
-                      <td className="num">
-                        <strong>{money(row.netPay)}</strong>
-                      </td>
-                      <td>
-                        <em className="badge success">Prêt</em>
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          <button
-                            className="button secondary small"
-                            onClick={() => setPayslipRow(row)}
-                            title="Afficher et imprimer le bulletin de paie"
-                          >
-                            Bulletin
-                          </button>
-                          <button
-                            className="icon-button"
-                            disabled={!canEdit}
-                            onClick={() => edit(row.employee)}
-                            title="Modifier la fiche"
-                          >
-                            <Icon name="more" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {rows.length === 0 && (
-                <div className="empty-table">
-                  Aucun salarié dans cette période.
-                </div>
-              )}
-            </div>
+            <PayrollEmployeeTable
+              rows={rows}
+              canEdit={canEdit}
+              onPayslip={setPayslipRow}
+              onEdit={edit}
+            />
             <div className="panel-foot">
               <span>
                 {rows.length} affiché(s) sur {period.employeeCount}
@@ -2777,7 +2808,9 @@ function AttendancePage({
     const groups = new Map<string, Punch[]>();
     for (const punch of page.items) {
       const key = `${punch.employeeId || `zk-${punch.deviceUserId}`}|${punch.occurredAt.slice(0, 10)}`;
-      groups.set(key, [...(groups.get(key) || []), punch]);
+      const group = groups.get(key);
+      if (group) group.push(punch);
+      else groups.set(key, [punch]);
     }
     return [...groups.values()].map((items) => {
       const ordered = [...items].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
@@ -2995,6 +3028,27 @@ function AttendancePage({
       return d.toISOString().slice(0, 10);
     });
   }, [gridWeekStart]);
+  // Grid cells look punches/leaves up by key instead of scanning every punch per cell.
+  const punchesByCell = useMemo(() => {
+    const index = new Map<string, Punch[]>();
+    for (const p of page.items) {
+      const key = `${p.employeeId}|${p.occurredAt.slice(0, 10)}`;
+      const list = index.get(key);
+      if (list) list.push(p);
+      else index.set(key, [p]);
+    }
+    return index;
+  }, [page.items]);
+  const approvedLeavesByEmployee = useMemo(() => {
+    const index = new Map<string, typeof leaves>();
+    for (const l of leaves) {
+      if (l.status !== "approved") continue;
+      const list = index.get(l.employeeId);
+      if (list) list.push(l);
+      else index.set(l.employeeId, [l]);
+    }
+    return index;
+  }, [leaves]);
 
   const shiftGridWeek = (deltaDays: number) => {
     const d = new Date(`${gridWeekStart}T12:00:00`);
@@ -3148,9 +3202,14 @@ function AttendancePage({
                 <button className="button secondary" onClick={() => setExportOpen(true)} disabled={!isAdmin}><Icon name="send" /> Export personnalisé</button>
               </div>
             </div>
-            <div className="table-scroll">
-              {journalMode === "grid" ? (
-                <div className="att-week">
+            {journalMode === "grid" ? (
+              <VirtualTable
+                innerClassName="att-week"
+                tableClassName="att-week-table"
+                count={employees.length}
+                colSpan={gridDays.length + 1}
+                estimate={53}
+                before={
                   <div className="att-week-nav">
                     <div className="att-week-pager">
                       <button type="button" className="button secondary small" onClick={() => shiftGridWeek(-7)}>← Semaine préc.</button>
@@ -3159,7 +3218,8 @@ function AttendancePage({
                     </div>
                     <small>Cliquez sur une cellule pour pointer ou corriger le jour</small>
                   </div>
-                  <table className="att-week-table">
+                }
+                head={
                     <thead>
                       <tr>
                         <th>SALARIÉ</th>
@@ -3175,15 +3235,17 @@ function AttendancePage({
                         })}
                       </tr>
                     </thead>
-                    <tbody>
-                      {employees.map((emp) => (
-                        <tr key={emp.id}>
+                }
+                renderRow={(index, rowProps) => {
+                  const emp = employees[index];
+                  return (
+                        <tr key={emp.id} {...rowProps}>
                           <td>
                             <strong>{emp.firstName} {emp.lastName}</strong>
                             <small>{emp.id}</small>
                           </td>
                           {gridDays.map((d) => {
-                            const dayPunches = page.items.filter((p) => p.employeeId === emp.id && p.occurredAt.slice(0, 10) === d);
+                            const dayPunches = punchesByCell.get(`${emp.id}|${d}`) || [];
                             const ordered = [...dayPunches].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
                             let entry: Date | null = null;
                             let mins = 0;
@@ -3195,7 +3257,7 @@ function AttendancePage({
                               else { mins += Math.max(0, Math.round((new Date(p.occurredAt).getTime() - entry.getTime()) / 60000)); entry = null; }
                             }
                             if (entry) anom++;
-                            const onLeave = leaves.find((l) => l.employeeId === emp.id && l.status === "approved" && d >= l.startDate && d <= l.endDate);
+                            const onLeave = approvedLeavesByEmployee.get(emp.id)?.find((l) => d >= l.startDate && d <= l.endDate);
                             const isSelected = selectedCell?.employeeId === emp.id && selectedCell?.date === d;
                           
   return (
@@ -3211,10 +3273,10 @@ function AttendancePage({
                             );
                           })}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {selectedCell && (
+                  );
+                }}
+                after={
+                  selectedCell && (
                     <div className="att-day-card">
                       <div className="att-quick-head">
                         <div>
@@ -3239,8 +3301,7 @@ function AttendancePage({
                         </div>
                       </div>
                       <div className="att-actions att-day-punches">
-                        {page.items
-                          .filter((p) => p.employeeId === selectedCell.employeeId && p.occurredAt.slice(0, 10) === selectedCell.date)
+                        {[...(punchesByCell.get(`${selectedCell.employeeId}|${selectedCell.date}`) || [])]
                           .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
                           .map((p) => (
                             <span key={p.id} className="badge neutral">
@@ -3249,13 +3310,18 @@ function AttendancePage({
                           ))}
                       </div>
                     </div>
-                  )}
-                </div>
-              ) : journalMode === "events" ? (
-                <table>
-                  <thead><tr><th>SALARIÉ</th><th>DATE & HEURE</th><th>SENS</th><th>PREUVE</th><th>POINTEUSE</th><th>ÉTAT</th><th /></tr></thead>
-                  <tbody>{page.items.map((punch) => (
-                    <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""}>
+                  )
+                }
+              />
+            ) : journalMode === "events" ? (
+              <VirtualTable
+                count={page.items.length}
+                colSpan={7}
+                head={<thead><tr><th>SALARIÉ</th><th>DATE & HEURE</th><th>SENS</th><th>PREUVE</th><th>POINTEUSE</th><th>ÉTAT</th><th /></tr></thead>}
+                renderRow={(index, rowProps) => {
+                  const punch = page.items[index];
+                  return (
+                    <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
                       <td><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || "Non rattaché"}</small></span></td>
                       <td>{new Date(punch.occurredAt).toLocaleString("fr-MA")}</td>
                       <td><em className="badge neutral">{punch.direction === "entry" ? "Entrée" : punch.direction === "exit" ? "Sortie" : "À qualifier"}</em></td>
@@ -3264,13 +3330,18 @@ function AttendancePage({
                       <td>{punch.edited ? <em className="badge neutral">Corrigé</em> : punch.source === "device" ? "Brut" : "Manuel"}</td>
                       <td>{isAdmin && <button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> Contrôler</button>}</td>
                     </tr>
-                  ))}</tbody>
-                </table>
-              ) : (
-                <table>
-                  <thead><tr><th>SALARIÉ</th><th>DATE</th><th>PREMIÈRE ENTRÉE</th><th>DERNIÈRE SORTIE</th><th>TRAVAIL LU</th><th>ANOMALIES</th></tr></thead>
-                  <tbody>{dailyRows.map((row) => (
-                    <tr key={`${row.items[0].employeeId}-${row.items[0].occurredAt.slice(0, 10)}`}>
+                  );
+                }}
+              />
+            ) : (
+              <VirtualTable
+                count={dailyRows.length}
+                colSpan={6}
+                head={<thead><tr><th>SALARIÉ</th><th>DATE</th><th>PREMIÈRE ENTRÉE</th><th>DERNIÈRE SORTIE</th><th>TRAVAIL LU</th><th>ANOMALIES</th></tr></thead>}
+                renderRow={(index, rowProps) => {
+                  const row = dailyRows[index];
+                  return (
+                    <tr key={`${row.items[0].employeeId}-${row.items[0].occurredAt.slice(0, 10)}`} {...rowProps}>
                       <td><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || "Non rattaché"}</small></span></td>
                       <td>{row.items[0].occurredAt.slice(0, 10)}</td>
                       <td>{row.items.find((item) => item.direction !== "exit")?.occurredAt.slice(11, 16) || "—"}</td>
@@ -3278,10 +3349,10 @@ function AttendancePage({
                       <td>{formatMinutes(row.minutes)}</td>
                       <td>{row.anomalies ? <em className="badge neutral">{row.anomalies} à revoir</em> : "Contrôlé"}</td>
                     </tr>
-                  ))}</tbody>
-                </table>
-              )}
-            </div>
+                  );
+                }}
+              />
+            )}
             <div className="panel-foot"><span>Tri du plus récent · données locales PostgreSQL</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
           </section>
           {periodSummary.length > 0 && (
@@ -3292,8 +3363,10 @@ function AttendancePage({
                   <p>Calculée selon les règles marocaines (Code du travail Art. 184–201) et les jours fériés confirmés.</p>
                 </div>
               </div>
-              <div className="table-scroll">
-                <table>
+              <VirtualTable
+                count={periodSummary.length}
+                colSpan={7}
+                head={
                   <thead>
                     <tr>
                       <th>SALARIÉ</th>
@@ -3305,9 +3378,11 @@ function AttendancePage({
                       <th>ANOMALIES</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {periodSummary.map((s) => (
-                      <tr key={s.employeeId}>
+                }
+                renderRow={(index, rowProps) => {
+                  const s = periodSummary[index];
+                  return (
+                      <tr key={s.employeeId} {...rowProps}>
                         <td><strong>{s.employeeName || s.employeeId}</strong><small>{s.employeeId}</small></td>
                         <td>{s.daysWorked} j (suggéré : {s.suggestedDaysCount} j)</td>
                         <td>{formatMinutes(s.workedMinutes)}</td>
@@ -3316,10 +3391,9 @@ function AttendancePage({
                         <td>{s.holidayMinutes > 0 ? formatMinutes(s.holidayMinutes) : "—"}</td>
                         <td>{s.anomalyCount > 0 ? <em className="badge neutral">{s.anomalyCount}</em> : "OK"}</td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  );
+                }}
+              />
             </section>
           )}
         </>

@@ -193,7 +193,7 @@ describe("resilience", () => {
       await ui.page.waitForTimeout(1500);
       const shown = await ui.page.locator("body").innerText();
       rec.add("pgkill.ui_text", shown.replace(/\s+/g, " ").slice(0, 200), { unit: "text", budgetless: true });
-      // No watchdog in process mode: does it come back by itself within 15 s?
+      // The process-mode watchdog (internal/pgserver/watchdog.go) restarts it: back within 15 s?
       let recovered = false;
       for (let i = 0; i < 15 && !recovered; i++) {
         recovered = await ui.call("ListEmployees", "", "", 1).then(() => true).catch(() => false);
@@ -201,6 +201,10 @@ describe("resilience", () => {
       }
       rec.add("pgkill.recovers_without_restart", recovered ? "oui" : "non", { unit: "text", budgetless: true });
       if (!recovered) outcome("kill-postgres-autorecover", "gap", "PostgreSQL tué en mode processus : rien ne le relance tant que l'application n'est pas redémarrée");
+      assert.ok(recovered, "le chien de garde doit relancer PostgreSQL");
+      assert.match(message, /Base de données indisponible/, `message: ${message}`);
+      // Same session after the restart: no new login needed.
+      assert.ok((await ui.call("ListEmployees", "", "", 1)).total > 0);
       if (/connexion requise/i.test(message)) {
         outcome("kill-postgres-message", "gap", "base arrêtée signalée comme « connexion requise » et session effacée (app.go:1316-1321 currentUser)");
       } else if (!/[éèàç]|base|PostgreSQL/i.test(message)) {

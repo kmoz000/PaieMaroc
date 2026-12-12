@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -224,5 +226,64 @@ func TestApplyNavetteToReopenedPeriodUpdatesFrozenRow(t *testing.T) {
 	}
 	if page.Items[0].DaysWorked != 10 {
 		t.Fatalf("navette ignored on a reopened month: days = %d, want 10", page.Items[0].DaysWorked)
+	}
+}
+
+// A site larger than any former row cap: List returns every employee and
+// Fill / Apply reach all of them (a LIMIT 500 used to drop the rest).
+func TestNavetteFillAndApplyReachEveryEmployeeOfALargeSite(t *testing.T) {
+	t.Parallel()
+	const n = 2000
+	database := openStore(t)
+	ctx := context.Background()
+	for i := 0; i < n; i++ {
+		employee := validEmployee(fmt.Sprintf("BIG-%04d", i), "")
+		employee.CIN = fmt.Sprintf("BK%06d", i)
+		employee.LastName = fmt.Sprintf("Nom%04d", i)
+		employee.RestDay = "DIM"
+		if err := database.Upsert(ctx, employee); err != nil {
+			t.Fatalf("Upsert %d: %v", i, err)
+		}
+	}
+	if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: "2026-09"}); err != nil {
+		t.Fatal(err)
+	}
+	// One pre-existing code must survive the fill.
+	if _, err := database.SaveNavetteBulk(ctx, "SITE-01", "2026-09", []store.NavetteEntry{
+		{EmployeeID: "BIG-1999", Day: 2, Code: "ABS"},
+		{EmployeeID: "BIG-1999", Day: 3, Code: "MAL"},
+		{EmployeeID: "BIG-1999", Day: 3, Code: ""}, // last value of a cell wins
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filled, err := database.FillNavetteDefaults(ctx, "SITE-01", "2026-09", "")
+	if err != nil || filled != n*30-1 {
+		t.Fatalf("FillNavetteDefaults() = %d, %v; want %d", filled, err, n*30-1)
+	}
+	rows, err := database.ListNavette(ctx, "SITE-01", "2026-09")
+	if err != nil || len(rows) != n {
+		t.Fatalf("ListNavette() = %d rows, %v; want %d", len(rows), err, n)
+	}
+	last := rows[n-1]
+	if last.EmployeeID != "BIG-1999" || last.Days[2] != "ABS" || last.Days[3] != "P" || last.Total != 30 {
+		t.Fatalf("last row = %s days %v total %d", last.EmployeeID, last.Days, last.Total)
+	}
+	updated, err := database.ApplyNavetteToPeriod(ctx, "SITE-01", "2026-09")
+	if err != nil || updated != n {
+		t.Fatalf("ApplyNavetteToPeriod() = %d, %v; want %d", updated, err, n)
+	}
+	seen := 0
+	if err := database.WalkPeriodEmployees(ctx, "2026-09", func(employee payroll.Employee) error {
+		want := 26
+		if employee.ID == "BIG-1999" {
+			want = 25 // one ABS
+		}
+		if employee.DaysWorked != want {
+			return fmt.Errorf("%s: days_worked = %d, want %d", employee.ID, employee.DaysWorked, want)
+		}
+		seen++
+		return nil
+	}); err != nil || seen != n {
+		t.Fatalf("payroll entries checked = %d, %v", seen, err)
 	}
 }

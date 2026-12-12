@@ -10,14 +10,22 @@ import (
 )
 
 // ServiceScript is the elevated PowerShell script. It locks the folder down to
-// the current user, SYSTEM, Administrators and NetworkService (the folder holds
-// the database password), registers the service when missing, then starts it.
-func ServiceScript(name, pgCtl, root, data string, exists bool) string {
+// the user (by SID: account names do not resolve on every workgroup machine,
+// and the elevated identity may be another administrator), SYSTEM,
+// Administrators and NetworkService (the folder holds the database password),
+// registers the service when missing, then starts it. userSID "" falls back to
+// the identity running the script.
+func ServiceScript(name, pgCtl, root, data, userSID string, exists bool) string {
 	q := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+	sid := "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"
+	if ValidSID(userSID) {
+		sid = q(userSID)
+	}
 	lines := []string{
 		"$ErrorActionPreference = 'Stop'",
 		"$root = " + q(root),
-		"& icacls.exe $root /inheritance:r /grant:r \"${env:USERDOMAIN}\\${env:USERNAME}:(OI)(CI)F\" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-20:(OI)(CI)M' /T /Q | Out-Null",
+		"$user = " + sid,
+		"& icacls.exe $root /inheritance:r /grant:r \"*${user}:(OI)(CI)F\" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-20:(OI)(CI)M' /T /Q | Out-Null",
 		"if ($LASTEXITCODE -ne 0) { exit 10 }",
 	}
 	if !exists {

@@ -1,60 +1,50 @@
-# Radex Paie & RH — resilience — 2026-12-12T21:39:49.702Z
+# Radex Paie & RH — resilience — 2026-12-12T22:53:45.568Z
 
-Durée 550.1 s · mémoire dispo au début 6210 MB · swap 3131 MB · échelle 1
+Durée 231.8 s · mémoire dispo au début 6051 MB · swap 3107 MB · échelle 1 · comparé à 2026-12-12T21:39:49.702Z
 
 | Mesure | Taille | Valeur | p95 | Unité | Budget | Préc. | Δ % |
 | --- | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| crash.saves_committed_before_kill | - | 213 |  | count |  |  |  |
+| crash.saves_committed_before_kill | - | 215 |  | count |  | 213 | 0.9 |
 | scenario.kill-mid-save | - | pass |  | result |  |  |  |
-| crash.close_ms | 1000 | 123.3 |  | ms |  |  |  |
+| crash.close_ms | 1000 | 122.9 |  | ms |  | 123.3 | -0.3 |
 | scenario.kill-mid-close | - | pass |  | result |  |  |  |
-| crash.import_rows_committed_before_kill | - | 5000 |  | rows |  |  |  |
+| crash.import_rows_committed_before_kill | - | 5000 |  | rows |  | 5000 | 0 |
 | scenario.kill-mid-import | - | pass |  | result |  |  |  |
-| crash.restart_after_power_loss | 1000 | 1029.9 |  | ms |  |  |  |
+| crash.restart_after_power_loss | 1000 | 1048.2 |  | ms |  | 1029.9 | 1.8 |
 | scenario.power-loss | - | pass |  | result |  |  |  |
-| pgkill.error_message | - | connexion requise |  | text |  |  |  |
-| pgkill.ui_text | - | Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH vérification des comptes: failed to connect to `user=paiemaroc database=paiemaroc`: 127.0.0.1:59580 (127.0.0.1): |  | text |  |  |  |
-| pgkill.recovers_without_restart | - | non |  | text |  |  |  |
-| scenario.kill-postgres-autorecover | - | gap |  | result |  |  |  |
-| scenario.kill-postgres-message | - | gap |  | result |  |  |  |
-| scenario.kill-postgres-ui | - | gap |  | result |  |  |  |
+| pgkill.error_message | - | Base de données indisponible — nouvel essai en cours, réessayez dans quelques secondes. |  | text |  |  |  |
+| pgkill.ui_text | - | Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH Base de données indisponible — nouvel essai en cours, réessayez dans quelques secondes. |  | text |  |  |  |
+| pgkill.recovers_without_restart | - | oui |  | text |  |  |  |
 | scenario.kill-postgres | - | pass |  | result |  |  |  |
-| twoinstances.second_ready | 1000 | 399.6 |  | ms |  |  |  |
+| twoinstances.second_ready | 1000 | 406.9 |  | ms |  | 399.6 | 1.8 |
 | scenario.two-instances | - | pass |  | result |  |  |  |
-| schemalock.start_with_writer_busy | 1000 | 363.3 |  | ms |  |  |  |
+| schemalock.start_with_writer_busy | 1000 | 366.7 |  | ms |  | 363.3 | 0.9 |
 | scenario.schema-lock | - | pass |  | result |  |  |  |
-| diskfull.backup_error | - | création de la sauvegarde: open /Volumes/PaieE2EFull14520/sauvegarde.paiebak.tmp-214026.825599000: no space left on device |  | text |  |  |  |
-| diskfull.pdf_error | - | écriture du fichier: open /Volumes/PaieE2EFull14520/bulletins.pdf: no space left on device |  | text |  |  |  |
-| scenario.disk-full-message | - | gap |  | result |  |  |  |
+| diskfull.backup_error | - | création de la sauvegarde: disque plein : libérez de l'espace ou choisissez un autre emplacement (/Volumes/PaieE2EFull83408/sauvegarde.paiebak.tmp-225408.613130000) |  | text |  |  |  |
+| diskfull.pdf_error | - | écriture du fichier: disque plein : libérez de l'espace ou choisissez un autre emplacement (/Volumes/PaieE2EFull83408/bulletins.pdf) |  | text |  |  |  |
 | scenario.disk-full | - | pass |  | result |  |  |  |
-| readonly.error | - | démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res-readonly/data/postgres: permission denied |  | text |  |  |  |
-| readonly.ui_text | - | Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH démarrage de la base PostgreSQL: mkdir /var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.eIYgf3/res- |  | text |  |  |  |
+| readonly.error | - | démarrage de la base PostgreSQL: accès refusé : vérifiez les droits sur ce dossier ou choisissez un autre emplacement (/var/folders/4b/x_q48fhs6yq8__330lczr1540000gn/T/paie-e2e-run.J0ML9w/res-readonly |  | text |  |  |  |
+| readonly.ui_text | - | Radex Paie & RH POSTE LOCAL Espace de paie sécurisé Impossible d’ouvrir Radex Paie & RH démarrage de la base PostgreSQL: accès refusé : vérifiez les droits sur ce dossier ou choisissez un autre emplac |  | text |  |  |  |
 | scenario.read-only | - | pass |  | result |  |  |  |
-| relay.offline_queue | - | 20 |  | changes |  |  |  |
-| relay.converge_after_outage | - | 7105.3 |  | ms |  |  |  |
+| relay.offline_queue | - | 20 |  | changes |  | 20 | 0 |
+| relay.converge_after_outage | - | 7093.6 |  | ms |  | 7105.3 | -0.2 |
 | scenario.relay-down | - | pass |  | result |  |  |  |
-| relay.converge_slow | - | 2061 |  | ms |  |  |  |
+| relay.converge_slow | - | 2064.4 |  | ms |  | 2061 | 0.2 |
 | scenario.relay-slow | - | pass |  | result |  |  |  |
-| relay.converge_after_flapping | - | 36377.5 |  | ms |  |  |  |
+| relay.converge_after_flapping | - | 36231 |  | ms |  | 36377.5 | -0.4 |
 | scenario.relay-flapping | - | pass |  | result |  |  |  |
-| relay.converge_after_restart | - | 75689.7 |  | ms |  |  |  |
+| relay.converge_after_restart | - | 75558.1 |  | ms |  | 75689.7 | -0.2 |
 | scenario.relay-restart | - | pass |  | result |  |  |  |
-| relay.converge_after_429 | - | 3078.2 |  | ms |  |  |  |
-| relay.min_gap_after_429 | - | 3005 |  | ms |  |  |  |
+| relay.converge_after_429 | - | 3073.4 |  | ms |  | 3078.2 | -0.2 |
+| relay.min_gap_after_429 | - | 3004 |  | ms |  | 3005 | 0 |
 | scenario.relay-429 | - | pass |  | result |  |  |  |
 | update.garbage_state | - | error: manifeste de mise à jour non signé ou altéré |  | text |  |  |  |
 | scenario.update-garbage | - | pass |  | result |  |  |  |
 | update.http500_state | - | error: serveur de mises à jour: 500 Internal Server Error (stable/manifest.json) |  | text |  |  |  |
 | scenario.update-500 | - | pass |  | result |  |  |  |
-| update.down_state | - | error: serveur de mises à jour injoignable: Get "http://127.0.0.1:60028/stable/manifest.json": EOF |  | text |  |  |  |
+| update.down_state | - | error: serveur de mises à jour injoignable: Get "http://127.0.0.1:65461/stable/manifest.json": EOF |  | text |  |  |  |
 | scenario.update-down | - | pass |  | result |  |  |  |
-| update.binding_latency_during_hang | - | 12.5 |  | ms |  |  |  |
-| update.state_after_17s_hang | - | checking |  | text |  |  |  |
-| scenario.update-slow-timeout | - | gap |  | result |  |  |  |
-| update.ui_status | - | Mises à jour Version installée : — · Dernière recherche : jamais © 2026 Radex. Tous droits réservés. · Licences tierces Disponible dans l’application bureau. Re |  | text |  |  |  |
+| update.binding_latency_during_hang | - | 13.1 |  | ms |  | 12.5 | 4.8 |
+| update.state_after_17s_hang | - | error |  | text |  |  |  |
+| update.ui_status | - | Dernière recherche impossible : serveur de mises à jour injoignable : aucune réponse pour le manifeste en 15 s, réessayez plus tard. |  | text |  |  |  |
 | scenario.update-slow | - | pass |  | result |  |  |  |
-| scenario.demo-hire-dates | - | gap |  | result |  |  |  |
-| soak.actions | - | 2473 |  | count |  |  |  |
-| soak.app_rss_growth | - | 0 |  | MB |  |  |  |
-| soak.pg_rss_growth | - | 0 |  | MB |  |  |  |
-| scenario.soak | - | pass |  | result |  |  |  |

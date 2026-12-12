@@ -89,3 +89,27 @@ func TestDemoCompanyAffiliateHasValidKey(t *testing.T) {
 		t.Fatalf("demo affiliate %q has a wrong CNSS key", affiliate)
 	}
 }
+
+// Payroll refuses a hire date after the paid month: no demo employee may be
+// hired after the first seeded month, whatever the dataset size.
+func TestDemoHireDatesNeverFollowTheFirstSeededMonth(t *testing.T) {
+	t.Parallel()
+	employees := demo.Employees(5000)
+	for _, e := range employees {
+		if e.HireDate > demo.FirstSeededMonth+"-01" {
+			t.Fatalf("%s hired %s, after %s", e.ID, e.HireDate, demo.FirstSeededMonth)
+		}
+	}
+	if _, issues := payroll.CalculateBatch(demo.ForPeriod(employees, demo.FirstSeededMonth)); len(issues) != 0 {
+		t.Fatalf("first seeded month refused: %+v", issues[0])
+	}
+	earlier := demo.HiredBy(demo.Employees(200), "2019-03")
+	for _, e := range earlier {
+		if e.HireDate > "2019-03-01" {
+			t.Fatalf("HiredBy kept %s for %s", e.HireDate, e.ID)
+		}
+	}
+	if _, issues := payroll.CalculateBatch(demo.ForPeriod(earlier, "2019-03")); len(issues) != 0 {
+		t.Fatalf("2019-03 refused: %+v", issues[0])
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pointerservice"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -35,6 +36,7 @@ type App struct {
 	store                  *store.Store
 	startupErr             error
 	pgServer               *pgserver.Server
+	pgWatchdog             *pgserver.Watchdog
 	migrationInfoPath      string
 	legacyDatabasePath     string
 	sessionMu              sync.RWMutex
@@ -153,6 +155,9 @@ func (app *App) shutdown(context.Context) {
 		app.pointerManager.Close()
 	}
 	app.stopRelay()
+	if app.pgWatchdog != nil {
+		app.pgWatchdog.Stop()
+	}
 	// PostgreSQL keeps running: it is an OS service shared across sessions.
 	if app.store != nil {
 		_ = app.store.Close()
@@ -172,6 +177,10 @@ func (app *App) GetAuthState() (AuthState, error) {
 	}
 	user, err := app.currentUser()
 	if err != nil {
+		if app.sessionStillOpen() {
+			// Database error, not a logout: say so instead of showing the login screen.
+			return AuthState{}, err
+		}
 		return AuthState{}, nil
 	}
 	return AuthState{Authenticated: true, User: &user}, nil
@@ -1305,6 +1314,12 @@ func (app *App) setSession(id int64) {
 	app.sessionMu.Unlock()
 }
 
+func (app *App) sessionStillOpen() bool {
+	app.sessionMu.RLock()
+	defer app.sessionMu.RUnlock()
+	return app.sessionID != 0
+}
+
 func (app *App) currentUser() (auth.User, error) {
 	app.sessionMu.RLock()
 	id := app.sessionID
@@ -1313,6 +1328,13 @@ func (app *App) currentUser() (auth.User, error) {
 		return auth.User{}, errors.New("connexion requise")
 	}
 	user, err := app.store.GetUser(app.ctx, id)
+	if err != nil && !errors.Is(err, store.ErrUserNotFound) {
+		// PostgreSQL down or restarting: keep the session, the next call retries.
+		if usererr.IsDatabaseUnavailable(err) {
+			return auth.User{}, usererr.Unreachable(err)
+		}
+		return auth.User{}, fmt.Errorf("lecture de la session: %w", err)
+	}
 	if err != nil || !user.Enabled || user.Paused {
 		app.setSession(0)
 		if user.Paused {

@@ -111,11 +111,15 @@ async function measureEmployeesPage(ui, size, reps = REPS) {
   const surname = (await ui.call("ListPeriodEmployees", MONTH, "", "", 1)).items[0].lastName;
   for (let i = 0; i < reps; i++) {
     await ui.nav("Vue d");
+    // Let the dashboard query finish: the app has one PostgreSQL connection, and
+    // a save issued while GetDashboard (≈1 s at 2000) still runs waits behind it.
+    await page.getByText("Évolution du coût employeur").first().waitFor({ timeout: 60000 });
     let t = performance.now();
     await page.locator(".sidebar nav button", { hasText: "Collaborateurs" }).first().click();
-    await page.locator(".payroll-table tbody tr").first().waitFor({ timeout: 60000 });
+    await page.locator(".payroll-table tbody tr[aria-rowindex]").first().waitFor({ timeout: 60000 });
     first.push(performance.now() - t);
-    await page.waitForFunction((n) => document.querySelectorAll(".payroll-table tbody tr").length >= n, size, { timeout: 120000 });
+    // The table is virtualised above 200 rows: the full count is data-total-rows.
+    await page.waitForFunction((n) => Number(document.querySelector(".payroll-table")?.dataset.totalRows) >= n, size, { timeout: 120000 });
     all.push(performance.now() - t);
 
     // Search typed in the page (input event → rows filtered, measured per frame), then cleared.
@@ -126,7 +130,7 @@ async function measureEmployeesPage(ui, size, reps = REPS) {
         const started = performance.now();
         for (;;) {
           await new Promise((r) => requestAnimationFrame(() => r()));
-          if (done(document.querySelectorAll(".payroll-table tbody tr").length)) return performance.now() - started;
+          if (done(Number(document.querySelector(".payroll-table")?.dataset.totalRows ?? 0))) return performance.now() - started;
           if (performance.now() - started > 60000) throw new Error("recherche: délai dépassé");
         }
       };
@@ -146,7 +150,7 @@ async function measureEmployeesPage(ui, size, reps = REPS) {
       const started = performance.now();
       el.scrollTop = el.scrollHeight;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const rows = document.querySelectorAll(".payroll-table tbody tr");
+      const rows = document.querySelectorAll(".payroll-table tbody tr[aria-rowindex]");
       rows[rows.length - 1].getBoundingClientRect();
       const ms = performance.now() - started;
       el.scrollTop = 0;
@@ -154,7 +158,7 @@ async function measureEmployeesPage(ui, size, reps = REPS) {
     }));
 
     t = performance.now();
-    await page.locator(".payroll-table tbody tr").first().locator("button[title='Modifier la fiche']").click();
+    await page.locator(".payroll-table tbody tr[aria-rowindex]").first().locator("button[title='Modifier la fiche']").click();
     const form = page.locator("form").filter({ has: page.locator("input[name=cin]") });
     await form.locator("input[name=cin]").waitFor();
     open.push(performance.now() - t);
@@ -314,9 +318,9 @@ describe("perf: performance of the real app", () => {
       rec.timing("navette.apply_to_payroll", apply, { size: N2 });
       const applied = apply.summary["."];
       rec.add("navette.rows_applied", applied, { unit: "rows", size: N2, budgetless: true });
-      if (list.summary.length < N2) {
-        rec.note(`BUG navette : ListNavette/ApplyNavetteToPeriod s'arrêtent à ${list.summary.length} salariés sur ${N2} pour un site (internal/store/navette.go:193 LIMIT 500) — ${N2 - applied} salariés jamais appliqués à la paie`);
-      }
+      // Every employee of the site is listed and applied (no row cap).
+      assert.equal(list.summary.length, N2, `ListNavette: ${list.summary.length} salariés sur ${N2}`);
+      assert.equal(applied, N2, `ApplyNavetteToPeriod: ${applied} salariés sur ${N2}`);
 
       // UI grid on the same data.
       const { page } = ui;
@@ -325,8 +329,9 @@ describe("perf: performance of the real app", () => {
       await page.getByRole("button", { name: "État Navette" }).click();
       await page.locator(".ng-table tbody tr[data-row]").first().waitFor({ timeout: 60000 });
       const renderMs = performance.now() - t;
-      // The grid shows what ListNavette returns (capped at 500 rows, see the note): size = rows shown.
+      // The grid shows every row ListNavette returns (virtualised): size = rows in the grid.
       const rowCount = Number(await page.locator("[role=grid][aria-label='Grille navette']").getAttribute("aria-rowcount")) - 2;
+      assert.equal(rowCount, N2, `grille navette : ${rowCount} lignes sur ${N2}`);
       rec.add("navette.grid_render", renderMs, { size: rowCount });
       rec.add("navette.grid_rows", rowCount, { unit: "rows", size: N2, budgetless: true });
 
@@ -454,6 +459,8 @@ describe("perf: performance of the real app", () => {
       const worstByPage = {};
       const visitAll = async () => {
         for (const label of labels) {
+          // The printer prompt of « Signer un document » can open after the 250 ms below.
+          if (await later.isVisible().catch(() => false)) await later.click();
           const seen = await page.evaluate(() => window.__perf.longtasks.length);
           await page.locator(".sidebar nav button", { hasText: label }).first().click();
           await page.waitForTimeout(250);
@@ -480,7 +487,7 @@ describe("perf: performance of the real app", () => {
       // Input latency on the key pages: typing in the employee search, navette keys.
       await page.evaluate(() => { window.__perf.events = []; window.__perf.longtasks = []; });
       await ui.nav("Collaborateurs");
-      await page.locator(".payroll-table tbody tr").first().waitFor({ timeout: 60000 });
+      await page.locator(".payroll-table tbody tr[aria-rowindex]").first().waitFor({ timeout: 60000 });
       await page.getByLabel("Rechercher un salarié").pressSequentially("BENNANI", { delay: 60 });
       await page.waitForTimeout(500);
       await page.getByLabel("Rechercher un salarié").fill("");

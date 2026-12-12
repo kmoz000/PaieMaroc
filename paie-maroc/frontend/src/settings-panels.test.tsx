@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { insertAt, templateIdFromTitle, unknownPlaceholders } from "./template-editor";
-import { sortChecks } from "./system-settings";
+import { databaseHealthText, sortChecks } from "./system-settings";
 
 describe("template editor helpers", () => {
   it("builds safe ids from French titles", () => {
@@ -27,5 +27,19 @@ describe("system permissions", () => {
       { id: "c", label: "C", status: "warning", detail: "", canRequest: true },
     ]);
     expect(sorted.map((c) => c.id)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("database watchdog state", () => {
+  it("shows the French state, the error while down and the restart count", () => {
+    expect(databaseHealthText(null)).toBe("—");
+    expect(databaseHealthText({ state: "ok", message: "PostgreSQL répond.", restarts: 0 })).toBe("PostgreSQL répond.");
+    const down = databaseHealthText({
+      state: "down", message: "PostgreSQL est arrêté ; nouvel essai à 10:00:05.", restarts: 1,
+      lastRestart: "2026-12-12T09:00:00Z", lastError: "redémarrage de PostgreSQL impossible : disque plein",
+    });
+    expect(down).toContain("nouvel essai");
+    expect(down).toContain("(redémarrage de PostgreSQL impossible : disque plein)");
+    expect(down).toContain("1 redémarrage(s) automatique(s)");
   });
 });

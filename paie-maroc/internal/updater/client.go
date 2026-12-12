@@ -19,6 +19,15 @@ const DefaultBaseURL = "https://paie-updates.radex.ma/"
 // Channel is the release channel directory.
 const Channel = "stable"
 
+// Timeouts of the update client. The manifest is tiny: a server that does not
+// deliver it quickly is treated as unreachable. Payloads can be hundreds of MB
+// on a slow line, so they have no overall deadline, only an idle limit: the
+// download fails when no byte arrives for IdleTimeout.
+const (
+	DefaultManifestTimeout = 15 * time.Second
+	DefaultIdleTimeout     = 60 * time.Second
+)
+
 // Client downloads from the update host. Requests are plain GETs carrying
 // only a generic User-Agent: no cookies, no query, no user or company data.
 type Client struct {
@@ -26,6 +35,10 @@ type Client struct {
 	Key       ed25519.PublicKey
 	UserAgent string
 	HTTP      *http.Client
+	// ManifestTimeout bounds the whole manifest request; IdleTimeout bounds
+	// the wait for response headers and between two reads of a payload.
+	ManifestTimeout time.Duration
+	IdleTimeout     time.Duration
 }
 
 // NewClient builds a client for baseURL (must end with "/").
@@ -34,12 +47,62 @@ func NewClient(baseURL string, key ed25519.PublicKey, version string) (*Client, 
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
 		return nil, fmt.Errorf("adresse de mise à jour invalide: %q", baseURL)
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.ResponseHeaderTimeout = DefaultIdleTimeout
 	return &Client{
 		Base:      base,
 		Key:       key,
 		UserAgent: "RadexPaieRH/" + version,
-		HTTP:      &http.Client{Timeout: 30 * time.Minute},
+		// No overall Timeout: manifest and payloads have their own limits.
+		HTTP:            &http.Client{Transport: transport},
+		ManifestTimeout: DefaultManifestTimeout,
+		IdleTimeout:     DefaultIdleTimeout,
 	}, nil
+}
+
+func (c *Client) manifestTimeout() time.Duration {
+	if c.ManifestTimeout > 0 {
+		return c.ManifestTimeout
+	}
+	return DefaultManifestTimeout
+}
+
+func (c *Client) idleTimeout() time.Duration {
+	if c.IdleTimeout > 0 {
+		return c.IdleTimeout
+	}
+	return DefaultIdleTimeout
+}
+
+// timeoutError explains a request cut by one of the client's limits.
+func timeoutError(what string, limit time.Duration) error {
+	return fmt.Errorf("serveur de mises à jour injoignable : aucune réponse pour %s en %s, réessayez plus tard", what, frenchDuration(limit))
+}
+
+func frenchDuration(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d min", int(d/time.Minute))
+	}
+	if d >= time.Second {
+		return fmt.Sprintf("%d s", int(d.Round(time.Second)/time.Second))
+	}
+	return d.String()
+}
+
+// idleReader cancels the request when no byte arrives for limit.
+type idleReader struct {
+	body  io.Reader
+	timer *time.Timer
+	limit time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.limit)
+	}
+	return n, err
 }
 
 func (c *Client) get(ctx context.Context, rel string) (*http.Response, error) {
@@ -58,6 +121,10 @@ func (c *Client) get(ctx context.Context, rel string) (*http.Response, error) {
 	request.Header.Set("Cache-Control", "no-cache")
 	response, err := c.HTTP.Do(request)
 	if err != nil {
+		// Cut by one of the client's limits: say so in French (FetchManifest / Download).
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+			return nil, cause
+		}
 		return nil, fmt.Errorf("serveur de mises à jour injoignable: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
@@ -69,6 +136,9 @@ func (c *Client) get(ctx context.Context, rel string) (*http.Response, error) {
 
 // FetchManifest downloads and verifies <channel>/manifest.json.
 func (c *Client) FetchManifest(ctx context.Context) (Manifest, error) {
+	limit := c.manifestTimeout()
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, timeoutError("le manifeste", limit))
+	defer cancel()
 	response, err := c.get(ctx, Channel+"/manifest.json")
 	if err != nil {
 		return Manifest{}, err
@@ -76,7 +146,10 @@ func (c *Client) FetchManifest(ctx context.Context) (Manifest, error) {
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxManifestBytes+1))
 	if err != nil {
-		return Manifest{}, err
+		if cause := context.Cause(ctx); cause != nil {
+			return Manifest{}, cause
+		}
+		return Manifest{}, fmt.Errorf("lecture du manifeste interrompue: %w", err)
 	}
 	if len(data) > maxManifestBytes {
 		return Manifest{}, errors.New("manifeste trop volumineux")
@@ -95,6 +168,11 @@ func (c *Client) FetchManifest(ctx context.Context) (Manifest, error) {
 // checks size and sha256. w receives unverified bytes: callers write to a
 // temporary file and only use it when Download returns nil.
 func (c *Client) Download(ctx context.Context, a Artifact, w io.Writer) error {
+	limit := c.idleTimeout()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(limit, func() { cancel(timeoutError("le téléchargement", limit)) })
+	defer timer.Stop()
 	response, err := c.get(ctx, a.URL)
 	if err != nil {
 		return err
@@ -103,9 +181,14 @@ func (c *Client) Download(ctx context.Context, a Artifact, w io.Writer) error {
 	if response.ContentLength > a.Size {
 		return fmt.Errorf("%s: taille inattendue", a.URL)
 	}
+	timer.Reset(limit)
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(response.Body, a.Size+1))
+	body := &idleReader{body: response.Body, timer: timer, limit: limit}
+	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(body, a.Size+1))
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+			return cause
+		}
 		return fmt.Errorf("téléchargement interrompu: %w", err)
 	}
 	if n != a.Size {

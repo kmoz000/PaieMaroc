@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -190,7 +191,9 @@ func listNavette(ctx context.Context, query navetteQuerier, siteID, month string
 		empQuery += ` WHERE site_id = ?`
 		empArgs = append(empArgs, siteID)
 	}
-	empQuery += ` ORDER BY last_name, first_name, id LIMIT 500`
+	// No row cap: the grid virtualises every employee of the site, and Fill /
+	// Apply must reach all of them (a LIMIT here left payroll entries unapplied).
+	empQuery += ` ORDER BY last_name, first_name, id`
 
 	empRows, err := query.QueryContext(ctx, empQuery, empArgs...)
 	if err != nil {
@@ -282,28 +285,34 @@ func (store *Store) SaveNavetteBulk(ctx context.Context, siteID, month string, e
 	return saved, nil
 }
 
+// navetteBatchRows is the number of rows per multi-row statement (5 params
+// per row stays far below PostgreSQL's 65535 bind parameters).
+const navetteBatchRows = 1000
+
 func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay int, entries []NavetteEntry) (int, error) {
-	sites := map[string]string{}
+	ids := []string{}
+	seen := map[string]bool{}
 	for _, entry := range entries {
 		employeeID := strings.TrimSpace(entry.EmployeeID)
 		if employeeID == "" {
 			return 0, errors.New("employeeId: salarié requis")
 		}
-		if _, ok := sites[employeeID]; ok {
-			continue
+		if !seen[employeeID] {
+			seen[employeeID] = true
+			ids = append(ids, employeeID)
 		}
-		var site string
-		if err := tx.QueryRowContext(ctx, `SELECT site_id FROM employees WHERE id = ?`, employeeID).Scan(&site); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return 0, fmt.Errorf("salarié introuvable: %s", employeeID)
-			}
-			return 0, err
-		}
-		if strings.TrimSpace(site) == "" {
-			site = "SITE-01"
-		}
-		sites[employeeID] = site
 	}
+	sites, err := employeeSites(ctx, tx, ids)
+	if err != nil {
+		return 0, err
+	}
+	type cellKey struct {
+		employeeID string
+		day        int
+	}
+	// The last value of a cell wins, as with one statement per entry.
+	cells := map[cellKey]string{}
+	order := []cellKey{}
 	saved := 0
 	for _, entry := range entries {
 		employeeID := strings.TrimSpace(entry.EmployeeID)
@@ -317,25 +326,101 @@ func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay i
 		if !ok || !validNavetteCodes[code] {
 			return 0, fmt.Errorf("code navette invalide: %q", entry.Code)
 		}
-		var err error
-		if code == "" {
-			_, err = tx.ExecContext(ctx,
-				`DELETE FROM navette_entries WHERE month = ? AND employee_id = ? AND day = ?`,
-				month, employeeID, entry.Day)
-		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO navette_entries (
-				site_id, month, employee_id, day, code
-			) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(month, employee_id, day) DO UPDATE SET
-				site_id=excluded.site_id, code=excluded.code, updated_at=paie_now()`,
-				sites[employeeID], month, employeeID, entry.Day, code)
+		key := cellKey{employeeID, entry.Day}
+		if _, ok := cells[key]; !ok {
+			order = append(order, key)
 		}
-		if err != nil {
-			return 0, fmt.Errorf("enregistrement navette: %w", err)
-		}
+		cells[key] = code
 		saved++
 	}
+	var upserts, deletes [][]any
+	for _, key := range order {
+		if code := cells[key]; code == "" {
+			deletes = append(deletes, []any{key.employeeID, key.day})
+		} else {
+			upserts = append(upserts, []any{sites[key.employeeID], month, key.employeeID, key.day, code})
+		}
+	}
+	for chunk := range slices.Chunk(deletes, navetteBatchRows) {
+		args := []any{month}
+		var tuples strings.Builder
+		for i, row := range chunk {
+			if i > 0 {
+				tuples.WriteString(", ")
+			}
+			tuples.WriteString("(?, ?::integer)")
+			args = append(args, row...)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM navette_entries WHERE month = ? AND (employee_id, day) IN (`+tuples.String()+`)`, args...); err != nil {
+			return 0, fmt.Errorf("enregistrement navette: %w", err)
+		}
+	}
+	if err := insertNavetteRows(ctx, tx, upserts, `ON CONFLICT(month, employee_id, day) DO UPDATE SET
+		site_id=excluded.site_id, code=excluded.code, updated_at=paie_now()`); err != nil {
+		return 0, err
+	}
 	return saved, nil
+}
+
+// employeeSites maps each employee id to its site ("SITE-01" when blank),
+// failing in French on an unknown id.
+func employeeSites(ctx context.Context, tx *sql.Tx, ids []string) (map[string]string, error) {
+	sites := make(map[string]string, len(ids))
+	for chunk := range slices.Chunk(ids, navetteBatchRows) {
+		args := make([]any, len(chunk))
+		marks := make([]string, len(chunk))
+		for i, id := range chunk {
+			args[i], marks[i] = id, "?"
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, site_id FROM employees WHERE id IN (`+strings.Join(marks, ", ")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, site string
+			if err := rows.Scan(&id, &site); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if strings.TrimSpace(site) == "" {
+				site = "SITE-01"
+			}
+			sites[id] = site
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range ids {
+		if _, ok := sites[id]; !ok {
+			return nil, fmt.Errorf("salarié introuvable: %s", id)
+		}
+	}
+	return sites, nil
+}
+
+// insertNavetteRows inserts (site_id, month, employee_id, day, code) rows in
+// multi-row statements ending with onConflict.
+func insertNavetteRows(ctx context.Context, tx *sql.Tx, rows [][]any, onConflict string) error {
+	for chunk := range slices.Chunk(rows, navetteBatchRows) {
+		args := make([]any, 0, len(chunk)*5)
+		var tuples strings.Builder
+		for i, row := range chunk {
+			if i > 0 {
+				tuples.WriteString(", ")
+			}
+			tuples.WriteString("(?, ?, ?, ?::integer, ?)")
+			args = append(args, row...)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO navette_entries (site_id, month, employee_id, day, code) VALUES `+
+			tuples.String()+` `+onConflict, args...); err != nil {
+			return fmt.Errorf("enregistrement navette: %w", err)
+		}
+	}
+	return nil
 }
 
 // FillNavetteDefaults fills every empty day of the month with REPO on the
@@ -356,10 +441,14 @@ func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, empl
 	if err != nil {
 		return 0, err
 	}
-	entries := []NavetteEntry{}
+	inserts := [][]any{}
 	for _, row := range rows {
 		if employeeID != "" && row.EmployeeID != employeeID {
 			continue
+		}
+		site := row.SiteID
+		if strings.TrimSpace(site) == "" {
+			site = "SITE-01"
 		}
 		for day := 1; day <= lastDay; day++ {
 			if row.Days[day] != "" {
@@ -369,17 +458,17 @@ func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, empl
 			if navetteWeekday(month, day) == row.RestDay {
 				code = "REPO"
 			}
-			entries = append(entries, NavetteEntry{EmployeeID: row.EmployeeID, Month: month, Day: day, Code: code})
+			inserts = append(inserts, []any{site, month, row.EmployeeID, day, code})
 		}
 	}
-	filled, err := saveNavetteEntries(ctx, tx, month, lastDay, entries)
-	if err != nil {
+	// Existing codes are never overwritten, even one written concurrently.
+	if err := insertNavetteRows(ctx, tx, inserts, `ON CONFLICT(month, employee_id, day) DO NOTHING`); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return filled, nil
+	return len(inserts), nil
 }
 
 // ApplyNavetteToPeriod copies each employee's navette PaidDays into
@@ -403,14 +492,26 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 	if err != nil {
 		return 0, err
 	}
-	updated := 0
+	updates := [][]any{}
 	for _, row := range rows {
-		if row.Total == 0 {
-			continue
+		if row.Total != 0 {
+			updates = append(updates, []any{row.EmployeeID, row.PaidDays})
 		}
-		result, err := tx.ExecContext(ctx,
-			`UPDATE payroll_entries SET days_worked = ?, snapshot_json = '', updated_at = paie_now() WHERE period = ? AND employee_id = ?`,
-			row.PaidDays, month, row.EmployeeID)
+	}
+	updated := 0
+	for chunk := range slices.Chunk(updates, navetteBatchRows) {
+		args := make([]any, 0, len(chunk)*2+1)
+		var tuples strings.Builder
+		for i, row := range chunk {
+			if i > 0 {
+				tuples.WriteString(", ")
+			}
+			tuples.WriteString("(?, ?::bigint)")
+			args = append(args, row...)
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET days_worked = v.days, snapshot_json = '', updated_at = paie_now()
+			FROM (VALUES `+tuples.String()+`) AS v(employee_id, days)
+			WHERE pe.period = ? AND pe.employee_id = v.employee_id`, append(args, month)...)
 		if err != nil {
 			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)
 		}
