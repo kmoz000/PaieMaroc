@@ -79,7 +79,7 @@ async function loginUI(view, user) {
   const { page } = view;
   await page.getByRole("heading", { name: "Se connecter" }).waitFor();
   await page.getByLabel("Identifiant").fill(user.username);
-  await page.getByLabel("Mot de passe").fill(user.password);
+  await page.getByLabel("Mot de passe", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: /Continuer/ }).click();
   await page.waitForSelector(".sidebar nav button", { timeout: 20000 });
 }

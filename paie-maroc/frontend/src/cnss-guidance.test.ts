@@ -47,7 +47,16 @@ describe("CNSS readiness", () => {
 
     expect(result.canGenerate).toBe(true);
     expect(result.entrantCount).toBe(1);
-    expect(result.warnings[0]).toMatchObject({ code: "BDS-A01" });
+    expect(result.warnings[0]).toMatchObject({ code: "BDS-A01", title: "1 nouvel entrant détecté" });
+  });
+
+  it("uses the French plural for several entrants", () => {
+    const result = buildCNSSReadiness(
+      [employee({ cnss: "" }), employee({ id: "EMP-0002", cnss: "" })],
+      "closed",
+    );
+
+    expect(result.warnings[0]).toMatchObject({ code: "BDS-A01", title: "2 nouveaux entrants détectés" });
   });
 
   it("keeps large periods bounded and announces the complete disk control", () => {

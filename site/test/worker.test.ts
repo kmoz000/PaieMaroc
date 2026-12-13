@@ -135,7 +135,7 @@ describe("static pages and headers", () => {
   it("serves robots.txt, sitemap.xml and security.txt", async () => {
     const robots = await exports.default.fetch(`${ORIGIN}/robots.txt`);
     expect(await robots.text()).toContain("Sitemap: https://paie.radex.ma/sitemap.xml");
-    const sitemap = await (await exports.default.fetch(`${ORIGIN}/sitemap.xml`)).text();
+    const sitemap = await (await exports.default.fetch(`${ORIGIN}/sitemap-pages.xml`)).text();
     expect(sitemap).toContain("<loc>https://paie.radex.ma/confidentialite/</loc>");
     expect(sitemap).not.toContain("/contact/merci/");
     const sec = await exports.default.fetch(`${ORIGIN}/.well-known/security.txt`);
@@ -176,6 +176,56 @@ describe("static pages and headers", () => {
       expect(html, path).not.toMatch(/À COMPLÉTER|class="placeholder"|\{\{/);
       expect(html, path).not.toContain('href="/tarifs/"');
     }
+  });
+
+  it("serves feeds, sitemaps and bot files with the right media types", async () => {
+    const cases: Array<[string, string]> = [
+      ["/sitemap.xml", "application/xml"],
+      ["/sitemap-pages.xml", "application/xml"],
+      ["/sitemap-articles.xml", "application/xml"],
+      ["/sitemap-images.xml", "application/xml"],
+      ["/products.xml", "application/xml"],
+      ["/articles/feed.xml", "application/rss+xml"],
+      ["/articles/atom.xml", "application/atom+xml"],
+      ["/robots.txt", "text/plain"],
+      ["/bots.txt", "text/plain"],
+      ["/llms.txt", "text/markdown"],
+      ["/llms-full.txt", "text/plain"],
+    ];
+    for (const [path, type] of cases) {
+      const res = await exports.default.fetch(`${ORIGIN}${path}`);
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get("content-type"), path).toBe(`${type}; charset=utf-8`);
+      expect(res.headers.get("cache-control"), path).toBe("public, max-age=3600");
+      expect(res.headers.get("x-content-type-options"), path).toBe("nosniff");
+      await res.arrayBuffer();
+    }
+  });
+
+  it("declares sitemaps and the AI crawler policy consistently", async () => {
+    const robots = await (await exports.default.fetch(`${ORIGIN}/robots.txt`)).text();
+    const bots = await (await exports.default.fetch(`${ORIGIN}/bots.txt`)).text();
+    expect(robots).toContain("Sitemap: https://paie.radex.ma/sitemap.xml");
+    expect(robots).toContain("https://paie.radex.ma/llms.txt");
+    expect(robots).toContain("https://paie.radex.ma/bots.txt");
+    for (const ua of ["Googlebot", "Bingbot", "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "CCBot", "Bytespider", "Amazonbot", "Meta-ExternalAgent"]) {
+      expect(robots, ua).toMatch(new RegExp(`User-agent: ${ua}\\nAllow: /\\nDisallow: /api/`));
+      expect(bots, ua).toContain(`User-agent : ${ua}`);
+    }
+    const index = await (await exports.default.fetch(`${ORIGIN}/sitemap.xml`)).text();
+    expect(index).toContain("<sitemapindex");
+    for (const f of ["sitemap-pages.xml", "sitemap-articles.xml", "sitemap-images.xml"]) expect(index).toContain(`https://paie.radex.ma/${f}`);
+    const llms = await (await exports.default.fetch(`${ORIGIN}/llms.txt`)).text();
+    expect(llms).toMatch(/^# Radex Paie & RH\n\n> /);
+    expect(llms).toContain("## Articles");
+  });
+
+  it("publishes a product feed with a free offer per platform", async () => {
+    const xml = await (await exports.default.fetch(`${ORIGIN}/products.xml`)).text();
+    expect(xml).toContain('xmlns:g="http://base.google.com/ns/1.0"');
+    expect(xml.match(/<item>/g)?.length).toBe(4);
+    expect(xml.match(/<g:price>0.00 MAD<\/g:price>/g)?.length).toBe(4);
+    expect(xml).toContain("<g:brand>Radex</g:brand>");
   });
 
   it("rejects writes outside the API", async () => {

@@ -3,7 +3,6 @@
 
 export const SITE = {
   name: "Radex Paie & RH",
-  formerName: "PaieMaroc",
   publisher: "Radex",
   origin: "https://paie.radex.ma",
   contactEmail: "karim@radex.ma",
@@ -77,3 +76,15 @@ export const LEGAL = {
 
 /** True when a LEGAL field has a real value. */
 export const isSet = (value) => typeof value === "string" && value.trim() !== "";
+
+// Structured postal address for JSON-LD (same as LEGAL.address).
+export const ORG_ADDRESS = {
+  streetAddress: "N° 101, Hay Soussi",
+  postalCode: "86356",
+  addressLocality: "Aït Melloul",
+  addressRegion: "Souss-Massa",
+  addressCountry: "MA",
+};
+
+// Positioning (nominative use of third-party marks only, with disclaimer).
+export const SAGE_DISCLAIMER = "Sage et Sage 100 sont des marques de The Sage Group plc ; Radex n’est pas affilié à Sage.";

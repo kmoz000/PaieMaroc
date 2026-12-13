@@ -68,6 +68,7 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | File | Scenarios |
 | --- | --- |
 | `specs/10-core.test.mjs` | first run, company, sites, restricted user (server-side checks), employees (form, validation, CSV), payroll month (variables, net→brut, navette, payslip/print, close/reopen/copy), every export format, HR documents/templates/STC, dashboard totals, settings pages without console errors |
+| `specs/15-guide.test.mjs` | fresh instance with first-visit tours opted in (`app.open({ guideTours: true })`; every other spec gets `radex.guide.autoTours = "off"`): wizard, overview tour from Suivant to Terminer (shown once), « Configuration de l’entreprise » progress, a site sub-checklist ticked from its CNSS affiliate and RIB, a manual step, the Sites page entry |
 | `specs/20-backup-migration.test.mjs` | SQLite → PostgreSQL import at first start, `.paiebak` backup and restore (UI), legacy `.db` restore |
 | `specs/30-sync.test.mjs` | relay group, 3-use join token, two-way sync (employees, settings, navette, monthly variables), revocation |
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |

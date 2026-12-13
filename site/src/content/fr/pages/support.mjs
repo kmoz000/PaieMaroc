@@ -43,8 +43,8 @@ export default function support() {
       <tbody>
         <tr><td>Avertissement SmartScreen / Gatekeeper (paquets auto-signés)</td><td>Attendu</td><td><a href="/telecharger/#certificat">Importer le certificat</a> ou <a href="/telecharger/#gatekeeper">ouvrir quand même</a> après vérification SHA-256</td></tr>
         <tr><td>Windows 10 sans WebView2 : fenêtre blanche au lancement</td><td>Prérequis</td><td>Installer le WebView2 Runtime de Microsoft</td></tr>
-        <tr><td>Changement de nom PaieMaroc → Radex Paie &amp; RH (macOS)</td><td>Attendu</td><td>Réépingler l’icône du Dock ; macOS redemande les autorisations réseau local et dossiers</td></tr>
-        <tr><td>MSIX : l’ancien paquet PaieMaroc reste installé</td><td>Attendu</td><td>Après installation du nouveau : <code>Get-AppxPackage PaieMaroc | Remove-AppxPackage</code> (données conservées)</td></tr>
+        <tr><td>Changement de nom de l’application (macOS)</td><td>Attendu</td><td>Réépingler l’icône du Dock ; macOS redemande les autorisations réseau local et dossiers</td></tr>
+        <tr><td>MSIX : le paquet d’avant le changement de nom reste installé</td><td>Attendu</td><td>Après installation du nouveau : commande de retrait sur la page <a href="/telecharger/#msix">Télécharger</a> (données conservées)</td></tr>
         <tr><td>Linux : pas de mise à jour automatique</td><td>Par conception</td><td>L’application signale la nouvelle version ; installez le nouveau .deb</td></tr>
         <tr><td>Synchronisation : un poste ancien ignore certains types de modification</td><td>Par conception</td><td>Mettre tous les postes d’un groupe à la même version</td></tr>
       </tbody>

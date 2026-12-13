@@ -1,5 +1,5 @@
-// Command seeder is a test-only helper of the e2e performance and resilience
-// specs (paie-maroc/e2e). It talks to the PostgreSQL cluster of one e2e
+// Command seeder is a test-only helper of the e2e performance, resilience and
+// screenshots specs (paie-maroc/e2e). It talks to the PostgreSQL cluster of one e2e
 // instance directly, with the credentials the app stored in
 // <data>/postgres/pg-credentials.json, to do what the bindings cannot do
 // quickly or at all:
@@ -8,6 +8,7 @@
 //	seeder -data <dir> one-site -site SIEGE               moves every employee to one site (navette grid volume)
 //	seeder -data <dir> hold-lock -seconds 20              holds a writer transaction (schema-lock scenario)
 //	seeder -data <dir> inspect                            prints consistency facts as JSON
+//	seeder -data <dir> demo -employees 40 -months a,b,…   demo company over the given months (screenshots)
 //
 // It never runs against anything but the cluster of the given data dir.
 package main
@@ -21,9 +22,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
 type credentials struct {
@@ -39,12 +43,24 @@ func main() {
 		fail("usage: seeder -data <dir> punches|one-site|hold-lock|inspect [options]")
 	}
 	ctx := context.Background()
+	args := flag.Args()
+	if args[0] == "demo" {
+		// Demo data over explicit months (the LoadDemoData binding always
+		// seeds 2026-08..2026-10): used by the screenshots spec.
+		fs := flag.NewFlagSet("demo", flag.ExitOnError)
+		employees := fs.Int("employees", 40, "number of demo employees")
+		months := fs.String("months", "2026-08,2026-09,2026-10", "comma-separated months (AAAA-MM); the last one stays a draft")
+		_ = fs.Parse(args[1:])
+		if err := demo(ctx, *dataDir, *employees, strings.Split(*months, ",")); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
 	conn, err := connect(ctx, *dataDir)
 	if err != nil {
 		fail(err.Error())
 	}
 	defer conn.Close(ctx)
-	args := flag.Args()
 	switch args[0] {
 	case "punches":
 		fs := flag.NewFlagSet("punches", flag.ExitOnError)
@@ -77,20 +93,46 @@ func fail(message string) {
 	os.Exit(1)
 }
 
-func connect(ctx context.Context, dataDir string) (*pgx.Conn, error) {
+func dsn(dataDir string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(dataDir, "postgres", "pg-credentials.json"))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var creds credentials
 	if err := json.Unmarshal(raw, &creds); err != nil {
-		return nil, err
+		return "", err
 	}
 	u := url.URL{Scheme: "postgres", User: url.UserPassword(creds.User, creds.Password),
 		Host: "127.0.0.1:" + strconv.Itoa(creds.Port), Path: "/paiemaroc", RawQuery: "sslmode=disable&application_name=e2e-seeder"}
+	return u.String(), nil
+}
+
+func connect(ctx context.Context, dataDir string) (*pgx.Conn, error) {
+	address, err := dsn(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return pgx.Connect(ctx, u.String())
+	return pgx.Connect(ctx, address)
+}
+
+// demo seeds the demo company through the application's own store code.
+func demo(ctx context.Context, dataDir string, employees int, months []string) error {
+	address, err := dsn(dataDir)
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(address)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	result, err := db.LoadDemoData(ctx, employees, months)
+	if err != nil {
+		return err
+	}
+	return printJSON(result)
 }
 
 // punches inserts n manual punches spread over the employees and the working

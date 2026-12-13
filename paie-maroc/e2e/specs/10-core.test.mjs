@@ -4,7 +4,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN, closeBrowser, startInstance, waitFor, withShots } from "../lib/harness.mjs";
+import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
 import { allPages, cnssWithKey, madPattern, normalizeSpaces, preEstablished, ribWithBadKey, ribWithKey } from "../lib/data.mjs";
 
 const MONTH = "2026-10"; // draft month of the demo data (2026-08 and 2026-09 are closed)
@@ -25,19 +25,16 @@ describe("core: one instance, demo company", () => {
     await closeBrowser();
   });
 
-  it("1a first run: the setup screen creates the administrator", withShots("first-run", async () => {
+  it("1a first run: the setup wizard creates the administrator, company and main site", withShots("first-run", async () => {
     const { page } = ui;
     assert.equal((await ui.call("GetAuthState")).setupRequired, true);
-    await page.getByRole("heading", { name: "Administrateur initial" }).waitFor();
-    await page.getByLabel("Nom complet").fill(ADMIN.displayName);
-    await page.getByLabel("Identifiant").fill(ADMIN.username);
-    await page.getByLabel("Mot de passe", { exact: false }).first().fill(ADMIN.password);
-    await page.getByLabel("Confirmer le mot de passe").fill(ADMIN.password);
-    await page.getByRole("button", { name: /Créer mon espace/ }).click();
+    await firstRunWizard(page, ADMIN);
     await page.waitForSelector(".sidebar nav button", { timeout: 20000 });
     const auth = await ui.call("GetAuthState");
     assert.equal(auth.authenticated, true);
     assert.equal(auth.user.role, "admin");
+    assert.equal((await ui.call("GetCompanySettings")).name, "Société E2E SARL");
+    assert.equal((await ui.call("ListSites")).find((s) => s.id === "SITE-01")?.name, "Siège principal");
 
     const seed = await ui.call("LoadDemoData", 150);
     assert.equal(seed.employees, 150);
@@ -94,7 +91,7 @@ describe("core: one instance, demo company", () => {
     await ui.reload();
     await page.getByRole("heading", { name: "Se connecter" }).waitFor();
     await page.getByLabel("Identifiant").fill(RESTRICTED.username);
-    await page.getByLabel("Mot de passe").fill(RESTRICTED.password);
+    await page.getByLabel("Mot de passe", { exact: true }).fill(RESTRICTED.password);
     await page.getByRole("button", { name: /Continuer/ }).click();
     await page.waitForSelector(".sidebar nav button", { timeout: 20000 });
 
@@ -363,7 +360,8 @@ describe("core: one instance, demo company", () => {
 
     // UI path: pick SIMT 500 then "Contrôler et exporter" saves through the (e2e) dialog.
     await ui.nav("Exports bancaires");
-    await page.getByRole("button", { name: /SIMT 500/ }).first().click();
+    // Scoped to the format picker: the « ? » help button also mentions SIMT 500.
+    await page.getByRole("group", { name: "Format d’export" }).getByRole("button", { name: /SIMT 500/ }).click();
     await page.getByRole("button", { name: "Contrôler et exporter" }).click();
     const saved = await waitFor("fichier SIMT500 enregistré", async () =>
       readdirSync(app.dialogs).find((f) => /SIMT500.*\.txt$/i.test(f)));

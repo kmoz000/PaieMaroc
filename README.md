@@ -1,6 +1,6 @@
 # Radex Paie & RH
 
-Radex Paie & RH (anciennement PaieMaroc), édité par Radex, est une application de bureau propriétaire, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
+Radex Paie & RH, édité par Radex, est une application de bureau propriétaire, en français, destinée aux responsables RH au Maroc. Elle calcule et contrôle la paie, conserve les données localement, prépare les déclarations CNSS e-BDS et génère des remises bancaires traçables.
 
 [Télécharger la dernière version](https://paie.radex.ma/telecharger/) · [Nouveautés](https://paie.radex.ma/changelog/) · [Support et signalement d’un problème](https://paie.radex.ma/support/)
 
@@ -22,7 +22,7 @@ Radex Paie & RH (anciennement PaieMaroc), édité par Radex, est une application
 
 ## Changement de nom
 
-PaieMaroc devient **Radex Paie & RH**. Les installations existantes sont migrées automatiquement (données, base PostgreSQL, service, raccourcis) au premier démarrage validé de la nouvelle version ; les installations MSIX installent une fois le nouveau paquet puis peuvent retirer l’ancien. Détails : [paie-maroc/README.md](paie-maroc/README.md#changement-de-nom-paiemaroc--radex-paie--rh).
+L’application s’appelle désormais **Radex Paie & RH**. Les installations existantes sont migrées automatiquement (données, base PostgreSQL, service, raccourcis) au premier démarrage validé de la nouvelle version ; les installations MSIX installent une fois le nouveau paquet puis peuvent retirer l’ancien. Détails : [paie-maroc/README.md](paie-maroc/README.md#changement-de-nom-migration-des-anciennes-installations).
 
 ## Développement
 

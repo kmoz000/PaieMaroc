@@ -15,7 +15,8 @@ import {
   RelaySetOwnerOnlyAdmit,
   RelayStatus,
 } from "../wailsjs/go/main/App";
-import { BrowserOpenURL, ClipboardSetText } from "../wailsjs/runtime/runtime";
+import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
+import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
 
 export type RelayStatusInfo = {
   configured: boolean;
@@ -517,7 +518,7 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
   );
 }
 
-function RelaySetupSection({ status, busy, run }: {
+export function RelaySetupSection({ status, busy, run }: {
   status: RelayStatusInfo;
   busy: string;
   run: (name: string, action: () => Promise<string | void>) => Promise<void>;
@@ -526,6 +527,7 @@ function RelaySetupSection({ status, busy, run }: {
   const [groupLabel, setGroupLabel] = useState("");
   const [instanceLabel, setInstanceLabel] = useState("Siège");
   const [token, setToken] = useState("");
+  const [tokenError, setTokenError] = useState("");
   const [joinLabel, setJoinLabel] = useState("");
   return (
     <>
@@ -570,19 +572,28 @@ function RelaySetupSection({ status, busy, run }: {
         </header>
         <label className="field pm-control">
           <span className="control-label">Jeton d'invitation</span>
-          <span className="control-shell"><textarea rows={3} value={token} spellCheck={false} onChange={(e) => setToken(e.target.value)} /></span>
+          <span className="control-shell"><textarea rows={3} value={token} spellCheck={false} aria-invalid={tokenError ? true : undefined}
+            onChange={(e) => { setToken(e.target.value); setTokenError(""); }} /></span>
         </label>
+        {tokenError && <p className="form-error" role="alert">{tokenError}</p>}
         <div className="settings-actions">
           <label className="field pm-control">
             <span className="control-label">Nom de ce poste</span>
             <span className="control-shell"><input value={joinLabel} maxLength={80} placeholder="Site de Tanger" onChange={(e) => setJoinLabel(e.target.value)} /></span>
           </label>
           <button type="button" className="button primary" disabled={busy !== "" || !token.trim()}
-            onClick={() => run("join", async () => {
+            onClick={() => {
+              const issue = validateJoinToken(token);
+              if (issue) {
+                setTokenError(issue);
+                return;
+              }
+              void run("join", async () => {
               await RelayJoin({ token, instanceLabel: joinLabel });
               setToken("");
               return "Demande envoyée au groupe.";
-            })}>
+              });
+            }}>
             {busy === "join" ? "Connexion…" : "Rejoindre"}
           </button>
         </div>
@@ -591,7 +602,7 @@ function RelaySetupSection({ status, busy, run }: {
   );
 }
 
-function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
+export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
   const [role, setRole] = useState("paie");
   const [sites, setSites] = useState(status.sites === "*" ? "" : status.sites);
   const usesCap = status.tokenMaxUses > 0 ? status.tokenMaxUses : 3;
@@ -600,6 +611,9 @@ function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
   const [issued, setIssued] = useState<{ token: string; expiresAt: number; maxUses: number } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  const [recipient, setRecipient] = useState("");
+  const [mailError, setMailError] = useState("");
   return (
     <section className="panel settings-section" aria-labelledby="relay-invite-title">
       <header className="settings-section-head">
@@ -638,6 +652,8 @@ function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
             try {
               const result = await RelayIssueJoinToken({ role, sites: parseSites(sites), maxUses, ttlHours });
               setIssued({ token: result.token, expiresAt: result.expiresAt, maxUses: result.maxUses });
+              setCopied("");
+              setMailError("");
             } catch (reason) {
               setError(errorText(reason));
             } finally {
@@ -653,13 +669,47 @@ function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
           <p>Jeton valable jusqu'au {formatTime(issued.expiresAt)}, {issued.maxUses} utilisation(s). Copiez-le maintenant : il ne sera plus affiché.</p>
           <code className="relay-token">{issued.token}</code>
           <div className="settings-actions">
-            <button type="button" className="button secondary" onClick={() => void ClipboardSetText(issued.token)}>Copier</button>
+            <button type="button" className="button secondary" onClick={async () => setCopied((await copyText(issued.token)) ? "ok" : "fail")}>Copier</button>
             <button type="button" className="button secondary" onClick={() => setIssued(null)}>Masquer</button>
           </div>
+          {copied === "ok" && <p role="status">Jeton copié dans le presse-papiers.</p>}
+          {copied === "fail" && <p className="form-error" role="alert">Copie impossible : sélectionnez le jeton et copiez-le manuellement.</p>}
+          <div className="settings-actions">
+            <label className="field pm-control">
+              <span className="control-label">E-mail du destinataire</span>
+              <span className="control-shell"><input type="email" value={recipient} placeholder="responsable@site.ma"
+                onChange={(e) => { setRecipient(e.target.value); setMailError(""); }} /></span>
+            </label>
+            <button type="button" className="button secondary" onClick={() => {
+              if (!validEmail(recipient)) {
+                setMailError("Saisissez une adresse e-mail valide (ex. nom@domaine.ma).");
+                return;
+              }
+              openExternal(mailtoHref({ to: recipient.trim(), ...joinTokenEmail(status.roomLabel, issued) }));
+            }}>Envoyer par e-mail</button>
+          </div>
+          {mailError && <p className="form-error" role="alert">{mailError}</p>}
         </div>
       )}
     </section>
   );
+}
+
+export function joinTokenEmail(group: string, invite: { token: string; expiresAt: number; maxUses: number }) {
+  const label = group || "Radex Paie & RH";
+  return {
+    subject: `Invitation au groupe de synchronisation « ${label} »`,
+    body: [
+      "Bonjour,",
+      "",
+      `Voici le jeton d'invitation pour rejoindre le groupe de synchronisation « ${label} » dans Radex Paie & RH (Paramètres › Synchronisation › Rejoindre un groupe existant).`,
+      "",
+      `Jeton : ${invite.token}`,
+      "",
+      `Il fonctionne pour ${invite.maxUses} utilisation(s) au plus et expire le ${formatTime(invite.expiresAt)}.`,
+      "Important : supprimez cet e-mail (et la corbeille) dès que le poste a rejoint le groupe. Quiconque possède ce jeton peut rejoindre le groupe tant qu'il est valide.",
+    ].join("\n"),
+  };
 }
 
 export function RelayMembersSection({ members, canRevoke, busy, onRevoke }: {

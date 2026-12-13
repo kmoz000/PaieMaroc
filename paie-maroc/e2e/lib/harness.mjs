@@ -41,6 +41,27 @@ mkdirSync(SHOTS, { recursive: true });
 
 export const ADMIN = { username: "e2e.admin", displayName: "Admin E2E", password: "E2e-Paie!2026-secure", role: "admin" };
 
+/** Drives the first-run wizard (Nouvelle entreprise, defaults, no demo data) up to the workspace. */
+export async function firstRunWizard(page, admin, company = "Société E2E SARL") {
+  await page.getByRole("heading", { name: "Bienvenue dans Radex Paie & RH" }).waitFor();
+  await page.getByRole("radio", { name: /Nouvelle entreprise/ }).check();
+  const next = () => page.getByRole("button", { name: "Suivant", exact: true }).click();
+  await next();
+  await page.getByLabel("Raison sociale").fill(company);
+  await next();
+  await page.getByLabel("Nom du site").waitFor();
+  await next();
+  await page.getByLabel("Nom complet").fill(admin.displayName);
+  await page.getByLabel("Identifiant", { exact: true }).fill(admin.username);
+  await page.getByLabel("Mot de passe", { exact: true }).fill(admin.password);
+  await page.getByLabel("Confirmer le mot de passe", { exact: true }).fill(admin.password);
+  await next();
+  await page.getByRole("heading", { name: "Récapitulatif" }).waitFor();
+  const demo = page.getByRole("checkbox", { name: /Charger des données de démonstration/ });
+  if (await demo.isChecked()) throw new Error("demo data must be off by default");
+  await page.getByRole("button", { name: "Créer mon espace" }).click();
+}
+
 // Known noise: the Wails dev bridge overlay throws this when the page reloads.
 const IGNORED_ERRORS = [/reading 'nodes'/];
 
@@ -181,10 +202,12 @@ export async function startInstance(name, { env = {}, prepare, bundle = false, c
     answerSave: (path) => writeFileSync(join(dialogs, "next-save"), path),
     /** Next open dialog answers this path (default: cancelled). */
     answerOpen: (path) => writeFileSync(join(dialogs, "next-open"), path),
-    async open() {
+    /** Opens a page; first-visit guide tours stay off unless `guideTours: true`. */
+    async open({ guideTours = false } = {}) {
       const b = await browser();
       const context = await b.newContext({ viewport: { width: 1360, height: 900 } });
       context.setDefaultTimeout(15000);
+      if (!guideTours) await context.addInitScript(() => localStorage.setItem("radex.guide.autoTours", "off"));
       const page = await context.newPage();
       const problems = [];
       page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));

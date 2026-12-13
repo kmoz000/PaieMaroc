@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generates every raster asset of the site and of the Microsoft Store kit:
-//   - screenshots (config/shots.mjs) -> src/static/assets/img/shots/*.{avif,webp,png}
+//   - screenshots (config/screens.mjs) -> src/static/assets/img/shots/*.{avif,webp,png}
 //   - Store screenshots              -> store/screenshots/NN-<id>.png (16:9 PNG)
 //   - brand icon (config BRAND.iconSvg) -> favicon.ico, apple-touch-icon, PWA icons,
 //     OpenGraph image, Store logos (store/logos/)
@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BRAND } from "../config/site.mjs";
-import { SHOTS, STORE_ORDER, shotThemes, shotWidths } from "../config/shots.mjs";
+import { SCREENS as SHOTS, STORE_ORDER, screenThemes as shotThemes, screenWidths as shotWidths } from "../config/screens.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);

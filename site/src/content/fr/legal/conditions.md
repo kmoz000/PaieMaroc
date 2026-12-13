@@ -1,6 +1,6 @@
 ---
 title: Contrat de licence et conditions d’utilisation
-description: Contrat de licence utilisateur final (CLUF) du logiciel propriétaire Radex Paie & RH, conditions d’utilisation du site et des services en ligne (mises à jour, relais de synchronisation, sauvegardes), responsabilités.
+description: Contrat de licence utilisateur final de Radex Paie & RH, conditions des services en ligne (mises à jour, relais, sauvegardes) et du site.
 path: /conditions/
 ---
 

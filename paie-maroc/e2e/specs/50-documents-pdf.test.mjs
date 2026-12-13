@@ -5,7 +5,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN, closeBrowser, startInstance, waitFor, withShots } from "../lib/harness.mjs";
+import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
 
 const MONTH = "2026-10";
 const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -30,12 +30,7 @@ describe("documents: PDF export", () => {
     ui = await app.open();
     await ui.ready();
     const { page } = ui;
-    await page.getByRole("heading", { name: "Administrateur initial" }).waitFor();
-    await page.getByLabel("Nom complet").fill(ADMIN.displayName);
-    await page.getByLabel("Identifiant").fill(ADMIN.username);
-    await page.getByLabel("Mot de passe", { exact: false }).first().fill(ADMIN.password);
-    await page.getByLabel("Confirmer le mot de passe").fill(ADMIN.password);
-    await page.getByRole("button", { name: /Créer mon espace/ }).click();
+    await firstRunWizard(page, ADMIN);
     await page.waitForSelector(".sidebar nav button", { timeout: 20000 });
     await ui.call("LoadDemoData", 12);
     await ui.reload();

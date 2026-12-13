@@ -20,7 +20,7 @@ With a custom icon and no small variant, the custom icon is used for every size.
 The script writes `build/appicon.png` (macOS icon grid, Wails builds the .icns from
 it; also used by the Linux .deb), `build/windows/icon.ico`, the MSIX assets in
 `build/windows/msix/Assets/`, and the frontend logos
-`frontend/src/assets/paie-maroc-hr-logo{,-white}.png` (favicon, sidebar, boot and
+`frontend/src/assets/radex-paierh-logo{,-white}.png` (favicon, sidebar, boot and
 login screens).
 
 For a new Radex logo, recompose `appicon.svg` and `appicon-small.svg` by replacing

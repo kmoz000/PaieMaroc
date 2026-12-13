@@ -36,7 +36,8 @@ const pxToMM = 25.4 / 96
 
 var (
 	colorInk    = [3]int{17, 24, 39}
-	colorNavy   = [3]int{27, 42, 74}
+	colorNavy   = [3]int{31, 36, 33} // headings and frames: neutral print ink
+	colorBrand  = [3]int{2, 82, 42}  // Radex green #02522A: thin letterhead rule only
 	colorMuted  = [3]int{85, 96, 122}
 	colorBorder = [3]int{201, 207, 219}
 	colorHeadBg = [3]int{238, 241, 246}
@@ -271,7 +272,7 @@ func (w *writer) header() float64 {
 		bottom = math.Max(bottom, y+w.logoH)
 	}
 	bottom += 2.5
-	w.setDrawColor(colorNavy)
+	w.setDrawColor(colorBrand)
 	w.f.SetLineWidth(0.4)
 	w.f.Line(w.left, bottom, w.right, bottom)
 	w.setTextColor(colorInk)

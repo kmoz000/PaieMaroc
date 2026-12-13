@@ -71,6 +71,8 @@ export function GenerateHRDocument(arg1:main.HRDocumentInput):Promise<hrdocs.Doc
 
 export function GeneratePointerWireGuardIdentity():Promise<pointerservice.Identity>;
 
+export function GenerateSiteSyncToken(arg1:string):Promise<string>;
+
 export function GetAnnualSummary(arg1:string):Promise<Array<store.AnnualRow>>;
 
 export function GetAttendanceWorkPolicy():Promise<attendance.WorkPolicy>;
@@ -92,6 +94,8 @@ export function GetLetterhead():Promise<hrdocs.Letterhead>;
 export function GetPointerConnectivity():Promise<pointerservice.Status>;
 
 export function GetPrinterState():Promise<main.PrinterState>;
+
+export function GetSetupChecklist():Promise<store.SetupChecklist>;
 
 export function GetSystemPermissions():Promise<Array<osperm.Check>>;
 
@@ -251,6 +255,8 @@ export function SavePeriodEmployee(arg1:string,arg2:payroll.Employee):Promise<vo
 
 export function SavePointerConnectivity(arg1:pointerservice.Config):Promise<pointerservice.Status>;
 
+export function SaveSetupChecklist(arg1:store.SetupChecklist):Promise<store.SetupChecklist>;
+
 export function SaveSignatureTemplate(arg1:signing.Template):Promise<signing.Template>;
 
 export function SaveSignedDocument(arg1:string,arg2:string):Promise<main.SignedDocumentResult>;
@@ -280,3 +286,5 @@ export function TestAttendanceDevice(arg1:attendance.Device):Promise<attendance.
 export function TestPointerWireGuard(arg1:string):Promise<pointerservice.ConnectivityTestResult>;
 
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
+
+export function VerifySiteSyncToken(arg1:string,arg2:string):Promise<main.SiteTokenCheck>;

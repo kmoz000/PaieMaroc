@@ -107,7 +107,7 @@ export function buildCNSSReadiness(
   if (entrants.length) {
     warnings.push({
       code: "BDS-A01",
-      title: `${entrants.length} nouvel entrant${entrants.length > 1 ? "s" : ""} détecté${entrants.length > 1 ? "s" : ""}`,
+      title: entrants.length > 1 ? `${entrants.length} nouveaux entrants détectés` : "1 nouvel entrant détecté",
       detail:
         "Sans numéro CNSS, ces salariés seront ajoutés en B04 avec le matricule 000000000.",
       employeeIDs: employeeList(entrants),

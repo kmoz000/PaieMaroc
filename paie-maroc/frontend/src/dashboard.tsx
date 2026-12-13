@@ -8,6 +8,7 @@ import {
   formatPercent,
   formatPeriodShort,
 } from "./format";
+import { siteColorOf, siteStyle } from "./site-colors";
 
 // ---------- Types (mirror store.Dashboard; Go nil slices may arrive as null) ----------
 
@@ -88,8 +89,11 @@ const list = <T,>(value: T[] | null | undefined): T[] => value ?? [];
 
 export default function DashboardScreen({
   navigate,
+  sites,
 }: {
   navigate?: (route: DashboardRoute) => void;
+  /** Sites with their frame colours: per-site bars and legend use them. */
+  sites?: { id: string; name: string; color?: string }[];
 }) {
   const [months, setMonths] = useState(12);
   const [data, setData] = useState<DashboardData | null>(null);
@@ -124,6 +128,7 @@ export default function DashboardScreen({
       loading={loading}
       error={error}
       navigate={navigate}
+      sites={sites}
     />
   );
 }
@@ -137,6 +142,7 @@ export function DashboardView({
   loading = false,
   error = "",
   navigate,
+  sites,
 }: {
   data: DashboardData | null;
   months: number;
@@ -144,6 +150,7 @@ export function DashboardView({
   loading?: boolean;
   error?: string;
   navigate?: (route: DashboardRoute) => void;
+  sites?: { id: string; name: string; color?: string }[];
 }) {
   const trend = list(data?.trend);
   const latest = trend[trend.length - 1];
@@ -222,7 +229,7 @@ export function DashboardView({
             </Card>
 
             <Card title="Effectif par site">
-              <HBarChart label="Effectif par site" buckets={list(data.bySite)} />
+              <HBarChart label="Effectif par site" buckets={list(data.bySite)} sites={sites} />
             </Card>
             <Card title="Effectif par département">
               <HBarChart label="Effectif par département" buckets={list(data.byDepartment)} />
@@ -621,7 +628,18 @@ function Donut({
 
 // ---------- Horizontal bars ----------
 
-function HBarChart({ label, buckets, showGross = false }: { label: string; buckets: Bucket[]; showGross?: boolean }) {
+function HBarChart({
+  label,
+  buckets,
+  showGross = false,
+  sites,
+}: {
+  label: string;
+  buckets: Bucket[];
+  showGross?: boolean;
+  /** When set, labels are site ids: each bar wears its site colour and name. */
+  sites?: { id: string; name: string; color?: string }[];
+}) {
   const rows = useMemo(() => {
     const sorted = [...buckets].sort((a, b) => b.count - a.count);
     if (sorted.length <= 8) return sorted;
@@ -636,8 +654,16 @@ function HBarChart({ label, buckets, showGross = false }: { label: string; bucke
     <div className="dash-hbars">
       <div role="img" aria-label={summary}>
         {rows.map((row) => (
-          <div key={row.label} className="dash-hbar" title={`${row.label} · ${row.count} salarié(s) · brut ${formatMAD(row.gross)}`}>
-            <span className="name">{row.label}</span>
+          <div
+            key={row.label}
+            className={`dash-hbar${sites && row.label !== "Autres" ? " site-bar" : ""}`}
+            style={sites && row.label !== "Autres" ? siteStyle(siteColorOf(sites, row.label)) : undefined}
+            title={`${row.label} · ${row.count} salarié(s) · brut ${formatMAD(row.gross)}`}
+          >
+            <span className="name">
+              {sites && row.label !== "Autres" && <i className="site-dot" aria-hidden="true" />}
+              {sites?.find((site) => site.id === row.label)?.name || row.label}
+            </span>
             <span className="track">
               <span className="fill" style={{ width: `${(row.count / max) * 100}%` }} />
             </span>

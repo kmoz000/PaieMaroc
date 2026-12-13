@@ -1,0 +1,474 @@
+// « Configuration de l'entreprise »: admin checklist that ticks itself from
+// real data (GetSetupChecklist facts: counts only) and keeps manual
+// confirmations + the dismissed flag in app_settings (SaveSetupChecklist).
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { GetSetupChecklist, GetUpdateStatus, ListSites, SaveSetupChecklist, SaveSite } from "../../wailsjs/go/main/App";
+import { useGuide } from "./guide-context";
+import type { SettingsTab } from "./guide-context";
+import type { GuidePage } from "./tours";
+
+export type SetupSiteFacts = {
+  id: string;
+  name: string;
+  color: string;
+  isLocal: boolean;
+  hasCnssAffiliate: boolean;
+  hasRib: boolean;
+  hasSyncEndpoint: boolean;
+  hasSyncToken: boolean;
+  employees: number;
+};
+
+export type SetupFacts = {
+  companyMissing: string[];
+  hasLogo: boolean;
+  sageMapped: boolean;
+  sites: SetupSiteFacts[];
+  nonAdminUsers: number;
+  employees: number;
+  periods: number;
+  devices: number;
+  relayConfigured: boolean;
+  relayDailyBackup: boolean;
+  relayLastBackupAt: string;
+};
+
+export type SetupChecklist = { confirmed: string[]; dismissed: boolean; facts: SetupFacts };
+export type UpdateFacts = { silentUpdates?: boolean; lastCheck?: string };
+
+export type SetupStepId =
+  | "company"
+  | "letterhead"
+  | "sites"
+  | "users"
+  | "employees"
+  | "payroll"
+  | "devices"
+  | "period"
+  | "sage"
+  | "backup"
+  | "sync"
+  | "updates";
+
+export type SetupStep = {
+  id: SetupStepId;
+  title: string;
+  detail: string;
+  done: boolean;
+  /** Ticked from data (not by « Marquer comme fait »). */
+  auto: boolean;
+  /** « Marquer comme fait » is offered. */
+  manual: boolean;
+  optional: boolean;
+  page: GuidePage;
+  tab?: SettingsTab;
+};
+
+export type SiteSetupItem = { id: string; label: string; done: boolean; optional: boolean };
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+export const emptyFacts: SetupFacts = {
+  companyMissing: ["Raison sociale", "ICE", "IF", "RC", "N° CNSS", "RIB"],
+  hasLogo: false,
+  sageMapped: false,
+  sites: [],
+  nonAdminUsers: 0,
+  employees: 0,
+  periods: 0,
+  devices: 0,
+  relayConfigured: false,
+  relayDailyBackup: false,
+  relayLastBackupAt: "",
+};
+
+/** « 3 mois », « 2 comptes gestionnaires » : every word takes the plural,
+ *  except words already ending in s, x or z (mois, prix, nez). */
+export function plural(count: number, words: string) {
+  if (count <= 1) return `${count} ${words}`;
+  return `${count} ${words.split(" ").map((w) => (/[sxz]$/i.test(w) ? w : `${w}s`)).join(" ")}`;
+}
+
+/** Items of « Terminer la configuration du site ». */
+export function siteSetupItems(site: SetupSiteFacts): SiteSetupItem[] {
+  const items: SiteSetupItem[] = [
+    { id: "name", label: "Nom du site", done: site.name.trim() !== "", optional: false },
+    { id: "color", label: "Couleur du site", done: site.color.trim() !== "", optional: false },
+    { id: "cnss", label: "N° d’affiliation CNSS", done: site.hasCnssAffiliate, optional: false },
+    { id: "rib", label: "RIB du site", done: site.hasRib, optional: false },
+    { id: "employees", label: "Salariés rattachés", done: site.employees > 0, optional: false },
+  ];
+  if (!site.isLocal) {
+    items.push({ id: "sync", label: "Point de synchronisation et jeton", done: site.hasSyncEndpoint && site.hasSyncToken, optional: true });
+  }
+  return items;
+}
+
+/** Site ready for the « Sites » step: colour, CNSS affiliate and RIB (employees are tracked by their own step). */
+export function siteComplete(site: SetupSiteFacts) {
+  return site.color.trim() !== "" && site.hasCnssAffiliate && site.hasRib;
+}
+
+/** The checklist steps, ticked from facts or manual confirmations. */
+export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFacts = {}): SetupStep[] {
+  const facts = { ...emptyFacts, ...checklist.facts };
+  const confirmed = new Set(checklist.confirmed ?? []);
+  const sitesDone = facts.sites.filter(siteComplete).length;
+  const syncedSite = facts.sites.some((site) => !site.isLocal && site.hasSyncEndpoint && site.hasSyncToken);
+  const step = (
+    id: SetupStepId,
+    title: string,
+    auto: boolean,
+    detail: string,
+    page: GuidePage,
+    options: { tab?: SettingsTab; manual?: boolean; optional?: boolean } = {},
+  ): SetupStep => {
+    const manual = Boolean(options.manual);
+    return {
+      id,
+      title,
+      detail,
+      auto,
+      manual,
+      optional: Boolean(options.optional),
+      done: auto || (manual && confirmed.has(id)),
+      page,
+      tab: options.tab,
+    };
+  };
+  return [
+    step(
+      "company",
+      "Société complète",
+      facts.companyMissing.length === 0,
+      facts.companyMissing.length ? `À renseigner : ${facts.companyMissing.join(", ")}` : "ICE, IF, RC, CNSS et RIB renseignés",
+      "settings",
+      { tab: "company" },
+    ),
+    step("letterhead", "En-tête & logo", facts.hasLogo, facts.hasLogo ? "Logo enregistré" : "Ajoutez le logo imprimé sur les bulletins et documents", "settings", { tab: "company" }),
+    step(
+      "sites",
+      "Sites",
+      facts.sites.length > 0 && sitesDone === facts.sites.length,
+      `${sitesDone}/${facts.sites.length} site(s) avec couleur, affiliation CNSS et RIB`,
+      "sites",
+    ),
+    step(
+      "users",
+      "Utilisateurs & droits",
+      facts.nonAdminUsers > 0,
+      facts.nonAdminUsers > 0 ? plural(facts.nonAdminUsers, "compte gestionnaire") : "Créez les comptes des gestionnaires, ou confirmez que vous travaillez seul",
+      "access",
+      { manual: true },
+    ),
+    step("employees", "Salariés", facts.employees > 0, facts.employees > 0 ? plural(facts.employees, "salarié") : "Ajoutez ou importez vos salariés", "employees"),
+    step(
+      "payroll",
+      "Paramètres de paie vérifiés",
+      false,
+      "Relisez les règles intégrées (CNSS, AMO, IR, heures supplémentaires, ancienneté) dans le Centre d’aide",
+      "settings",
+      { tab: "help", manual: true },
+    ),
+    step(
+      "devices",
+      "Pointeuses / navette",
+      facts.devices > 0,
+      facts.devices > 0 ? plural(facts.devices, "pointeuse") : "Facultatif : raccordez une pointeuse ou saisissez la navette",
+      "devices",
+      { manual: true, optional: true },
+    ),
+    step("period", "Premier mois de paie", facts.periods > 0, facts.periods > 0 ? plural(facts.periods, "mois") + " de paie" : "Créez votre premier mois de paie", "periods"),
+    step("sage", "Comptabilité Sage", facts.sageMapped, facts.sageMapped ? "Comptes Sage enregistrés" : "Vérifiez le journal et les comptes de l’OD de paie (plan CGNC par défaut)", "settings", {
+      tab: "company",
+      manual: true,
+    }),
+    step(
+      "backup",
+      "Sauvegarde",
+      facts.relayDailyBackup || facts.relayLastBackupAt !== "",
+      facts.relayDailyBackup ? "Sauvegarde quotidienne distante active" : "Faites une sauvegarde .paiebak et conservez-la hors de cet ordinateur",
+      "settings",
+      { tab: "data", manual: true },
+    ),
+    step(
+      "sync",
+      "Synchronisation",
+      facts.relayConfigured || syncedSite,
+      facts.relayConfigured || syncedSite ? "Synchronisation configurée" : "Facultatif : reliez vos sites ou installations",
+      "settings",
+      { tab: "sync", manual: true, optional: true },
+    ),
+    step(
+      "updates",
+      "Mises à jour",
+      Boolean(updates.silentUpdates || updates.lastCheck),
+      updates.silentUpdates ? "Installation automatique activée" : updates.lastCheck ? "Recherche de mises à jour effectuée" : "Choisissez le mode de mise à jour",
+      "settings",
+      { tab: "data", manual: true },
+    ),
+  ];
+}
+
+export function useSetupChecklist() {
+  const [checklist, setChecklist] = useState<SetupChecklist | null>(null);
+  const [updates, setUpdates] = useState<UpdateFacts>({});
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    if (!isNative()) {
+      setChecklist({ confirmed: [], dismissed: false, facts: emptyFacts });
+      return;
+    }
+    try {
+      setChecklist((await GetSetupChecklist()) as unknown as SetupChecklist);
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+    GetUpdateStatus()
+      .then((status) => setUpdates(status as UpdateFacts))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const save = useCallback(
+    async (next: { confirmed: string[]; dismissed: boolean }) => {
+      if (!checklist) return;
+      if (!isNative()) {
+        setChecklist({ ...checklist, ...next });
+        return;
+      }
+      try {
+        setChecklist((await SaveSetupChecklist({ ...checklist, ...next } as never)) as unknown as SetupChecklist);
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [checklist],
+  );
+
+  return { checklist, updates, error, reload: load, save };
+}
+
+export function SetupChecklistPanel({ placement }: { placement: "overview" | "settings" }) {
+  const guide = useGuide();
+  const { checklist, updates, error, reload, save } = useSetupChecklist();
+  const [siteId, setSiteId] = useState("");
+  if (!checklist) return null;
+  if (placement === "overview" && checklist.dismissed) return null;
+  const steps = computeSetupSteps(checklist, updates);
+  const done = steps.filter((step) => step.done).length;
+  const confirmed = checklist.confirmed ?? [];
+  const toggle = (id: string, on: boolean) =>
+    save({ dismissed: checklist.dismissed, confirmed: on ? [...confirmed, id] : confirmed.filter((value) => value !== id) });
+
+  return (
+    <section className="panel setup-checklist" data-tour="setup-checklist" aria-labelledby={`setup-title-${placement}`}>
+      <div className="panel-head">
+        <div>
+          <span className="eyebrow">PREMIERS PAS</span>
+          <h2 id={`setup-title-${placement}`}>Configuration de l’entreprise</h2>
+          <p>Les étapes se cochent seules dès que les données sont saisies.</p>
+        </div>
+        <div className="setup-progress-box">
+          <span className="setup-progress-label" aria-live="polite">
+            <strong>{done}/{steps.length}</strong> étapes
+          </span>
+          <progress className="setup-progress" max={steps.length} value={done} aria-label={`Progression : ${done} sur ${steps.length}`} />
+          {placement === "overview" ? (
+            <button type="button" className="button secondary small" onClick={() => save({ confirmed, dismissed: true })}>
+              Masquer la liste
+            </button>
+          ) : (
+            checklist.dismissed && (
+              <button type="button" className="button secondary small" onClick={() => save({ confirmed, dismissed: false })}>
+                Afficher sur la vue d’ensemble
+              </button>
+            )
+          )}
+        </div>
+      </div>
+      {error && <p className="setup-error" role="alert">{error}</p>}
+      <ol className="setup-steps">
+        {steps.map((step) => (
+          <li key={step.id} className={step.done ? "done" : ""} data-step={step.id}>
+            <span className="setup-mark" aria-hidden="true">{step.done ? "✓" : ""}</span>
+            <span className="setup-text">
+              <strong>
+                {step.title}
+                {step.optional && <em> (facultatif)</em>}
+                <span className="visually-hidden">{step.done ? " : fait" : " : à faire"}</span>
+              </strong>
+              <small>{step.detail}</small>
+              {step.id === "sites" && checklist.facts.sites.length > 0 && (
+                <span className="setup-sites">
+                  {checklist.facts.sites.map((site) => (
+                    <button
+                      key={site.id}
+                      type="button"
+                      className={`setup-site${siteComplete(site) ? " done" : ""}`}
+                      onClick={() => setSiteId(site.id)}
+                      aria-label={`Terminer la configuration du site ${site.name}`}
+                    >
+                      <i style={{ background: site.color || undefined }} aria-hidden="true" />
+                      {site.name}
+                      {siteComplete(site) ? " ✓" : ""}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </span>
+            <span className="setup-actions">
+              <button type="button" className="button secondary small" aria-label={`Ouvrir l’étape ${step.title}`} onClick={() => guide.open(step.page, step.tab)}>
+                Ouvrir
+              </button>
+              {step.manual && !step.auto && !step.done && (
+                <button type="button" className="button secondary small" onClick={() => toggle(step.id, true)} aria-label={`Marquer comme fait : ${step.title}`}>
+                  Marquer comme fait
+                </button>
+              )}
+              {step.manual && !step.auto && step.done && (
+                <button type="button" className="link-button" onClick={() => toggle(step.id, false)} aria-label={`Rouvrir l’étape ${step.title}`}>
+                  Rouvrir
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {siteId && (
+        <SiteSetupDialog
+          siteId={siteId}
+          onClose={() => setSiteId("")}
+          onSaved={reload}
+        />
+      )}
+    </section>
+  );
+}
+
+type SiteRecord = { id: string; name: string; cnssAffiliate: string; rib: string; color: string; [key: string]: unknown };
+
+/** « Terminer la configuration du site »: what is missing, with the CNSS affiliate and RIB editable in place. */
+export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; onClose: () => void; onSaved?: () => void | Promise<void> }) {
+  const guide = useGuide();
+  const [facts, setFacts] = useState<SetupSiteFacts | null>(null);
+  const [record, setRecord] = useState<SiteRecord | null>(null);
+  const [cnss, setCnss] = useState("");
+  const [rib, setRib] = useState("");
+  const [message, setMessage] = useState("");
+
+  const load = useCallback(async () => {
+    if (!isNative()) {
+      setFacts({ id: siteId, name: siteId, color: "", isLocal: true, hasCnssAffiliate: false, hasRib: false, hasSyncEndpoint: false, hasSyncToken: false, employees: 0 });
+      return;
+    }
+    const [checklist, sites] = await Promise.all([GetSetupChecklist(), ListSites()]);
+    const site = (checklist as unknown as SetupChecklist).facts.sites.find((item) => item.id === siteId) ?? null;
+    const full = ((sites ?? []) as unknown as SiteRecord[]).find((item) => item.id === siteId) ?? null;
+    setFacts(site);
+    setRecord(full);
+    setCnss(full?.cnssAffiliate ?? "");
+    setRib(full?.rib ?? "");
+  }, [siteId]);
+
+  useEffect(() => {
+    load().catch((err) => setMessage(String(err)));
+  }, [load]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const cleanRib = rib.replace(/\s+/g, "");
+    if (cnss && !/^\d+$/.test(cnss.trim())) return setMessage("Le n° d’affiliation CNSS ne contient que des chiffres.");
+    if (cleanRib && !/^\d{24}$/.test(cleanRib)) return setMessage("Le RIB doit contenir 24 chiffres.");
+    if (!record) return;
+    try {
+      // An empty syncToken keeps the stored one (store.SaveSite).
+      await SaveSite({ ...record, cnssAffiliate: cnss.trim(), rib: cleanRib, syncToken: "" } as never);
+      setMessage("Site enregistré.");
+      await load();
+      await onSaved?.();
+    } catch (err) {
+      setMessage(String(err));
+    }
+  }
+
+  const items = facts ? siteSetupItems(facts) : [];
+  const done = items.filter((item) => item.done).length;
+  return (
+    <div className="backdrop">
+      <form className="dialog compact site-setup-dialog" onSubmit={save} aria-label={`Configuration du site ${facts?.name ?? siteId}`}>
+        <div className="dialog-head">
+          <div>
+            <span className="eyebrow">SITE {siteId}</span>
+            <h2>Terminer la configuration du site</h2>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Fermer la fenêtre" data-dialog-close>
+            ×
+          </button>
+        </div>
+        <p className="setup-progress-label">
+          <strong>{done}/{items.length}</strong> éléments
+        </p>
+        <ul className="setup-steps site-setup-items">
+          {items.map((item) => (
+            <li key={item.id} className={item.done ? "done" : ""} data-item={item.id}>
+              <span className="setup-mark" aria-hidden="true">{item.done ? "✓" : ""}</span>
+              <span className="setup-text">
+                <strong>
+                  {item.label}
+                  {item.optional && <em> (facultatif)</em>}
+                  <span className="visually-hidden">{item.done ? " : fait" : " : à faire"}</span>
+                </strong>
+              </span>
+            </li>
+          ))}
+        </ul>
+        {record && (
+          <div className="site-setup-fields">
+            <label className="field">
+              <span>N° d’affiliation CNSS du site</span>
+              <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" placeholder="6389408" />
+            </label>
+            <label className="field">
+              <span>RIB du site (24 chiffres)</span>
+              <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" placeholder="011780000012345678901296" />
+            </label>
+          </div>
+        )}
+        {message && <p className="setup-message" role="status">{message}</p>}
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              onClose();
+              guide.open("sites");
+            }}
+          >
+            Couleur, synchro : page Sites
+          </button>
+          {record && <button className="button primary">Enregistrer CNSS et RIB</button>}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Site card entry point (Sites page): opens « Terminer la configuration du site ». */
+export function SiteSetupButton({ siteId, siteName, onSaved }: { siteId: string; siteName: string; onSaved?: () => void | Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="button secondary small" onClick={() => setOpen(true)} aria-label={`Terminer la configuration du site ${siteName}`}>
+        Terminer la configuration
+      </button>
+      {open && <SiteSetupDialog siteId={siteId} onClose={() => setOpen(false)} onSaved={onSaved} />}
+    </>
+  );
+}

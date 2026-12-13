@@ -115,4 +115,16 @@ describe("DashboardView", () => {
     expect(setMonths).toHaveBeenCalledWith(24);
     expect(screen.getByRole("button", { name: "12 mois" })).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("colours the per-site bars with each site's frame colour and shows its name", () => {
+    const sites = [
+      { id: "SITE-01", name: "Siège", color: "#02522A" },
+      { id: "SITE-02", name: "Agadir", color: "#B54708" },
+    ];
+    const { container } = render(<DashboardView data={fixture} months={12} setMonths={() => undefined} sites={sites} />);
+    const bars = container.querySelectorAll<HTMLElement>(".dash-hbar.site-bar");
+    expect(bars).toHaveLength(2);
+    expect(bars[1].style.getPropertyValue("--site-color")).toBe("#B54708");
+    expect(bars[1]).toHaveTextContent("Agadir");
+  });
 });

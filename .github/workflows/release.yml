@@ -650,12 +650,12 @@ jobs:
           universel et le paquet Debian x64.
 
           > [!NOTE]
-          > PaieMaroc s'appelle désormais **Radex Paie & RH** (éditeur Radex).
+          > L'application s'appelle désormais **Radex Paie & RH** (éditeur Radex).
           > Les données (base, réglages, modèles, synchronisation) sont migrées
           > automatiquement au premier démarrage validé ; voir « Changement de
           > nom » dans le README. Les installations MSIX doivent installer une
           > fois le nouveau paquet (`RadexPaieRH.appinstaller`), puis peuvent
-          > supprimer l'ancien paquet « PaieMaroc ».
+          > supprimer le paquet d'avant le changement de nom.
           EOF
           gh release create "${RELEASE_TAG}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \

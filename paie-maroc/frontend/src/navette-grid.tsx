@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { NAVETTE_OVERSCAN, navetteWindow } from "./virtual-rows";
+import { siteColorOf, siteStyle } from "./site-colors";
 import {
   ApplyNavetteToPeriod,
   FillNavetteDefaults,
@@ -10,6 +11,7 @@ import {
   SaveNavetteBulk,
   SaveNavetteCSVFile,
 } from "../wailsjs/go/main/App";
+import { HelpTip } from "./guide/help-tip";
 
 /* ---------- Pure helpers (unit-tested in navette-grid.test.tsx) ---------- */
 
@@ -200,9 +202,11 @@ type RowProps = {
   selFrom: number;
   selTo: number;
   activeC: number;
+  /** Frame colour of the row's site. */
+  siteColor?: string;
 };
 
-const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, selFrom, selTo, activeC }: RowProps) {
+const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, selFrom, selTo, activeC, siteColor }: RowProps) {
   const cells = [];
   for (let d = 1; d <= lastDay; d++) {
     const code = row.days[d] || "";
@@ -221,7 +225,7 @@ const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, sel
   }
   return (
     <tr data-row={r} aria-rowindex={r + 3}>
-      <th scope="row" className="ng-sticky ng-name" title={row.employeeId}>
+      <th scope="row" className="ng-sticky ng-name site-framed" title={row.employeeId} style={siteColor ? siteStyle(siteColor) : undefined}>
         {row.employeeName}
         <small>{row.siteId}</small>
       </th>
@@ -250,6 +254,7 @@ export function NavetteGrid({
   siteId,
   siteLabel,
   notify,
+  sites,
 }: {
   rows: NavetteGridRow[];
   onRowsChange: (rows: NavetteGridRow[]) => void;
@@ -257,6 +262,8 @@ export function NavetteGrid({
   siteId: string;
   siteLabel: string;
   notify: (message: string) => void;
+  /** Sites with their frame colours (optional: rows fall back to the brand green). */
+  sites?: { id: string; color?: string }[];
 }) {
   const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
   const weekdays = useMemo(() => {
@@ -667,7 +674,7 @@ export function NavetteGrid({
   const win = navetteWindow(rows.length, rowHeight, viewport.top, viewport.height);
 
   return (
-    <section className="panel table-panel navette-grid">
+    <section className="panel table-panel navette-grid site-frame-top" style={siteId === "ALL" ? undefined : siteStyle(siteColorOf(sites, siteId))}>
       <div className="panel-head">
         <div>
           <h2>État Navette Pointage · {month}</h2>
@@ -709,6 +716,7 @@ export function NavetteGrid({
             <strong>{code}</strong> {label} <kbd>{key}</kbd>
           </button>
         ))}
+        <HelpTip topic="navette" />
         <button type="button" className="ng-chip" onClick={() => fillSelection("", "Effacer")}>
           Effacer <kbd>Suppr</kbd>
         </button>
@@ -775,6 +783,7 @@ export function NavetteGrid({
                   selFrom={inRows ? sel.c1 : -1}
                   selTo={inRows ? sel.c2 : -1}
                   activeC={r === active.r ? active.c : -1}
+                  siteColor={sites ? siteColorOf(sites, row.siteId) : undefined}
                 />
               );
             })}

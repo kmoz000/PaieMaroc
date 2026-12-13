@@ -14,7 +14,7 @@ const base = args.includes("--base") ? args[args.indexOf("--base") + 1] : "http:
 const out = path.join(process.env.TMPDIR ?? tmpdir(), "site-review");
 mkdirSync(out, { recursive: true });
 
-const pages = ["/", "/fonctionnalites/", "/telecharger/", "/support/", "/faq/", "/contact/", "/confidentialite/", "/conditions/", "/mentions-legales/", "/securite/", "/changelog/", "/nexiste-pas/"];
+const pages = ["/", "/fonctionnalites/", "/alternative-sage-100-paie/", "/articles/", "/articles/calcul-ir-2026-bareme-maroc/", "/telecharger/", "/support/", "/faq/", "/contact/", "/confidentialite/", "/conditions/", "/mentions-legales/", "/securite/", "/changelog/", "/nexiste-pas/"];
 const only = args.includes("--pages") ? args[args.indexOf("--pages") + 1].split(",") : pages;
 const widths = [1366, 390];
 const themes = ["light", "dark"];

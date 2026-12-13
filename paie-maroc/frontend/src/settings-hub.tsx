@@ -5,6 +5,10 @@ import { RelaySyncPanel } from "./relay-sync";
 import TemplateEditor from "./template-editor";
 import { UpdatesPanel } from "./updates";
 import { getThemePreference, onThemePreferenceChange, setThemePreference, type ThemePreference } from "./theme";
+import { useGuide } from "./guide/guide-context";
+import { HelpCenter } from "./guide/help-center";
+import { HelpTip } from "./guide/help-tip";
+import { SetupChecklistPanel } from "./guide/setup-checklist";
 
 const tabs = [
   ["company", "Société & comptabilité"],
@@ -12,6 +16,8 @@ const tabs = [
   ["system", "Autorisations système"],
   ["data", "Sauvegarde & données"],
   ["sync", "Synchronisation"],
+  ["setup", "Configuration de l’entreprise"],
+  ["help", "Aide"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -47,12 +53,19 @@ export function ThemeSwitcher() {
 }
 
 export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; notify: (message: string) => void }) {
-  const [tab, setTab] = useState<Tab>("company");
+  const { settingsTab: requested, settingsRequest } = useGuide();
+  const [tab, setTab] = useState<Tab>(requested ?? "company");
+  // Deep links from the setup checklist / help center while already here.
+  useEffect(() => {
+    if (requested) setTab(requested);
+  }, [requested, settingsRequest]);
+  // The checklist is admin only (GetSetupChecklist refuses other roles).
+  const visibleTabs = tabs.filter(([id]) => id !== "setup" || isAdmin);
   return (
     <div className="settings-hub">
       <div className="settings-hub-bar">
-        <div className="segmented settings-tabs" role="tablist" aria-label="Paramètres">
-          {tabs.map(([id, label]) => (
+        <div className="segmented settings-tabs" role="tablist" aria-label="Paramètres" data-tour="settings-tabs">
+          {visibleTabs.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
               {label}
             </button>
@@ -64,7 +77,16 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         {tab === "company" && <CompanySettingsPage isAdmin={isAdmin} notify={notify} />}
         {tab === "templates" && <TemplateEditor isAdmin={isAdmin} />}
         {tab === "system" && <SystemPermissionsPanel isAdmin={isAdmin} />}
-        {tab === "sync" && <RelaySyncPanel isAdmin={isAdmin} />}
+        {tab === "sync" && (
+          <>
+            <p className="settings-help-line">
+              Jetons de synchronisation et relais <HelpTip topic="relayToken" />
+            </p>
+            <RelaySyncPanel isAdmin={isAdmin} />
+          </>
+        )}
+        {tab === "setup" && isAdmin && <SetupChecklistPanel placement="settings" />}
+        {tab === "help" && <HelpCenter />}
         {tab === "data" && (
           <div className="settings-stack">
             <UpdatesPanel />

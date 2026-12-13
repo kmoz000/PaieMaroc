@@ -45,6 +45,23 @@ export function preEstablished({ affiliate, period, cnss, fullName }) {
   return [a00, a01, a02, a03].join("\n") + "\n";
 }
 
+/** Pre-established file declaring every given insured employee (sorted by
+ *  CNSS number, no family allowance), so that only unregistered employees
+ *  become new hires. */
+export function preEstablishedAll({ affiliate, period, insured }) {
+  const fixed = (value, width) => value.padEnd(width, " ").slice(0, width);
+  const yyyymm = period.replace("-", "");
+  const rows = [...insured].sort((a, b) => a.cnss.localeCompare(b.cnss));
+  const a00 = "A00" + "00000000000001" + "A0" + " ".repeat(241);
+  const a01 = "A01" + affiliate + yyyymm + fixed("ATLAS CONSEIL", 40) + fixed("SERVICES", 40) +
+    fixed("1 RUE ATLAS", 120) + fixed("CASABLANCA", 20) + fixed("20000", 6) + "01" + `${yyyymm}01` + `${yyyymm.slice(0, 4)}1110`;
+  const a02 = rows.map((r) => "A02" + affiliate + yyyymm + r.cnss + fixed(r.fullName, 60) + "00" + "000000" + "000000" + "000000" + " ".repeat(155));
+  const total = rows.reduce((sum, r) => sum + Number(r.cnss), 0);
+  const a03 = "A03" + affiliate + yyyymm + String(rows.length).padStart(6, "0") + "000000" + "000000000000" + "000000000000" +
+    "000000000000" + String(total).padStart(15, "0") + " ".repeat(181);
+  return [a00, a01, ...a02, a03].join("\n") + "\n";
+}
+
 /** Reads every page of a cursor-paginated binding. */
 export async function allPages(view, method, ...leading) {
   const items = [];

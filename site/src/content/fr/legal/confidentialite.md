@@ -6,7 +6,7 @@ path: /confidentialite/
 
 *Dernière mise à jour : {{lastUpdated}}*
 
-Cette politique explique quelles données personnelles sont traitées lorsque vous utilisez l’application **Radex Paie & RH** (anciennement PaieMaroc), ses services en ligne (vérification des mises à jour, téléchargements, relais de synchronisation multi-sites) et le site **paie.radex.ma**. Elle respecte la loi marocaine n° 09-08 relative à la protection des personnes physiques à l’égard du traitement des données à caractère personnel et s’inspire des principes du Règlement général sur la protection des données (RGPD) de l’Union européenne.
+Cette politique explique quelles données personnelles sont traitées lorsque vous utilisez l’application **Radex Paie & RH**, ses services en ligne (vérification des mises à jour, téléchargements, relais de synchronisation multi-sites) et le site **paie.radex.ma**. Elle respecte la loi marocaine n° 09-08 relative à la protection des personnes physiques à l’égard du traitement des données à caractère personnel et s’inspire des principes du Règlement général sur la protection des données (RGPD) de l’Union européenne.
 
 ## En bref
 

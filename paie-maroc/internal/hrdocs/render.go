@@ -274,7 +274,7 @@ func Render(request Request) (Document, error) {
 		p.page.MarginTop, p.page.MarginRight, p.page.MarginBottom, p.page.MarginLeft, cssFont(p.page.FontFamily), p.page.FontSize, p.page.LineHeight))
 	page.WriteString(`p{margin:0 0 6pt}h1{font-size:15pt;margin:10pt 0 14pt;letter-spacing:.5pt}h2{font-size:13pt;margin:10pt 0 4pt}h3{font-size:11.5pt;margin:8pt 0 3pt}` +
 		`table{width:100%;border-collapse:collapse;margin:4pt 0 8pt}td,th{border:.2mm solid #c9cfdb;padding:1.5mm 2mm;font-size:.92em}th{background:#eef1f6;text-align:left}` +
-		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}.letterhead{border-bottom:.4mm solid #1b2a4a;margin-bottom:8mm;padding-bottom:3mm}` +
+		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}.letterhead{border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:3mm}` +
 		`.letterhead strong{font-size:14pt}.letterhead small,.foot{display:block;font-size:8pt;color:#55607a}.foot{margin-top:10mm;text-align:center;border-top:.2mm solid #c9cfdb;padding-top:2mm}` +
 		`</style></head><body>`)
 	if !p.page.HideHeader {

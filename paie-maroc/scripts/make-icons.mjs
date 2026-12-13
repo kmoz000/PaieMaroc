@@ -123,8 +123,8 @@ try {
 
   // Frontend: favicon, boot screen, sidebar and auth-screen logos.
   const web = await render("web", { width: 512, variant: "icon" });
-  install(web, "frontend/src/assets/paie-maroc-hr-logo.png");
-  install(web, "frontend/src/assets/paie-maroc-hr-logo-white.png");
+  install(web, "frontend/src/assets/radex-paierh-logo.png");
+  install(web, "frontend/src/assets/radex-paierh-logo-white.png");
 } finally {
   await browser?.close();
   rmSync(work, { recursive: true, force: true });

@@ -24,6 +24,14 @@ type Site struct {
 	Enabled        bool   `json:"enabled"`
 	LastSyncAt     string `json:"lastSyncAt"`
 	LastSyncStatus string `json:"lastSyncStatus"`
+	// Color is the site's frame colour (one of SiteColorPalette, "#RRGGBB").
+	// Empty on save means "assign automatically".
+	Color string `json:"color"`
+	// TokenCheckedAt / TokenCheckStatus record the last « Vérifier le jeton ».
+	TokenCheckedAt   string `json:"tokenCheckedAt"`
+	TokenCheckStatus string `json:"tokenCheckStatus"`
+	// HasSyncToken tells the UI a token is stored without revealing it.
+	HasSyncToken bool `json:"hasSyncToken"`
 }
 
 type SyncSnapshot struct {
@@ -43,7 +51,8 @@ func decodeJSONString(raw string, target any) error {
 
 func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 	rows, err := store.db.QueryContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
-		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status
+		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
+		color, token_checked_at, token_check_status
 		FROM sites ORDER BY is_local DESC, id`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des sites: %w", err)
@@ -57,28 +66,43 @@ func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 		if err := rows.Scan(
 			&s.ID, &s.Name, &s.Address, &s.CNSSAffiliate, &s.RIB,
 			&isLocal, &s.SyncEndpoint, &s.SyncToken, &useWG, &enabled,
-			&s.LastSyncAt, &s.LastSyncStatus,
+			&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus,
 		); err != nil {
 			return nil, fmt.Errorf("décodage site: %w", err)
 		}
 		s.IsLocal = isLocal == 1
 		s.UseWireGuard = useWG == 1
 		s.Enabled = enabled == 1
+		s.HasSyncToken = s.SyncToken != ""
 		s.SyncToken = "" // redact secret from UI list
 		sites = append(sites, s)
 	}
-	return sites, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Sites from older versions or old backups have no colour yet: assign
+	// them deterministically (id order) and persist, so every instance agrees.
+	if assignMissingSiteColors(sites) {
+		for _, s := range sites {
+			if _, err := store.db.ExecContext(ctx, `UPDATE sites SET color = ? WHERE id = ? AND color <> ?`, s.Color, s.ID, s.Color); err != nil {
+				return nil, fmt.Errorf("couleur du site: %w", err)
+			}
+		}
+	}
+	return sites, nil
 }
 
 func (store *Store) SiteByID(ctx context.Context, id string) (Site, error) {
 	var s Site
 	var isLocal, useWG, enabled int
 	err := store.db.QueryRowContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
-		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status
+		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
+		color, token_checked_at, token_check_status
 		FROM sites WHERE id = ?`, strings.TrimSpace(id)).Scan(
 		&s.ID, &s.Name, &s.Address, &s.CNSSAffiliate, &s.RIB,
 		&isLocal, &s.SyncEndpoint, &s.SyncToken, &useWG, &enabled,
-		&s.LastSyncAt, &s.LastSyncStatus,
+		&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus,
 	)
 	if err != nil {
 		return Site{}, fmt.Errorf("site introuvable: %w", err)
@@ -86,6 +110,7 @@ func (store *Store) SiteByID(ctx context.Context, id string) (Site, error) {
 	s.IsLocal = isLocal == 1
 	s.UseWireGuard = useWG == 1
 	s.Enabled = enabled == 1
+	s.HasSyncToken = s.SyncToken != ""
 	return s, nil
 }
 
@@ -98,10 +123,25 @@ func (store *Store) SaveSite(ctx context.Context, site Site) (Site, error) {
 	if site.Name == "" {
 		return Site{}, errors.New("name: nom du site requis")
 	}
+	color, err := NormalizeSiteColor(site.Color)
+	if err != nil {
+		return Site{}, err
+	}
+	site.Color = color
+	existing, existingErr := store.SiteByID(ctx, site.ID)
 	// Preserve existing token if omitted on update.
-	if strings.TrimSpace(site.SyncToken) == "" {
-		if existing, err := store.SiteByID(ctx, site.ID); err == nil {
-			site.SyncToken = existing.SyncToken
+	if strings.TrimSpace(site.SyncToken) == "" && existingErr == nil {
+		site.SyncToken = existing.SyncToken
+	}
+	if site.Color == "" {
+		if existingErr == nil && existing.Color != "" {
+			site.Color = existing.Color
+		} else {
+			others, err := store.siteColors(ctx, site.ID)
+			if err != nil {
+				return Site{}, err
+			}
+			site.Color = DefaultSiteColor(others)
 		}
 	}
 	isLocal, useWG, enabled := 0, 0, 0
@@ -115,17 +155,17 @@ func (store *Store) SaveSite(ctx context.Context, site Site) (Site, error) {
 		enabled = 1
 	}
 
-	_, err := store.db.ExecContext(ctx, `INSERT INTO sites (
-		id, name, address, cnss_affiliate, rib, is_local, sync_endpoint, sync_token, use_wireguard, enabled
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = store.db.ExecContext(ctx, `INSERT INTO sites (
+		id, name, address, cnss_affiliate, rib, is_local, sync_endpoint, sync_token, use_wireguard, enabled, color
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		name=excluded.name, address=excluded.address, cnss_affiliate=excluded.cnss_affiliate,
 		rib=excluded.rib, is_local=excluded.is_local, sync_endpoint=excluded.sync_endpoint,
 		sync_token=CASE WHEN excluded.sync_token <> '' THEN excluded.sync_token ELSE sites.sync_token END,
-		use_wireguard=excluded.use_wireguard, enabled=excluded.enabled, updated_at=paie_now()`,
+		use_wireguard=excluded.use_wireguard, enabled=excluded.enabled, color=excluded.color, updated_at=paie_now()`,
 		site.ID, site.Name, strings.TrimSpace(site.Address), strings.TrimSpace(site.CNSSAffiliate),
 		digits(site.RIB), isLocal, strings.TrimSpace(site.SyncEndpoint), strings.TrimSpace(site.SyncToken),
-		useWG, enabled,
+		useWG, enabled, site.Color,
 	)
 	if err != nil {
 		return Site{}, fmt.Errorf("enregistrement site: %w", err)
@@ -172,6 +212,43 @@ type SiteHasEmployeesError struct {
 
 func (err *SiteHasEmployeesError) Error() string {
 	return fmt.Sprintf("Ce site a encore %d salarié(s) : déplacez-les ou supprimez-les d'abord.", err.Count)
+}
+
+// siteColors returns the colours of every site except exceptID.
+func (store *Store) siteColors(ctx context.Context, exceptID string) ([]string, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT color FROM sites WHERE id <> ? ORDER BY id`, exceptID)
+	if err != nil {
+		return nil, fmt.Errorf("couleur du site: %w", err)
+	}
+	defer rows.Close()
+	var colors []string
+	for rows.Next() {
+		var color string
+		if err := rows.Scan(&color); err != nil {
+			return nil, err
+		}
+		colors = append(colors, color)
+	}
+	return colors, rows.Err()
+}
+
+// RecordSiteTokenCheck stores the result of the last sync-token verification.
+func (store *Store) RecordSiteTokenCheck(ctx context.Context, id, status string) error {
+	_, err := store.db.ExecContext(ctx, `UPDATE sites SET token_checked_at=paie_now(), token_check_status=? WHERE id=?`, status, id)
+	return err
+}
+
+// SetSiteSyncToken replaces a site's sync token (the token is never read back by the UI).
+func (store *Store) SetSiteSyncToken(ctx context.Context, id, token string) error {
+	result, err := store.db.ExecContext(ctx, `UPDATE sites SET sync_token=?, token_checked_at='', token_check_status='', updated_at=paie_now() WHERE id=?`,
+		token, strings.ToUpper(strings.TrimSpace(id)))
+	if err != nil {
+		return fmt.Errorf("jeton du site: %w", err)
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		return errors.New("site introuvable")
+	}
+	return nil
 }
 
 func (store *Store) RecordSiteSyncStatus(ctx context.Context, id, status string) {

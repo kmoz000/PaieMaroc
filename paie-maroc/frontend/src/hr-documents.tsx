@@ -13,6 +13,7 @@ import type { PDFFile, PrinterState } from "./document-output";
 import type { Employee } from "./employee-validation";
 import { Input, Select } from "./form-controls";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
+import { HelpTip } from "./guide/help-tip";
 
 // ---------- Pure helpers ----------
 
@@ -353,6 +354,7 @@ export default function HRDocumentsPage({
           {isSTC && (
             <fieldset className="hrdocs-stc">
               <legend>Solde de tout compte</legend>
+              <HelpTip topic="stc" />
               <Select label="Motif de départ" value={form.stc.reason} set={(v) => updateSTC("reason", v)}>
                 {stcReasons.map((r) => (
                   <option key={r.value} value={r.value}>

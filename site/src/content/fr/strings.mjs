@@ -10,7 +10,8 @@ export default {
   navLabel: "Navigation principale",
   nav: [
     ["/fonctionnalites/", "Fonctionnalités"],
-    ["/securite/", "Sécurité"],
+    ["/alternative-sage-100-paie/", "Alternative à Sage"],
+    ["/articles/", "Articles"],
     ["/faq/", "FAQ"],
     ["/support/", "Support"],
   ],
@@ -24,6 +25,8 @@ export default {
     productLinks: [
       ["/fonctionnalites/", "Fonctionnalités"],
       ["/telecharger/", "Télécharger"],
+      ["/alternative-sage-100-paie/", "Alternative gratuite à Sage 100 Paie"],
+      ["/articles/", "Articles paie & RH"],
       ["/changelog/", "Nouveautés"],
     ],
     companyLinks: [
@@ -31,6 +34,8 @@ export default {
       ["/faq/", "FAQ"],
       ["/securite/", "Sécurité"],
       ["/contact/", "Contact"],
+      ["/bots.txt", "Robots & IA"],
+      ["/llms.txt", "llms.txt"],
     ],
     legalLinks: [
       ["/mentions-legales/", "Mentions légales"],
@@ -39,6 +44,5 @@ export default {
       ["/licences-tiers/", "Licences tierces"],
     ],
     noCookies: "Ce site ne dépose aucun cookie et n’utilise aucun traceur.",
-    formerly: "Anciennement PaieMaroc.",
   },
 };

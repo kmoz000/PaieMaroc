@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Link checker over dist/: every internal href/src/srcset (and #fragment)
-// must resolve to a built file or element id. External URLs are listed, not
+// Link checker over dist/: every internal href/src/srcset (and #fragment) in
+// HTML, and every URL in the XML files (sitemaps, feeds, product feed) and
+// TXT files (robots, bots, llms), must resolve to a built file or element id. External URLs are listed, not
 // fetched (download URLs only exist once a release is published).
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -72,7 +73,23 @@ for (const file of htmlFiles) {
   }
 }
 
-console.log(`Checked ${htmlFiles.length} HTML files.`);
+// XML and TXT files: every https://paie.radex.ma/… URL must resolve.
+const otherFiles = walk(dist).filter((f) => /\.(xml|txt)$/.test(f));
+for (const file of otherFiles) {
+  const from = "/" + path.relative(dist, file).split(path.sep).join("/");
+  const text = readFileSync(file, "utf8");
+  for (const [, raw] of text.matchAll(/(https?:\/\/[^\s<>"')\]]+)/g)) {
+    const u = new URL(raw.replace(/&amp;/g, "&"));
+    if (u.origin === "https://paie.radex.ma") {
+      if (!resolveFile(u.pathname)) errors.push(`${from}: broken URL ${u.pathname}`);
+    } else if (!/sitemaps\.org|google\.com\/schemas|base\.google\.com|w3\.org/.test(u.href)) {
+      if (!external.has(u.href)) external.set(u.href, new Set());
+      external.get(u.href).add(from);
+    }
+  }
+}
+
+console.log(`Checked ${htmlFiles.length} HTML files and ${otherFiles.length} XML/TXT files.`);
 console.log(`External URLs (not fetched): ${external.size}`);
 for (const [url, pages] of [...external].sort()) console.log(`  ${url}  <- ${[...pages].slice(0, 3).join(", ")}${pages.size > 3 ? ", …" : ""}`);
 if (errors.length) {

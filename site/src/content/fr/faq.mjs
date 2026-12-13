@@ -61,7 +61,7 @@ export const FAQ = [
         a: `<p>Oui, entièrement. Internet sert uniquement à vérifier les mises à jour et à la synchronisation multi-sites optionnelle. Les pointeuses ZKTeco sont lues sur le réseau local.</p>`,
       },
       {
-        q: "Que se passe-t-il lors du passage de PaieMaroc à Radex Paie & RH ?",
+        q: "Que se passe-t-il lors du changement de nom de l’application ?",
         a: `<p>Rien à faire : au premier démarrage validé de la nouvelle version, le dossier de données, la base et le service sont renommés sans perte, avec retour à l’ancien état en cas d’échec. En MSIX, installez une fois <code>${f.appinstaller}</code> (les données sont reprises), puis retirez l’ancien paquet.</p>`,
       },
     ],
@@ -120,14 +120,18 @@ export const FAQ = [
     items: [
       {
         q: "Combien coûte Radex Paie & RH ?",
-        a: `<p>Contactez-nous pour une offre adaptée : <a href="/contact/">formulaire de contact</a>.</p>`,
+        a: `<p>Rien : Radex Paie &amp; RH est <strong>gratuit</strong>, sans limite de salariés ni de postes. Des services optionnels — hébergement du relais de synchronisation multi-sites, sauvegardes chiffrées, accompagnement (reprise de données, paramétrage, formation) — sont proposés sur demande : <a href="/contact/">contactez-nous</a>.</p>`,
       },
       {
         q: "Le code est-il open source ?",
         a: `<p>Non. Radex Paie &amp; RH est un logiciel propriétaire de Radex, utilisé dans le cadre du <a href="/conditions/#licence">contrat de licence</a> ; son code source n’est pas public. Il intègre des composants open source (PostgreSQL, React, Wails, etc.) qui restent soumis à leur propre licence : voir les <a href="/licences-tiers/">licences tierces</a>.</p>`,
       },
       {
-        q: "Qui contacter pour une démonstration ou un devis ?",
+        q: "Radex Paie & RH peut-il remplacer Sage 100 Paie & RH ?",
+        a: `<p>Pour la paie marocaine, oui : calcul 2026, bulletins, e-BDS, virements et documents RH. Et vous pouvez garder Sage 100 Comptabilité i7, alimentée par l’OD de paie exportée. Voir la <a href="/alternative-sage-100-paie/">comparaison et le plan de migration</a>. Sage et Sage 100 sont des marques de The Sage Group plc ; Radex n’est pas affilié à Sage.</p>`,
+      },
+      {
+        q: "Qui contacter pour une démonstration ou une aide au démarrage ?",
         a: `<p>Utilisez le <a href="/contact/">formulaire de contact</a> ou écrivez à <a href="mailto:${SITE.contactEmail}">${SITE.contactEmail}</a>.</p>`,
       },
     ],

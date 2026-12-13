@@ -38,7 +38,7 @@ Paramètres › Synchronisation : groupe d’instances (siège, sites, postes ju
 - **Sauvegardes chiffrées (offre premium)** : visibles une fois activées par l’opérateur pour le groupe ; sauvegarde complète `.paiebak` chiffrée avec la clé du groupe (le relais ne peut pas la lire), liste, restauration (copie de sécurité locale d’abord, fichier téléchargé dans `<données>/sauvegardes-relais/`), suppression (propriétaire ou administrateur de tous les sites), envoi quotidien automatique optionnel (désactivé par défaut, 7 dernières sauvegardes automatiques conservées), 32 Mo au plus par sauvegarde.
 - **Quitter / réinitialiser la synchronisation** : efface l’identité de ce poste (`<données>/relay/identity.json`), son curseur et ses modifications non envoyées ; les données de paie restent. Le poste peut ensuite rejoindre un groupe avec un nouveau jeton (nouveau membre ; une identité révoquée reste révoquée).
 
-## Changement de nom (PaieMaroc → Radex Paie & RH)
+## Changement de nom (migration des anciennes installations)
 
 Nom affiché « Radex Paie & RH », éditeur Radex (karim@radex.ma) ; fichiers et identifiants `RadexPaieRH` (`RadexPaieRH.exe`, bundle macOS `ma.radex.paierh`, paquet Debian `radex-paierh`, identité MSIX `Radex.PaieRH`). Les installations existantes sont migrées sans perte de données :
 

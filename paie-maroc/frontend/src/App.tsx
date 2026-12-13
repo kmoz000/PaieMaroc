@@ -4,7 +4,6 @@ import {
   AttendanceProfiles,
   CalculatePayroll,
   ClosePeriod,
-  CreateInitialAdmin,
   CreatePeriod,
   CreateUser,
   DeleteAttendanceHoliday,
@@ -29,7 +28,6 @@ import {
   ListPeriods,
   ListSites,
   ListUsers,
-  Login,
   Logout,
   PreviewExport,
   ReopenPeriod,
@@ -64,8 +62,8 @@ import {
   WindowMinimise,
   WindowToggleMaximise,
 } from "../wailsjs/runtime/runtime";
-import brandLogo from "./assets/paie-maroc-hr-logo.png";
-import whiteBrandLogo from "./assets/paie-maroc-hr-logo-white.png";
+import brandLogo from "./assets/radex-paierh-logo.png";
+import whiteBrandLogo from "./assets/radex-paierh-logo-white.png";
 import {
   buildCNSSReadiness,
   describeCNSSError,
@@ -91,7 +89,15 @@ import { LivreExportActions } from "./livre-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
+import { defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
+import { SiteChip, SiteColorPicker } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
+import { SiteSyncToken } from "./site-sync-token";
+import { LoginScreen } from "./login-screen";
+import { FirstRunWizard } from "./first-run-wizard";
+import { GuideProvider, GuideButton } from "./guide/guide-context";
+import { SetupChecklistPanel, SiteSetupButton } from "./guide/setup-checklist";
+import { HelpTip } from "./guide/help-tip";
 import "./App.css";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
@@ -126,6 +132,11 @@ type Site = {
   enabled: boolean;
   lastSyncAt: string;
   lastSyncStatus: string;
+  /** Frame colour (site-colors.ts palette); "" lets the server assign one. */
+  color: string;
+  tokenCheckedAt?: string;
+  tokenCheckStatus?: string;
+  hasSyncToken?: boolean;
 };
 type NavetteRow = {
   employeeId: string;
@@ -693,14 +704,14 @@ export default function App() {
   
   return (
       <DesktopFrame>
-        <AuthScreen mode="setup" onSuccess={setState} />
+        <FirstRunWizard onSuccess={(next) => setState(next as AuthState)} />
       </DesktopFrame>
     );
   if (!state.authenticated || !state.user)
   
   return (
       <DesktopFrame>
-        <AuthScreen mode="login" onSuccess={setState} />
+        <LoginScreen onSuccess={(next) => setState(next as AuthState)} />
       </DesktopFrame>
     );
 
@@ -788,148 +799,6 @@ function BootSequence() {
   );
 }
 
-function AuthScreen({
-  mode,
-  onSuccess,
-}: {
-  mode: "setup" | "login";
-  onSuccess: (state: AuthState) => void;
-}) {
-  const [displayName, setDisplayName] = useState(""),
-    [username, setUsername] = useState(""),
-    [password, setPassword] = useState(""),
-    [confirmation, setConfirmation] = useState(""),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    if (mode === "setup" && password !== confirmation) {
-      setError("Les deux mots de passe ne correspondent pas.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const next =
-        mode === "setup"
-          ? await CreateInitialAdmin({
-              displayName,
-              username,
-              password,
-              role: "admin",
-            } as never)
-          : await Login(username, password);
-      onSuccess(next as AuthState);
-    } catch (reason) {
-      setError(friendlyError(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="auth-shell">
-      <section className="auth-story">
-        <Brand light />
-        <div className="story-copy">
-          <span className="eyebrow">PAIE MAROCAINE, SANS FRICTION</span>
-          <h1>
-            {mode === "setup"
-              ? "Créez votre espace de paie sécurisé."
-              : "Heureux de vous revoir."}
-          </h1>
-          <p>
-            Vos salariés, périodes, déclarations CNSS, remises bancaires et
-            pointages réunis dans un parcours clair.
-          </p>
-          <ul>
-            <li>
-              <Icon name="check" />
-              Données conservées sur cet appareil
-            </li>
-            <li>
-              <Icon name="check" />
-              Mots de passe protégés par Argon2id
-            </li>
-            <li>
-              <Icon name="check" />
-              Droits administrateur et gestionnaire séparés
-            </li>
-          </ul>
-        </div>
-        <small>Radex Paie & RH · logiciel libre pour les employeurs marocains</small>
-      </section>
-      <main className="auth-main">
-        <form className="auth-card" onSubmit={submit}>
-          <div className="auth-step">
-            {mode === "setup" ? "1 sur 1" : "ACCÈS SÉCURISÉ"}
-          </div>
-          <h2>
-            {mode === "setup" ? "Administrateur initial" : "Se connecter"}
-          </h2>
-          <p>
-            {mode === "setup"
-              ? "Ce premier compte pourra inviter et gérer les autres utilisateurs."
-              : "Utilisez le compte créé par votre administrateur."}
-          </p>
-          {mode === "setup" && (
-            <TextField
-              label="Nom complet"
-              value={displayName}
-              set={setDisplayName}
-              placeholder="Karim Benali"
-              autoComplete="name"
-            />
-          )}
-          <TextField
-            label="Identifiant"
-            value={username}
-            set={setUsername}
-            placeholder="admin.paie"
-            autoComplete="username"
-          />
-          <TextField
-            label="Mot de passe"
-            value={password}
-            set={setPassword}
-            placeholder="12 caractères minimum"
-            type="password"
-            autoComplete={
-              mode === "setup" ? "new-password" : "current-password"
-            }
-          />
-          {mode === "setup" && (
-            <TextField
-              label="Confirmer le mot de passe"
-              value={confirmation}
-              set={setConfirmation}
-              placeholder="Répétez le mot de passe"
-              type="password"
-              autoComplete="new-password"
-            />
-          )}
-          {error && <div className="form-error">{error}</div>}
-          <button className="button primary wide" disabled={busy}>
-            {busy
-              ? "Vérification…"
-              : mode === "setup"
-                ? "Créer mon espace"
-                : "Continuer"}
-            <Icon name="arrow" />
-          </button>
-          <div className="secure-note">
-            <Icon name="lock" size={15} />
-            <span>
-              <strong>Protection locale</strong>Radex Paie & RH ne transmet jamais
-              votre mot de passe.
-            </span>
-          </div>
-        </form>
-      </main>
-    </div>
-  );
-}
-
 // Mirrors the Go module policy (app_access.go): screens allowed to run payroll calculations.
 const payrollCalcModules = ["employees", "payroll", "periods", "cnss", "exports", "hrdocs"];
 
@@ -971,6 +840,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         useWireGuard: true,
         enabled: true,
         lastSyncAt: "",
+        color: "#02522A",
+        tokenCheckedAt: "",
+        tokenCheckStatus: "",
+        hasSyncToken: false,
         lastSyncStatus: "local",
       },
     ]),
@@ -1202,10 +1075,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const activeIndex = nav.findIndex((item) => item[0] === route) + 1;
 
   return (
+    <GuideProvider page={route} username={user.username} navigate={setRoute}>
     <div className="app-shell">
       <aside className="sidebar">
         <Brand light />
-        <nav aria-label="Navigation principale">
+        <nav aria-label="Navigation principale" data-tour="nav">
           {visibleSections.map((section) => (
             <section key={section.label}>
               <small>{section.label}</small>
@@ -1259,6 +1133,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               <span className="save-status-text">Enregistré</span>
             </span>
             {sites.length > 0 && (
+              <div className={`site-select${activeSiteId === "ALL" ? " all" : ""}`} style={siteStyle(siteColorOf(sites, activeSiteId))}>
               <SelectField
                 label="Site actif"
                 value={activeSiteId}
@@ -1271,7 +1146,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
                 ))}
               </SelectField>
+              </div>
             )}
+            <div className="tour-anchor" data-tour="period-select">
             <SelectField
               label="Période active"
               value={activePeriod}
@@ -1287,8 +1164,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 </option>
               ))}
             </SelectField>
+            </div>
+            <GuideButton />
             <button
               className="button primary"
+              data-tour="new-month"
               onClick={() => setPeriodDialog(true)}
             >
               <Icon name="plus" />
@@ -1328,7 +1208,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           ) : route === "overview" || route === "settings" || route === "hrdocs" ? (
             <Suspense fallback={<div className="panel loading"><span className="spinner" />Chargement…</div>}>
               {route === "overview" ? (
-                <DashboardScreen navigate={setRoute} />
+                <>
+                  {user.role === "admin" && <SetupChecklistPanel placement="overview" />}
+                  <DashboardScreen navigate={setRoute} sites={sites} />
+                </>
               ) : route === "settings" ? (
                 <CompanySettingsPage isAdmin={user.role === "admin"} notify={setMessage} />
               ) : (
@@ -1363,6 +1246,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             />
           ) : (
             <PayrollPage
+              sites={sites}
               route={route}
               period={period}
               employees={employees}
@@ -1405,6 +1289,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         />
       )}
     </div>
+    </GuideProvider>
   );
 }
 
@@ -1414,11 +1299,13 @@ export function PayrollEmployeeTable({
   canEdit,
   onPayslip,
   onEdit,
+  sites,
 }: {
   rows: Row[];
   canEdit: boolean;
   onPayslip: (row: Row) => void;
   onEdit: (employee: Employee) => void;
+  sites?: Site[];
 }) {
   return (
     <VirtualTable
@@ -1445,7 +1332,7 @@ export function PayrollEmployeeTable({
         return (
           <tr key={row.employee.id} {...rowProps}>
             <td>
-              <div className="person-cell">
+              <div className="person-cell site-framed" style={siteStyle(siteColorOf(sites, row.employee.siteId))}>
                 <b className="avatar">
                   {initials(
                     `${row.employee.firstName} ${row.employee.lastName}`,
@@ -1457,6 +1344,7 @@ export function PayrollEmployeeTable({
                   </strong>
                   <small>
                     {row.employee.id} · CNSS {row.employee.cnss}
+                    {sites && sites.length > 1 && <> · <SiteChip sites={sites} siteId={row.employee.siteId} /></>}
                   </small>
                 </span>
               </div>
@@ -1520,7 +1408,9 @@ function PayrollPage({
   reopen,
   notify,
   imported,
+  sites,
 }: {
+  sites?: Site[];
   route: Route;
   period?: Period;
   employees: Employee[];
@@ -1743,7 +1633,7 @@ function PayrollPage({
               : "Les modifications sont enregistrées uniquement dans ce mois."}
           </p>
         </div>
-        <div>
+        <div data-tour="payroll-actions">
           {period.status === "closed" ? (
             <button className="button secondary" onClick={reopen}>
               Rouvrir la période
@@ -1776,7 +1666,7 @@ function PayrollPage({
           </div>
         </div>
       )}
-      <div className="metrics">
+      <div className="metrics" data-tour="payroll-metrics">
         <Metric
           label="NET À PAYER"
           value={money(batch.netTotalCentimes)}
@@ -1814,7 +1704,7 @@ function PayrollPage({
         />
       ) : route === "exports" ? (
         <>
-          <section className="panel export-panel">
+          <section className="panel export-panel" data-tour="export-formats">
             <div className="export-head">
               <span className="action-icon">
                 <Icon name="send" />
@@ -1822,6 +1712,7 @@ function PayrollPage({
               <div>
                 <h2>Remise bancaire & Bordereaux</h2>
                 <p>Choisissez le format confirmé par votre banque ou le bordereau de contrôle CNSS.</p>
+                <HelpTip topic="bankFormats" />
               </div>
             </div>
             <div className="format-picker" role="group" aria-label="Format d’export">
@@ -1993,13 +1884,13 @@ function PayrollPage({
         </>
       ) : (
         <>
-          <section className="panel table-panel">
+          <section className="panel table-panel" data-tour="payroll-table">
             <div className="panel-head">
               <div>
                 <h2>Paie de {active}</h2>
                 <p>Une fiche salarié, des valeurs mensuelles indépendantes.</p>
               </div>
-              <div className="table-actions">
+              <div className="table-actions" data-tour="payroll-add">
                 <SearchField value={search} set={setSearch} />
                 <button
                   className="button secondary"
@@ -2024,6 +1915,7 @@ function PayrollPage({
               canEdit={canEdit}
               onPayslip={setPayslipRow}
               onEdit={edit}
+              sites={sites}
             />
             <div className="panel-foot">
               <span>
@@ -2249,17 +2141,26 @@ export function SitesPage({
     enabled: true,
     lastSyncAt: "",
     lastSyncStatus: "never",
+    color: "",
+    tokenCheckedAt: "",
+    tokenCheckStatus: "",
+    hasSyncToken: false,
   });
   const [syncingId, setSyncingId] = useState("");
+  const editing = sites.some((s) => s.id === draft.id);
+  // Colours other sites already wear (hint in the picker); a new site gets the
+  // first free one, as the server would assign it.
+  const usedBy = Object.fromEntries(sites.filter((s) => s.id !== draft.id && s.color).map((s) => [s.color.toUpperCase(), s.name]));
+  const draftColor = draft.color || (editing ? siteColorOf(sites, draft.id) : defaultSiteColor(sites.map((s) => s.color)));
 
   async function save(e: FormEvent) {
     e.preventDefault();
     try {
       if (isNative) {
-        await SaveSite(draft as never);
+        await SaveSite({ ...draft, color: draftColor } as never);
         await reload();
       }
-      setDraft({ ...draft, id: "", name: "", address: "", syncEndpoint: "", syncToken: "" });
+      setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", syncEndpoint: "", syncToken: "", color: "" });
       notify(`Site ${draft.id} enregistré.`);
     } catch (err) {
       notify(friendlyError(err));
@@ -2314,12 +2215,14 @@ export function SitesPage({
             </div>
           </div>
           {sites.map((s) => (
-            <div className="user-row" key={s.id}>
-              <b className="avatar large">{s.id.slice(0, 2)}</b>
+            <div className="user-row site-row" key={s.id} style={siteStyle(siteColorOf(sites, s.id))}>
+              <b className="avatar large site-avatar">{s.id.slice(0, 2)}</b>
               <span>
                 <strong>{s.name} {s.isLocal && <em>Local</em>}</strong>
                 <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || "Local uniquement"}</small>
                 <small>Synchro : {siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
+                {/* The Sites page is only in the admin menu; the backend re-checks admin + site scope. */}
+                {!s.isLocal && <SiteSyncToken site={s} isAdmin onChanged={reload} />}
               </span>
               {!s.isLocal && s.syncEndpoint && (
                 <button
@@ -2330,6 +2233,14 @@ export function SitesPage({
                   {syncingId === s.id ? "Synchro…" : "Synchroniser"}
                 </button>
               )}
+              <SiteSetupButton siteId={s.id} siteName={s.name} onSaved={reload} />
+              <button
+                className="button secondary small"
+                onClick={() => setDraft({ ...s, syncToken: "", color: siteColorOf(sites, s.id) })}
+                aria-label={`Modifier ${s.name}`}
+              >
+                Modifier
+              </button>
               {!s.isLocal && s.id !== "SITE-01" && (
                 <button className="icon-button" onClick={() => remove(s.id)} aria-label={`Supprimer ${s.name}`}>
                   <Icon name="trash" />
@@ -2339,7 +2250,7 @@ export function SitesPage({
           ))}
         </section>
         <form className="panel invite-card pm-side-form" onSubmit={save}>
-          <span className="eyebrow">NOUVEAU SITE</span>
+          <span className="eyebrow">{editing ? `MODIFIER ${draft.id}` : "NOUVEAU SITE"}</span>
           <h2>Ajouter / modifier un site</h2>
           <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
           <TextField label="Nom du site" value={draft.name} set={(name) => setDraft({ ...draft, name })} placeholder="Odyssée Park (Artus)" />
@@ -2351,6 +2262,7 @@ export function SitesPage({
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
             Passer par le tunnel WireGuard
           </label>
+          <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
           <button className="button primary wide">Enregistrer le site</button>
         </form>
       </div>
@@ -2698,6 +2610,8 @@ function AttendancePage({
   isAdmin: boolean;
   notify: (value: string) => void;
 }) {
+  // Punches carry the employee, not the site: colour journal rows by the employee's site.
+  const siteOfEmployee = useMemo(() => new Map(employees.map((e) => [e.id, e.siteId || "SITE-01"])), [employees]);
   const now = new Date(),
     month = activePeriod || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
     lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate(),
@@ -3322,7 +3236,7 @@ function AttendancePage({
                   const punch = page.items[index];
                   return (
                     <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
-                      <td><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || "Non rattaché"}</small></span></td>
+                      <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || "Non rattaché"}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
                       <td>{new Date(punch.occurredAt).toLocaleString("fr-MA")}</td>
                       <td><em className="badge neutral">{punch.direction === "entry" ? "Entrée" : punch.direction === "exit" ? "Sortie" : "À qualifier"}</em></td>
                       <td>{verificationLabel(punch.verification)}</td>
@@ -3342,7 +3256,7 @@ function AttendancePage({
                   const row = dailyRows[index];
                   return (
                     <tr key={`${row.items[0].employeeId}-${row.items[0].occurredAt.slice(0, 10)}`} {...rowProps}>
-                      <td><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || "Non rattaché"}</small></span></td>
+                      <td className="site-framed" style={row.items[0].employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(row.items[0].employeeId))) : undefined}><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || "Non rattaché"}</small></span></td>
                       <td>{row.items[0].occurredAt.slice(0, 10)}</td>
                       <td>{row.items.find((item) => item.direction !== "exit")?.occurredAt.slice(11, 16) || "—"}</td>
                       <td>{[...row.items].reverse().find((item) => item.direction === "exit")?.occurredAt.slice(11, 16) || "—"}</td>
@@ -3507,8 +3421,9 @@ function AttendancePage({
           onRowsChange={setNavetteRows}
           month={month}
           siteId={activeSiteId}
-          siteLabel={activeSiteId === "ALL" ? `Tous les sites (${sites.length})` : activeSiteId}
+          siteLabel={activeSiteId === "ALL" ? `Tous les sites (${sites.length})` : sites.find((s) => s.id === activeSiteId)?.name || activeSiteId}
           notify={notify}
+          sites={sites}
         />
       )}
 
@@ -5135,6 +5050,7 @@ function CNSSWorkbench({
             Un seul fichier à choisir : le préétabli CNSS du mois. Les données
             de paie viennent de la période enregistrée.
           </p>
+          <HelpTip topic="cnss" />
         </div>
         <span
           className={`bds-status ${readiness.canGenerate ? "ready" : "blocked"}`}

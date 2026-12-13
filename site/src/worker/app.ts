@@ -20,6 +20,14 @@ export const SECURITY_TXT = [
   "",
 ].join("\n");
 
+// Explicit media types for feeds and machine-readable files.
+const CONTENT_TYPES: Record<string, string> = {
+  "/articles/feed.xml": "application/rss+xml; charset=utf-8",
+  "/articles/atom.xml": "application/atom+xml; charset=utf-8",
+  "/llms.txt": "text/markdown; charset=utf-8",
+  "/llms-full.txt": "text/plain; charset=utf-8",
+};
+
 // Pages that no longer exist, permanently redirected.
 const REDIRECTS: Record<string, string> = {
   "/tarifs": "/contact/",
@@ -63,7 +71,12 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     return withSecurityHeaders(res, { cache: "public, max-age=86400" });
   }
 
-  const asset = await env.ASSETS.fetch(request);
+  let asset = await env.ASSETS.fetch(request);
+  const forcedType = CONTENT_TYPES[url.pathname] ?? (url.pathname.endsWith(".xml") ? "application/xml; charset=utf-8" : url.pathname.endsWith(".txt") ? "text/plain; charset=utf-8" : null);
+  if (forcedType && asset.status === 200) {
+    asset = new Response(asset.body, asset);
+    asset.headers.set("Content-Type", forcedType);
+  }
   const type = asset.headers.get("content-type");
   const isContact = url.pathname === "/contact/" && asset.status === 200;
   const cache = asset.status === 200 ? cacheControlFor(url.pathname, type) : "no-store";

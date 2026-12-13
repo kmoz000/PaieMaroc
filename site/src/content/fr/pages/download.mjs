@@ -9,7 +9,7 @@ export default function download(ctx) {
   <div class="wrap">
     <nav class="breadcrumb" aria-label="Fil d’Ariane"><a href="/">Accueil</a> › Télécharger</nav>
     <h1>Télécharger Radex Paie &amp; RH</h1>
-    <p class="lead">Version ${h(ctx.latestVersion)} pour Windows, macOS et Linux. Vos données restent sur votre poste.</p>
+    <p class="lead">Version ${h(ctx.latestVersion)} pour Windows, macOS et Linux. Gratuit ; vos données restent sur votre poste.</p>
     <p class="small muted" data-os-hint hidden>Nous avons mis en avant la version adaptée à votre système.</p>
   </div>
 </header>
@@ -117,7 +117,7 @@ sha256sum -c --ignore-missing ${f.checksums}</code></pre>
   <div class="narrow">
     <h2 id="it">Déploiement silencieux (services informatiques)</h2>
     <p>Les noms de fichiers de <code>latest/</code> sont stables (cache de 5 minutes). Importez d’abord le certificat (voir ci-dessus) sur chaque poste, en contexte système.</p>
-    <h3>MSIX — recommandé en parc géré</h3>
+    <h3 id="msix">MSIX — recommandé en parc géré</h3>
     <p>Windows vérifie les mises à jour à chaque lancement et toutes les 8 h, sans invite.</p>
 <pre><code># Utilisateur courant, avec mises à jour automatiques
 Add-AppxPackage -AppInstallerFile ${downloadUrl("appinstaller")}
@@ -125,7 +125,7 @@ Add-AppxPackage -AppInstallerFile ${downloadUrl("appinstaller")}
 Add-AppxProvisionedPackage -Online -PackagePath .\\${f.msix} -SkipLicense
 # Désinstallation (les données sont conservées)
 Get-AppxPackage ${DOWNLOADS.msixIdentity} | Remove-AppxPackage
-# Retirer l’ancien paquet PaieMaroc une fois le nouveau installé
+# Retirer le paquet d’avant le changement de nom, une fois le nouveau installé
 Get-AppxPackage ${DOWNLOADS.legacyMsixIdentity} | Remove-AppxPackage</code></pre>
     <p class="small muted">Un paquet provisionné depuis le fichier <code>.msix</code> ne suit pas l’<code>.appinstaller</code> : redéployez chaque version, ou exécutez <code>Add-AppxPackage -AppInstallerFile …</code> par utilisateur. Intune : importez le certificat par un script de plateforme (<code>certutil -addstore TrustedPeople ${f.certificate}</code>, contexte système), puis publiez le MSIX comme application métier (LOB).</p>
     <h3>Installateur .exe — par utilisateur, sans droits administrateur</h3>
@@ -144,7 +144,7 @@ ${f.windowsSetup} /S /D=C:\\Users\\Public\\RadexPaieRH
     path: "/telecharger/",
     title: "Télécharger pour Windows, macOS et Linux",
     description:
-      "Téléchargez Radex Paie & RH : MSIX et installateur Windows, DMG macOS universel, paquet Debian. Certificat, empreintes SHA-256, configuration requise et déploiement silencieux.",
+      "Téléchargez Radex Paie & RH gratuitement : MSIX et installateur Windows, DMG macOS, paquet Debian. Certificat, SHA-256 et déploiement silencieux.",
     body,
     priority: "0.9",
   };

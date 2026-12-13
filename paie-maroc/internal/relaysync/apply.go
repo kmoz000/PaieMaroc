@@ -95,6 +95,9 @@ type SiteData struct {
 	CNSSAffiliate string `json:"cnssAffiliate"`
 	RIB           string `json:"rib"`
 	Enabled       bool   `json:"enabled"`
+	// Color is the site frame colour. Older clients neither send nor read it
+	// (unknown JSON fields are ignored); empty or unknown keeps the local one.
+	Color string `json:"color,omitempty"`
 }
 
 // EmployeeDelete is the data of employee.delete.
@@ -182,6 +185,9 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		}
 		site.Name, site.Address, site.CNSSAffiliate, site.RIB, site.Enabled = data.Name, data.Address, data.CNSSAffiliate, data.RIB, data.Enabled
 		site.SyncToken = "" // keep the stored token
+		if store.ValidSiteColor(data.Color) {
+			site.Color = data.Color
+		}
 		_, err = target.SaveSite(ctx, site)
 		return err
 	case KindEmployeeSave:

@@ -1467,6 +1467,22 @@ export namespace main {
 	        this.path = source["path"];
 	    }
 	}
+	export class SiteTokenCheck {
+	    status: string;
+	    message: string;
+	    checkedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SiteTokenCheck(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.message = source["message"];
+	        this.checkedAt = source["checkedAt"];
+	    }
+	}
 	export class UpgradeBackupNotice {
 	    version: string;
 	    fromVersion: string;
@@ -2658,6 +2674,118 @@ export namespace store {
 	    }
 	}
 	
+	export class SetupChecklist {
+	    confirmed: string[];
+	    dismissed: boolean;
+	    facts: SetupFacts;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupChecklist(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.confirmed = source["confirmed"];
+	        this.dismissed = source["dismissed"];
+	        this.facts = this.convertValues(source["facts"], SetupFacts);
+	    }
+
+	convertValues(a: any, classs: any, asMap: boolean = false): any {
+	    if (!a) {
+	        return a;
+	    }
+	    if (a.slice && a.map) {
+	        return (a as any[]).map(elem => this.convertValues(elem, classs));
+	    } else if ("object" === typeof a) {
+	        if (asMap) {
+	            for (const key of Object.keys(a)) {
+	                a[key] = new classs(a[key]);
+	            }
+	            return a;
+	        }
+	        return new classs(a);
+	    }
+	    return a;
+	}
+	}
+	export class SetupFacts {
+	    companyMissing: string[];
+	    hasLogo: boolean;
+	    sageMapped: boolean;
+	    sites: SetupSiteFacts[];
+	    nonAdminUsers: number;
+	    employees: number;
+	    periods: number;
+	    devices: number;
+	    relayConfigured: boolean;
+	    relayDailyBackup: boolean;
+	    relayLastBackupAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupFacts(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.companyMissing = source["companyMissing"];
+	        this.hasLogo = source["hasLogo"];
+	        this.sageMapped = source["sageMapped"];
+	        this.sites = this.convertValues(source["sites"], SetupSiteFacts);
+	        this.nonAdminUsers = source["nonAdminUsers"];
+	        this.employees = source["employees"];
+	        this.periods = source["periods"];
+	        this.devices = source["devices"];
+	        this.relayConfigured = source["relayConfigured"];
+	        this.relayDailyBackup = source["relayDailyBackup"];
+	        this.relayLastBackupAt = source["relayLastBackupAt"];
+	    }
+
+	convertValues(a: any, classs: any, asMap: boolean = false): any {
+	    if (!a) {
+	        return a;
+	    }
+	    if (a.slice && a.map) {
+	        return (a as any[]).map(elem => this.convertValues(elem, classs));
+	    } else if ("object" === typeof a) {
+	        if (asMap) {
+	            for (const key of Object.keys(a)) {
+	                a[key] = new classs(a[key]);
+	            }
+	            return a;
+	        }
+	        return new classs(a);
+	    }
+	    return a;
+	}
+	}
+	export class SetupSiteFacts {
+	    id: string;
+	    name: string;
+	    color: string;
+	    isLocal: boolean;
+	    hasCnssAffiliate: boolean;
+	    hasRib: boolean;
+	    hasSyncEndpoint: boolean;
+	    hasSyncToken: boolean;
+	    employees: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupSiteFacts(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.color = source["color"];
+	        this.isLocal = source["isLocal"];
+	        this.hasCnssAffiliate = source["hasCnssAffiliate"];
+	        this.hasRib = source["hasRib"];
+	        this.hasSyncEndpoint = source["hasSyncEndpoint"];
+	        this.hasSyncToken = source["hasSyncToken"];
+	        this.employees = source["employees"];
+	    }
+	}
 	export class Site {
 	    id: string;
 	    name: string;
@@ -2671,6 +2799,10 @@ export namespace store {
 	    enabled: boolean;
 	    lastSyncAt: string;
 	    lastSyncStatus: string;
+	    color: string;
+	    tokenCheckedAt: string;
+	    tokenCheckStatus: string;
+	    hasSyncToken: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Site(source);
@@ -2690,6 +2822,10 @@ export namespace store {
 	        this.enabled = source["enabled"];
 	        this.lastSyncAt = source["lastSyncAt"];
 	        this.lastSyncStatus = source["lastSyncStatus"];
+	        this.color = source["color"];
+	        this.tokenCheckedAt = source["tokenCheckedAt"];
+	        this.tokenCheckStatus = source["tokenCheckStatus"];
+	        this.hasSyncToken = source["hasSyncToken"];
 	    }
 	}
 	export class SyncSnapshot {

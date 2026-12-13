@@ -11,6 +11,7 @@ import {
 import { Input, Select, Toggle } from "./form-controls";
 import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./letterhead-settings";
 import type { Letterhead } from "./letterhead-settings";
+import { HelpTip } from "./guide/help-tip";
 
 export type SageAccount = { account: string; tiers: string };
 export type SageConfig = {
@@ -289,6 +290,7 @@ export default function CompanySettingsPage({
         <header>
           <h2>Comptabilité Sage 100 i7</h2>
           <p>Paramètres de l’écriture de paie exportée (journal OD de salaires).</p>
+          <HelpTip topic="sage" />
         </header>
         <div className="settings-body">
           <fieldset disabled={ro} className="settings-grid">

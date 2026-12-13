@@ -1,9 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import {
+
+const relayJoin = vi.hoisted(() => vi.fn());
+const issueToken = vi.hoisted(() => vi.fn());
+vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  RelayJoin: relayJoin,
+  RelayIssueJoinToken: issueToken,
+}));
+
+const {
   canManageBackups, contactURL, describeRelayState, formatBytes, parseSites, RelayAdmissionSection, RelayBackupSectionView,
-  RelayMembersSection, RelayResetSection, sitesLabel, type RelayMember, type RelayStatusInfo,
-} from "./relay-sync";
+  RelayInviteSection, RelayMembersSection, RelayResetSection, RelaySetupSection, sitesLabel,
+} = await import("./relay-sync");
+import type { RelayMember, RelayStatusInfo } from "./relay-sync";
 
 describe("relay sync helpers", () => {
   it("labels engine states in French", () => {
@@ -117,5 +127,70 @@ describe("admission policy and reset", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("2 modification(s)");
     fireEvent.click(screen.getByText("Réinitialiser"));
     expect(onReset).toHaveBeenCalled();
+  });
+});
+
+function b64url(raw: Uint8Array | string): string {
+  const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
+  let binary = "";
+  bytes.forEach((b) => (binary += String.fromCharCode(b)));
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const validJoinToken = "paie1." + b64url(JSON.stringify({
+  u: "https://relay.radex.ma", r: "r".repeat(32), t: b64url(new Uint8Array(16).fill(7)),
+  s: b64url(new Uint8Array(32).fill(8)), m: b64url(new Uint8Array(32).fill(9)),
+}));
+
+describe("join token sharing and checks", () => {
+  it("refuses a malformed join token inline without calling the backend", async () => {
+    const run = vi.fn(async (_name: string, action: () => Promise<string | void>) => { await action(); });
+    render(<RelaySetupSection status={baseStatus} busy="" run={run} />);
+    const area = screen.getByLabelText("Jeton d'invitation");
+    fireEvent.change(area, { target: { value: "paie2.abcdef" } });
+    fireEvent.click(screen.getByText("Rejoindre"));
+    expect(screen.getByRole("alert")).toHaveTextContent("commencer par « paie1. »");
+    expect(run).not.toHaveBeenCalled();
+    expect(relayJoin).not.toHaveBeenCalled();
+
+    fireEvent.change(area, { target: { value: validJoinToken } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByText("Rejoindre"));
+    await waitFor(() => expect(relayJoin).toHaveBeenCalledWith({ token: validJoinToken, instanceLabel: "" }));
+  });
+
+  it("copies the issued token and prepares the e-mail with uses, expiry and a deletion warning", async () => {
+    const expiresAt = Date.UTC(2026, 11, 16, 10, 0, 0);
+    issueToken.mockResolvedValue({ token: validJoinToken, role: "paie", sites: "*", maxUses: 3, expiresAt });
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const open = vi.fn();
+    (window as unknown as { runtime: unknown }).runtime = { BrowserOpenURL: open };
+    try {
+      render(<RelayInviteSection status={{ ...baseStatus, roomLabel: "Atlas & Fils" }} />);
+      fireEvent.click(screen.getByText("Générer un jeton"));
+      expect(await screen.findByText(validJoinToken)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("Copier"));
+      expect(await screen.findByText("Jeton copié dans le presse-papiers.")).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith(validJoinToken);
+
+      fireEvent.click(screen.getByText("Envoyer par e-mail"));
+      expect(open).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText("E-mail du destinataire"), { target: { value: "tanger@atlas.ma" } });
+      fireEvent.click(screen.getByText("Envoyer par e-mail"));
+      const href = open.mock.calls[0][0] as string;
+      expect(href.startsWith("mailto:tanger@atlas.ma?subject=")).toBe(true);
+      expect(href).not.toContain("+");
+      const url = new URL(href);
+      expect(url.searchParams.get("subject")).toContain("« Atlas & Fils »");
+      const body = url.searchParams.get("body") || "";
+      expect(body).toContain(validJoinToken);
+      expect(body).toContain("3 utilisation(s) au plus");
+      expect(body).toContain(new Date(expiresAt).toLocaleString("fr-MA"));
+      expect(body).toMatch(/supprimez cet e-mail/);
+    } finally {
+      delete (window as unknown as { runtime?: unknown }).runtime;
+    }
   });
 });

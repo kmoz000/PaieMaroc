@@ -641,5 +641,5 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 }
 
 func siteData(site store.Site) relaysync.SiteData {
-	return relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled}
+	return relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled, Color: site.Color}
 }

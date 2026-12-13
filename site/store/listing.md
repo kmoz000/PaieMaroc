@@ -27,7 +27,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **Description** (≤ 10 000 chars):
 
-> Radex Paie & RH (anciennement PaieMaroc) est un logiciel de bureau, en français, conçu pour les responsables RH et paie au Maroc. Il calcule et contrôle la paie, prépare vos déclarations CNSS et vos remises bancaires, et conserve toutes vos données dans une base PostgreSQL locale : vos données de paie ne quittent jamais vos postes en clair (la synchronisation multi-sites optionnelle ne transporte que des copies chiffrées de bout en bout).
+> Radex Paie & RH est un logiciel de bureau, en français, conçu pour les responsables RH et paie au Maroc. Il calcule et contrôle la paie, prépare vos déclarations CNSS et vos remises bancaires, et conserve toutes vos données dans une base PostgreSQL locale : vos données de paie ne quittent jamais vos postes en clair (la synchronisation multi-sites optionnelle ne transporte que des copies chiffrées de bout en bout).
 >
 > PAIE CONFORME 2026
 > • CNSS (4,48 % / 8,98 %, plafond 6 000 MAD), AMO (2,26 % / 4,11 %), allocations familiales, TFP, CIMR, mutuelle.
@@ -55,7 +55,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **What's new in this version** (≤ 1 500 chars):
 
-> PaieMaroc devient Radex Paie & RH : nouveau nom et nouvelle icône. Vos données, votre base et vos réglages sont repris automatiquement. Cette version comprend aussi la synchronisation multi-sites chiffrée de bout en bout, les sauvegardes chiffrées, un démarrage plus rapide et des contrôles renforcés à l’import CSV (clés CNSS).
+> L’application devient Radex Paie & RH : nouveau nom et nouvelle icône. Vos données, votre base et vos réglages sont repris automatiquement. Cette version comprend aussi la synchronisation multi-sites chiffrée de bout en bout, les sauvegardes chiffrées, un démarrage plus rapide et des contrôles renforcés à l’import CSV (clés CNSS).
 
 **Product features** (≤ 20, ≤ 200 chars each):
 
@@ -100,7 +100,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 **Support contact info:** `https://paie.radex.ma/support` (or `karim@radex.ma`)
 
 **Screenshot captions** (≤ 200 chars, see §4): use the `store.fr` texts in
-`site/config/shots.mjs`, in file order.
+`site/config/screens.mjs`, in file order.
 
 ---
 
@@ -114,7 +114,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **Description:**
 
-> Radex Paie & RH (formerly PaieMaroc) is a French-language desktop application for HR and payroll teams in Morocco. It calculates and checks payroll, prepares CNSS filings and bank transfer files, and keeps all data in a local PostgreSQL database: payroll data never leaves your PCs in readable form (the optional multi-site sync only carries end-to-end encrypted copies).
+> Radex Paie & RH is a French-language desktop application for HR and payroll teams in Morocco. It calculates and checks payroll, prepares CNSS filings and bank transfer files, and keeps all data in a local PostgreSQL database: payroll data never leaves your PCs in readable form (the optional multi-site sync only carries end-to-end encrypted copies).
 >
 > 2026-COMPLIANT PAYROLL
 > • CNSS (4.48% / 8.98%, MAD 6,000 ceiling), AMO (2.26% / 4.11%), family allowances, vocational training tax, CIMR, health insurance.
@@ -142,7 +142,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **What's new:**
 
-> PaieMaroc is now Radex Paie & RH: new name and icon. Your data, database and settings are migrated automatically. This version also brings end-to-end encrypted multi-site sync, encrypted backups, faster startup and stricter CSV import checks (CNSS keys).
+> The app is now Radex Paie & RH: new name and icon. Your data, database and settings are migrated automatically. This version also brings end-to-end encrypted multi-site sync, encrypted backups, faster startup and stricter CSV import checks (CNSS keys).
 
 **Product features:**
 
@@ -171,7 +171,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 
 **Copyright:** `© 2026 Radex. All rights reserved. Radex Paie & RH is a trademark of Radex.`
 
-**Screenshot captions:** the `store.en` texts in `site/config/shots.mjs`.
+**Screenshot captions:** the `store.en` texts in `site/config/screens.mjs`.
 
 ---
 
@@ -213,7 +213,7 @@ Expected rating: **IARC 3+ / PEGI 3 / ESRB Everyone**.
 
 | File | Size | Use |
 |---|---|---|
-| `screenshots/01-overview-1920x1080.png` … `08-sites-1920x1080.png` (07-templates is 1366×768) | 1920×1080 (7) and 1366×768 (1), 16:9 PNG, < 1 MB each | **Desktop screenshots** (required: 1 minimum, 10 maximum; ≥ 1366×768; PNG; ≤ 50 MB) |
+| `screenshots/01-overview-1920x1080.png` … `08-sites-1920x1080.png` | 1920×1080 (8), 16:9 PNG, < 1 MB each | **Desktop screenshots** (required: 1 minimum, 10 maximum; ≥ 1366×768; PNG; ≤ 50 MB) |
 | `logos/app-tile-icon-300x300.png` | 300×300 | **1:1 App tile icon** (Store logos) |
 | `logos/box-art-1080x1080.png`, `logos/box-art-2160x2160.png` | 1:1 | **1:1 Box art** (recommended for Windows 10/11 display) |
 | `logos/poster-art-720x1080.png`, `logos/poster-art-1440x2160.png` | 2:3 | **2:3 Poster art** (Windows 10/11 and Xbox; recommended) |
@@ -222,11 +222,9 @@ Regenerate: `npm run images` (all) or `node scripts/images.mjs --only store|bran
 Source icon: `site/src/static/assets/brand/icon.svg` (copied from
 `paie-maroc/build/branding/appicon.svg`).
 
-> **Before submitting:** the screenshots were captured before the rebrand and
-> still show « PaieMaroc » in the title bar. Re-capture them once the app shows
-> « Radex Paie & RH » (same file names, see `site/config/shots.mjs`) and run
-> `npm run images` — a name mismatch between listing and screenshots is a
-> certification risk.
+Screenshots come from `make e2e SPEC=screens` (paie-maroc/e2e/specs/90-screens,
+demo data, « Radex Paie & RH » branding): run it with
+`E2E_SHOTS_DIR=<dir>`, then `npm run images -- --shots <dir>`.
 
 ### Package images (inside the MSIX, not uploaded separately)
 

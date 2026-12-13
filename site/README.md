@@ -15,7 +15,8 @@ contact form (`POST /api/contact`).
 
 ```
 config/site.mjs        identity, URLs, download file names (one constant), legal identity fields (null = omitted)
-config/shots.mjs       screenshot manifest (source captures, alt text, Store captions)
+config/screens.mjs     screens manifest: captures, alt/captions, Store captions, hotspots (x/y %), explorer tabs
+config/bots.mjs        crawler policy (single source of /robots.txt and /bots.txt)
 src/content/fr/        strings, pages (JS templates), FAQ, changelog, legal/*.md
 ../paie-maroc/THIRD_PARTY_NOTICES.md  rendered at build time as /licences-tiers/ (build fails if missing)
 src/templates/         layout + helpers (escaping, responsive screenshots, icons)
@@ -23,11 +24,28 @@ src/static/            copied to dist/: CSS, JS (theme, site, contact), brand ic
 src/worker/            Worker: index.ts (entry, default export only), app.ts (routing, assets, security.txt), headers.ts, contact.ts
 scripts/build.mjs      build → dist/ (fingerprints CSS/JS, sitemap, robots, manifest, CSP guard)
 scripts/images.mjs     screenshots → AVIF/WebP/PNG, favicons, OG image, Store logos & screenshots
-scripts/check-links.mjs  internal link + anchor checker over dist/, lists external URLs
+scripts/check-links.mjs  internal link + anchor checker over dist/ (HTML, XML, TXT), lists external URLs
+scripts/verify.mjs     XML well-formedness, JSON-LD, unique titles/descriptions/canonicals, OG images, home budget
+scripts/lib/og.mjs     per-page OpenGraph images (1200×630 JPEG, cached in src/static/assets/og/ with a manifest)
+scripts/lib/seo-files.mjs  sitemaps (index + pages/articles/images), RSS/Atom, products.xml, robots/bots/llms
 scripts/review.mjs     Playwright screenshots (1366/390, light/dark) + page weight → $TMPDIR/site-review
 test/worker.test.ts    vitest in workerd (@cloudflare/vitest-plugin, as in relay/)
 store/                 Microsoft Store kit: listing.md, screenshots/, logos/
 ```
+
+## Content, SEO and machine-readable files
+
+- Articles: `src/content/fr/articles/<slug>.md` (front matter: title, description, slug, date, updated,
+  author, category, readingMinutes). Figures must come from the app (rules MA-2026.2). Feeds:
+  `/articles/feed.xml` (RSS) and `/articles/atom.xml`.
+- New screenshots: drop captures, update `config/screens.mjs` (hotspot x/y in %), `npm run images`, `npm run build`.
+- OpenGraph images are rendered by the build only for new/changed pages (needs playwright-core's
+  headless Chromium locally); the cached JPEGs are committed so CI needs no browser.
+- `/sitemap.xml` is an index of `sitemap-pages.xml`, `sitemap-articles.xml`, `sitemap-images.xml`;
+  `/products.xml` is a Google-style product feed (one free item per platform); `/robots.txt` and
+  `/bots.txt` come from `config/bots.mjs`; `/llms.txt` and `/llms-full.txt` are generated from the pages.
+- `/tarifs/` → 301 `/contact/` (Worker). Positioning: free; Sage mentions are nominative with the
+  disclaimer in `SAGE_DISCLAIMER` (config/site.mjs), shown in the footer and on the comparison page.
 
 ## Commands
 
@@ -43,9 +61,10 @@ npm run review         # with `npm run dev` running: screenshots in $TMPDIR/site
 npm run images         # regenerate images (needs magick, cwebp, avifenc, headless Chromium)
 ```
 
-`npm run images -- --shots <dir>` reads captures from `<dir>/after/` (and
-`<dir>/after2/` for the template editor), named
-`<capture>--1366x768-light.png`, `--1920x1080-dark.png`, etc. The generated
+`npm run images -- --shots <dir>` reads captures from `<dir>/after/`, named
+`<capture>--1366x768-light.png`, `--1920x1080-dark.png`, etc. They come from
+the app's e2e suite: `E2E_SHOTS_DIR=<dir> make e2e SPEC=screens` in
+`paie-maroc/` (demo data, both sizes and themes). The generated
 images are committed (`src/static/assets/img`, `store/`), so a normal build
 does not need ImageMagick.
 

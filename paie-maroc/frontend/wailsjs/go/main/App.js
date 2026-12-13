@@ -118,6 +118,10 @@ export function GeneratePointerWireGuardIdentity() {
   return window['go']['main']['App']['GeneratePointerWireGuardIdentity']();
 }
 
+export function GenerateSiteSyncToken(arg1) {
+  return window['go']['main']['App']['GenerateSiteSyncToken'](arg1);
+}
+
 export function GetAnnualSummary(arg1) {
   return window['go']['main']['App']['GetAnnualSummary'](arg1);
 }
@@ -160,6 +164,10 @@ export function GetPointerConnectivity() {
 
 export function GetPrinterState() {
   return window['go']['main']['App']['GetPrinterState']();
+}
+
+export function GetSetupChecklist() {
+  return window['go']['main']['App']['GetSetupChecklist']();
 }
 
 export function GetSystemPermissions() {
@@ -478,6 +486,10 @@ export function SavePointerConnectivity(arg1) {
   return window['go']['main']['App']['SavePointerConnectivity'](arg1);
 }
 
+export function SaveSetupChecklist(arg1) {
+  return window['go']['main']['App']['SaveSetupChecklist'](arg1);
+}
+
 export function SaveSignatureTemplate(arg1) {
   return window['go']['main']['App']['SaveSignatureTemplate'](arg1);
 }
@@ -536,4 +548,8 @@ export function TestPointerWireGuard(arg1) {
 
 export function ValidatePayroll(arg1) {
   return window['go']['main']['App']['ValidatePayroll'](arg1);
+}
+
+export function VerifySiteSyncToken(arg1, arg2) {
+  return window['go']['main']['App']['VerifySiteSyncToken'](arg1, arg2);
 }

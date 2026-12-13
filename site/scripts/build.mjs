@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Builds the static site into dist/: copies src/static, fingerprints CSS/JS,
-// renders the pages (JS templates + Markdown legal pages), and writes
-// sitemap.xml, robots.txt and site.webmanifest. No framework, one dependency (marked).
+// Builds the static site into dist/: copies src/static, fingerprints CSS/JS
+// (with generated hotspot positions), renders the pages (JS templates,
+// Markdown legal pages and articles), per-page OpenGraph images, sitemaps,
+// feeds, product feed, robots.txt / bots.txt / llms.txt and site.webmanifest.
 
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -13,10 +14,14 @@ import { LATEST_VERSION } from "../src/content/fr/changelog.mjs";
 import download from "../src/content/fr/pages/download.mjs";
 import features from "../src/content/fr/pages/features.mjs";
 import home from "../src/content/fr/pages/home.mjs";
+import { articlePage, articlesIndex, loadArticles } from "../src/content/fr/pages/articles.mjs";
+import sage from "../src/content/fr/pages/sage.mjs";
+import { ensureOgImages, ogSlug } from "./lib/og.mjs";
+import { botsTxt, feeds, llmsFullTxt, llmsTxt, productFeed, robotsTxt, sitemaps } from "./lib/seo-files.mjs";
 import { changelog, contact, contactResult, faq, notFound, security } from "../src/content/fr/pages/misc.mjs";
 import support from "../src/content/fr/pages/support.mjs";
 import strings from "../src/content/fr/strings.mjs";
-import { h } from "../src/templates/helpers.mjs";
+import { breadcrumb, h, hotspotCss } from "../src/templates/helpers.mjs";
 import { layout } from "../src/templates/layout.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,7 +35,9 @@ if (!existsSync(path.join(dist, "assets/img/shots"))) {
   console.warn("warning: no screenshots in src/static/assets/img/shots — run `npm run images` first.");
 }
 
-// 2. Fingerprint CSS/JS (immutable caching).
+// 2. Fingerprint CSS/JS (immutable caching). Hotspot positions from
+// config/screens.mjs are appended to the stylesheet (CSP: no inline styles).
+writeFileSync(path.join(dist, "assets/site.css"), readFileSync(path.join(dist, "assets/site.css"), "utf8") + "\n/* Generated: hotspot positions (config/screens.mjs) */\n" + hotspotCss() + "\n");
 const assets = {};
 for (const [key, rel] of Object.entries({ css: "assets/site.css", theme: "assets/theme.js", site: "assets/site.js", contact: "assets/contact.js" })) {
   const file = path.join(dist, rel);
@@ -124,11 +131,16 @@ ${html}</div></div>`;
 }
 
 // 4. Pages.
-const ctx = { strings, assets, locale: "fr", year: new Date().getFullYear(), latestVersion: LATEST_VERSION };
+const articles = loadArticles(path.join(src, "content/fr/articles"), marked);
+for (const a of articles) a.ogSlug = ogSlug(a.path);
+const ctx = { strings, assets, locale: "fr", year: new Date().getFullYear(), latestVersion: LATEST_VERSION, articles };
 const legalDir = path.join(src, "content/fr/legal");
 const pages = [
   home(ctx),
   features(ctx),
+  sage(ctx),
+  articlesIndex(articles),
+  ...articles.map((a) => articlePage(a, articles)),
   download(ctx),
   support(ctx),
   faq(ctx),
@@ -142,8 +154,30 @@ const pages = [
   notFound(ctx),
 ];
 
-const problems = [];
+// Per-page OpenGraph image and an automatic BreadcrumbList where a page has none.
+const EYEBROWS = { "/": "Logiciel de paie gratuit · Maroc", "/articles/": "Articles paie & RH" };
 for (const page of pages) {
+  page.og = `/assets/og/${ogSlug(page.path)}.jpg`;
+  page.ogEyebrow ??= EYEBROWS[page.path] ?? (page.path.startsWith("/articles/") ? "Article" : "Radex Paie & RH");
+  page.jsonLd ??= [];
+  if (page.path !== "/" && !page.noindex && !page.jsonLd.some((o) => o["@type"] === "BreadcrumbList")) {
+    page.jsonLd.push(breadcrumb([[page.path, page.title]]).ld);
+  }
+}
+await ensureOgImages(
+  pages.map((p) => ({ slug: ogSlug(p.path), title: p.ogTitle ?? p.title, eyebrow: p.ogEyebrow, url: "paie.radex.ma" + (p.path === "/" || p.file ? "" : p.path) })),
+  { root, dist },
+);
+
+const problems = [];
+const seen = { title: new Map(), description: new Map(), canonical: new Map() };
+for (const page of pages) {
+  if (!page.noindex) {
+    for (const [k, v] of [["title", page.title], ["description", page.description], ["canonical", page.path]]) {
+      if (seen[k].has(v)) problems.push(`${page.path}: duplicate ${k} (also ${seen[k].get(v)})`);
+      seen[k].set(v, page.path);
+    }
+  }
   const html = layout(page, ctx);
   // No placeholder text may ever be published.
   if (/\[À COMPLÉTER|class="placeholder"|\{\{/.test(html)) problems.push(`${page.path}: placeholder text`);
@@ -159,18 +193,28 @@ if (problems.length) {
   process.exit(1);
 }
 
-// 5. SEO files.
+// 5. SEO and machine-readable files.
 const today = new Date().toISOString().slice(0, 10);
-const indexed = pages.filter((p) => p.sitemap !== false && !p.noindex);
-writeFileSync(
-  path.join(dist, "sitemap.xml"),
-  `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${indexed.map((p) => `  <url><loc>${SITE.origin}${p.path}</loc><lastmod>${today}</lastmod><priority>${p.priority ?? "0.5"}</priority></url>`).join("\n")}
-</urlset>
-`,
-);
-writeFileSync(path.join(dist, "robots.txt"), `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${SITE.origin}/sitemap.xml\n`);
+const articleMarkdown = (a) =>
+  readFileSync(path.join(src, "content/fr/articles", `${a.slug}.md`), "utf8").replace(/^---[\s\S]*?---\n/, "").replace(/ \{#[\w-]+\}$/gm, "").trim();
+const files = {
+  ...sitemaps({ pages, articles, today }),
+  ...feeds(articles),
+  "products.xml": productFeed(LATEST_VERSION),
+  "robots.txt": robotsTxt(),
+  "bots.txt": botsTxt(),
+  "llms.txt": llmsTxt({ pages, articles, version: LATEST_VERSION }),
+  "llms-full.txt": llmsFullTxt({ pages, articles, version: LATEST_VERSION, articleMarkdown }),
+};
+for (const [name, content] of Object.entries(files)) {
+  if (/\[À COMPLÉTER|\{\{/.test(content)) problems.push(`${name}: placeholder text`);
+  mkdirSync(path.dirname(path.join(dist, name)), { recursive: true });
+  writeFileSync(path.join(dist, name), content);
+}
+if (problems.length) {
+  console.error(problems.join("\n"));
+  process.exit(1);
+}
 writeFileSync(
   path.join(dist, "site.webmanifest"),
   JSON.stringify(

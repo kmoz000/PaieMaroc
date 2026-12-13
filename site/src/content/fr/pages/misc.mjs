@@ -34,7 +34,7 @@ export function faq() {
   };
   const body = `${head("FAQ", "Questions fréquentes", `${count} réponses sur l’installation, les données, la conformité, le multi-sites et l’offre.`)}
 <div class="section"><div class="narrow">
-  <nav class="toc" aria-label="Rubriques"><ol>${FAQ.map((g) => `<li><a href="#${g.id}">${h(g.title)}</a></li>`).join("")}</ol></nav>
+  <nav class="toc" aria-label="Rubriques"><ul>${FAQ.map((g) => `<li><a href="#${g.id}">${h(g.title)}</a></li>`).join("")}</ul></nav>
   ${groups}
   <p class="muted">Pas de réponse ? <a href="/contact/">Contactez-nous</a> ou consultez la page <a href="/support/">Support</a>.</p>
 </div></div>`;
@@ -177,7 +177,7 @@ export function changelog() {
   return {
     path: "/changelog/",
     title: "Nouveautés et historique des versions",
-    description: "Historique des versions de Radex Paie & RH (anciennement PaieMaroc) : nouvelles fonctionnalités, corrections et améliorations.",
+    description: "Historique des versions de Radex Paie & RH : nouvelles fonctionnalités, corrections et améliorations.",
     body,
     priority: "0.5",
   };

@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { Employee, PayItem } from "./employee-validation";
+import { HelpTip } from "./guide/help-tip";
 
 export type PayMode = "gross" | "base" | "net";
 
@@ -116,6 +117,11 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
           </button>
         ))}
       </div>
+      <div className="pay-help">
+        <HelpTip topic="ir" />
+        {mode === "base" && <HelpTip topic="seniority" />}
+        {mode === "net" && <HelpTip topic="netToGross" />}
+      </div>
       {mode === "base" && (
         <Amount label="Salaire de base mensuel (MAD)" hint="Proratisé sur 26 jours · ancienneté ajoutée automatiquement" value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
       )}
@@ -125,6 +131,7 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
       {mode !== "gross" && (
         <div className="pay-overtime">
           <span className="control-label">Heures supplémentaires du mois</span>
+          <HelpTip topic="overtime" />
           <Hours label="+25 %" value={employee.overtimeHours25} onChange={(h) => onChange({ ...employee, overtimeHours25: h })} />
           <Hours label="+50 %" value={employee.overtimeHours50} onChange={(h) => onChange({ ...employee, overtimeHours50: h })} />
           <Hours label="+100 %" value={employee.overtimeHours100} onChange={(h) => onChange({ ...employee, overtimeHours100: h })} />

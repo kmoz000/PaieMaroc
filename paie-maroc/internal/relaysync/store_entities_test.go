@@ -166,8 +166,18 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if _, err := ownerDB.SaveSite(ctx, store.Site{ID: "SITE-03", Name: "Agadir", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir", Enabled: true})
+	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir", Enabled: true, Color: "#5B3FA6"})
 	sync()
+	if site, err := twinDB.SiteByID(ctx, "SITE-03"); err != nil || site.Color != "#5B3FA6" {
+		t.Fatalf("site colour not synced: %+v %v", site, err)
+	}
+	// An older client sends no colour (and a newer one may add fields): the
+	// twin keeps its colour and ignores what it does not know.
+	enqueue(KindSiteSave, "SITE-03", json.RawMessage(`{"id":"SITE-03","name":"Agadir Port","enabled":true,"futureField":{"x":1}}`))
+	sync()
+	if site, err := twinDB.SiteByID(ctx, "SITE-03"); err != nil || site.Color != "#5B3FA6" || site.Name != "Agadir Port" {
+		t.Fatalf("old-client site save: %+v %v", site, err)
+	}
 	if err := ownerDB.DeleteSite(ctx, "SITE-03"); err != nil {
 		t.Fatal(err)
 	}

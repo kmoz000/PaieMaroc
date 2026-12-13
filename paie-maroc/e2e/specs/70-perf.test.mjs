@@ -67,7 +67,7 @@ async function coldStart(name, dataDir) {
   const launch = performance.now() - t0;
   const t1 = performance.now();
   await ui.page.getByLabel("Identifiant").fill(ADMIN.username);
-  await ui.page.getByLabel("Mot de passe").fill(ADMIN.password);
+  await ui.page.getByLabel("Mot de passe", { exact: true }).fill(ADMIN.password);
   await ui.page.getByRole("button", { name: /Continuer/ }).click();
   await ui.page.locator(DASHBOARD).first().waitFor({ timeout: 60000 });
   const login = performance.now() - t1;

@@ -783,6 +783,11 @@ func (store *Store) prepare() error {
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS site_ids TEXT NOT NULL DEFAULT '["*"]'`,
 		`ALTER TABLE attendance_devices ADD COLUMN IF NOT EXISTS transport TEXT NOT NULL DEFAULT 'lan' CHECK(transport IN ('lan', 'wireguard'))`,
 		`ALTER TABLE attendance_devices ADD COLUMN IF NOT EXISTS serial_number TEXT NOT NULL DEFAULT ''`,
+		// Per-site frame colour (curated palette, see site_colors.go) and the
+		// last result of « Vérifier le jeton » for LAN/WireGuard site sync.
+		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS token_checked_at TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS token_check_status TEXT NOT NULL DEFAULT ''`,
 		// SQLite used COLLATE NOCASE for these two unique keys.
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
