@@ -16,7 +16,10 @@ param(
   [string]$Exe = '',
   [string[]]$Scenario = @(),
   [int]$StartTimeout = 300,
-  [switch]$KeepSandbox
+  [switch]$KeepSandbox,
+  # -Reuse: keep the fresh-first-run baseline in %TEMP%\radex-e2e-cache\<exe hash>
+  # and reuse it on later runs of the same build (skips the ~2 min first run).
+  [switch]$Reuse
 )
 $ErrorActionPreference = 'Continue'
 $Scenario = @($Scenario | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
@@ -37,9 +40,11 @@ function Wanted($name) { $Scenario.Count -eq 0 -or $Scenario -contains $name }
 # ---- application under test: a staged copy with its PostgreSQL archive ----
 function Stage-App {
   $src = (Resolve-Path $(if ($Exe) { $Exe } else { $installedExe })).Path
-  $dir = Join-Path $work 'app'
+  # -Reuse keeps the staged copy outside the per-run work folder (no re-copy, no re-scan).
+  $dir = if ($Reuse) { Join-Path $env:TEMP 'radex-e2e-cache\app' } else { Join-Path $work 'app' }
   New-Item -ItemType Directory -Force (Join-Path $dir 'postgres') | Out-Null
-  Copy-Item $src (Join-Path $dir 'RadexPaieRH.exe') -Force
+  $dst = Join-Path $dir 'RadexPaieRH.exe'
+  if (-not ((Test-Path $dst) -and (Get-FileHash $dst).Hash -eq (Get-FileHash $src).Hash)) { Copy-Item $src $dst -Force }
   $archive = Get-ChildItem -Path (Split-Path $src), $inst -Recurse -Filter $archiveName -ErrorAction SilentlyContinue | Select-Object -First 1
   if (-not $archive) { throw "archive $archiveName introuvable (installez l'application ou placez-la à côté de -Exe)" }
   if (-not (Test-Path (Join-Path $dir "postgres\$archiveName"))) { Copy-Item $archive.FullName (Join-Path $dir "postgres\$archiveName") }
@@ -123,6 +128,12 @@ if ($Phase -eq 'install') {
 if ($Phase -eq 'matrix') {
   $app = Stage-App
   # -- fresh first run (also builds the baseline used by the other scenarios)
+  $cache = Join-Path $env:TEMP ('radex-e2e-cache\' + (Get-FileHash $app).Hash.Substring(0, 12))
+  if ($Reuse -and (Test-Path (Join-Path $cache 'Local\RadexPaieRH\postgres\pg-credentials.json'))) {
+    $script:baseline = $cache
+    Use-Sandbox $cache; $baselinePort = (Creds).port; Use-Real
+    Result 'fresh-first-run' $null "cached baseline $(Split-Path $cache -Leaf)"
+  } else {
   $script:baseline = New-Sandbox 'baseline'
   $r = Selfcheck $app 'baseline'
   $acl = (& icacls.exe (PgRoot)) -join ' '
@@ -131,6 +142,16 @@ if ($Phase -eq 'matrix') {
   $baselinePort = (Creds).port
   Stop-Under $script:baseline; Use-Real
   if (-not $r.ok) { Result 'matrix' $false 'baseline failed: remaining scenarios skipped'; return }
+  if ($Reuse) {
+    Remove-Item -Recurse -Force $cache -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    Copy-Item -Recurse (Join-Path $script:baseline '*') $cache -Force
+    # The baseline's server was killed, not shut down: drop its pid file so each
+    # scenario starts from a plain stopped cluster (faults are injected explicitly).
+    Remove-Item (Join-Path $cache 'Local\RadexPaieRH\postgres\pgdata\postmaster.pid') -Force -ErrorAction SilentlyContinue
+    $script:baseline = $cache
+  }
+  }
 
   if (Wanted 'interrupted-extraction') {
     $s = New-Sandbox 'partial'; $root = PgRoot; New-Item -ItemType Directory -Force (Join-Path $root 'postgres-partial-4242\bin') | Out-Null

@@ -193,12 +193,13 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 
 func TestSaveEmployeeRejectsBadRIBKey(t *testing.T) {
 	t.Parallel()
-	employee := payroll.Employee{ID: "EMP-0001", RIB: "011780000012345678901297"}
-	if err := checkEmployeeRIBKey(employee); err == nil || !strings.HasPrefix(err.Error(), "rib:") {
+	employee := payroll.Employee{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456",
+		RIB: "011780000012345678901297", DaysWorked: 26, GrossCentimes: 800_000}
+	if err := checkEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "rib:") || !strings.Contains(err.Error(), "clé du RIB") {
 		t.Fatalf("bad RIB key error = %v", err)
 	}
 	employee.RIB = "011780000012345678901296"
-	if err := checkEmployeeRIBKey(employee); err != nil {
+	if err := checkEmployeeForSave("", employee); err != nil {
 		t.Fatalf("valid RIB rejected: %v", err)
 	}
 }

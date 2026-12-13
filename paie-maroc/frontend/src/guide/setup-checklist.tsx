@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 import { GetSetupChecklist, GetUpdateStatus, ListSites, SaveSetupChecklist, SaveSite } from "../../wailsjs/go/main/App";
 import { useGuide } from "./guide-context";
 import type { SettingsTab } from "./guide-context";
+import { checkCNSSAffiliate, checkRIB, maInputMax } from "../ma-validation";
 import type { GuidePage } from "./tours";
 
 export type SetupSiteFacts = {
@@ -383,18 +384,22 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const cleanRib = rib.replace(/\s+/g, "");
-    if (cnss && !/^\d+$/.test(cnss.trim())) return setMessage("Le n° d’affiliation CNSS ne contient que des chiffres.");
-    if (cleanRib && !/^\d{24}$/.test(cleanRib)) return setMessage("Le RIB doit contenir 24 chiffres.");
+    // Same formats as the server (ma-validation.ts ↔ store.SaveSite).
+    const affiliate = checkCNSSAffiliate(cnss);
+    const cleanRib = checkRIB(rib);
+    setCnss(affiliate.value);
+    setRib(cleanRib.value);
+    if (affiliate.error) return setMessage(affiliate.error);
+    if (cleanRib.error) return setMessage(cleanRib.error);
     if (!record) return;
     try {
       // An empty syncToken keeps the stored one (store.SaveSite).
-      await SaveSite({ ...record, cnssAffiliate: cnss.trim(), rib: cleanRib, syncToken: "" } as never);
+      await SaveSite({ ...record, cnssAffiliate: affiliate.value, rib: cleanRib.value, syncToken: "" } as never);
       setMessage("Site enregistré.");
       await load();
       await onSaved?.();
     } catch (err) {
-      setMessage(String(err));
+      setMessage(String(err).replace(/^Error:\s*/, "").replace(/^(name|address|cnssAffiliate|rib):\s*/, ""));
     }
   }
 
@@ -433,11 +438,11 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
           <div className="site-setup-fields">
             <label className="field">
               <span>N° d’affiliation CNSS du site</span>
-              <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" placeholder="6389408" />
+              <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" placeholder="6389408" maxLength={maInputMax.cnssAffiliate} />
             </label>
             <label className="field">
               <span>RIB du site (24 chiffres)</span>
-              <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" placeholder="011780000012345678901296" />
+              <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" placeholder="011780000012345678901296" maxLength={maInputMax.rib} />
             </label>
           </div>
         )}

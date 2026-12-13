@@ -3,20 +3,15 @@ package exporter
 import (
 	"fmt"
 	"math/big"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
 // RIBKey returns the 2-digit key of a Moroccan RIB from its first 22 digits
 // (code banque 3 + code ville 3 + numéro de compte 16): 97 - (n × 100 mod 97).
+// The rule lives in internal/mavalid.
 func RIBKey(first22 string) (string, error) {
-	if len(first22) != 22 {
-		return "", fmt.Errorf("RIB: 22 chiffres attendus, %d reçus", len(first22))
-	}
-	n, ok := new(big.Int).SetString(first22+"00", 10)
-	if !ok {
-		return "", fmt.Errorf("RIB non numérique")
-	}
-	mod := new(big.Int).Mod(n, big.NewInt(97)).Int64()
-	return fmt.Sprintf("%02d", 97-mod), nil
+	return mavalid.RIBKey(first22)
 }
 
 // ValidRIB reports whether a 24-digit Moroccan RIB has a correct key.
@@ -25,8 +20,8 @@ func ValidRIB(rib string) bool {
 	if len(digits) != 24 {
 		return false
 	}
-	key, err := RIBKey(digits[:22])
-	return err == nil && key == digits[22:]
+	_, err := mavalid.RIB(digits)
+	return err == nil
 }
 
 // MoroccanIBAN converts a 24-digit RIB to its 28-character IBAN (MAkk + RIB).

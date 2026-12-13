@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	xdraw "golang.org/x/image/draw"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
 // Letterhead is the company « en-tête » printed on HR documents (and on
@@ -51,7 +53,7 @@ func (l Letterhead) Validate() error {
 	if l.LogoPosition != "" && l.LogoPosition != "left" && l.LogoPosition != "center" {
 		return errors.New("position du logo invalide")
 	}
-	if l.Email != "" && !strings.Contains(l.Email, "@") {
+	if _, err := mavalid.Email(l.Email); err != nil {
 		return errors.New("adresse e-mail invalide")
 	}
 	if l.LogoPNG != "" {

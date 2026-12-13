@@ -11,6 +11,7 @@ import {
 import { PDFPages, PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
 import type { Employee } from "./employee-validation";
+import { DateField } from "./date-picker";
 import { Input, Select } from "./form-controls";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
 import { HelpTip } from "./guide/help-tip";
@@ -341,9 +342,16 @@ export default function HRDocumentsPage({
           )}
 
           <div className="hrdocs-row">
-            <Input label="Date d’émission" type="date" value={form.issueDate} set={(v) => update("issueDate", v)} error={errors.issueDate} />
+            {/* The app's JJ/MM/AAAA picker, as on every other page (not the OS date control). */}
+            <div>
+              <DateField label="Date d’émission" value={form.issueDate} set={(v) => update("issueDate", v)} />
+              {errors.issueDate && <small className="field-error">{errors.issueDate}</small>}
+            </div>
             {kind.needsExit && (
-              <Input label="Date de sortie" type="date" value={form.exitDate} set={(v) => update("exitDate", v)} error={form.exitDate ? errors.exitDate : undefined} />
+              <div>
+                <DateField label="Date de sortie" value={form.exitDate} set={(v) => update("exitDate", v)} required={false} />
+                {form.exitDate && errors.exitDate && <small className="field-error">{errors.exitDate}</small>}
+              </div>
             )}
           </div>
           <div className="hrdocs-row">

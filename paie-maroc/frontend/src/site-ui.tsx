@@ -4,6 +4,33 @@ import { SITE_COLORS, isSiteColor, siteColorOf, siteStyle } from "./site-colors"
 
 type SiteLike = { id: string; name: string; color?: string };
 
+type SiteDetails = { address: string; cnssAffiliate: string; rib: string };
+type SiteWithDetails = SiteLike & Partial<SiteDetails> & { isLocal?: boolean };
+type CompanyDetails = { address?: string; city?: string; affiliateCnss?: string; rib?: string };
+
+/** The first site (the one created at setup, SITE-01), else the local one, else the first listed. */
+export function firstSite<T extends SiteWithDetails>(sites: T[], exceptId = ""): T | undefined {
+  const others = sites.filter((s) => s.id !== exceptId);
+  return others.find((s) => s.id === "SITE-01") ?? others.find((s) => s.isLocal) ?? others[0];
+}
+
+/**
+ * « Reprendre les données du premier site »: address, CNSS affiliation and RIB
+ * of the first site; a field it leaves empty falls back to the company settings
+ * (the first site's company details). Returns null when there is nothing to copy.
+ */
+export function firstSiteDefaults(sites: SiteWithDetails[], company?: CompanyDetails | null, exceptId = ""): (SiteDetails & { from: string }) | null {
+  const source = firstSite(sites, exceptId);
+  const companyAddress = [company?.address, company?.city].map((v) => (v ?? "").trim()).filter(Boolean).join(", ");
+  const details = {
+    address: source?.address?.trim() || companyAddress,
+    cnssAffiliate: source?.cnssAffiliate?.trim() || (company?.affiliateCnss ?? "").trim(),
+    rib: source?.rib?.trim() || (company?.rib ?? "").trim(),
+  };
+  if (!details.address && !details.cnssAffiliate && !details.rib) return null;
+  return { ...details, from: source?.name || "la société" };
+}
+
 /** Coloured dot (decorative: the site name is always shown next to it). */
 export function SiteDot({ color }: { color?: string }) {
   return <i className="site-dot" style={siteStyle(color)} aria-hidden="true" />;

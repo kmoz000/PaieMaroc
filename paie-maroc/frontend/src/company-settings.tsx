@@ -9,6 +9,18 @@ import {
   SaveLetterhead,
 } from "../wailsjs/go/main/App";
 import { Input, Select, Toggle } from "./form-controls";
+import {
+  checkCNSSAffiliate,
+  checkEmail,
+  checkICE,
+  checkIF,
+  checkRC,
+  checkRIB,
+  checkTaxePro,
+  checkText,
+  maInputMax,
+  maLimits,
+} from "./ma-validation";
 import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./letterhead-settings";
 import type { Letterhead } from "./letterhead-settings";
 import { HelpTip } from "./guide/help-tip";
@@ -106,19 +118,38 @@ export const blankCompany: CompanySettings = {
   sage: blankSage,
 };
 
-const digits = (value: string) => value.replace(/\s+/g, "");
+const companyChecks = {
+  ice: checkICE,
+  if: checkIF,
+  rc: checkRC,
+  patente: checkTaxePro,
+  affiliateCnss: checkCNSSAffiliate,
+  rib: checkRIB,
+} as const;
+const companyIdentifierFields = Object.keys(companyChecks) as (keyof typeof companyChecks)[];
+
+/** Identifiers compacted as the server stores them (invalid ones left trimmed). */
+export function normalizeCompanyIdentifiers<T extends Pick<CompanySettings, keyof typeof companyChecks>>(settings: T): T {
+  const next = { ...settings };
+  for (const field of companyIdentifierFields) {
+    const result = companyChecks[field](next[field]);
+    next[field] = result.error ? next[field].trim() : result.value;
+  }
+  return next;
+}
 
 /** Returns field → message for invalid identity / Sage values (empty fields are allowed). */
 export function validateCompanySettings(settings: CompanySettings): Partial<Record<string, string>> {
   const errors: Partial<Record<string, string>> = {};
-  const ice = digits(settings.ice);
-  if (ice && !/^\d{15}$/.test(ice)) errors.ice = "L’ICE comporte exactement 15 chiffres.";
-  const rib = digits(settings.rib);
-  if (rib && !/^\d{24}$/.test(rib)) errors.rib = "Le RIB comporte exactement 24 chiffres.";
-  const cnss = digits(settings.affiliateCnss);
-  if (cnss && !/^\d{7}$/.test(cnss)) errors.affiliateCnss = "Le n° d’affiliation CNSS comporte 7 chiffres.";
-  const fiscal = digits(settings.if);
-  if (fiscal && !/^\d{1,10}$/.test(fiscal)) errors.if = "L’identifiant fiscal ne contient que des chiffres.";
+  // Identifier formats (moroccan-data-formats skill; Go: CompanySettings.Validate).
+  for (const field of companyIdentifierFields) {
+    const error = companyChecks[field](settings[field]).error;
+    if (error) errors[field] = error;
+  }
+  for (const [field, max] of [["name", 120], ["address", maLimits.address], ["city", maLimits.name], ["bankName", maLimits.name]] as const) {
+    const error = checkText(settings[field], max).error;
+    if (error) errors[field] = error;
+  }
   const journal = settings.sage.journalCode.trim();
   if (!journal) errors.journalCode = "Code journal requis.";
   else if (journal.length > 6) errors.journalCode = "6 caractères maximum.";
@@ -158,7 +189,8 @@ export default function CompanySettingsPage({
   // Never overwrite the stored letterhead (logo) when it could not be read.
   const [letterheadLoaded, setLetterheadLoaded] = useState(false);
   const errors = validateCompanySettings(settings);
-  const hasErrors = Object.keys(errors).length > 0;
+  // The letterhead is saved with the company: its e-mail blocks the save too.
+  const hasErrors = Object.keys(errors).length > 0 || (letterheadLoaded && checkEmail(letterhead.email).error !== "");
 
   useEffect(() => {
     if (!isNative()) return;
@@ -176,6 +208,12 @@ export default function CompanySettingsPage({
 
   const set = <K extends keyof CompanySettings>(key: K) => (value: CompanySettings[K]) =>
     setSettings((current) => ({ ...current, [key]: value }));
+  // Blur: compact a valid identifier ("007 780 …" → "007780…"); errors stay inline.
+  const normalizeOnBlur = (key: keyof typeof companyChecks) => () =>
+    setSettings((current) => {
+      const result = companyChecks[key](current[key]);
+      return result.error || result.value === current[key] ? current : { ...current, [key]: result.value };
+    });
   const setSage = <K extends keyof SageConfig>(key: K, value: SageConfig[K]) =>
     setSettings((current) => ({ ...current, sage: { ...current.sage, [key]: value } }));
   const setAccount = (key: AccountKey, field: keyof SageAccount, value: string) =>
@@ -205,10 +243,7 @@ export default function CompanySettingsPage({
     setSaving(true);
     try {
       const payload = {
-        ...settings,
-        ice: digits(settings.ice),
-        rib: digits(settings.rib),
-        affiliateCnss: digits(settings.affiliateCnss),
+        ...normalizeCompanyIdentifiers(settings),
         sage: { ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() },
       };
       if (isNative()) {
@@ -262,16 +297,16 @@ export default function CompanySettingsPage({
         </header>
         <div className="settings-body">
           <fieldset disabled={ro} className="settings-grid">
-            <Input label="Raison sociale" value={settings.name} set={set("name")} />
-            <Input label="Adresse" value={settings.address} set={set("address")} />
-            <Input label="Ville" value={settings.city} set={set("city")} />
-            <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={17} error={errors.ice} />
-            <Input label="Identifiant fiscal (IF)" value={settings.if} set={set("if")} inputMode="numeric" error={errors.if} />
-            <Input label="Registre de commerce (RC)" value={settings.rc} set={set("rc")} />
-            <Input label="Patente / Taxe professionnelle" value={settings.patente} set={set("patente")} />
-            <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" error={errors.affiliateCnss} />
-            <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={30} error={errors.rib} />
-            <Input label="Banque" value={settings.bankName} set={set("bankName")} />
+            <Input label="Raison sociale" value={settings.name} set={set("name")} maxLength={120} error={errors.name} />
+            <Input label="Adresse" value={settings.address} set={set("address")} maxLength={maLimits.address} error={errors.address} />
+            <Input label="Ville" value={settings.city} set={set("city")} maxLength={maLimits.name} error={errors.city} />
+            <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={maInputMax.ice} error={errors.ice} onBlur={normalizeOnBlur("ice")} />
+            <Input label="Identifiant fiscal (IF)" hint="chiffres" value={settings.if} set={set("if")} inputMode="numeric" maxLength={maInputMax.if} error={errors.if} onBlur={normalizeOnBlur("if")} />
+            <Input label="Registre de commerce (RC)" hint="n° + tribunal" value={settings.rc} set={set("rc")} maxLength={maLimits.rc} error={errors.rc} onBlur={normalizeOnBlur("rc")} />
+            <Input label="Patente / Taxe professionnelle" hint="chiffres" value={settings.patente} set={set("patente")} inputMode="numeric" maxLength={maInputMax.taxePro} error={errors.patente} onBlur={normalizeOnBlur("patente")} />
+            <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} error={errors.affiliateCnss} onBlur={normalizeOnBlur("affiliateCnss")} />
+            <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={maInputMax.rib} error={errors.rib} onBlur={normalizeOnBlur("rib")} />
+            <Input label="Banque" value={settings.bankName} set={set("bankName")} maxLength={maLimits.name} error={errors.bankName} />
             <Input label="Code participant (SIMT)" value={settings.participant} set={set("participant")} />
           </fieldset>
         </div>

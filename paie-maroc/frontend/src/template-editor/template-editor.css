@@ -805,9 +805,11 @@
   padding: 0 3px;
   margin: 0 1px;
   border-radius: 3px;
-  background: var(--green-50, #effaf3);
-  color: var(--green-700, #02522a);
-  box-shadow: inset 0 0 0 1px var(--green-200, #b8e5c8);
+  /* Light Radex greens on purpose: the A4 page stays light in the dark theme
+     (theme tokens turned these chips dark green on white paper). */
+  background: #effaf3;
+  color: #02522a;
+  box-shadow: inset 0 0 0 1px #b8e5c8;
   white-space: nowrap;
   cursor: default;
 }
@@ -828,7 +830,7 @@
 }
 .ProseMirror-selectednode.wd-chip,
 .wd-chip.ProseMirror-selectednode {
-  box-shadow: inset 0 0 0 2px var(--accent, #0d7440);
+  box-shadow: inset 0 0 0 2px #0d7440;
 }
 .wd-doc .ProseMirror-gapcursor:after {
   border-top-color: #111827;

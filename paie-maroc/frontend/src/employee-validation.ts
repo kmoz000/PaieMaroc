@@ -1,3 +1,5 @@
+import { checkCIMR, checkCNSSNumber, checkEmail, checkMutuelle, checkPhone, checkRIB, checkText, cnssCheckDigit, maLimits } from "./ma-validation";
+
 export type Employee = {
   id: string;
   firstName: string;
@@ -70,11 +72,7 @@ export const employeePatterns = {
  */
 export function validCnssKey(cnss: string): boolean {
   if (!/^[0-9]{9}$/.test(cnss)) return false;
-  if (cnss === "999999999") return true;
-  let sum = 0;
-  for (let index = 0; index < 8; index++)
-    sum += Number(cnss[index]) * (1 + (index % 2));
-  return (10 - (sum % 10)) % 10 === Number(cnss[8]);
+  return cnss === "999999999" || cnssCheckDigit(cnss);
 }
 
 export function validateEmployee(employee: Employee): EmployeeIssue[] {
@@ -97,18 +95,12 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     )
   )
     add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.");
-  if (employee.cnss !== "" && digits(employee.cnss).length !== 9)
-    add(
-      "cnss",
-      "Le numéro CNSS doit contenir exactement 9 chiffres, ou rester vide pour un nouvel entrant.",
-    );
-  else if (employee.cnss !== "" && !validCnssKey(digits(employee.cnss)))
-    add(
-      "cnss",
-      "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation.",
-    );
+  const cnss = checkCNSSNumber(employee.cnss);
+  if (cnss.error) add("cnss", cnss.error);
+  const rib = checkRIB(employee.rib);
   if (digits(employee.rib).length !== 24)
     add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.");
+  else if (rib.error) add("rib", rib.error);
   if (employee.daysWorked < 0 || employee.daysWorked > 30)
     add(
       "daysWorked",
@@ -147,6 +139,34 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     !/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate.trim())
   )
     add("hireDate", "La date d’embauche doit être au format AAAA-MM-JJ.");
+  // Optional identity fields (moroccan-data-formats skill, mirrored in Go by
+  // payroll.ValidateForSave): empty passes.
+  const optional: [keyof Employee, string | undefined, (value: string) => { error: string }][] = [
+    ["phone", employee.phone, checkPhone],
+    ["email", employee.email, checkEmail],
+    ["cimrNumber", employee.cimrNumber, checkCIMR],
+    ["mutuelleNumber", employee.mutuelleNumber, checkMutuelle],
+    ["address", employee.address, (value) => checkText(value, maLimits.address)],
+  ];
+  for (const [field, value, check] of optional) {
+    const error = check(value ?? "").error;
+    if (error) add(field, error);
+  }
+  for (const field of ["firstName", "lastName", "jobTitle"] as const) {
+    const error = checkText(employee[field] ?? "", maLimits.name).error;
+    if (error && !issues.some((issue) => issue.field === field)) add(field, error);
+  }
+  const children = employee.childrenCount ?? 0;
+  if (!Number.isInteger(children) || children < 0 || children > 20)
+    add("childrenCount", "Le nombre d’enfants doit être compris entre 0 et 20.");
+  if (
+    employee.birthDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(employee.birthDate.trim()) &&
+    employee.hireDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate.trim()) &&
+    seniorityYears(employee.birthDate.trim(), employee.hireDate.trim()) < maLimits.minWorkingAge
+  )
+    add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).");
   return issues;
 }
 

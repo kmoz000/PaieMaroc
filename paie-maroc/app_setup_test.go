@@ -52,7 +52,7 @@ func TestSetupChecklistRoundTripAndFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	company.Name, company.ICE, company.IF, company.RC = "Atlas SARL", "001234567000089", "12345678", "RC 4521"
+	company.Name, company.ICE, company.IF, company.RC = "Atlas SARL", "001234567000062", "12345678", "RC 4521"
 	company.AffiliateCNSS, company.RIB = "1773341", "011780000012345678901296"
 	if _, err := app.SaveCompanySettings(company); err != nil {
 		t.Fatal(err)

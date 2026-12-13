@@ -17,7 +17,8 @@ import {
   SaveSite,
   SaveTelemetrySettings,
 } from "../wailsjs/go/main/App";
-import { blankCompany, validateCompanySettings } from "./company-settings";
+import { blankCompany, normalizeCompanyIdentifiers, validateCompanySettings } from "./company-settings";
+import { maInputMax, maLimits } from "./ma-validation";
 import { friendlyError } from "./document-output";
 import { AuthBrand, AuthFooter, PasswordField } from "./login-screen";
 import type { AuthResult } from "./login-screen";
@@ -50,7 +51,7 @@ export const STEPS: Record<StartPath, StepId[]> = {
 export const DEMO_EMPLOYEES = 60;
 const MAIN_SITE = "SITE-01";
 
-type Company = { name: string; ice: string; if: string; rc: string; affiliateCnss: string; address: string; city: string };
+type Company = { name: string; ice: string; if: string; rc: string; affiliateCnss: string; rib: string; address: string; city: string };
 type Admin = { displayName: string; username: string; password: string; confirmation: string };
 type Errors = Record<string, string>;
 
@@ -85,7 +86,8 @@ function validateCompany(company: Company): Errors {
   const errors: Errors = {};
   if (!company.name.trim()) errors.name = "Indiquez la raison sociale.";
   const server = validateCompanySettings({ ...blankCompany, ...company });
-  for (const key of ["ice", "if", "affiliateCnss"] as const) if (server[key]) errors[key] = server[key] as string;
+  for (const key of ["name", "address", "city", "ice", "if", "rc", "affiliateCnss", "rib"] as const)
+    if (server[key] && !errors[key]) errors[key] = server[key] as string;
   return errors;
 }
 
@@ -107,6 +109,7 @@ function Field({
   autoComplete?: string;
   inputMode?: "numeric" | "text";
   placeholder?: string;
+  maxLength?: number;
 }) {
   const id = useId();
   const described = [error ? `${id}-error` : "", hint ? `${id}-hint` : ""].filter(Boolean).join(" ") || undefined;
@@ -143,7 +146,7 @@ type Outcome = { kind: "partial" | "joined"; messages: string[] };
 export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) => void }) {
   const [path, setPath] = useState<StartPath>("new"),
     [index, setIndex] = useState(0),
-    [company, setCompany] = useState<Company>({ name: "", ice: "", if: "", rc: "", affiliateCnss: "", address: "", city: "" }),
+    [company, setCompany] = useState<Company>({ name: "", ice: "", if: "", rc: "", affiliateCnss: "", rib: "", address: "", city: "" }),
     [siteName, setSiteName] = useState("Siège principal"),
     [siteColor, setSiteColor] = useState(() => defaultSiteColor([])),
     [admin, setAdmin] = useState<Admin>({ displayName: "", username: "", password: "", confirmation: "" }),
@@ -240,7 +243,8 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             const sites = (await ListSites()) ?? [];
             const main = sites.find((site) => site.id === MAIN_SITE);
             const base = main ?? { id: MAIN_SITE, address: "", cnssAffiliate: "", rib: "", isLocal: true, syncEndpoint: "", useWireGuard: false, enabled: true };
-            await SaveSite({ ...base, id: MAIN_SITE, name: siteName.trim(), color: siteColor } as never);
+            // The first site is the company's own establishment: it takes its address, CNSS and RIB.
+            await SaveSite({ ...base, ...firstSiteDetails(trimmed(company), base), id: MAIN_SITE, name: siteName.trim(), color: siteColor } as never);
           }),
         );
         failures.push(await savePrivacy());
@@ -356,21 +360,41 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
   } else if (step === "company") {
     const set = (key: keyof Company) => (value: string) => setCompany((c) => ({ ...c, [key]: value }));
     body = (
-      <div className="rx-grid">
-        <Field label="Raison sociale" value={company.name} onChange={set("name")} error={errors.name} autoComplete="organization" />
-        <Field label="ICE" optional value={company.ice} onChange={set("ice")} error={errors.ice} inputMode="numeric" hint="15 chiffres" />
-        <Field label="Identifiant fiscal (IF)" optional value={company.if} onChange={set("if")} error={errors.if} inputMode="numeric" />
-        <Field label="Registre de commerce (RC)" optional value={company.rc} onChange={set("rc")} />
-        <Field label="N° d’affiliation CNSS" optional value={company.affiliateCnss} onChange={set("affiliateCnss")} error={errors.affiliateCnss} inputMode="numeric" hint="7 chiffres" />
-        <Field label="Adresse" optional value={company.address} onChange={set("address")} autoComplete="street-address" />
-        <Field label="Ville" optional value={company.city} onChange={set("city")} autoComplete="address-level2" />
-      </div>
+      <>
+        <p className="rx-note">Ces coordonnées sont celles de votre premier site ; elles figurent sur les bulletins et déclarations. Seule la raison sociale est obligatoire, le reste peut être complété plus tard dans Paramètres.</p>
+        <fieldset className="rx-section">
+          <legend>Identité</legend>
+          <div className="rx-grid">
+            <Field label="Raison sociale" value={company.name} onChange={set("name")} error={errors.name} autoComplete="organization" maxLength={120} />
+            <Field label="Adresse" optional value={company.address} onChange={set("address")} error={errors.address} autoComplete="street-address" maxLength={maLimits.address} />
+            <Field label="Ville" optional value={company.city} onChange={set("city")} error={errors.city} autoComplete="address-level2" maxLength={maLimits.name} />
+          </div>
+        </fieldset>
+        <fieldset className="rx-section">
+          <legend>Identifiants légaux</legend>
+          <div className="rx-grid plain">
+            <Field label="ICE" optional value={company.ice} onChange={set("ice")} error={errors.ice} inputMode="numeric" hint="15 chiffres" maxLength={maInputMax.ice} />
+            <Field label="Identifiant fiscal (IF)" optional value={company.if} onChange={set("if")} error={errors.if} inputMode="numeric" hint="Chiffres uniquement" maxLength={maInputMax.if} />
+            <Field label="Registre de commerce (RC)" optional value={company.rc} onChange={set("rc")} error={errors.rc} hint="N° + tribunal" maxLength={maLimits.rc} />
+            <Field label="N° d’affiliation CNSS" optional value={company.affiliateCnss} onChange={set("affiliateCnss")} error={errors.affiliateCnss} inputMode="numeric" hint="7 chiffres" maxLength={maInputMax.cnssAffiliate} />
+          </div>
+        </fieldset>
+        <fieldset className="rx-section">
+          <legend>Banque</legend>
+          <Field label="RIB émetteur" optional value={company.rib} onChange={set("rib")} error={errors.rib} inputMode="numeric" hint="24 chiffres, pour les virements de salaires" maxLength={maInputMax.rib} />
+        </fieldset>
+      </>
     );
   } else if (step === "site") {
     body = (
       <>
         <Field label="Nom du site" value={siteName} onChange={setSiteName} error={errors.siteName} hint="Vous pourrez ajouter d’autres sites ensuite." />
         <SiteColorPicker value={siteColor} onChange={setSiteColor} legend="Couleur du site" />
+        <p className="rx-note">
+          Ce site reprend les coordonnées de la société : {[company.address, company.city].map((v) => v.trim()).filter(Boolean).join(", ") || "adresse à compléter"}
+          {" · CNSS "}{company.affiliateCnss.trim() || "à compléter"}
+          {" · RIB "}{company.rib.trim() ? "renseigné" : "à compléter"}.
+        </p>
       </>
     );
   } else if (step === "admin") {
@@ -531,14 +555,25 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
 }
 
 function trimmed(company: Company): Company {
-  const digits = (v: string) => v.replace(/\s+/g, "");
+  const identifiers = normalizeCompanyIdentifiers({ ...company, patente: "" });
   return {
     name: company.name.trim(),
-    ice: digits(company.ice),
-    if: digits(company.if),
-    rc: company.rc.trim(),
-    affiliateCnss: digits(company.affiliateCnss),
+    ice: identifiers.ice,
+    if: identifiers.if,
+    rc: identifiers.rc,
+    affiliateCnss: identifiers.affiliateCnss,
+    rib: identifiers.rib,
     address: company.address.trim(),
     city: company.city.trim(),
+  };
+}
+
+/** Address, CNSS and RIB of the first site, from the company; values already on the site win. */
+export function firstSiteDetails(company: Pick<Company, "address" | "city" | "affiliateCnss" | "rib">, site: { address?: string; cnssAffiliate?: string; rib?: string }) {
+  const address = [company.address, company.city].map((v) => v.trim()).filter(Boolean).join(", ");
+  return {
+    address: site.address?.trim() || address,
+    cnssAffiliate: site.cnssAffiliate?.trim() || company.affiliateCnss,
+    rib: site.rib?.trim() || company.rib,
   };
 }

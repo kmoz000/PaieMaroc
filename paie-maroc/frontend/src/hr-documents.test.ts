@@ -56,12 +56,17 @@ describe("company settings validation", () => {
     const errors = validateCompanySettings({
       ...blankCompany,
       ice: "123",
-      rib: "0117 8000 0000 0000 0000 0123",
+      rib: "0117 8000 0000 0000 0000 0150",
       sage: { ...blankCompany.sage, accountLength: 6, gross: { account: "61710000", tiers: "" } },
     });
     expect(errors.ice).toBeTruthy();
     expect(errors.rib).toBeUndefined();
     expect(errors["acc-gross"]).toBeTruthy();
+    // Keys: ICE and RIB are refused when their 2-digit key is wrong.
+    const keys = validateCompanySettings({ ...blankCompany, ice: "001561191000065", rib: "011780000000000000000151", rc: "Casablanca" });
+    expect(keys.ice).toMatch(/clé de l'ICE/);
+    expect(keys.rib).toMatch(/clé du RIB/);
+    expect(keys.rc).toBeTruthy();
   });
 
   it("accepts account length 0 (accounts as typed, the Go default and demo data)", () => {

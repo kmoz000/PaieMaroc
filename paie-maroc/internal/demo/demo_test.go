@@ -6,6 +6,7 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/demo"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -111,5 +112,36 @@ func TestDemoHireDatesNeverFollowTheFirstSeededMonth(t *testing.T) {
 	}
 	if _, issues := payroll.CalculateBatch(demo.ForPeriod(earlier, "2019-03")); len(issues) != 0 {
 		t.Fatalf("2019-03 refused: %+v", issues[0])
+	}
+}
+
+// Every generated identity must pass the save-time rules of the
+// moroccan-data-formats skill (seeding goes through store.Upsert, which only
+// runs payroll.Validate).
+func TestDemoDataPassesMoroccanFormats(t *testing.T) {
+	t.Parallel()
+	for _, company := range []demo.CompanyInfo{demo.Company(), demo.YearCompany()} {
+		for label, check := range map[string]struct {
+			value    string
+			validate func(string) (string, error)
+		}{
+			"ice": {company.ICE, mavalid.ICE}, "if": {company.IF, mavalid.IF}, "rc": {company.RC, mavalid.RC},
+			"patente": {company.Patente, mavalid.TaxePro}, "cnss": {company.AffiliateCNSS, mavalid.CNSSAffiliate},
+			"rib": {company.RIB, mavalid.RIB},
+		} {
+			if got, err := check.validate(check.value); err != nil || got != check.value {
+				t.Errorf("%s %s = %q: %v", company.Name, label, check.value, err)
+			}
+		}
+	}
+	employees := demo.Employees(2000)
+	plan := demo.NewYearPlan(2025)
+	for m := 1; m <= 12; m++ {
+		employees = append(employees, plan.Hires(m)...)
+	}
+	for _, employee := range employees {
+		if issues := payroll.ValidateForSave(employee); len(issues) > 0 {
+			t.Fatalf("%s (%s): %s: %s", employee.ID, employee.CIN, issues[0].Field, issues[0].Message)
+		}
 	}
 }

@@ -49,7 +49,7 @@ const current = () => screen.getByRole("listitem", { current: "step" });
 async function fillToSummary() {
   await next(); // Bienvenue → Société (Nouvelle entreprise par défaut)
   await userEvent.type(screen.getByLabelText("Raison sociale"), "Atlas Conseil SARL");
-  await userEvent.type(screen.getByLabelText(/^ICE/), "001234567000089");
+  await userEvent.type(screen.getByLabelText(/^ICE/), "001234567000062");
   await next();
   expect(current()).toHaveTextContent("Premier site");
   await userEvent.clear(screen.getByLabelText("Nom du site"));
@@ -116,10 +116,49 @@ describe("FirstRunWizard", () => {
       displayName: "Karim Benali", username: "admin.paie", password: "Secret-Paie-2026", role: "admin",
     });
     expect(mocks.SaveCompanySettings.mock.calls[0][0]).toMatchObject({
-      name: "Atlas Conseil SARL", ice: "001234567000089", bankName: "BMCE", sage: { journalCode: "PAIE" },
+      name: "Atlas Conseil SARL", ice: "001234567000062", bankName: "BMCE", sage: { journalCode: "PAIE" },
     });
     expect(mocks.SaveSite.mock.calls[0][0]).toMatchObject({ id: "SITE-01", name: "Casablanca", color: "#1E5AA8", isLocal: true });
     expect(mocks.LoadDemoData).not.toHaveBeenCalled();
+  });
+
+  it("gives the first site the company's address, CNSS affiliation and RIB", async () => {
+    const onSuccess = vi.fn();
+    render(<FirstRunWizard onSuccess={onSuccess} />);
+    await next();
+    await userEvent.type(screen.getByLabelText("Raison sociale"), "Atlas Conseil SARL");
+    await userEvent.type(screen.getByLabelText(/^Adresse/), "12 rue Allal Ben Abdellah");
+    await userEvent.type(screen.getByLabelText(/^Ville/), "Casablanca");
+    await userEvent.type(screen.getByLabelText(/^N° d’affiliation CNSS/), "6389408");
+    await userEvent.type(screen.getByLabelText(/^RIB émetteur/), "007780000123456789012396");
+    await next();
+    expect(current()).toHaveTextContent("Premier site");
+    expect(screen.getByText(/reprend les coordonnées de la société/)).toHaveTextContent("12 rue Allal Ben Abdellah, Casablanca · CNSS 6389408 · RIB renseigné");
+    await next();
+    await userEvent.type(screen.getByLabelText("Nom complet"), "Karim Benali");
+    await userEvent.type(screen.getByLabelText("Identifiant"), "admin.paie");
+    await userEvent.type(screen.getByLabelText("Mot de passe"), "Secret-Paie-2026");
+    await userEvent.type(screen.getByLabelText("Confirmer le mot de passe"), "Secret-Paie-2026");
+    await next();
+    await userEvent.click(screen.getByRole("button", { name: "Créer mon espace" }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(adminState));
+    expect(mocks.SaveCompanySettings.mock.calls[0][0]).toMatchObject({ rib: "007780000123456789012396", affiliateCnss: "6389408" });
+    expect(mocks.SaveSite.mock.calls[0][0]).toMatchObject({
+      id: "SITE-01",
+      address: "12 rue Allal Ben Abdellah, Casablanca",
+      cnssAffiliate: "6389408",
+      rib: "007780000123456789012396",
+    });
+  });
+
+  it("refuses a RIB that is not 24 digits on the company step", async () => {
+    render(<FirstRunWizard onSuccess={vi.fn()} />);
+    await next();
+    await userEvent.type(screen.getByLabelText("Raison sociale"), "Atlas");
+    await userEvent.type(screen.getByLabelText(/^RIB émetteur/), "1234");
+    await next();
+    expect(current()).toHaveTextContent("Société");
+    expect(screen.getByLabelText(/^RIB émetteur/)).toHaveAttribute("aria-invalid", "true");
   });
 
   it("records the opt-in diagnostics ticked on the summary", async () => {

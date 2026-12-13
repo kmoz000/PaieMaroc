@@ -19,6 +19,7 @@ vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
 }));
 
 const { SitesPage } = await import("./App");
+const { firstSite, firstSiteDefaults } = await import("./site-ui");
 
 const site = {
   id: "SITE-02",
@@ -85,5 +86,52 @@ describe("site colours", () => {
     await userEvent.click(screen.getByRole("button", { name: "Enregistrer le site" }));
     await waitFor(() => expect(saveSite).toHaveBeenCalled());
     expect(saveSite.mock.calls[0][0]).toMatchObject({ id: "SITE-02", color: "#1E5AA8", syncToken: "" });
+  });
+});
+
+describe("« Reprendre les données du premier site »", () => {
+  const first = { ...main, address: "45, bd Mohammed V, Casablanca", cnssAffiliate: "6389408", rib: "007780000123456789012396" };
+
+  it("pre-fills a new site with the first site's address, CNSS and RIB, still editable", async () => {
+    saveSite.mockClear();
+    render(<SitesPage sites={[first, site]} reload={vi.fn(async () => {})} notify={vi.fn()} />);
+    expect(screen.getByText(/de « Siège »/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reprendre les données du premier site" }));
+    expect(screen.getByLabelText("Adresse")).toHaveValue("45, bd Mohammed V, Casablanca");
+    expect(screen.getByLabelText("N° Affilié CNSS")).toHaveValue("6389408");
+    expect(screen.getByLabelText("RIB du site")).toHaveValue("007780000123456789012396");
+    await userEvent.clear(screen.getByLabelText("Adresse"));
+    await userEvent.type(screen.getByLabelText("Adresse"), "Zone franche, Tanger");
+    await userEvent.type(screen.getByLabelText("Code site"), "site-04");
+    await userEvent.type(screen.getByLabelText("Nom du site"), "Tanger");
+    await userEvent.click(screen.getByRole("button", { name: "Enregistrer le site" }));
+    await waitFor(() => expect(saveSite).toHaveBeenCalled());
+    expect(saveSite.mock.calls[0][0]).toMatchObject({
+      id: "SITE-04", address: "Zone franche, Tanger", cnssAffiliate: "6389408", rib: "007780000123456789012396",
+    });
+  });
+
+  it("is not offered when the first site has nothing to copy", () => {
+    render(<SitesPage sites={[main, site]} reload={vi.fn(async () => {})} notify={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Reprendre les données du premier site" })).toBeNull();
+  });
+});
+
+describe("firstSiteDefaults", () => {
+  const sites = [
+    { ...site, id: "SITE-02", name: "Agadir", address: "Agadir", cnssAffiliate: "1111111" },
+    { ...main, address: "", cnssAffiliate: "6389408", rib: "" },
+  ];
+
+  it("takes SITE-01 first, and the company for the fields it leaves empty", () => {
+    expect(firstSiteDefaults(sites, { address: "45, bd Mohammed V", city: "Casablanca", affiliateCnss: "9999999", rib: "007780000123456789012396" })).toEqual({
+      address: "45, bd Mohammed V, Casablanca", cnssAffiliate: "6389408", rib: "007780000123456789012396", from: "Siège",
+    });
+  });
+
+  it("never copies a site onto itself and returns null when there is nothing", () => {
+    expect(firstSite(sites, "SITE-01")?.id).toBe("SITE-02");
+    expect(firstSiteDefaults([{ ...main }], null)).toBeNull();
+    expect(firstSiteDefaults([], { city: "Rabat" })).toEqual({ address: "Rabat", cnssAffiliate: "", rib: "", from: "la société" });
   });
 });

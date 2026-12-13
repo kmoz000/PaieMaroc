@@ -1581,27 +1581,12 @@ func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) e
 	return app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs)
 }
 
-// checkEmployeeForSave applies the save-time checks (plausibility, RIB key);
-// period is "" for the master record.
+// checkEmployeeForSave applies the save-time checks (plausibility, Moroccan
+// identifier formats, CNSS and RIB keys); period is "" for the master record.
 func checkEmployeeForSave(period string, employee payroll.Employee) error {
 	employee.Period = period
 	if issues := payroll.ValidateForSave(employee); len(issues) > 0 {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
-	}
-	return checkEmployeeRIBKey(employee)
-}
-
-// checkEmployeeRIBKey refuses at save time a RIB whose key the bank transfer
-// export (SIMT500 / ISO 20022) would reject on pay day.
-func checkEmployeeRIBKey(employee payroll.Employee) error {
-	digits := 0
-	for _, character := range employee.RIB {
-		if character >= '0' && character <= '9' {
-			digits++
-		}
-	}
-	if digits == 24 && !exporter.ValidRIB(employee.RIB) {
-		return errors.New("rib: La clé du RIB (2 derniers chiffres) est incorrecte : le virement serait rejeté par la banque.")
 	}
 	return nil
 }

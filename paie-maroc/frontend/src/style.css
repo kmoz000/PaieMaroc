@@ -32,6 +32,13 @@ textarea {
 textarea {
   font-weight: 400;
 }
+/* Native checkboxes, radios and ranges take the brand accent (not the OS blue). */
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"],
+progress {
+  accent-color: var(--accent);
+}
 /* UA "smaller" shrinks 12px text to 10px; meta text never goes below the scale. */
 :where(small) {
   font-size: var(--fs-xs);

@@ -81,6 +81,20 @@ import {
 } from "./employee-validation";
 import type { Employee } from "./employee-validation";
 import { isItemized } from "./employee-validation";
+import {
+  checkCIMR,
+  checkCIN,
+  checkCNSSAffiliate,
+  checkCNSSNumber,
+  checkEmail,
+  checkMutuelle,
+  checkPhone,
+  checkRIB,
+  checkText,
+  maInputMax,
+  maLimits,
+  type Checked,
+} from "./ma-validation";
 import {DateField, MonthField} from "./date-picker";
 import { parseWireGuardConfig } from "./wireguard-config";
 import { PayItemsEditor } from "./pay-items-editor";
@@ -91,7 +105,7 @@ import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
 import { defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
-import { SiteChip, SiteColorPicker } from "./site-ui";
+import { SiteChip, SiteColorPicker, firstSiteDefaults } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import { DatabaseNoticeBanner } from "./database-notice";
 import { TelemetryConsentBanner } from "./privacy-settings";
@@ -428,9 +442,22 @@ const demoEmployees: Employee[] = [
   },
 ];
 
+type SiteField = "name" | "address" | "cnssAffiliate" | "rib";
+/** Site identity formats, mirrored in Go by store.validateSiteIdentity. */
+function validateSiteDraft(site: Pick<Site, SiteField>): Partial<Record<SiteField, string>> {
+  const issues: Partial<Record<SiteField, string>> = {};
+  const checks: [SiteField, Checked][] = [
+    ["name", checkText(site.name, maLimits.name)],
+    ["address", checkText(site.address, maLimits.address)],
+    ["cnssAffiliate", checkCNSSAffiliate(site.cnssAffiliate)],
+    ["rib", checkRIB(site.rib)],
+  ];
+  for (const [field, result] of checks) if (result.error) issues[field] = result.error;
+  return issues;
+}
 function employeeFieldFromError(message: string): keyof Employee | undefined {
   const field = message.match(
-    /^(id|firstName|lastName|cin|cnss|rib|daysWorked|dependants|grossCentimes|exemptCentimes|advanceCentimes|hireDate|jobTitle):/,
+    /^(id|firstName|lastName|cin|cnss|rib|daysWorked|dependants|grossCentimes|exemptCentimes|advanceCentimes|hireDate|birthDate|jobTitle|department|bankName|phone|email|cimrNumber|mutuelleNumber|address|childrenCount):/,
   )?.[1];
   return field as keyof Employee | undefined;
 }
@@ -2169,23 +2196,58 @@ export function SitesPage({
     hasSyncToken: false,
   });
   const [syncingId, setSyncingId] = useState("");
+  // Inline format errors (ma-validation.ts; the server re-checks in store.SaveSite).
+  const [siteErrors, setSiteErrors] = useState<Partial<Record<SiteField, string>>>({});
+  const setSiteField = (field: SiteField, value: string) => {
+    setDraft({ ...draft, [field]: value });
+    setSiteErrors((current) => ({ ...current, [field]: undefined }));
+  };
+  const checkSiteOnBlur = (field: "cnssAffiliate" | "rib", check: (value: string) => Checked) => () => {
+    const result = check(draft[field]);
+    setDraft((current) => ({ ...current, [field]: result.value }));
+    setSiteErrors((current) => ({ ...current, [field]: result.error || undefined }));
+  };
   const editing = sites.some((s) => s.id === draft.id);
   // Colours other sites already wear (hint in the picker); a new site gets the
   // first free one, as the server would assign it.
   const usedBy = Object.fromEntries(sites.filter((s) => s.id !== draft.id && s.color).map((s) => [s.color.toUpperCase(), s.name]));
   const draftColor = draft.color || (editing ? siteColorOf(sites, draft.id) : defaultSiteColor(sites.map((s) => s.color)));
+  // Company settings: fallback for « Reprendre les données du premier site ».
+  const [company, setCompany] = useState<{ address?: string; city?: string; affiliateCnss?: string; rib?: string } | null>(null);
+  useEffect(() => {
+    if (!isNative) return;
+    let live = true;
+    Promise.resolve()
+      .then(() => GetCompanySettings())
+      .then((c) => live && setCompany(c))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const prefill = firstSiteDefaults(sites, company, draft.id);
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    const issues = validateSiteDraft(draft);
+    if (Object.keys(issues).length) {
+      setSiteErrors(issues);
+      notify(Object.values(issues)[0] ?? "Corrigez les champs signalés.");
+      return;
+    }
     try {
       if (isNative) {
         await SaveSite({ ...draft, color: draftColor } as never);
         await reload();
       }
-      setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", syncEndpoint: "", syncToken: "", color: "" });
+      setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", rib: "", syncEndpoint: "", syncToken: "", color: "" });
+      setSiteErrors({});
       notify(`Site ${draft.id} enregistré.`);
     } catch (err) {
-      notify(friendlyError(err));
+      const message = friendlyError(err);
+      const field = message.match(/^(name|address|cnssAffiliate|rib):\s*/)?.[1] as SiteField | undefined;
+      if (field) setSiteErrors({ [field]: message.replace(/^[^:]+:\s*/, "") });
+      notify(message.replace(/^(name|address|cnssAffiliate|rib):\s*/, ""));
     }
   }
 
@@ -2274,17 +2336,29 @@ export function SitesPage({
         <form className="panel invite-card pm-side-form" onSubmit={save}>
           <span className="eyebrow">{editing ? `MODIFIER ${draft.id}` : "NOUVEAU SITE"}</span>
           <h2>Ajouter / modifier un site</h2>
+          <h3 className="pm-form-section">Identité</h3>
           <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
-          <TextField label="Nom du site" value={draft.name} set={(name) => setDraft({ ...draft, name })} placeholder="Odyssée Park (Artus)" />
-          <TextField label="Adresse" value={draft.address} set={(address) => setDraft({ ...draft, address })} placeholder="Agadir / Casablanca" required={false} />
-          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setDraft({ ...draft, cnssAffiliate })} placeholder="6389408" required={false} />
+          <TextField label="Nom du site" value={draft.name} set={(name) => setSiteField("name", name)} placeholder="Odyssée Park (Artus)" error={siteErrors.name} maxLength={maLimits.name} />
+          <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
+          <h3 className="pm-form-section">Coordonnées</h3>
+          {prefill && (
+            <div className="pm-prefill">
+              <button type="button" className="button secondary small" onClick={() => setDraft({ ...draft, address: prefill.address, cnssAffiliate: prefill.cnssAffiliate, rib: prefill.rib })}>
+                Reprendre les données du premier site
+              </button>
+              <small>Adresse, n° CNSS et RIB de « {prefill.from} », modifiables ensuite.</small>
+            </div>
+          )}
+          <TextField label="Adresse" value={draft.address} set={(address) => setSiteField("address", address)} placeholder="Agadir / Casablanca" required={false} error={siteErrors.address} maxLength={maLimits.address} />
+          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setSiteField("cnssAffiliate", cnssAffiliate)} placeholder="7 chiffres" required={false} error={siteErrors.cnssAffiliate} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} onBlur={checkSiteOnBlur("cnssAffiliate", checkCNSSAffiliate)} />
+          <TextField label="RIB du site" value={draft.rib} set={(rib) => setSiteField("rib", rib)} placeholder="24 chiffres" required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
+          <h3 className="pm-form-section">Synchronisation</h3>
           <TextField label="Endpoint Synchro (WireGuard / LAN)" value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
           <TextField label="Jeton de synchro partagé" value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder="Secret inter-sites" required={false} />
           <label className="pm-check">
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
             Passer par le tunnel WireGuard
           </label>
-          <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
           <button className="button primary wide">Enregistrer le site</button>
         </form>
       </div>
@@ -4321,6 +4395,18 @@ function EmployeeDialog({
     window.requestAnimationFrame(() =>
       document.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus(),
     );
+  // On blur: put the normalised value back and show the format error inline
+  // (moroccan-data-formats rules, ma-validation.ts).
+  const checkOnBlur =
+    (
+      field: "cin" | "cnss" | "rib" | "phone" | "email" | "cimrNumber" | "mutuelleNumber",
+      check: (value: string) => Checked,
+    ) =>
+    () => {
+      const result = check(String(employee[field] ?? ""));
+      setEmployee((current) => ({ ...current, [field]: result.value }));
+      setErrors((current) => ({ ...current, [field]: result.error || undefined }));
+    };
 
   return (
     <div
@@ -4417,7 +4503,8 @@ function EmployeeDialog({
             }
             error={errors.cin}
             pattern={employeePatterns.cin}
-            maxLength={10}
+            maxLength={12}
+            onBlur={checkOnBlur("cin", checkCIN)}
           />
           <TextField
             name="cnss"
@@ -4431,6 +4518,7 @@ function EmployeeDialog({
             pattern={employeePatterns.cnss}
             maxLength={9}
             inputMode="numeric"
+            onBlur={checkOnBlur("cnss", checkCNSSNumber)}
           />
           <TextField
             name="daysWorked"
@@ -4477,6 +4565,7 @@ function EmployeeDialog({
               pattern={employeePatterns.rib}
               maxLength={24}
               inputMode="numeric"
+              onBlur={checkOnBlur("rib", checkRIB)}
             />
           </div>
           <TextField
@@ -4569,6 +4658,8 @@ function EmployeeDialog({
             value={employee.department || ""}
             set={(department) => update({ ...employee, department }, "department")}
             required={false}
+            error={errors.department}
+            maxLength={maLimits.name}
           />
           <SelectField
             label="Type de contrat"
@@ -4628,8 +4719,9 @@ function EmployeeDialog({
             value={String(employee.childrenCount ?? 0)}
             set={(v) => update({ ...employee, childrenCount: Number(v) }, "childrenCount")}
             min={0}
-            max={15}
+            max={20}
             required={false}
+            error={errors.childrenCount}
           />
           <SelectField
             label="Mode de règlement"
@@ -4648,6 +4740,8 @@ function EmployeeDialog({
             set={(bankName) => update({ ...employee, bankName }, "bankName")}
             placeholder="Attijariwafa / BMCE / CIH…"
             required={false}
+            error={errors.bankName}
+            maxLength={maLimits.name}
           />
           <TextField
             name="mutuelleNumber"
@@ -4655,6 +4749,9 @@ function EmployeeDialog({
             value={employee.mutuelleNumber || ""}
             set={(mutuelleNumber) => update({ ...employee, mutuelleNumber }, "mutuelleNumber")}
             required={false}
+            error={errors.mutuelleNumber}
+            maxLength={maLimits.mutuelle + 4}
+            onBlur={checkOnBlur("mutuelleNumber", checkMutuelle)}
           />
           <TextField
             name="cimrNumber"
@@ -4662,6 +4759,9 @@ function EmployeeDialog({
             value={employee.cimrNumber || ""}
             set={(cimrNumber) => update({ ...employee, cimrNumber }, "cimrNumber")}
             required={false}
+            error={errors.cimrNumber}
+            maxLength={maLimits.cimr + 4}
+            onBlur={checkOnBlur("cimrNumber", checkCIMR)}
           />
           <TextField
             name="cimrRateBp"
@@ -4680,6 +4780,11 @@ function EmployeeDialog({
             value={employee.phone || ""}
             set={(phone) => update({ ...employee, phone }, "phone")}
             required={false}
+            hint="06 12 34 56 78 ou +212…"
+            error={errors.phone}
+            inputMode="tel"
+            maxLength={maInputMax.phone}
+            onBlur={checkOnBlur("phone", checkPhone)}
           />
           <TextField
             name="email"
@@ -4687,6 +4792,10 @@ function EmployeeDialog({
             value={employee.email || ""}
             set={(email) => update({ ...employee, email }, "email")}
             required={false}
+            error={errors.email}
+            inputMode="email"
+            maxLength={maLimits.email}
+            onBlur={checkOnBlur("email", checkEmail)}
           />
           <div className="span-two">
             <TextField
@@ -4695,6 +4804,8 @@ function EmployeeDialog({
               value={employee.address || ""}
               set={(address) => update({ ...employee, address }, "address")}
               required={false}
+              error={errors.address}
+              maxLength={maLimits.address}
             />
           </div>
           {employee.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) && (
@@ -4863,6 +4974,7 @@ function TextField({
   min,
   max,
   step,
+  onBlur,
 }: {
   name?: string;
   label: string;
@@ -4891,6 +5003,8 @@ function TextField({
   min?: number;
   max?: number;
   step?: number;
+  /** Normalisation / format check when the field loses focus. */
+  onBlur?: () => void;
 }) {
   const id = useId(),
     errorID = `${id}-error`;
@@ -4911,6 +5025,7 @@ function TextField({
           type={type}
           value={value}
           onChange={(event) => set(event.target.value)}
+          onBlur={onBlur}
           placeholder={placeholder}
           autoComplete={autoComplete}
           readOnly={readOnly}

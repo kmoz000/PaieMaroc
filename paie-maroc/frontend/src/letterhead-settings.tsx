@@ -4,6 +4,7 @@
 import { useState } from "react";
 import type { ChangeEvent } from "react";
 import { Input, Select, Toggle } from "./form-controls";
+import { checkEmail, maLimits } from "./ma-validation";
 import "./document-output.css";
 
 export type Letterhead = {
@@ -174,8 +175,8 @@ export function LetterheadSection({
           <Input label="Slogan / activité" value={value.tagline} set={field("tagline")} placeholder="ex. Hôtellerie & restauration" />
           <Input label="Forme juridique" value={value.legalForm} set={field("legalForm")} placeholder="SARL, SA, SARL AU…" />
           <Input label="Capital social" hint="en dirhams" value={value.capital} set={field("capital")} inputMode="numeric" />
-          <Input label="Téléphone" value={value.phone} set={field("phone")} />
-          <Input label="E-mail" type="email" value={value.email} set={field("email")} />
+          <Input label="Téléphone" value={value.phone} set={field("phone")} maxLength={120} />
+          <Input label="E-mail" type="email" inputMode="email" value={value.email} set={field("email")} maxLength={maLimits.email} error={checkEmail(value.email).error || undefined} />
           <Input label="Site web" value={value.website} set={field("website")} />
           <Input label="Pied de page personnalisé" hint="vide = ligne légale automatique" value={value.footerLine} set={field("footerLine")} />
           <Toggle label="Afficher le pied de page légal" checked={!value.hideFooter} set={(on) => set({ ...value, hideFooter: !on })} />

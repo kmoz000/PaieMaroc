@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
 const (
@@ -234,7 +236,53 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	if HasInvalidCNSSKey(employee.CNSS) {
 		add("cnss", CNSSKeyMessage)
 	}
+	if HasInvalidRIBKey(employee.RIB) {
+		add("rib", mavalid.MsgRIBKey)
+	}
+	// Optional identity fields: empty passes, otherwise the Moroccan formats
+	// of the moroccan-data-formats skill (internal/mavalid).
+	for _, check := range []struct {
+		field    string
+		value    string
+		validate func(string) (string, error)
+	}{
+		{"phone", employee.Phone, mavalid.Phone},
+		{"email", employee.Email, mavalid.Email},
+		{"cimrNumber", employee.CIMRNumber, mavalid.CIMRNumber},
+		{"mutuelleNumber", employee.MutuelleNumber, mavalid.MutuelleNumber},
+	} {
+		if _, err := check.validate(check.value); err != nil {
+			add(check.field, err.Error())
+		}
+	}
+	for _, check := range []struct {
+		field string
+		value string
+		max   int
+	}{
+		{"address", employee.Address, mavalid.AddressMaxLength},
+		{"department", employee.Department, mavalid.NameMaxLength},
+		{"bankName", employee.BankName, mavalid.NameMaxLength},
+	} {
+		if _, err := mavalid.Text(check.value, check.max); err != nil {
+			add(check.field, err.Error())
+		}
+	}
+	if employee.ChildrenCount < 0 || employee.ChildrenCount > 20 {
+		add("childrenCount", "Le nombre d'enfants doit être compris entre 0 et 20.")
+	}
 	return issues
+}
+
+// HasInvalidRIBKey reports whether value is a well-formed 24-digit RIB whose
+// key (2 last digits) is wrong. Malformed values are left to Validate.
+func HasInvalidRIBKey(value string) bool {
+	rib := compactDigits(value)
+	if len(rib) != 24 || !digitsOnly.MatchString(rib) {
+		return false
+	}
+	_, err := mavalid.RIB(rib)
+	return err != nil
 }
 
 // CNSSKeyMessage is the error reported for a CNSS number with a wrong key, at
@@ -260,14 +308,7 @@ func ValidCNSSNumber(value string) bool {
 // affiliate number: weights 1, 2, 1, 2… on the preceding digits, key =
 // (10 - sum mod 10) mod 10.
 func ValidCheckNumber(value string) bool {
-	if len(value) < 2 || !digitsOnly.MatchString(value) {
-		return false
-	}
-	sum := 0
-	for index := 0; index < len(value)-1; index++ {
-		sum += int(value[index]-'0') * (1 + index%2)
-	}
-	return (10-sum%10)%10 == int(value[len(value)-1]-'0')
+	return mavalid.CheckDigit(value)
 }
 
 // Calculate returns the monthly payroll result using the MA-2026 ruleset.

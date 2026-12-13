@@ -62,7 +62,7 @@ func RIB(bankCode, cityCode string, account int64) string {
 func Company() CompanyInfo {
 	return CompanyInfo{
 		Name: "ATLAS HOSPITALITY SARL", Address: "45, boulevard Mohammed V, 3e étage", City: "Casablanca",
-		ICE: "002345678000091", IF: "40123456", RC: "512347", Patente: "35712345",
+		ICE: "002345678000031", IF: "40123456", RC: "512347", Patente: "35712345",
 		AffiliateCNSS: "6389408", RIB: RIB("007", "780", 1234567890123), BankName: "Attijariwafa bank", Participant: "007",
 	}
 }

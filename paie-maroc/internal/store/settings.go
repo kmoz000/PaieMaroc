@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
 // CompanySettings is the employer identity printed on payslips and declarations,
@@ -29,39 +29,62 @@ type CompanySettings struct {
 	Sage          exporter.SageConfig `json:"sage"`
 }
 
-var digitsPattern = regexp.MustCompile(`^[0-9]*$`)
+// companyField ties a CompanySettings identifier to its mavalid rule.
+type companyField struct {
+	value    *string
+	validate func(string) (string, error)
+}
 
-// Validate checks identifiers that are printed on legal documents.
+func (settings *CompanySettings) identifierFields() []companyField {
+	return []companyField{
+		{&settings.ICE, mavalid.ICE},
+		{&settings.IF, mavalid.IF},
+		{&settings.RC, mavalid.RC},
+		{&settings.Patente, mavalid.TaxePro},
+		{&settings.AffiliateCNSS, mavalid.CNSSAffiliate},
+		{&settings.RIB, mavalid.RIB},
+	}
+}
+
+// Normalize trims the text fields and compacts the identifiers (spaces,
+// dashes and dots removed) as the moroccan-data-formats skill prescribes.
+// Invalid identifiers are left for Validate to report.
+func (settings CompanySettings) Normalize() CompanySettings {
+	settings.Name = strings.TrimSpace(settings.Name)
+	settings.Address = strings.TrimSpace(settings.Address)
+	settings.City = strings.TrimSpace(settings.City)
+	settings.BankName = strings.TrimSpace(settings.BankName)
+	settings.Participant = strings.TrimSpace(settings.Participant)
+	for _, field := range settings.identifierFields() {
+		if normalized, err := field.validate(*field.value); err == nil {
+			*field.value = normalized
+		} else {
+			*field.value = strings.TrimSpace(*field.value)
+		}
+	}
+	return settings
+}
+
+// Validate checks identifiers that are printed on legal documents (formats,
+// lengths and keys from internal/mavalid; empty fields are allowed).
 func (settings CompanySettings) Validate() error {
-	check := func(value, label string, lengths ...int) error {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return nil
+	for _, field := range settings.identifierFields() {
+		if _, err := field.validate(*field.value); err != nil {
+			return err
 		}
-		if !digitsPattern.MatchString(value) {
-			return fmt.Errorf("%s ne doit contenir que des chiffres", label)
+	}
+	for _, text := range []struct {
+		value, label string
+		max          int
+	}{
+		{settings.Name, "La raison sociale", 120},
+		{settings.Address, "L'adresse", mavalid.AddressMaxLength},
+		{settings.City, "La ville", mavalid.NameMaxLength},
+		{settings.BankName, "Le nom de la banque", mavalid.NameMaxLength},
+	} {
+		if _, err := mavalid.Text(text.value, text.max); err != nil {
+			return fmt.Errorf("%s : %s", text.label, err.Error())
 		}
-		for _, length := range lengths {
-			if len(value) == length {
-				return nil
-			}
-		}
-		if len(lengths) > 0 {
-			return fmt.Errorf("%s doit contenir %v chiffres", label, lengths)
-		}
-		return nil
-	}
-	if err := check(settings.ICE, "L'ICE", 15); err != nil {
-		return err
-	}
-	if err := check(settings.RIB, "Le RIB", 24); err != nil {
-		return err
-	}
-	if err := check(settings.AffiliateCNSS, "Le n° d'affiliation CNSS"); err != nil {
-		return err
-	}
-	if err := check(settings.IF, "L'identifiant fiscal"); err != nil {
-		return err
 	}
 	if settings.Sage.AccountLength < 0 || settings.Sage.AccountLength > 13 {
 		return errors.New("la longueur des comptes Sage doit être comprise entre 0 et 13")
@@ -94,9 +117,7 @@ func (store *Store) GetCompanySettings(ctx context.Context) (CompanySettings, er
 
 // SaveCompanySettings validates and persists the settings.
 func (store *Store) SaveCompanySettings(ctx context.Context, settings CompanySettings) (CompanySettings, error) {
-	settings.Name = strings.TrimSpace(settings.Name)
-	settings.ICE = strings.TrimSpace(settings.ICE)
-	settings.RIB = strings.ReplaceAll(strings.TrimSpace(settings.RIB), " ", "")
+	settings = settings.Normalize()
 	if err := settings.Validate(); err != nil {
 		return CompanySettings{}, err
 	}

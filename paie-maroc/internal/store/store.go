@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -938,6 +939,9 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	// must not let in a number the employee form would refuse.
 	if payroll.HasInvalidCNSSKey(employee.CNSS) {
 		return payroll.Employee{}, fmt.Errorf("cnss: %s", payroll.CNSSKeyMessage)
+	}
+	if payroll.HasInvalidRIBKey(employee.RIB) {
+		return payroll.Employee{}, fmt.Errorf("rib: %s", mavalid.MsgRIBKey)
 	}
 	return employee, nil
 }

@@ -29,7 +29,7 @@ var YearSites = []Site{
 func YearCompany() CompanyInfo {
 	return CompanyInfo{
 		Name: "ATLAS LOGISTIQUE ET DISTRIBUTION SARL", Address: "12, rue Ibnou Sina, Quartier Gauthier", City: "Casablanca",
-		ICE: "002611457000032", IF: "52318764", RC: "498231", Patente: "34587120",
+		ICE: "002611457000058", IF: "52318764", RC: "498231", Patente: "34587120",
 		AffiliateCNSS: "7452136", RIB: RIB("007", "780", 4523000187654), BankName: "Attijariwafa bank", Participant: "007",
 	}
 }

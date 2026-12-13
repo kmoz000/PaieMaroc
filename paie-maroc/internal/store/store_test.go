@@ -55,7 +55,7 @@ func TestImportCSVStreamsValidRows(t *testing.T) {
 	defer database.Close()
 	csv := strings.Join([]string{
 		"matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad;exonere_mad;avance_mad",
-		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901234;26;2;8000,50;0;500",
+		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901296;26;2;8000,50;0;500",
 		"EMP-002;Sara;Bennani;BAD;765432103;022780000098765432109876;26;0;9000;0;0",
 	}, "\n")
 	stats, err := database.ImportCSV(context.Background(), strings.NewReader(csv))
@@ -76,7 +76,7 @@ func TestImportCSVForPeriodUpdatesRegisterAndMonth(t *testing.T) {
 	}
 	csv := strings.Join([]string{
 		"matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad;exonere_mad;avance_mad",
-		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901234;26;2;8000;0;500",
+		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901296;26;2;8000;0;500",
 	}, "\n")
 	stats, err := database.ImportCSVForPeriod(ctx, "2026-10", strings.NewReader(csv))
 	if err != nil {

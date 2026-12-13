@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -122,6 +123,9 @@ func (store *Store) SaveSite(ctx context.Context, site Site) (Site, error) {
 	}
 	if site.Name == "" {
 		return Site{}, errors.New("name: nom du site requis")
+	}
+	if err := validateSiteIdentity(&site); err != nil {
+		return Site{}, err
 	}
 	color, err := NormalizeSiteColor(site.Color)
 	if err != nil {
@@ -354,4 +358,24 @@ func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (i
 		return 0, err
 	}
 	return applied, nil
+}
+
+// validateSiteIdentity normalises and checks the site's name, address, CNSS
+// affiliate number and RIB (internal/mavalid; empty identifiers are allowed).
+// Errors carry the "field: " prefix the site form maps to its inputs.
+func validateSiteIdentity(site *Site) error {
+	var err error
+	if site.Name, err = mavalid.Text(site.Name, mavalid.NameMaxLength); err != nil {
+		return fmt.Errorf("name: %s", err.Error())
+	}
+	if site.Address, err = mavalid.Text(site.Address, mavalid.AddressMaxLength); err != nil {
+		return fmt.Errorf("address: %s", err.Error())
+	}
+	if site.CNSSAffiliate, err = mavalid.CNSSAffiliate(site.CNSSAffiliate); err != nil {
+		return fmt.Errorf("cnssAffiliate: %s", err.Error())
+	}
+	if site.RIB, err = mavalid.RIB(site.RIB); err != nil {
+		return fmt.Errorf("rib: %s", err.Error())
+	}
+	return nil
 }

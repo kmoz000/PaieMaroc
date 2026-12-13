@@ -20,7 +20,7 @@ func TestCompanySettingsRoundTrip(t *testing.T) {
 		t.Fatalf("defaults = %+v", defaults.Sage)
 	}
 	defaults.Name = "RSC_MAROC"
-	defaults.ICE = "001234567000089"
+	defaults.ICE = "001234567000062"
 	defaults.AffiliateCNSS = "6389401"
 	defaults.Sage.AccountLength = 8
 	if _, err := database.SaveCompanySettings(ctx, defaults); err != nil {

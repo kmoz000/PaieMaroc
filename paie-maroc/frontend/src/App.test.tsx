@@ -10,7 +10,7 @@ const validEmployee = {
   lastName: "Idrissi",
   cin: "AB123456",
   cnss: "123456784",
-  rib: "011780000012345678901234",
+  rib: "011780000012345678901296",
   daysWorked: 26,
   dependants: 1,
   grossCentimes: 800_000,

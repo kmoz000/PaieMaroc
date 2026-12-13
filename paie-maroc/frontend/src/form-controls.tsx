@@ -16,6 +16,7 @@ export function Input({
   maxLength,
   required = false,
   list,
+  onBlur,
 }: {
   label: string;
   value: string;
@@ -25,10 +26,12 @@ export function Input({
   type?: string;
   placeholder?: string;
   disabled?: boolean;
-  inputMode?: "text" | "numeric" | "decimal";
+  inputMode?: "text" | "numeric" | "decimal" | "tel" | "email";
   maxLength?: number;
   required?: boolean;
   list?: string;
+  /** Normalisation when the field loses focus (ma-validation.ts). */
+  onBlur?: () => void;
 }) {
   const id = useId();
   return (
@@ -43,6 +46,7 @@ export function Input({
           type={type}
           value={value}
           onChange={(event) => set(event.target.value)}
+          onBlur={onBlur}
           placeholder={placeholder}
           disabled={disabled}
           inputMode={inputMode}

@@ -142,13 +142,13 @@ export function StartupScreen({
           <p className="startup-error">{status?.error || status?.message}</p>
           {status?.code && <p className="startup-code">Code : {status.code}</p>}
           <div className="startup-actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => act(api.retry, "Nouvel essai…")}>
+            <button type="button" className="button primary" disabled={busy} onClick={() => act(api.retry, "Nouvel essai…")}>
               Réessayer
             </button>
-            <button type="button" disabled={busy} onClick={() => act(api.repair, "Réparation en cours…")}>
+            <button type="button" className="button secondary" disabled={busy} onClick={() => act(api.repair, "Réparation en cours…")}>
               Réparer la base
             </button>
-            <button type="button" disabled={busy} onClick={copyDiagnostic}>
+            <button type="button" className="button secondary" disabled={busy} onClick={copyDiagnostic}>
               Copier le diagnostic
             </button>
           </div>

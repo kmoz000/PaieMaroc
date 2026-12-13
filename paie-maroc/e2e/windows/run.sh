@@ -4,6 +4,7 @@
 # WIN_EXE=/path/RadexPaieRH.exe tests an unreleased build (copied to %TEMP%, removed afterwards);
 # otherwise the installed application is tested. WIN_INSTALL=1 also copies WIN_EXE over the
 # installed RadexPaieRH.exe (per-user install, writable).
+# WIN_REUSE=1 caches the first-run baseline on the PC per build: later runs skip it.
 # WIN_PASSWORD is optional (key auth otherwise); it is passed via SSH_ASKPASS, never on the command line.
 set -euo pipefail
 : "${WIN_HOST:?WIN_HOST}" "${WIN_USER:?WIN_USER}"
@@ -18,6 +19,7 @@ fi
 remote() { ssh "${opts[@]}" "$WIN_USER@$WIN_HOST" "$@"; }
 scp -q "${opts[@]}" "$here/smoke.ps1" "$WIN_USER@$WIN_HOST:radex-smoke.ps1"
 args="-Phase $phase"
+[ "${WIN_REUSE:-}" = 1 ] && args="$args -Reuse"
 if [ -n "${WIN_EXE:-}" ]; then
   scp -q "${opts[@]}" "$WIN_EXE" "$WIN_USER@$WIN_HOST:radex-test.exe"
   if [ "${WIN_INSTALL:-}" = 1 ]; then
