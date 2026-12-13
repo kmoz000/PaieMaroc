@@ -133,11 +133,33 @@ jobs:
         # Built before the macOS step wipes the Go caches to free disk space.
         run: go build -o "$RUNNER_TEMP/mkupdate" ./scripts/mkupdate
 
-      - name: Créer le certificat Windows auto-signé éphémère
+      - name: Préparer le certificat Windows (Radex)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          RADEX_CERT_PFX_B64: ${{ secrets.MSIX_CERT_PFX_B64 }}
+          RADEX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
         run: |
           $certificate = Join-Path $env:RUNNER_TEMP 'paie-maroc-authenticode.pfx'
+          $publicCertificate = Join-Path $env:RUNNER_TEMP 'paie-maroc-authenticode.cer'
+          # Stable Radex certificate (CN=Radex, same as the MSIX): users import
+          # RadexPaieRH.cer once and every later build is recognised.
+          if ($env:RADEX_CERT_PFX_B64 -and $env:RADEX_CERT_PASSWORD) {
+            [IO.File]::WriteAllBytes($certificate, [Convert]::FromBase64String($env:RADEX_CERT_PFX_B64))
+            $signer = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate, $env:RADEX_CERT_PASSWORD)
+            [IO.File]::WriteAllBytes($publicCertificate, $signer.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+            $published = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $env:GITHUB_WORKSPACE 'paie-maroc\build\windows\RadexPaieRH.cer'))
+            if ($published.Thumbprint -ne $signer.Thumbprint) { throw "RadexPaieRH.cer ne correspond pas au certificat de signature." }
+            Write-Host "Signature Authenticode : $($signer.Subject)"
+            "PAIEMAROC_CERTIFICATE_PATH=$certificate" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "PAIEMAROC_PUBLIC_CERTIFICATE_PATH=$publicCertificate" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "PAIEMAROC_SELF_SIGNED=true" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "PAIEMAROC_SELF_SIGNED_THUMBPRINT=$($signer.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "WINDOWS_CERTIFICATE_PASSWORD=$env:RADEX_CERT_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "PAIEMAROC_SIGN_SCRIPT=$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" | Out-File -FilePath $env:GITHUB_ENV -Append
+            exit 0
+          }
+          Write-Host "::notice::Certificat Radex absent : certificat provisoire éphémère."
           $publicCertificate = Join-Path $env:RUNNER_TEMP 'paie-maroc-authenticode.cer'
           $privateKey = Join-Path $env:RUNNER_TEMP 'paie-maroc-authenticode.key.pem'
           $pemCertificate = Join-Path $env:RUNNER_TEMP 'paie-maroc-authenticode.cert.pem'
@@ -418,7 +440,7 @@ jobs:
           if (Test-Path $pfx) { Remove-Item $pfx -Force }
           Remove-Item (Join-Path $env:RUNNER_TEMP 'msix-layout') -Recurse -Force -ErrorAction SilentlyContinue
 
-      - name: Supprimer le certificat Windows éphémère
+      - name: Supprimer le certificat Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -801,6 +823,7 @@ jobs:
         with:
           sparse-checkout: |
             paie-maroc/build/windows/RadexPaieRH.cer
+            paie-maroc/build/windows/Installer-certificat-Radex.ps1
             paie-maroc/scripts/r2put.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
@@ -846,6 +869,7 @@ jobs:
           take RadexPaieRH-macOS-universal.dmg "$in"/macos/*-macOS-universal-SELF-SIGNED.dmg
           take RadexPaieRH-Linux-amd64.deb "$in"/linux/*-Linux-amd64.deb
           cp paie-maroc/build/windows/RadexPaieRH.cer "$versioned/RadexPaieRH.cer"
+          cp paie-maroc/build/windows/Installer-certificat-Radex.ps1 "$versioned/Installer-certificat-Radex.ps1"
           msix=("$in"/msix/*-Windows-x64.msix)
           if [ "${#msix[@]}" -eq 1 ]; then
             cp "${msix[0]}" "$versioned/RadexPaieRH-Windows-x64.msix"

@@ -79,11 +79,13 @@ export default function download(ctx) {
       <li>Sélectionnez <strong>Personnes autorisées</strong> (<em>Trusted People</em>), validez puis terminez.</li>
       <li>Ouvrez <code>${f.appinstaller}</code> : Windows App Installer installe l’application et ses mises à jour.</li>
     </ol>
+    <p><strong>Plus simple :</strong> téléchargez <a href="${DOWNLOADS.baseUrl}Installer-certificat-Radex.ps1"><code>Installer-certificat-Radex.ps1</code></a> (à côté du certificat), clic droit › <em>Exécuter avec PowerShell</em>. Sans option, il approuve les signatures Radex pour votre compte (sans droits administrateur) ; avec <code>-PourMSIX</code>, il autorise aussi le paquet MSIX sur le poste (confirmation administrateur). Il vérifie le sujet du certificat et affiche son empreinte SHA-1, à comparer avec : <code>6307FDB21DFAAB95C0CB46D49DBDA7C0D6CD8A17</code>.</p>
+<pre><code>powershell -ExecutionPolicy Bypass -File Installer-certificat-Radex.ps1 -PourMSIX</code></pre>
     <p>En ligne de commande (PowerShell administrateur) :</p>
 <pre><code>certutil -addstore TrustedPeople ${f.certificate}
 # ou
 Import-Certificate -FilePath ${f.certificate} -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople</code></pre>
-    <p class="small muted">L’installateur classique <code>.exe</code> ne nécessite pas d’importer le certificat ; SmartScreen peut afficher « Windows a protégé votre ordinateur » : cliquez sur <em>Informations complémentaires</em> puis <em>Exécuter quand même</em> après avoir vérifié l’empreinte.</p>
+    <p class="small muted">L’installateur classique <code>.exe</code> est signé avec le même certificat Radex ; l’import est facultatif (il fait apparaître l’éditeur « Radex » comme vérifié). SmartScreen peut afficher « Windows a protégé votre ordinateur » : cliquez sur <em>Informations complémentaires</em> puis <em>Exécuter quand même</em> après avoir vérifié l’empreinte.</p>
 
     <h2 id="gatekeeper">macOS : premier lancement</h2>
     <p>L’application n’est pas encore notariée par Apple. Au premier lancement, macOS peut indiquer qu’il ne peut pas vérifier le développeur :</p>
