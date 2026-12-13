@@ -3,12 +3,15 @@ import {
   BackupDatabase,
   ChooseBackupToRestore,
   GetDatabaseStatus,
+  GetStartupDiagnostic,
   GetSystemPermissions,
   LoadDemoData,
   RemoveLegacyDatabaseServices,
+  RepairDatabase,
   RequestSystemPermission,
   RestoreDatabase,
 } from "../wailsjs/go/main/App";
+import { ClipboardSetText } from "../wailsjs/runtime/runtime";
 import { DatabaseNoticeView, type DatabaseNotice } from "./database-notice";
 
 export type PermissionCheck = {
@@ -238,7 +241,7 @@ export function databaseHealthText(health: DatabaseStatusView["health"]): string
   const restarts = health.restarts > 0
     ? ` · ${health.restarts} redémarrage(s) automatique(s)${health.lastRestart ? `, dernier le ${new Date(health.lastRestart).toLocaleString("fr-FR")}` : ""}`
     : "";
-  const detail = health.state === "down" && health.lastError ? ` (${health.lastError})` : "";
+  const detail = (health.state === "down" || health.state === "failed") && health.lastError ? ` (${health.lastError})` : "";
   return `${health.message}${detail}${restarts}`;
 }
 
@@ -261,6 +264,25 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
     } finally {
       setRemoving(false);
     }
+  }
+
+  const [repairing, setRepairing] = useState(false),
+    [repairMessage, setRepairMessage] = useState("");
+  async function repairDatabase() {
+    setRepairing(true);
+    setRepairMessage("Réparation en cours…");
+    try {
+      await RepairDatabase();
+      setRepairMessage("Base réparée et redémarrée.");
+    } catch (reason) {
+      setRepairMessage(errorText(reason));
+    } finally {
+      setRepairing(false);
+    }
+  }
+  async function copyDiagnostic() {
+    const ok = await ClipboardSetText(await GetStartupDiagnostic());
+    setRepairMessage(ok ? "Diagnostic copié." : "Copie impossible.");
   }
 
   useEffect(() => {
@@ -302,7 +324,16 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
           <dt>Moteur</dt><dd>{status.engine}</dd>
           <dt>Service</dt><dd>{status.supervisor || "—"}</dd>
           <dt>État</dt>
-          <dd className={`database-health database-health-${status.health?.state ?? "unknown"}`} role="status">{databaseHealthText(status.health)}</dd>
+          <dd className={`database-health database-health-${status.health?.state ?? "unknown"}`} role="status">
+            {databaseHealthText(status.health)}
+            {(status.health?.state === "failed" || status.health?.state === "down") && (
+              <span className="startup-actions">
+                <button type="button" className="button secondary" disabled={repairing} onClick={repairDatabase}>Réparer la base</button>
+                <button type="button" className="button secondary" onClick={copyDiagnostic}>Copier le diagnostic</button>
+                {repairMessage && <span className="muted">{repairMessage}</span>}
+              </span>
+            )}
+          </dd>
           <dt>Port local</dt><dd>{status.port}</dd>
           <dt>Dossier des données</dt><dd><code>{status.dataDir}</code></dd>
           {status.legacyServices && status.legacyServices.length > 0 && (

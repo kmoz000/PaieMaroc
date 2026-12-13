@@ -98,7 +98,7 @@ var launchHealth struct {
 // markUpdateHealthy: the database is open, this version works.
 func markUpdateHealthy() {
 	launchHealth.opened.Store(true)
-	if version == updater.DevVersion {
+	if version == updater.DevVersion || selfcheckMode {
 		return
 	}
 	if stateDir, err := updateStateDir(); err == nil {
@@ -112,7 +112,7 @@ func markUpdateHealthy() {
 // unrelated to the update (PostgreSQL not starting, window closed during a
 // slow first start). Counted once per launch.
 func noteUpdateInconclusive(reason string) {
-	if version == updater.DevVersion || launchHealth.opened.Load() || launchHealth.failed.Load() {
+	if version == updater.DevVersion || selfcheckMode || launchHealth.opened.Load() || launchHealth.failed.Load() {
 		return
 	}
 	launchHealth.concluded.Do(func() {
@@ -127,7 +127,7 @@ func noteUpdateInconclusive(reason string) {
 // noteUpdateStartFailed: the database server runs but this version could not
 // open it (pre-update backup, schema migration): counted against the update.
 func noteUpdateStartFailed(reason string) {
-	if version == updater.DevVersion || launchHealth.opened.Load() {
+	if version == updater.DevVersion || selfcheckMode || launchHealth.opened.Load() {
 		return
 	}
 	launchHealth.failed.Store(true)

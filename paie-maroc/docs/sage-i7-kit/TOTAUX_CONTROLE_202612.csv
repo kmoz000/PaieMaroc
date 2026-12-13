@@ -1,0 +1,23 @@
+Rubrique;Compte;Intitule;Debit;Credit
+Compte;343100;Avances et acomptes au personnel;0,00;11300,00
+Compte;443200;Rémunérations dues au personnel;0,00;1341485,37
+Compte;444100;Caisse nationale de sécurité sociale;0,00;219516,83
+Compte;444300;Caisses de retraite (CIMR);0,00;86905,71
+Compte;444500;Assurance maladie obligatoire (AMO);0,00;103442,40
+Compte;444800;Mutuelles;0,00;28040,00
+Compte;445250;État, IR retenu à la source;0,00;236795,58
+Compte;448700;Créditeurs divers, retenues salaires;0,00;3100,00
+Compte;617100;Rémunérations du personnel;1709330,09;0,00
+Compte;617400;Charges sociales;321255,80;0,00
+Total;;Journal OD;2030585,89;2030585,89
+Section;AGADIR;Site AGADIR;564291,73;564291,73
+Section;SIEGE;Site SIEGE;975893,57;975893,57
+Section;TANGER;Site TANGER;490400,59;490400,59
+Paie;;Salariés payés;116;
+Paie;;Masse salariale brute;1709330,09;
+Paie;;Charges patronales;321255,80;
+Paie;;Cotisations salariales;116649,14;
+Paie;;IR retenu;236795,58;
+Paie;;Avances récupérées;11300,00;
+Paie;;Net à payer;1341485,37;
+Paie;;Coût employeur;2030585,89;

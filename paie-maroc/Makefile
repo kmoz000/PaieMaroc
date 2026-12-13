@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience
+.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
 # (`make postgres` downloads it once, SHA-256 checked).
@@ -45,6 +45,11 @@ e2e-perf:
 
 e2e-resilience:
 	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/run.sh resilience
+
+# Windows install/self-healing matrix on a real PC over SSH (e2e/windows/run.sh):
+#   WIN_HOST=… WIN_USER=… WIN_PASSWORD=… [WIN_EXE=RadexPaieRH.exe] make e2e-windows [PHASE=matrix|profile|install|update] [SCENARIOS=a,b]
+e2e-windows:
+	./e2e/windows/run.sh $(or $(PHASE),matrix) $(SCENARIOS)
 
 # Stops processes / clusters left by an e2e run killed with SIGKILL.
 e2e-clean:

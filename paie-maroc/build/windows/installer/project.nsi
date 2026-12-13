@@ -82,6 +82,7 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
+!insertmacro MUI_UNPAGE_COMPONENTS # « Supprimer aussi les données » (unchecked; never in silent mode)
 !insertmacro MUI_UNPAGE_INSTFILES # Uinstalling page
 
 !insertmacro MUI_LANGUAGE "French" # Interface d'installation Radex Paie & RH
@@ -133,10 +134,63 @@ Function RemoveLegacyInstall
     DeleteRegKey HKCU "${LEGACY_UNINST_KEY}"
 FunctionEnd
 
+
+; Closes a running Radex Paie & RH of this Windows account before files are
+; replaced or removed: asks first in interactive mode, closes by itself in
+; silent mode (/S, in-app update). The window is asked to close (WM_CLOSE,
+; normal shutdown), then forced after 15 s. The PostgreSQL server of the
+; account keeps running: its files are in %LOCALAPPDATA%, not in $INSTDIR.
+!macro RADEX_CLOSE_APP UN
+Function ${UN}CloseRunningApp
+    ReadEnvStr $R1 "USERNAME"
+    StrCpy $R2 0
+    loop:
+        nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${PRODUCT_EXECUTABLE}" /FI "USERNAME eq $R1" /NH | find /I "${PRODUCT_EXECUTABLE}"'
+        Pop $0
+        Pop $1
+        ${If} $0 != 0
+            Return
+        ${EndIf}
+        ${If} $R2 == 0
+            ${IfNot} ${Silent}
+                MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Radex Paie & RH est ouvert. Il va être fermé pour continuer (vos données sont enregistrées)." IDOK closeit
+                Abort
+                closeit:
+            ${EndIf}
+            nsExec::Exec 'taskkill /FI "USERNAME eq $R1" /IM ${PRODUCT_EXECUTABLE}'
+        ${EndIf}
+        IntOp $R2 $R2 + 1
+        ${If} $R2 > 15
+            nsExec::Exec 'taskkill /F /FI "USERNAME eq $R1" /IM ${PRODUCT_EXECUTABLE}'
+            Sleep 1500
+            Return
+        ${EndIf}
+        Sleep 1000
+        Goto loop
+FunctionEnd
+!macroend
+!insertmacro RADEX_CLOSE_APP ""
+!insertmacro RADEX_CLOSE_APP "un."
+
+; Interrupted first starts leave %LOCALAPPDATA%\RadexPaieRH\postgres\postgres-partial-*
+; (the application also removes them at start).
+Function CleanPartialExtractions
+    FindFirst $0 $1 "$LOCALAPPDATA\RadexPaieRH\postgres\postgres-partial-*"
+    loop:
+        StrCmp $1 "" done
+        RMDir /r "$LOCALAPPDATA\RadexPaieRH\postgres\$1"
+        FindNext $0 $1
+        Goto loop
+    done:
+    FindClose $0
+FunctionEnd
+
 Section
     !insertmacro wails.setShellContext
 
+    Call CloseRunningApp
     Call RemoveLegacyInstall
+    Call CleanPartialExtractions
 
     !insertmacro wails.webview2runtime
 
@@ -162,8 +216,20 @@ Section
     !insertmacro wails.writeUninstaller
 SectionEnd
 
-Section "uninstall"
+; Interactive uninstall only (unchecked by default, never in silent mode):
+; this account's database, backups and settings. Its PostgreSQL server is
+; stopped first (only processes running from this account's folder).
+Section /o "un.Supprimer aussi les données (base de paie, sauvegardes, réglages)" SecRemoveData
+    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Get-Process postgres,pg_ctl -ErrorAction SilentlyContinue | Where-Object { try { $$_.Path -like ($$env:LOCALAPPDATA + '\RadexPaieRH\*') } catch { $$false } } | Stop-Process -Force"`
+    Sleep 2000
+    RMDir /r "$LOCALAPPDATA\RadexPaieRH"
+    RMDir /r "$APPDATA\RadexPaieRH"
+SectionEnd
+
+Section "-un.Programme"
     !insertmacro wails.setShellContext
+
+    Call un.CloseRunningApp
 
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FIREWALL_RULE}"'
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${LEGACY_FIREWALL_RULE}"'

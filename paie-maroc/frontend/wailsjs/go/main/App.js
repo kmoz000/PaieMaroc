@@ -605,3 +605,19 @@ export function ValidatePayroll(arg1) {
 export function VerifySiteSyncToken(arg1, arg2) {
   return window['go']['main']['App']['VerifySiteSyncToken'](arg1, arg2);
 }
+
+export function GetStartupDiagnostic() {
+  return window['go']['main']['App']['GetStartupDiagnostic']();
+}
+
+export function GetStartupStatus() {
+  return window['go']['main']['App']['GetStartupStatus']();
+}
+
+export function RepairDatabase() {
+  return window['go']['main']['App']['RepairDatabase']();
+}
+
+export function RetryStartup() {
+  return window['go']['main']['App']['RetryStartup']();
+}

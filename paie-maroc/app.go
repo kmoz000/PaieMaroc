@@ -36,6 +36,10 @@ type App struct {
 	ctx                    context.Context
 	store                  *store.Store
 	startupErr             error
+	dbMu                   sync.RWMutex
+	dbAppDir               string
+	dbOverride             bool
+	currentPlace           clusterPlace
 	pgServer               *pgserver.Server
 	pgWatchdog             *pgserver.Watchdog
 	migrationInfoPath      string
@@ -131,24 +135,29 @@ func (app *App) startup(ctx context.Context) {
 		return
 	}
 	app.startTelemetry(ctx, appDir)
-	defer telemetryStartupDone()
 	app.printingConfigPath = filepath.Join(appDir, "printing.json")
 	app.signatureTemplatesPath = filepath.Join(appDir, "signature-templates.json")
-	dbStart := time.Now()
-	app.store, app.startupErr = app.openDatabase(ctx, appDir, override)
-	app.telemetryDatabaseOpened(dbStart, app.startupErr)
-	if app.startupErr == nil {
-		app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
-		app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
-		pointerConfig, configErr := pointerservice.LoadConfig(app.pointerConfigPath)
-		if configErr != nil {
-			app.pointerStartupErr = configErr
-		} else if applyErr := app.pointerManager.Apply(pointerConfig); applyErr != nil {
-			app.pointerStartupErr = applyErr
-		}
-		app.startAttendanceAutoSync(ctx)
-		app.startRelay(ctx, appDir)
+	app.dbAppDir, app.dbOverride = appDir, override
+	startup.mu.Lock()
+	startup.appDir = appDir
+	startup.mu.Unlock()
+	// The window shows the progress screen meanwhile (GetStartupStatus).
+	app.launchDatabaseStart(false)
+}
+
+// afterDatabaseOpened starts what needs the database (once).
+func (app *App) afterDatabaseOpened(ctx context.Context) {
+	appDir := app.dbAppDir
+	app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
+	app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
+	pointerConfig, configErr := pointerservice.LoadConfig(app.pointerConfigPath)
+	if configErr != nil {
+		app.pointerStartupErr = configErr
+	} else if applyErr := app.pointerManager.Apply(pointerConfig); applyErr != nil {
+		app.pointerStartupErr = applyErr
 	}
+	app.startAttendanceAutoSync(ctx)
+	app.startRelay(ctx, appDir)
 }
 
 func (app *App) shutdown(context.Context) {
@@ -630,13 +639,15 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 }
 
 func (app *App) ready() error {
+	app.dbMu.RLock()
+	defer app.dbMu.RUnlock()
+	if app.store != nil {
+		return nil
+	}
 	if app.startupErr != nil {
 		return app.startupErr
 	}
-	if app.store == nil {
-		return errors.New("la base locale n'est pas prête")
-	}
-	return nil
+	return errors.New("la base locale n'est pas prête")
 }
 
 func (app *App) ListPeriods() ([]store.Period, error) {

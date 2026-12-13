@@ -9,6 +9,11 @@
 //	seeder -data <dir> hold-lock -seconds 20              holds a writer transaction (schema-lock scenario)
 //	seeder -data <dir> inspect                            prints consistency facts as JSON
 //	seeder -data <dir> demo -employees 40 -months a,b,…   demo company over the given months (screenshots)
+//	seeder -dsn <url> year -year 2026                     one-year simulation, every month closed (store.LoadYearSimulation)
+//	seeder -dsn <url> sage-kit -period 2026-12 -out <dir> Sage 100 i7 import kit of a closed month, checked by internal/sagecheck
+//
+// -dsn replaces -data for a PostgreSQL database reached directly (an empty test
+// database: never the application's own data).
 //
 // It never runs against anything but the cluster of the given data dir.
 package main
@@ -27,6 +32,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/sagekit"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -38,12 +44,19 @@ type credentials struct {
 
 func main() {
 	dataDir := flag.String("data", "", "data dir of the e2e instance (holds postgres/pg-credentials.json)")
+	dsnFlag := flag.String("dsn", "", "PostgreSQL URL of an empty test database (year, sage-kit)")
 	flag.Parse()
-	if *dataDir == "" || flag.NArg() == 0 {
-		fail("usage: seeder -data <dir> punches|one-site|hold-lock|inspect [options]")
-	}
 	ctx := context.Background()
 	args := flag.Args()
+	if flag.NArg() > 0 && (args[0] == "year" || args[0] == "sage-kit") {
+		if err := yearCommands(ctx, *dsnFlag, args); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
+	if *dataDir == "" || flag.NArg() == 0 {
+		fail("usage: seeder -data <dir> punches|one-site|hold-lock|inspect|demo [options] | seeder -dsn <url> year|sage-kit [options]")
+	}
 	if args[0] == "demo" {
 		// Demo data over explicit months (the LoadDemoData binding always
 		// seeds 2026-08..2026-10): used by the screenshots spec.
@@ -133,6 +146,66 @@ func demo(ctx context.Context, dataDir string, employees int, months []string) e
 		return err
 	}
 	return printJSON(result)
+}
+
+// yearCommands runs the one-year simulation (year) or builds the Sage kit of a
+// closed month (sage-kit) through the application's store code.
+func yearCommands(ctx context.Context, address string, args []string) error {
+	var db *store.Store
+	reopen := func() (err error) {
+		if address == "" {
+			return fmt.Errorf("%s: -dsn requis", args[0])
+		}
+		db, err = store.Open(address)
+		return err
+	}
+	defer func() {
+		if db != nil {
+			_ = db.Close()
+		}
+	}()
+	switch args[0] {
+	case "year":
+		fs := flag.NewFlagSet("year", flag.ExitOnError)
+		year := fs.Int("year", 2026, "simulated year")
+		fs.StringVar(&address, "dsn", address, "PostgreSQL URL (also accepted after the subcommand)")
+		_ = fs.Parse(args[1:])
+		if err := reopen(); err != nil {
+			return err
+		}
+		result, err := db.LoadYearSimulation(ctx, *year)
+		if err != nil {
+			return err
+		}
+		return printJSON(result)
+	default:
+		fs := flag.NewFlagSet("sage-kit", flag.ExitOnError)
+		period := fs.String("period", "2026-12", "closed month (AAAA-MM)")
+		out := fs.String("out", "", "output directory")
+		fs.StringVar(&address, "dsn", address, "PostgreSQL URL (also accepted after the subcommand)")
+		_ = fs.Parse(args[1:])
+		if err := reopen(); err != nil {
+			return err
+		}
+		if *out == "" {
+			return fmt.Errorf("sage-kit: -out requis")
+		}
+		kit, err := sagekit.Build(ctx, db, *period, *out)
+		if err != nil {
+			return err
+		}
+		if _, err := sagekit.YearTotals(ctx, db, (*period)[:4], *out); err != nil {
+			return err
+		}
+		if err := printJSON(map[string]any{"files": kit.Files, "lines": kit.Report.LineCount,
+			"debit": kit.Report.Total.Debit, "credit": kit.Report.Total.Credit, "errors": kit.Report.Errors}); err != nil {
+			return err
+		}
+		if !kit.Report.OK() {
+			return fmt.Errorf("le fichier Sage ne passe pas le contrôle (%d erreurs)", len(kit.Report.Errors))
+		}
+		return nil
+	}
 }
 
 // punches inserts n manual punches spread over the employees and the working

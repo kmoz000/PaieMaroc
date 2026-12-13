@@ -15,6 +15,8 @@ const (
 	HealthOK         = "ok"
 	HealthRestarting = "restarting"
 	HealthDown       = "down"
+	// HealthFailed: restarts gave up (crash loop); « Réparer la base ».
+	HealthFailed = "failed"
 )
 
 // Health is the watchdog's view of the cluster, shown in Paramètres › Base de
@@ -38,6 +40,9 @@ type WatchConfig struct {
 	Check func(context.Context) error
 	// OnChange receives every new Health (may be nil).
 	OnChange func(Health)
+	// MaxFailures consecutive failed restarts stop the attempts (crash loop):
+	// the state stays down with a « Réparer la base » action (default 6).
+	MaxFailures int
 }
 
 // Watchdog restarts the cluster when it dies while the app runs.
@@ -48,6 +53,7 @@ type Watchdog struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	health Health
+	resume chan struct{}
 }
 
 // Watch starts a watchdog until ctx ends or Stop is called. In process mode it
@@ -67,8 +73,11 @@ func (server *Server) Watch(ctx context.Context, cfg WatchConfig) *Watchdog {
 	if cfg.Check == nil {
 		cfg.Check = server.Ping
 	}
+	if cfg.MaxFailures <= 0 {
+		cfg.MaxFailures = 6
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	watchdog := &Watchdog{server: server, cfg: cfg, cancel: cancel, done: make(chan struct{}),
+	watchdog := &Watchdog{server: server, cfg: cfg, cancel: cancel, done: make(chan struct{}), resume: make(chan struct{}, 1),
 		health: Health{State: HealthOK, Message: "PostgreSQL répond."}}
 	go watchdog.loop(ctx)
 	return watchdog
@@ -97,18 +106,44 @@ func (w *Watchdog) set(fn func(*Health)) {
 	}
 }
 
+// Resume restarts the attempts after a crash loop (« Réparer la base » has
+// repaired the cluster).
+func (w *Watchdog) Resume() {
+	select {
+	case w.resume <- struct{}{}:
+	default:
+	}
+}
+
 func (w *Watchdog) loop(ctx context.Context) {
 	defer close(w.done)
 	backoff := w.cfg.MinBackoff
 	wait := w.cfg.Interval
+	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-w.resume:
+			failures, backoff = 0, w.cfg.MinBackoff
 		case <-time.After(wait):
 		}
 		wait = w.cfg.Interval
-		if w.check(ctx) == nil {
+		if failures >= w.cfg.MaxFailures {
+			// Gave up: only watch for the cluster coming back (repaired
+			// elsewhere) or Resume.
+			if w.server.Ping(ctx) == nil {
+				failures = 0
+				w.set(func(h *Health) {
+					h.State, h.Message, h.LastError, h.NextAttempt = HealthOK, "PostgreSQL répond.", "", ""
+				})
+			}
+			continue
+		}
+		// On Windows the pool's backends outlive a killed postmaster for a
+		// while and keep answering: the postmaster itself is checked too.
+		postmasterGone := !w.server.postmasterAlive()
+		if !postmasterGone && w.check(ctx) == nil {
 			if w.Health().State != HealthOK {
 				w.set(func(h *Health) {
 					h.State, h.Message, h.NextAttempt = HealthOK, "PostgreSQL répond.", ""
@@ -118,7 +153,7 @@ func (w *Watchdog) loop(ctx context.Context) {
 			continue
 		}
 		// A query error is not an outage: confirm with a fresh connection.
-		if w.cfg.Check != nil && w.server.Ping(ctx) == nil {
+		if !postmasterGone && w.cfg.Check != nil && w.server.Ping(ctx) == nil {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -140,7 +175,18 @@ func (w *Watchdog) loop(ctx context.Context) {
 				h.Restarts++
 				h.LastRestart = time.Now().Format(time.RFC3339)
 			})
-			backoff = w.cfg.MinBackoff
+			backoff, failures = w.cfg.MinBackoff, 0
+			continue
+		}
+		failures++
+		if failures >= w.cfg.MaxFailures {
+			w.set(func(h *Health) {
+				h.State = HealthFailed
+				h.Message = fmt.Sprintf("PostgreSQL n'a pas pu être redémarré après %d essais. Cliquez sur « Réparer la base » ; si le problème persiste, « Copier le diagnostic » et contactez le support.", failures)
+				h.LastError = err.Error()
+				h.NextAttempt = ""
+			})
+			w.server.journal("Redémarrage automatique de PostgreSQL abandonné après %d essais : %v", failures, err)
 			continue
 		}
 		wait = backoff
@@ -182,8 +228,22 @@ func (server *Server) Restart(ctx context.Context) error {
 		}
 		server.logf("Service PostgreSQL non relancé (%v), démarrage en arrière-plan.", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
+	// Another instance (« Réparer », --selfcheck) may be starting it.
+	unlock, lockErr := lockRoot(server.cfg.Root, 30*time.Second)
+	if lockErr != nil {
+		return fmt.Errorf("redémarrage de PostgreSQL différé : %v", lockErr)
+	}
+	defer unlock()
+	if server.ping(ctx) == nil {
+		return nil
+	}
+	if ready, err := server.recoverStale(ctx); err != nil {
+		return fmt.Errorf("redémarrage de PostgreSQL impossible : %v", err)
+	} else if ready {
+		return nil
+	}
 	out, err := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-l", filepath.Join(server.cfg.Root, "postgres.log"), "-w", "-t", "30", "start")
 	if err != nil {
 		return fmt.Errorf("redémarrage de PostgreSQL impossible : %s", restartReason(out, err))

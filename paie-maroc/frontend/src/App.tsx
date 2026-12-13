@@ -1,4 +1,5 @@
-import { Suspense, lazy, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { StartupScreen } from "./startup-screen";
 import type { FormEvent, ReactElement, ReactNode } from "react";
 import {
   AttendanceProfiles,
@@ -674,7 +675,10 @@ function localCalc(employees: Employee[]): Batch {
 export default function App() {
   const [state, setState] = useState<AuthState | null>(null),
     [startupError, setStartupError] = useState(""),
-    [bootReady, setBootReady] = useState(false);
+    [bootReady, setBootReady] = useState(false),
+    [databaseReady, setDatabaseReady] = useState(!isNative),
+    [authAttempt, setAuthAttempt] = useState(0);
+  const onDatabaseReady = useCallback(() => setDatabaseReady(true), []);
   useEffect(() => {
     const timer = window.setTimeout(() => setBootReady(true), 720);
   
@@ -685,15 +689,24 @@ export default function App() {
       setState({ setupRequired: false, authenticated: true, user: demoUser });
       return;
     }
+    if (!databaseReady) return;
+    setStartupError("");
     GetAuthState()
       .then((value) => setState(value as AuthState))
       .catch((error) => setStartupError(friendlyError(error)));
-  }, []);
+  }, [databaseReady, authAttempt]);
+  if (isNative && !databaseReady)
+
+  return (
+      <DesktopFrame>
+        <StartupScreen onReady={onDatabaseReady} />
+      </DesktopFrame>
+    );
   if (startupError)
   
   return (
       <DesktopFrame>
-        <CenteredError message={startupError} />
+        <CenteredError message={startupError} onRetry={() => setAuthAttempt((n) => n + 1)} />
       </DesktopFrame>
     );
   if (!state || !bootReady)
@@ -5250,13 +5263,20 @@ function Brand({ light = false }: { light?: boolean }) {
     </div>
   );
 }
-function CenteredError({ message }: { message: string }) {
+function CenteredError({ message, onRetry }: { message: string; onRetry?: () => void }) {
 
   return (
     <div className="boot error">
       <Brand />
       <h1>Impossible d’ouvrir Radex Paie & RH</h1>
       <p>{message}</p>
+      {onRetry && (
+        <div className="startup-actions">
+          <button type="button" className="primary" onClick={onRetry}>
+            Réessayer
+          </button>
+        </div>
+      )}
     </div>
   );
 }

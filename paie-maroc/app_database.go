@@ -17,6 +17,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 )
@@ -216,9 +217,9 @@ func (app *App) DismissDatabaseNotice() error {
 	return nil
 }
 
-// openDatabase starts (or reuses) the bundled PostgreSQL, opens the store and
-// imports the SQLite-era base once.
-func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride bool) (*store.Store, error) {
+// ensureServer starts (or reuses, or repairs) this account's PostgreSQL.
+func (app *App) ensureServer(ctx context.Context) (*pgserver.Server, error) {
+	appDir, dataDirOverride := app.dbAppDir, app.dbOverride
 	// Windows: always the user's own process (no service, no UAC prompt).
 	mode := pgserver.ModeService
 	if goruntime.GOOS == "windows" || strings.EqualFold(brand.Env("PG_MODE"), "process") {
@@ -226,15 +227,20 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 	}
 	place := postgresPlace(ctx, appDir, dataDirOverride)
 	ensure := func(place clusterPlace) (*pgserver.Server, error) {
+		startup.mu.Lock()
+		startup.root = place.Root
+		startup.mu.Unlock()
 		return pgserver.Ensure(ctx, pgserver.Config{
-			Root:    place.Root,
-			Service: place.Service,
-			KeepACL: place.InPlace,
-			BinDir:  brand.Env("PG_BIN"),
-			Mode:    mode,
-			Port:    postgresPort(),
-			Alive:   processAlive,
-			Log:     func(line string) { log.Println("postgres:", line) },
+			Root:     place.Root,
+			Service:  place.Service,
+			KeepACL:  place.InPlace,
+			BinDir:   brand.Env("PG_BIN"),
+			Mode:     mode,
+			Port:     postgresPort(),
+			Alive:    processAlive,
+			Log:      func(line string) { log.Println("postgres:", line) },
+			Progress: startup.progress,
+			Journal:  startup.recordRecovery,
 		})
 	}
 	server, err := ensure(place)
@@ -247,14 +253,28 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 	databasePlace.appDir, databasePlace.services = appDir, place.Services
 	databasePlace.Unlock()
 	rememberDatabaseNotice(appDir, place.Notice)
+	app.currentPlace = place
 	if errors.Is(err, pgserver.ErrNoBinaries) {
-		return nil, errors.New("PostgreSQL est introuvable dans l'installation de " + brand.DisplayName + " : réinstallez l'application")
+		return nil, telemetry.WithCode(telemetry.CodePGNoBinaries, errors.New("PostgreSQL est introuvable dans l'installation de "+brand.DisplayName+" : réinstallez l'application"))
+	}
+	return server, err
+}
+
+// openDatabaseOnce starts (or reuses) the bundled PostgreSQL, opens the
+// store and imports the SQLite-era base once.
+func (app *App) openDatabaseOnce(ctx context.Context) (*store.Store, error) {
+	appDir := app.dbAppDir
+	server, err := app.ensureServer(ctx)
+	if errors.Is(err, pgserver.ErrNoBinaries) || telemetry.CodeOf(err) == telemetry.CodePGNoBinaries {
+		return nil, err
 	}
 	if err != nil {
 		// The server did not come up: not a sign of a broken update.
 		noteUpdateInconclusive("base PostgreSQL non démarrée : " + err.Error())
 		return nil, fmt.Errorf("démarrage de la base PostgreSQL: %w", err)
 	}
+	place := app.currentPlace
+	startup.progress(pgserver.Progress{Phase: PhaseStartupMigrating, Percent: 92, Message: "Mise à jour de la structure des données…"})
 	app.pgServer = server
 	// From here a failure comes from this version (pre-update backup, schema
 	// migration): it counts against a fresh update, which may roll back.
@@ -283,6 +303,9 @@ func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride
 	}
 	// Restart PostgreSQL if it dies while the app runs (pg_ctl in process
 	// mode, the OS service otherwise); the pool reconnects by itself.
+	if app.pgWatchdog != nil {
+		app.pgWatchdog.Stop()
+	}
 	app.pgWatchdog = server.Watch(ctx, watchConfig(database))
 	return database, nil
 }

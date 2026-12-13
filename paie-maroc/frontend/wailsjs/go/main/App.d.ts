@@ -316,3 +316,11 @@ export function TrackTiming(arg1:string,arg2:number):Promise<void>;
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
 
 export function VerifySiteSyncToken(arg1:string,arg2:string):Promise<main.SiteTokenCheck>;
+
+export function GetStartupDiagnostic():Promise<string>;
+
+export function GetStartupStatus():Promise<main.StartupStatus>;
+
+export function RepairDatabase():Promise<main.StartupStatus>;
+
+export function RetryStartup():Promise<main.StartupStatus>;

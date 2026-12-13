@@ -35,6 +35,11 @@ const (
 	CodePGNoFreePort         = "PG_NO_FREE_PORT"
 	CodePGCtlStartFailed     = "PG_CTL_START_FAILED"
 	CodePGNotResponding      = "PG_NOT_RESPONDING"
+	CodePGDiskFull           = "PG_DISK_FULL"
+	CodePGBinariesBlocked    = "PG_BINARIES_BLOCKED"
+	CodePGDataReadOnly       = "PG_DATA_READONLY"
+	CodePGPasswordReset      = "PG_PASSWORD_RESET_FAILED"
+	CodePGCrashLoop          = "PG_CRASH_LOOP"
 	CodeUpdateFailed         = "UPDATE_FAILED"
 	CodeUpdateUnreachable    = "UPDATE_UNREACHABLE"
 	CodeUpdateBlocked        = "UPDATE_BLOCKED"
@@ -59,6 +64,7 @@ const (
 var Codes = []string{
 	CodePGStartFailed, CodePGNoBinaries, CodePGExtractFailed, CodePGCredentials, CodePGInitdbFailed,
 	CodePGPortInUse, CodePGNoFreePort, CodePGCtlStartFailed, CodePGNotResponding,
+	CodePGDiskFull, CodePGBinariesBlocked, CodePGDataReadOnly, CodePGPasswordReset, CodePGCrashLoop,
 	CodeUpdateFailed, CodeUpdateUnreachable, CodeUpdateBlocked, CodeUpdateHTMLPage, CodeUpdateHTTPError,
 	CodeUpdateManifest, CodeUpdateInterrupted, CodeUpdateSize, CodeUpdateChecksum, CodeUpdateSignature,
 	CodeUpdateStageFailed, CodeUpdateRetries, CodeUpdatePackage, CodeUpdateApplyFailed,

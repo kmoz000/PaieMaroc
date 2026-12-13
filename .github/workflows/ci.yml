@@ -53,3 +53,51 @@ jobs:
           echo "PAIEMAROC_PG_ARCHIVE=$GITHUB_WORKSPACE/paie-maroc/build/postgres/postgres-linux-x86_64.txz" >> "$GITHUB_ENV"
       - name: Tester avec le détecteur de courses
         run: go test -race -coverprofile=coverage.out ./...
+
+  # Self-healing install/start matrix on a real Windows (e2e/windows/smoke.ps1):
+  # faults injected in sandboxed profiles, checked with the hidden --selfcheck.
+  windows-matrix:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: paie-maroc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.2'
+          cache-dependency-path: paie-maroc/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: paie-maroc/frontend/package-lock.json
+      - name: Installer le frontend
+        run: npm ci
+        working-directory: paie-maroc/frontend
+      - name: Installer Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
+      - name: Cache PostgreSQL
+        uses: actions/cache@v6
+        with:
+          path: paie-maroc/build/postgres
+          key: postgres-17.12.0-windows-amd64-${{ hashFiles('paie-maroc/scripts/fetchpostgres/main.go') }}
+      - name: Télécharger PostgreSQL
+        run: go run ./scripts/fetchpostgres -platform windows-amd64 -out build/postgres
+      - name: Tests Go de pgserver (Windows)
+        run: |
+          $env:PAIEMAROC_PG_ARCHIVE = "$PWD\build\postgres\postgres-windows-x86_64.txz"
+          go test ./internal/pgserver/ ./internal/telemetry/
+      - name: Construire l'application
+        run: |
+          wails build -platform windows/amd64 -skipbindings -trimpath -ldflags "-X main.version=0.0.0-ci" -o RadexPaieRH.exe
+          New-Item -ItemType Directory -Force build/bin/postgres | Out-Null
+          Copy-Item build/postgres/postgres-windows-x86_64.txz build/bin/postgres/
+      - name: Matrice d'auto-réparation
+        run: |
+          $scenarios = 'interrupted-extraction,binaries-quarantined,binaries-access-denied,initdb-interrupted-no-version,initdb-interrupted-with-version,credentials-deleted,credentials-corrupted,wrong-password,credentials-without-cluster,port-taken,stale-pid-dead,stale-pid-reused,postmaster-killed,all-killed,hba-left-by-repair,concurrent-starts,unicode-path,long-path,read-only-profile,legacy-0.4-programdata,legacy-0.5-programdata'
+          powershell -NoProfile -ExecutionPolicy Bypass -File e2e/windows/smoke.ps1 -Phase matrix -Exe build/bin/RadexPaieRH.exe -Scenario $scenarios | Tee-Object matrix.log
+          if (-not (Select-String -Path matrix.log -Pattern '^RESULT .* PASS' -Quiet)) { throw 'aucun scénario exécuté' }
+          if (Select-String -Path matrix.log -Pattern '^RESULT .* FAIL' -Quiet) { throw 'scénario en échec' }

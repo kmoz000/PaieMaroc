@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"os"
 	"runtime"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
@@ -24,6 +25,10 @@ func main() {
 	defer telemetry.Recover("main")
 	// Move the pre-rename data folder first: the updater state lives in it.
 	prepareDataDir()
+	// Hidden headless check (test matrix, CI): no window, no update applied.
+	if args, ok := parseSelfcheck(os.Args[1:]); ok {
+		os.Exit(runSelfcheck(args))
+	}
 	// Swap in a staged update (or roll back a broken one) before anything
 	// else runs, in particular before the database opens.
 	if applyUpdateAtLaunch() {
@@ -73,7 +78,14 @@ func main() {
 		// never show raw English driver or system text.
 		ErrorFormatter: func(err error) any { return usererr.Message(err) },
 		// Records the panics Wails recovers in bound methods (local crash log).
-		Logger:     newTelemetryLogger(),
+		Logger: newTelemetryLogger(),
+		// One window per Windows account: a second launch (double click
+		// while the first start is slow) brings the first window forward
+		// instead of starting a second database client.
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               singleInstanceID(),
+			OnSecondInstanceLaunch: app.onSecondInstance,
+		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
 		OnDomReady: app.domReady,

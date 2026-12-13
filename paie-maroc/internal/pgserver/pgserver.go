@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -32,6 +33,9 @@ import (
 
 // Version is the bundled PostgreSQL build (zonky embedded-postgres-binaries).
 const Version = "17.12.0"
+
+// longRootLimit: longer cluster roots are used through their 8.3 form.
+const longRootLimit = 120
 
 // DefaultPort is the first localhost port tried for a new cluster. Each
 // account's cluster gets its own free port at initdb (two Windows sessions
@@ -80,6 +84,19 @@ type Config struct {
 	KeepACL bool
 	// Alive reports whether a process exists (postmaster.pid); nil = the OS.
 	Alive func(pid int) bool
+	// Procs lists the PostgreSQL processes (nil = the OS on Windows; macOS
+	// and Linux rely on pg_ctl status). Kill stops one (nil = the OS).
+	Procs func() ([]Proc, error)
+	Kill  func(pid int) error
+	// FreeSpace reports the bytes available on a path's volume (nil = the OS).
+	FreeSpace func(path string) (uint64, error)
+	// Progress receives the steps of a start (UI progress screen); may be nil.
+	Progress func(Progress)
+	// Journal receives each recovery performed (diagnostic journal); may be nil.
+	Journal func(message string)
+	// LockWait bounds the wait for another instance holding the cluster
+	// (default 5 min).
+	LockWait time.Duration
 }
 
 // Mode is the supervision strategy.
@@ -126,20 +143,45 @@ type Server struct {
 	Supervisor string
 	// runFn replaces run in tests (fake runner).
 	runFn func(ctx context.Context, name string, args ...string) (string, error)
+	// needsReset: the cluster exists but its credentials were lost or no
+	// longer match (see resetPassword).
+	needsReset bool
 }
 
 // ErrNoBinaries means neither an archive nor a bin dir could be found.
 var ErrNoBinaries = telemetry.WithCode(telemetry.CodePGNoBinaries, errors.New("pgserver: binaires PostgreSQL introuvables"))
 
-// Ensure installs (first run), starts and waits for the cluster.
+// Ensure installs (first run), repairs, starts and waits for the cluster.
+// See recover.go for the self-healing decisions.
 func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.Root == "" {
 		return nil, errors.New("pgserver: Root requis")
 	}
 	if err := os.MkdirAll(cfg.Root, 0o700); err != nil {
-		return nil, err
+		return nil, notWritable(cfg.Root, err)
+	}
+	// PostgreSQL on Windows is not long-path aware: a deep profile folder
+	// (redirected, long user name) goes past MAX_PATH inside pgdata. The
+	// 8.3 form of the same folder is used then.
+	if len(cfg.Root) > longRootLimit {
+		if short := shortPath(cfg.Root); short != "" && len(short) < len(cfg.Root) {
+			cfg.Root = short
+		}
 	}
 	server := &Server{cfg: cfg, data: filepath.Join(cfg.Root, "pgdata")}
+	server.progress(PhasePreparing, 1, "Préparation de la base de données…")
+	if err := checkWritable(cfg.Root); err != nil {
+		return nil, notWritable(cfg.Root, err)
+	}
+	wait := cfg.LockWait
+	if wait <= 0 {
+		wait = 5 * time.Minute
+	}
+	unlock, err := lockRoot(cfg.Root, wait)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	// Before any file (credentials, pgdata) is written: on Windows the root
 	// would otherwise inherit ProgramData's ACL, readable by every user.
 	// Re-applied on every start to repair older installs.
@@ -153,25 +195,42 @@ func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	server.bin = bin
+	if err := server.restoreHBA(); err != nil {
+		server.logf("pg_hba.conf non restauré : %v", err)
+	}
 	if err := server.initCluster(ctx); err != nil {
 		return nil, err
 	}
-	if server.ping(ctx) == nil {
-		server.Supervisor = "déjà démarré"
-		return server, server.ensureDatabase(ctx, Database)
-	}
-	// Our own postmaster still starting (a previous launch, the watchdog):
-	// wait for it rather than taking it for a foreign program on the port.
-	if server.ownPostmasterRunning() {
-		server.logf("PostgreSQL démarre déjà, attente…")
-		if server.waitReady(ctx, StartTimeout) == nil {
+	server.progress(PhaseStarting, 80, "Démarrage de la base de données…")
+	if !server.needsReset {
+		err := server.ping(ctx)
+		if err == nil {
 			server.Supervisor = "déjà démarré"
 			return server, server.ensureDatabase(ctx, Database)
 		}
+		if isAuthFailure(err) && server.listenerIsOurs() {
+			server.journal("Le mot de passe enregistré ne correspond plus à la base : réinitialisation.")
+			server.needsReset = true
+		}
+	}
+	if server.needsReset {
+		if err := server.resetPassword(ctx); err != nil {
+			return nil, err
+		}
+		server.needsReset = false
+	}
+	ready, err := server.recoverStale(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ready {
+		server.Supervisor = "déjà démarré"
+		return server, server.ensureDatabase(ctx, Database)
 	}
 	if err := server.start(ctx); err != nil {
 		return nil, err
 	}
+	server.progress(PhaseStarting, 88, "Ouverture de la base de données…")
 	if err := server.waitReady(ctx, StartTimeout); err != nil {
 		return nil, telemetry.WithCode(telemetry.CodePGNotResponding, fmt.Errorf("pgserver: PostgreSQL ne répond pas sur localhost:%d: %w%s", server.creds.Port, err, server.logTail()))
 	}
@@ -179,6 +238,21 @@ func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	return server, nil
+}
+
+// checkWritable creates and removes a file in dir (read-only profile,
+// redirected folder without rights).
+func checkWritable(dir string) error {
+	probe := filepath.Join(dir, ".ecriture-test")
+	if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
+		return err
+	}
+	return os.Remove(probe)
+}
+
+func notWritable(dir string, err error) error {
+	return telemetry.WithCode(telemetry.CodePGDataReadOnly, fmt.Errorf(
+		"pgserver: le dossier de la base de données %s n'est pas accessible en écriture (%v) : vérifiez l'espace disque et les droits de votre profil Windows, puis cliquez sur « Réessayer »", dir, err))
 }
 
 // DSN returns a pgx connection string for database.
@@ -251,37 +325,103 @@ func (server *Server) binaries() (string, error) {
 	if archive == "" {
 		return "", ErrNoBinaries
 	}
-	server.logf("Préparation de PostgreSQL %s…", Version)
-	return InstallBinaries(archive, cfg.Root)
+	return installBinaries(archive, cfg.Root, server)
 }
 
 // InstallBinaries extracts archive once into root/postgres-<Version> and
-// returns its bin directory.
+// returns its bin directory (tests share one extraction).
 func InstallBinaries(archive, root string) (string, error) {
+	return installBinaries(archive, root, nil)
+}
+
+// installBinaries extracts the archive when the binaries are missing or
+// damaged (antivirus quarantine): to a postgres-partial-* folder renamed into
+// place once complete, retried when an antivirus holds a file. With server
+// (Ensure, root lock held) every interrupted extraction is removed first.
+func installBinaries(archive, root string, server *Server) (string, error) {
 	target := filepath.Join(root, "postgres-"+Version)
 	bin := filepath.Join(target, "bin")
-	if _, err := os.Stat(filepath.Join(bin, exeName("postgres"))); err == nil {
-		return bin, nil
+	journal := func(format string, args ...any) {
+		if server != nil {
+			server.journal(format, args...)
+		}
+	}
+	cleanPartials(root, server != nil, func(line string) { journal("%s", line) })
+	if _, err := os.Stat(target); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		verifyErr := verifyBinaries(bin)
+		if verifyErr == nil {
+			return bin, nil
+		}
+		if server == nil {
+			return "", verifyErr
+		}
+		aside := uniquePath(target + ".defectueux-" + time.Now().Format("20060102-150405"))
+		if err := retry(5, time.Second, func() error { return os.Rename(target, aside) }); err != nil {
+			_ = os.RemoveAll(target)
+		}
+		if _, err := os.Stat(target); err == nil {
+			return "", blockedBinaries(bin, verifyErr)
+		}
+		journal("Programmes PostgreSQL endommagés ou bloqués (%v) : nouvelle extraction.", verifyErr)
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
-	tmp, err := os.MkdirTemp(root, "postgres-partial-")
-	if err != nil {
-		return "", err
-	}
-	if err := extractTxz(archive, tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", telemetry.WithCode(telemetry.CodePGExtractFailed, fmt.Errorf("pgserver: extraction de %s: %w", filepath.Base(archive), err))
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.RemoveAll(tmp)
-		if _, statErr := os.Stat(filepath.Join(bin, exeName("postgres"))); statErr == nil {
-			return bin, nil // extracted concurrently by another process
+	if server != nil {
+		if err := server.checkSpace(root, extractSpace); err != nil {
+			return "", err
 		}
-		return "", err
+		server.progress(PhaseExtracting, 5, "Installation de PostgreSQL…")
 	}
-	return bin, nil
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		tmp, err := os.MkdirTemp(root, "postgres-partial-")
+		if err != nil {
+			return "", err
+		}
+		err = extractTxz(archive, tmp, func(done, total int64) {
+			if server != nil && total > 0 {
+				server.progress(PhaseExtracting, 5+int(50*done/total), fmt.Sprintf("Installation de PostgreSQL… %d %%", 100*done/total))
+			}
+		})
+		if err == nil {
+			err = retry(10, 500*time.Millisecond, func() error { return os.Rename(tmp, target) })
+			if err != nil {
+				if verifyBinaries(bin) == nil {
+					_ = os.RemoveAll(tmp)
+					return bin, nil // extracted concurrently by another process
+				}
+			}
+		}
+		if err == nil {
+			if err = verifyBinaries(bin); err == nil {
+				return bin, nil
+			}
+			_ = os.RemoveAll(target)
+		}
+		_ = os.RemoveAll(tmp)
+		lastErr = err
+		if !transientFSError(err) {
+			break
+		}
+		journal("Extraction de PostgreSQL gênée (%v) : nouvel essai %d/3.", err, attempt+1)
+		time.Sleep(time.Duration(attempt) * 2 * time.Second)
+	}
+	if transientFSError(lastErr) {
+		return "", blockedBinaries(bin, lastErr)
+	}
+	if isNoSpace(lastErr) {
+		return "", telemetry.WithCode(telemetry.CodePGDiskFull, fmt.Errorf("pgserver: espace disque insuffisant pour installer PostgreSQL : libérez de la place puis cliquez sur « Réessayer » (%v)", lastErr))
+	}
+	return "", telemetry.WithCode(telemetry.CodePGExtractFailed, fmt.Errorf("pgserver: extraction de %s: %w", filepath.Base(archive), lastErr))
+}
+
+func isNoSpace(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "no space left") || strings.Contains(text, "not enough space") || strings.Contains(text, "disk is full")
 }
 
 func exeName(name string) string {
@@ -334,13 +474,18 @@ func findArchiveNear(dir, name string) string {
 	return ""
 }
 
-func extractTxz(archive, target string) error {
+func extractTxz(archive, target string, onProgress func(done, total int64)) error {
 	file, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	reader, err := xz.NewReader(file)
+	var total int64
+	if info, err := file.Stat(); err == nil {
+		total = info.Size()
+	}
+	counted := &countingReader{reader: file, total: total, report: onProgress}
+	reader, err := xz.NewReader(counted)
 	if err != nil {
 		return err
 	}
@@ -393,20 +538,79 @@ func extractTxz(archive, target string) error {
 	}
 }
 
+// countingReader reports how much of the archive has been read.
+type countingReader struct {
+	reader io.Reader
+	done   int64
+	total  int64
+	last   int64
+	report func(done, total int64)
+}
+
+func (counter *countingReader) Read(p []byte) (int, error) {
+	n, err := counter.reader.Read(p)
+	counter.done += int64(n)
+	if counter.report != nil && counter.total > 0 && counter.done-counter.last > counter.total/50 {
+		counter.last = counter.done
+		counter.report(counter.done, counter.total)
+	}
+	return n, err
+}
+
 func (server *Server) credentialsPath() string {
 	return filepath.Join(server.cfg.Root, "pg-credentials.json")
 }
 
 // initCluster runs initdb once with a random password and C locale (no ICU).
+// An existing cluster is never deleted: lost or corrupted credentials are
+// rebuilt (port from postgresql.conf, new password set by resetPassword); a
+// folder left by an interrupted initdb is set aside and initdb runs again.
 func (server *Server) initCluster(ctx context.Context) error {
-	if raw, err := os.ReadFile(server.credentialsPath()); err == nil {
-		if err := json.Unmarshal(raw, &server.creds); err != nil {
-			return telemetry.WithCode(telemetry.CodePGCredentials, fmt.Errorf("pgserver: identifiants illisibles: %w", err))
-		}
-		if _, err := os.Stat(filepath.Join(server.data, "PG_VERSION")); err == nil {
-			return nil
-		}
+	creds, present, credErr := readCredentialsFile(server.credentialsPath())
+	hasVersion := fileExists(filepath.Join(server.data, "PG_VERSION"))
+	if credErr == nil && hasVersion {
+		server.creds = creds
+		return nil
 	}
+	stamp := time.Now().Format("20060102-150405")
+	if hasVersion && (initdbCompleted(server.data) || present) {
+		if present {
+			aside := uniquePath(server.credentialsPath() + ".illisible-" + stamp)
+			if err := os.Rename(server.credentialsPath(), aside); err != nil {
+				return telemetry.WithCode(telemetry.CodePGCredentials, fmt.Errorf("pgserver: identifiants illisibles: %w", credErr))
+			}
+		}
+		port := configuredPort(server.data)
+		if port == 0 {
+			port = DefaultPort
+		}
+		server.creds = Credentials{User: User, Port: port, Version: Version}
+		server.needsReset = true
+		state := "absents"
+		if present {
+			state = "illisibles"
+		}
+		server.journal("Identifiants de la base %s : la base existante est conservée, de nouveaux identifiants vont être créés.", state)
+		return nil
+	}
+	if entries, err := os.ReadDir(server.data); err == nil && len(entries) > 0 {
+		// initdb interrupted (no PG_VERSION, or never completed): no user
+		// data can be in it. Kept aside once, older leftovers removed.
+		old, _ := filepath.Glob(server.data + ".incomplet-*")
+		for _, dir := range old {
+			_ = os.RemoveAll(dir)
+		}
+		if err := os.Rename(server.data, uniquePath(server.data+".incomplet-"+stamp)); err != nil {
+			return telemetry.WithCode(telemetry.CodePGInitdbFailed, fmt.Errorf("pgserver: dossier pgdata incomplet non déplacé: %w", err))
+		}
+		server.journal("Initialisation interrompue de la base détectée : dossier mis de côté, nouvelle initialisation.")
+	} else if err == nil {
+		_ = os.Remove(server.data)
+	}
+	if err := server.checkSpace(server.cfg.Root, initdbSpace); err != nil {
+		return err
+	}
+	server.progress(PhaseInitdb, 60, "Création de la base de données…")
 	server.logf("Création de la base PostgreSQL…")
 	secret := make([]byte, 24)
 	if _, err := rand.Read(secret); err != nil {
@@ -421,7 +625,6 @@ func (server *Server) initCluster(ctx context.Context) error {
 		port = free
 	}
 	server.creds = Credentials{User: User, Password: hex.EncodeToString(secret), Port: port, Version: Version}
-	_ = os.RemoveAll(server.data)
 	pwfile := filepath.Join(server.cfg.Root, ".pwfile")
 	if err := os.WriteFile(pwfile, []byte(server.creds.Password+"\n"), 0o600); err != nil {
 		return err
@@ -639,6 +842,11 @@ func (server *Server) ensureDatabase(ctx context.Context, name string) error {
 // start leaves the postmaster holding inherited handles, and on Windows a pipe
 // would keep Wait blocked for as long as the server runs.
 func (server *Server) run(ctx context.Context, name string, args ...string) (string, error) {
+	return server.runInput(ctx, "", name, args...)
+}
+
+// runInput is run with stdin (single-user mode reads its command there).
+func (server *Server) runInput(ctx context.Context, stdin string, name string, args ...string) (string, error) {
 	if server.runFn != nil {
 		return server.runFn(ctx, name, args...)
 	}
@@ -651,6 +859,9 @@ func (server *Server) run(ctx context.Context, name string, args ...string) (str
 	command := exec.CommandContext(ctx, name, args...)
 	hideWindow(command)
 	command.Stdout, command.Stderr = output, output
+	if stdin != "" {
+		command.Stdin = strings.NewReader(stdin)
+	}
 	runErr := command.Run()
 	raw, _ := os.ReadFile(output.Name())
 	return string(raw), runErr

@@ -731,6 +731,29 @@ export namespace hrdocs {
 }
 
 export namespace main {
+	export class StartupStatus {
+	    phase: string;
+	    percent: number;
+	    message: string;
+	    error?: string;
+	    code?: string;
+	    attempt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StartupStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.phase = source["phase"];
+	        this.percent = source["percent"];
+	        this.message = source["message"];
+	        this.error = source["error"];
+	        this.code = source["code"];
+	        this.attempt = source["attempt"];
+	    }
+	}
+
 	
 	export class AttendanceExportInput {
 	    filter: attendance.PunchFilter;
