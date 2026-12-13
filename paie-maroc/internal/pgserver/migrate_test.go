@@ -10,56 +10,6 @@ import (
 	"time"
 )
 
-func TestMigrationScriptOrdersStepsAndRollsBack(t *testing.T) {
-	script := MigrationScript(MigrationPlan{
-		OldRoot: `C:\ProgramData\PaieMaroc\postgres`, NewRoot: `C:\ProgramData\RadexPaieRH\postgres`,
-		OldService: LegacyServiceName, NewService: ServiceName, BinRel: `postgres-17.12.0\bin`,
-	})
-	order := []string{
-		"$oldPgCtl = 'C:\\ProgramData\\PaieMaroc\\postgres\\postgres-17.12.0\\bin\\pg_ctl.exe'",
-		"$newPgCtl = 'C:\\ProgramData\\RadexPaieRH\\postgres\\postgres-17.12.0\\bin\\pg_ctl.exe'",
-		"exit 30",                      // already migrated: touch nothing
-		"exit 31",                      // nothing to migrate
-		"if (Svc $newSvc) { exit 32 }", // refuse when the new service already exists
-		"Stop-Service -Name $oldSvc -Force",
-		"& $oldPgCtl stop -D $oldData",
-		"Move-Item -LiteralPath $old -Destination $new",
-		"& $newPgCtl register -N $newSvc",
-		"Start-Service -Name $newSvc",
-		"& sc.exe delete $oldSvc",
-		"exit 0",
-	}
-	last := -1
-	for _, step := range order {
-		index := strings.Index(script, step)
-		if index < 0 {
-			t.Fatalf("script lacks %q:\n%s", step, script)
-		}
-		if index < last {
-			t.Fatalf("step %q out of order:\n%s", step, script)
-		}
-		last = index
-	}
-	// Rollback: every failure after the stop restores the old layout.
-	for _, want := range []string{
-		"} catch { Restore 20 }", "} catch { Restore 21 }", "{ Restore 23 }", "} catch { Restore 24 }",
-		"if ($moved) { Move-Item -LiteralPath $new -Destination $old",
-		"if ($oldWasRunning) { Start-Service -Name $oldSvc",
-		"& sc.exe delete $newSvc",
-	} {
-		if !strings.Contains(script, want) {
-			t.Errorf("script lacks rollback %q", want)
-		}
-	}
-	// The old service is deleted only after the new one runs.
-	if strings.Index(script, "& sc.exe delete $oldSvc") < strings.Index(script, "WaitForStatus('Running'") {
-		t.Error("old service deleted before the new one runs")
-	}
-	if quoted := MigrationScript(MigrationPlan{OldRoot: `C:\O'Brien`, NewRoot: `C:\N`, BinRel: "b"}); !strings.Contains(quoted, `'C:\O''Brien'`) {
-		t.Error("single quote not escaped")
-	}
-}
-
 func writeCluster(t *testing.T, root string, pid string) {
 	t.Helper()
 	bin := filepath.Join(root, "postgres-"+Version, "bin")

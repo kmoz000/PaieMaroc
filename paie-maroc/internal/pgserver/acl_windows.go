@@ -21,30 +21,17 @@ func currentUserSID() (string, error) {
 	return user.User.Sid.String(), nil
 }
 
-// canElevate: already elevated, or an administrator under UAC (split token
-// with a linked full token). Standard users have neither.
-func canElevate() bool {
-	token := windows.GetCurrentProcessToken()
-	if token.IsElevated() {
-		return true
-	}
-	linked, err := token.GetLinkedToken()
-	if err != nil {
-		return false
-	}
-	linked.Close()
-	return true
-}
-
-// secureRoot removes inherited access from the cluster root (ProgramData lets
-// BUILTIN\Users read) and grants only RootACL, as the folder's owner — no
-// elevation. Existing installs are repaired when their DACL is too open.
-func (server *Server) secureRoot(ctx context.Context) error {
+// secureRoot removes inherited access from the cluster root and grants only
+// RootACL (the user, SYSTEM, Administrators, by SID), as the folder's owner —
+// no elevation. The root lives in the user's profile, private by default;
+// the explicit, protected DACL also covers a profile whose parent folder was
+// opened up. Repaired on every start when too open.
+func (server *Server) secureRoot(context.Context) error {
 	userSID, err := currentUserSID()
 	if err != nil {
 		return err
 	}
-	allowed := RootACL(userSID, server.serviceRegistered(ctx))
+	allowed := RootACL(userSID)
 	root := server.cfg.Root
 	sd, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -96,7 +83,7 @@ func (server *Server) secureRoot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// PROTECTED: inheritance from ProgramData is cut; children inherit this DACL.
+	// PROTECTED: inheritance from the parent is cut; children inherit this DACL.
 	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		return fmt.Errorf("protection du dossier %s: %w", root, err)

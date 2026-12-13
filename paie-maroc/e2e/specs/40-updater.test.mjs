@@ -26,6 +26,8 @@ async function checkFromUI() {
     const status = await ui.call("GetUpdateStatus");
     return !["checking", "downloading", "idle"].includes(status.state);
   }, { timeout: 60000 });
+  // « Rechercher maintenant » is always re-enabled once the search ends.
+  await waitFor("bouton réactivé", () => panel.getByRole("button", { name: "Rechercher maintenant" }).isEnabled());
   await page.waitForTimeout(300);
   return { status: await ui.call("GetUpdateStatus"), text: await panel.getByRole("status").first().innerText() };
 }
@@ -74,6 +76,15 @@ describe("updater: fake update server with a test key", () => {
     assert.ok(!status.availableVersion);
   }));
 
+  it("10b2 a bot-protection page (HTML instead of the manifest) is explained, not reported as tampering", withShots("updater-html", async () => {
+    await setMode("html");
+    const { status, text } = await checkFromUI();
+    assert.equal(status.state, "error");
+    assert.match(status.error, /page web au lieu des informations de mise à jour/);
+    assert.doesNotMatch(status.error, /altéré/);
+    assert.match(text, /^Échec de la recherche : /);
+  }));
+
   it("10c an expired manifest shows « périmé »", withShots("updater-expired", async () => {
     await setMode("expired");
     const { status, text } = await checkFromUI();
@@ -86,11 +97,24 @@ describe("updater: fake update server with a test key", () => {
     const { status, text } = await checkFromUI();
     assert.equal(status.state, "ready", status.error);
     assert.equal(status.availableVersion, "1.0.1");
-    assert.match(text, /Version 1\.0\.1 prête/);
+    assert.match(text, /Version 1\.0\.1 prête au redémarrage/);
+    assert.equal(status.progress, 100);
     assert.ok(existsSync(join(app.root, "app", "Radex Paie & RH.app.new", "Contents", "Info.plist")), "paquet préparé absent");
     await ui.page.getByText("Mise à jour prête — redémarrer").waitFor({ timeout: 15000 }).catch(async () => {
       await ui.reload(); // the banner reads the status at load if the event was missed
       await ui.page.getByText("Mise à jour prête — redémarrer").waitFor();
     });
+  }));
+
+  it("10e « Journal des mises à jour » lists the last events for support", withShots("updater-journal", async () => {
+    const journal = await ui.call("GetUpdateJournal");
+    assert.ok(journal.length >= 3 && journal.length <= 20, JSON.stringify(journal));
+    assert.match(journal[0].message, /1\.0\.1 téléchargée et vérifiée/);
+    assert.ok(journal.some((entry) => entry.level === "erreur" && /page web/.test(entry.message)), JSON.stringify(journal));
+    const { page } = ui;
+    const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Mises à jour" }) });
+    await panel.getByText("Journal des mises à jour").click();
+    await panel.locator(".update-journal li").first().waitFor();
+    assert.match(await panel.locator(".update-journal").innerText(), /prête au redémarrage/);
   }));
 });

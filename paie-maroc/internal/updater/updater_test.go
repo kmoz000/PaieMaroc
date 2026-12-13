@@ -422,8 +422,16 @@ func TestRollbackAfterTwoUnhealthyStarts(t *testing.T) {
 	if st := svc.Status(); st.RolledBackFrom != "1.1.0" || st.BackupPath != "/tmp/avant.paiebak" {
 		t.Fatalf("rollback not reported: %+v", st)
 	}
-	if st := svc.Check(context.Background()); st.State != "uptodate" {
-		t.Fatalf("bad version offered again: %+v", st)
+	// Never re-downloaded in the background, but still offered…
+	if st := svc.checkNow(context.Background(), false); st.State != "available" || st.AvailableVersion != "1.1.0" || !strings.Contains(st.Reason, "retirée automatiquement") {
+		t.Fatalf("rolled-back version hidden or re-downloaded: %+v", st)
+	}
+	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
+		t.Fatal("background check downloaded the rolled-back version")
+	}
+	// …and « Rechercher maintenant » retries it (it is no longer skipped forever).
+	if st := svc.Check(context.Background()); st.State != "ready" {
+		t.Fatalf("manual retry refused: %+v", st)
 	}
 }
 

@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -55,6 +58,92 @@ func currentLayout() updater.Layout {
 	})
 }
 
+// updaterSystem is the real OS for the updater (process checks included).
+func updaterSystem() updater.System {
+	system := updater.OSSystem()
+	system.Alive = processAlive
+	return system
+}
+
+// parentExitWait bounds the wait for the version that launched this one.
+const parentExitWait = 30 * time.Second
+
+// waitForUpdateParent: a process launched by the updater (swap or rollback)
+// first waits for its parent to exit. Two instances side by side would share
+// the WebView2 profile (the second window may fail to open) and both start
+// the database.
+func waitForUpdateParent(alive func(int) bool, limit time.Duration) {
+	raw := strings.TrimSpace(os.Getenv(updater.ParentPidEnv))
+	if raw == "" {
+		return
+	}
+	_ = os.Unsetenv(updater.ParentPidEnv)
+	pid, err := strconv.Atoi(raw)
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return
+	}
+	for deadline := time.Now().Add(limit); alive(pid) && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// Launch health: the store opened (healthy), a start that failed for a
+// reason attributable to the new version, or neither (inconclusive).
+var launchHealth struct {
+	opened    atomic.Bool
+	failed    atomic.Bool
+	concluded sync.Once
+}
+
+// markUpdateHealthy: the database is open, this version works.
+func markUpdateHealthy() {
+	launchHealth.opened.Store(true)
+	if version == updater.DevVersion {
+		return
+	}
+	if stateDir, err := updateStateDir(); err == nil {
+		if err := updater.MarkHealthy(stateDir, version); err != nil {
+			log.Println("mise à jour:", err)
+		}
+	}
+}
+
+// noteUpdateInconclusive: this start ends without the database for a reason
+// unrelated to the update (PostgreSQL not starting, window closed during a
+// slow first start). Counted once per launch.
+func noteUpdateInconclusive(reason string) {
+	if version == updater.DevVersion || launchHealth.opened.Load() || launchHealth.failed.Load() {
+		return
+	}
+	launchHealth.concluded.Do(func() {
+		if stateDir, err := updateStateDir(); err == nil {
+			if err := updater.MarkInconclusive(stateDir, version, reason); err != nil {
+				log.Println("mise à jour:", err)
+			}
+		}
+	})
+}
+
+// noteUpdateStartFailed: the database server runs but this version could not
+// open it (pre-update backup, schema migration): counted against the update.
+func noteUpdateStartFailed(reason string) {
+	if version == updater.DevVersion || launchHealth.opened.Load() {
+		return
+	}
+	launchHealth.failed.Store(true)
+	if stateDir, err := updateStateDir(); err == nil {
+		if err := updater.MarkStartFailed(stateDir, version, reason); err != nil {
+			log.Println("mise à jour:", err)
+		}
+	}
+}
+
+// noteExitBeforeHealthy runs when the window closes: a clean exit before the
+// database opened (the user gave up on a slow start) is not a failed start.
+func noteExitBeforeHealthy() {
+	noteUpdateInconclusive("fenêtre fermée avant l'ouverture de la base")
+}
+
 // applyUpdateAtLaunch runs first in main(), before anything opens the
 // database: it swaps in a staged update or restores the previous version
 // after repeated failed starts. True means a new process was launched and
@@ -63,11 +152,12 @@ func applyUpdateAtLaunch() bool {
 	if version == updater.DevVersion {
 		return false
 	}
+	waitForUpdateParent(processAlive, parentExitWait)
 	stateDir, err := updateStateDir()
 	if err != nil {
 		return false
 	}
-	swapper := updater.Swapper{Version: version, Layout: currentLayout(), StateDir: stateDir, System: updater.OSSystem()}
+	swapper := updater.Swapper{Version: version, Layout: currentLayout(), StateDir: stateDir, System: updaterSystem()}
 	exit, err := swapper.Bootstrap()
 	if err != nil {
 		log.Println("mise à jour au démarrage:", err)
@@ -215,20 +305,13 @@ func (app *App) DismissUpgradeBackupNotice() error {
 	return nil
 }
 
-// domReady marks a freshly applied update healthy (database open and
-// interface loaded), then starts background checks.
+// domReady starts background update checks. A fresh update is marked
+// healthy when the database opens (openDatabase), not here: Wails runs
+// OnStartup in a goroutine, so the page is often ready long before the
+// database (first start on Windows, move into the profile).
 func (app *App) domReady(ctx context.Context) {
 	if version == updater.DevVersion {
 		return
-	}
-	stateDir, err := updateStateDir()
-	if err != nil {
-		return
-	}
-	if app.startupErr == nil {
-		if err := updater.MarkHealthy(stateDir, version); err != nil {
-			log.Println("mise à jour:", err)
-		}
 	}
 	updates.running.Do(func() {
 		service := app.updateService()
@@ -246,7 +329,7 @@ func (app *App) updateService() *updater.Service {
 			StateDir:  stateDir,
 			BaseURL:   updateBaseURL(),
 			PublicKey: updatePublicKey(),
-			System:    updater.OSSystem(),
+			System:    updaterSystem(),
 			Policies:  updater.DefaultPolicySources(),
 		})
 	})
@@ -272,6 +355,16 @@ func (app *App) CheckForUpdates() updater.Status {
 // Refused when an IT policy (registry or RADEXPAIERH_SILENT_UPDATES) forces it.
 func (app *App) SetSilentUpdates(enabled bool) (updater.Status, error) {
 	return app.updateService().SetSilentUpdates(enabled)
+}
+
+// GetUpdateJournal returns the last update events, newest first
+// (« Journal des mises à jour » in Paramètres, for support).
+func (app *App) GetUpdateJournal() []updater.JournalEntry {
+	dir, err := updateStateDir()
+	if err != nil {
+		return []updater.JournalEntry{}
+	}
+	return updater.LoadJournal(dir)
 }
 
 // DismissUpdateNotice hides the automatic-rollback notice permanently.

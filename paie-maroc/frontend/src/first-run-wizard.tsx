@@ -15,6 +15,7 @@ import {
   RestoreDatabase,
   SaveCompanySettings,
   SaveSite,
+  SaveTelemetrySettings,
 } from "../wailsjs/go/main/App";
 import { blankCompany, validateCompanySettings } from "./company-settings";
 import { friendlyError } from "./document-output";
@@ -23,6 +24,8 @@ import type { AuthResult } from "./login-screen";
 import { defaultSiteColor, siteColorName } from "./site-colors";
 import { SiteColorPicker } from "./site-ui";
 import { validateJoinToken } from "./sync-tokens";
+import { PrivacyChoices } from "./privacy-settings";
+import type { TelemetryChoice } from "./privacy-settings";
 
 export type StartPath = "new" | "restore" | "join";
 type StepId = "welcome" | "company" | "site" | "admin" | "join" | "summary" | "restore";
@@ -147,6 +150,8 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     [token, setToken] = useState(""),
     [instanceLabel, setInstanceLabel] = useState(""),
     [demo, setDemo] = useState(false),
+    // Opt-in diagnostics: both off until the administrator ticks them.
+    [privacy, setPrivacy] = useState<TelemetryChoice>({ crashReports: false, usageStats: false }),
     [errors, setErrors] = useState<Errors>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -238,6 +243,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             await SaveSite({ ...base, id: MAIN_SITE, name: siteName.trim(), color: siteColor } as never);
           }),
         );
+        failures.push(await savePrivacy());
         if (demo) failures.push(await once("demo", "Données de démonstration", () => LoadDemoData(DEMO_EMPLOYEES)));
         const messages = failures.filter(Boolean);
         if (messages.length) setOutcome({ kind: "partial", messages });
@@ -245,12 +251,13 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
         return;
       }
       if (path === "join") {
+        const privacyFailure = await savePrivacy();
         const failure = await once("join", "Rejoindre le groupe", () =>
           RelayJoin({ token: token.replace(/\s+/g, ""), instanceLabel: instanceLabel.trim() } as never),
         );
         setOutcome(
-          failure
-            ? { kind: "partial", messages: [failure] }
+          failure || privacyFailure
+            ? { kind: "partial", messages: [failure, privacyFailure].filter(Boolean) }
             : {
                 kind: "joined",
                 messages: [
@@ -265,6 +272,11 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Records the answer (even « both off »), so the question is not asked again. */
+  function savePrivacy(): Promise<string> {
+    return once("privacy", "Choix de confidentialité", () => SaveTelemetrySettings(privacy as never));
   }
 
   async function chooseBackup() {
@@ -431,6 +443,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             </span>
           </label>
         )}
+        <PrivacyChoices value={privacy} onChange={setPrivacy} />
       </>
     );
   } else if (step === "restore") {

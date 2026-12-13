@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Opt-in crash reports and anonymous usage statistics of Radex Paie & RH.
+  // See README.md for the resources to create before the first deploy.
+  "name": "radex-paierh-telemetry",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // workers.dev stays reachable: the app falls back to it when the radex.ma
+  // zone's bot protection challenges a network.
+  "workers_dev": true,
+  "routes": [{ "pattern": "paie-telemetry.radex.ma", "custom_domain": true }],
+  "analytics_engine_datasets": [{ "binding": "TELEMETRY", "dataset": "radex_paierh_telemetry" }],
+  "r2_buckets": [{ "binding": "CRASHES", "bucket_name": "radex-paierh-crashes" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "radex-paierh-telemetry",
+      // Replace with the id printed by `wrangler d1 create radex-paierh-telemetry`.
+      "database_id": "1296fbbb-9651-4c22-9b7f-4d8055a7155d",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Workers Rate Limiting: keys are salted hashes, never raw IDs or IPs.
+  "ratelimits": [
+    { "name": "RL_INSTALL", "namespace_id": "4201", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_IP", "namespace_id": "4202", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Daily purge of the D1 rollups (12 months), install/day markers (35 days)
+  // and crash sample rows (90 days, matching the R2 lifecycle rule).
+  "triggers": { "crons": ["17 3 * * *"] },
+  // Workers Logs on, but invocation logs off: they record request headers,
+  // including cf-connecting-ip, and no IP may be stored.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

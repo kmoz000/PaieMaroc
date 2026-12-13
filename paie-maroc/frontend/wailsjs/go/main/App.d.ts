@@ -12,6 +12,8 @@ import {pointerservice} from '../models';
 import {osperm} from '../models';
 import {signing} from '../models';
 import {printing} from '../models';
+import {telemetry} from '../models';
+import {pgserver} from '../models';
 
 export function ApplyNavetteToPeriod(arg1:string,arg2:string):Promise<number>;
 
@@ -26,6 +28,8 @@ export function CheckDocumentTemplate(arg1:hrdocs.Template):Promise<Array<hrdocs
 export function CheckForUpdates():Promise<updater.Status>;
 
 export function ChooseBackupToRestore():Promise<main.BackupCandidate>;
+
+export function ClearCrashReports():Promise<void>;
 
 export function ClosePeriod(arg1:string):Promise<void>;
 
@@ -55,6 +59,8 @@ export function DeleteSignatureTemplate(arg1:string):Promise<void>;
 
 export function DeleteSite(arg1:string):Promise<void>;
 
+export function DismissDatabaseNotice():Promise<void>;
+
 export function DismissUpdateNotice():Promise<void>;
 
 export function DismissUpgradeBackupNotice():Promise<void>;
@@ -83,6 +89,8 @@ export function GetCompanySettings():Promise<store.CompanySettings>;
 
 export function GetDashboard(arg1:number):Promise<store.Dashboard>;
 
+export function GetDatabaseNotice():Promise<pgserver.Notice>;
+
 export function GetDatabaseStatus():Promise<main.DatabaseStatus>;
 
 export function GetEmployeeCumuls(arg1:string,arg2:string):Promise<store.Cumuls>;
@@ -99,6 +107,10 @@ export function GetSetupChecklist():Promise<store.SetupChecklist>;
 
 export function GetSystemPermissions():Promise<Array<osperm.Check>>;
 
+export function GetTelemetrySettings():Promise<main.TelemetrySettings>;
+
+export function GetUpdateJournal():Promise<Array<updater.JournalEntry>>;
+
 export function GetUpdateStatus():Promise<updater.Status>;
 
 export function GetUpgradeBackupNotice():Promise<main.UpgradeBackupNotice>;
@@ -111,8 +123,6 @@ export function ImportNavetteCSV(arg1:string,arg2:string,arg3:string):Promise<st
 
 export function ImportRemoteSyncSnapshot(arg1:store.SyncSnapshot):Promise<number>;
 
-export function InstallDatabaseService():Promise<main.DatabaseStatus>;
-
 export function LinkAttendanceEmployee(arg1:number,arg2:string,arg3:string):Promise<void>;
 
 export function ListAttendanceDevices():Promise<Array<attendance.Device>>;
@@ -122,6 +132,8 @@ export function ListAttendanceHolidays(arg1:string):Promise<Array<attendance.Hol
 export function ListAttendancePunchChanges(arg1:number):Promise<Array<attendance.PunchChange>>;
 
 export function ListAttendancePunches(arg1:attendance.PunchFilter):Promise<attendance.PunchPage>;
+
+export function ListCrashReports():Promise<Array<telemetry.LocalCrash>>;
 
 export function ListDocumentPrinters():Promise<main.PrinterState>;
 
@@ -154,6 +166,8 @@ export function Logout():Promise<void>;
 export function NormalizeLogo(arg1:string):Promise<string>;
 
 export function OpenNavetteCSVFile(arg1:string,arg2:string):Promise<store.NavetteImportResult>;
+
+export function PreviewCrashReport(arg1:string):Promise<string>;
 
 export function PreviewExport(arg1:main.ExportInput):Promise<main.ExportPreview>;
 
@@ -197,6 +211,8 @@ export function RelaySetOwnerOnlyAdmit(arg1:boolean):Promise<main.RelayStatusVie
 
 export function RelayStatus():Promise<main.RelayStatusView>;
 
+export function RemoveLegacyDatabaseServices():Promise<main.DatabaseStatus>;
+
 export function RenderHRDocumentPDF(arg1:main.HRDocumentInput):Promise<main.PDFFile>;
 
 export function RenderLivrePDF(arg1:string):Promise<main.PDFFile>;
@@ -205,7 +221,11 @@ export function RenderPayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.P
 
 export function ReopenPeriod(arg1:string):Promise<void>;
 
+export function ReportFrontendError(arg1:main.FrontendError):Promise<void>;
+
 export function RequestSystemPermission(arg1:string):Promise<osperm.Check>;
+
+export function ResetTelemetryID():Promise<main.TelemetrySettings>;
 
 export function ResetUserPassword(arg1:number,arg2:string):Promise<void>;
 
@@ -263,7 +283,11 @@ export function SaveSignedDocument(arg1:string,arg2:string):Promise<main.SignedD
 
 export function SaveSite(arg1:store.Site):Promise<store.Site>;
 
+export function SaveTelemetrySettings(arg1:main.TelemetryChoice):Promise<main.TelemetrySettings>;
+
 export function SaveTemplatePreviewPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Template):Promise<main.SavedFile>;
+
+export function SendCrashReport(arg1:string):Promise<string>;
 
 export function SetDefaultPrinter(arg1:string):Promise<main.PrinterState>;
 
@@ -284,6 +308,10 @@ export function SyncWithRemoteSite(arg1:string):Promise<string>;
 export function TestAttendanceDevice(arg1:attendance.Device):Promise<attendance.ProbeResult>;
 
 export function TestPointerWireGuard(arg1:string):Promise<pointerservice.ConnectivityTestResult>;
+
+export function TrackFeature(arg1:string):Promise<void>;
+
+export function TrackTiming(arg1:string,arg2:number):Promise<void>;
 
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
 

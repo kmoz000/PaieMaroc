@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateStatus, GetUpgradeBackupNotice, RestartToUpdate, SetSilentUpdates,
+  CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateJournal, GetUpdateStatus, GetUpgradeBackupNotice, RestartToUpdate,
+  SetSilentUpdates,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
 
@@ -20,9 +21,23 @@ export type UpdateStatus = {
   error?: string;
   rolledBackFrom?: string;
   rolledBackTo?: string;
+  rollbackReason?: string;
   backupPath?: string;
+  downloaded?: number;
+  total?: number;
+  progress?: number;
+  applyError?: string;
   silentUpdates?: boolean;
   silentUpdatesPolicy?: string;
+};
+
+export type UpdateJournalEntry = {
+  at: string;
+  level: string;
+  event: string;
+  version?: string;
+  message: string;
+  count?: number;
 };
 
 /** MSIX installs: Windows App Installer updates the package, not Radex Paie & RH. */
@@ -33,30 +48,80 @@ const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const errorText = (reason: unknown) =>
   typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
 
-/** Human-readable state line for the settings section. */
+const megabytes = (bytes?: number) =>
+  bytes ? `${(bytes / 1_000_000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : "";
+
+/** Human-readable state line for the settings section: every state ends in a clear French sentence. */
 export function describeUpdate(status: UpdateStatus): string {
   if (isManagedByWindows(status)) return status.reason || "Mises à jour gérées par Windows (App Installer).";
   if (!status.enabled) return status.reason || "Mises à jour automatiques désactivées.";
   switch (status.state) {
     case "checking":
-      return "Recherche en cours…";
-    case "downloading":
-      return `Téléchargement de la version ${status.availableVersion} en arrière-plan…`;
-    case "ready":
-      return status.silentUpdates
+      return "Recherche d’une nouvelle version en cours…";
+    case "downloading": {
+      const size = status.total ? ` (${megabytes(status.downloaded)} sur ${megabytes(status.total)})` : "";
+      return `Téléchargement de la version ${status.availableVersion} : ${status.progress ?? 0} %${size}…`;
+    }
+    case "ready": {
+      const base = status.silentUpdates
         ? `Version ${status.availableVersion} prête : elle sera installée automatiquement au prochain démarrage.`
-        : `Version ${status.availableVersion} prête : elle sera installée au prochain redémarrage.`;
+        : `Version ${status.availableVersion} prête au redémarrage : elle sera installée au prochain redémarrage.`;
+      return status.applyError
+        ? `${base} Le dernier essai d’installation a échoué (${status.applyError}) ; nouvel essai au prochain démarrage.`
+        : base;
+    }
     case "available":
-      return `Version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
+      return `Nouvelle version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
     case "uptodate":
       return "Radex Paie & RH est à jour.";
     case "stale":
-      return "Impossible de confirmer qu’aucune nouvelle version n’existe : les informations du serveur de mises à jour sont périmées. Réessayez plus tard.";
+      return "Mises à jour non vérifiables : les informations du serveur de mises à jour sont périmées. Réessayez plus tard.";
     case "error":
-      return `Dernière recherche impossible : ${status.error || "erreur inconnue"}.`;
+      return `Échec de la recherche : ${status.error || "erreur inconnue"}.`;
     default:
-      return "Aucune recherche effectuée depuis le démarrage.";
+      return "Aucune recherche effectuée depuis le démarrage : la première a lieu quelques secondes après l’ouverture.";
   }
+}
+
+const journalDate = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" });
+};
+
+/** « Journal des mises à jour »: the last 20 events, for support. */
+export function UpdateJournalView({ entries }: { entries: UpdateJournalEntry[] }) {
+  if (entries.length === 0) return <p className="muted">Aucun événement enregistré.</p>;
+  return (
+    <ol className="update-journal">
+      {entries.map((entry, index) => (
+        <li key={`${entry.at}-${index}`} className={entry.level === "erreur" ? "update-journal-error" : undefined}>
+          <small>{journalDate(entry.at)}{entry.count && entry.count > 1 ? ` (×${entry.count})` : ""}</small>{" "}
+          {entry.message}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function UpdateJournal({ refreshKey }: { refreshKey: string }) {
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<UpdateJournalEntry[]>([]);
+  useEffect(() => {
+    if (!open || !isNative()) return;
+    let active = true;
+    GetUpdateJournal()
+      .then((value) => active && setEntries((value ?? []) as unknown as UpdateJournalEntry[]))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [open, refreshKey]);
+  return (
+    <details className="update-journal-box" onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
+      <summary>Journal des mises à jour</summary>
+      <UpdateJournalView entries={entries} />
+    </details>
+  );
 }
 
 export function formatCheckDate(value?: string): string {
@@ -102,6 +167,7 @@ export function UpdateBannerView({
       <div className="banner update-banner warning" role="status">
         <div>
           <strong>La version {status.rolledBackFrom} n’a pas démarré correctement : retour à la version {status.currentVersion}.</strong>
+          {status.rollbackReason && <small>Cause : {status.rollbackReason}.</small>}
           <small>
             {status.backupPath
               ? `Sauvegarde des données d’avant la mise à jour : ${status.backupPath}`
@@ -282,12 +348,16 @@ export function UpdatesPanelView({
           </button>
         )}
         {!managed && (
-          <button type="button" className="button secondary" disabled={busy || !status?.enabled || status.state === "checking" || status.state === "downloading"}
-            onClick={onCheck}>
+          // Only the local call disables the button: a background state
+          // (checking, downloading) never leaves it stuck.
+          <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
             Rechercher maintenant
           </button>
         )}
       </div>
+      {status?.state === "downloading" && (
+        <progress className="update-progress" max={100} value={status.progress ?? 0} aria-label="Téléchargement de la mise à jour" />
+      )}
       {status && !managed && (
         <>
           <label className="pm-check">
@@ -303,6 +373,7 @@ export function UpdatesPanelView({
         </>
       )}
       {message && <p className="settings-message" role="alert">{message}</p>}
+      {status && !managed && <UpdateJournal refreshKey={`${status.state}:${status.lastCheck ?? ""}`} />}
     </section>
   );
 }

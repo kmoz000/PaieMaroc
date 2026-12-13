@@ -9,7 +9,7 @@ import type { GuidePage } from "./tours";
 import { autoToursEnabled, markTourSeen, tourSeen } from "./guide-storage";
 
 /** Settings hub tabs a deep link can open. */
-export type SettingsTab = "company" | "templates" | "system" | "data" | "sync" | "setup" | "help";
+export type SettingsTab = "company" | "templates" | "system" | "data" | "sync" | "setup" | "privacy" | "diagnostic" | "help";
 
 type GuideApi = {
   page: string;

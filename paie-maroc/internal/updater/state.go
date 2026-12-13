@@ -32,6 +32,11 @@ type Pending struct {
 	Staged      string `json:"staged"`
 	Notes       string `json:"notes,omitempty"`
 	ReleaseDate string `json:"releaseDate,omitempty"`
+	// ApplyAttempts counts swaps that failed for a reason that may pass
+	// (file locked by an antivirus…); the staged file is dropped after
+	// MaxApplyAttempts. LastError is shown in Paramètres.
+	ApplyAttempts int    `json:"applyAttempts,omitempty"`
+	LastError     string `json:"lastError,omitempty"`
 }
 
 // Applied is an update swapped into place and not yet proven healthy.
@@ -43,6 +48,15 @@ type Applied struct {
 	BackupDone  bool      `json:"backupDone"`
 	BackupPath  string    `json:"backupPath,omitempty"`
 	AppliedAt   time.Time `json:"appliedAt"`
+	// Pid is the process that counted the last attempt: a second launch
+	// while it still runs (slow first start, double-click) is not counted.
+	Pid int `json:"pid,omitempty"`
+	// Inconclusive counts starts that ended before the database opened for
+	// a reason unrelated to the new version (PostgreSQL not starting, window
+	// closed during a slow start); they are not held against the update.
+	Inconclusive int `json:"inconclusive,omitempty"`
+	// LastReason is why the last start did not reach "healthy".
+	LastReason string `json:"lastReason,omitempty"`
 }
 
 // RolledBack records an automatic return to the previous version.
@@ -51,6 +65,9 @@ type RolledBack struct {
 	To         string    `json:"to"`
 	At         time.Time `json:"at"`
 	BackupPath string    `json:"backupPath,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	// Code is the stable code of Reason (telemetry.CodeRollback…).
+	Code string `json:"code,omitempty"`
 }
 
 const stateFile = "state.json"

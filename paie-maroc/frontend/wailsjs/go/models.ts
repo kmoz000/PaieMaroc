@@ -895,7 +895,8 @@ export namespace main {
 	    dataDir: string;
 	    migration?: SQLiteMigration;
 	    legacyFile: string;
-	    serviceInstallable: boolean;
+	    legacyServices: string[];
+	    notice?: pgserver.Notice;
 	    health?: pgserver.Health;
 	
 	    static createFrom(source: any = {}) {
@@ -910,7 +911,8 @@ export namespace main {
 	        this.dataDir = source["dataDir"];
 	        this.migration = this.convertValues(source["migration"], SQLiteMigration);
 	        this.legacyFile = source["legacyFile"];
-	        this.serviceInstallable = source["serviceInstallable"];
+	        this.legacyServices = source["legacyServices"];
+	        this.notice = this.convertValues(source["notice"], pgserver.Notice);
 	        this.health = this.convertValues(source["health"], pgserver.Health);
 	    }
 	
@@ -1500,6 +1502,64 @@ export namespace main {
 	    }
 	}
 
+	export class FrontendError {
+	    kind: string;
+	    component: string;
+	    errorType: string;
+	    message: string;
+	    stack: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FrontendError(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.component = source["component"];
+	        this.errorType = source["errorType"];
+	        this.message = source["message"];
+	        this.stack = source["stack"];
+	    }
+	}
+	export class TelemetryChoice {
+	    crashReports: boolean;
+	    usageStats: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TelemetryChoice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.crashReports = source["crashReports"];
+	        this.usageStats = source["usageStats"];
+	    }
+	}
+	export class TelemetrySettings {
+	    crashReports: boolean;
+	    usageStats: boolean;
+	    decided: boolean;
+	    policy: string;
+	    installId: string;
+	    canEdit: boolean;
+	    available: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TelemetrySettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.crashReports = source["crashReports"];
+	        this.usageStats = source["usageStats"];
+	        this.decided = source["decided"];
+	        this.policy = source["policy"];
+	        this.installId = source["installId"];
+	        this.canEdit = source["canEdit"];
+	        this.available = source["available"];
+	    }
+	}
 }
 
 export namespace osperm {
@@ -1825,6 +1885,24 @@ export namespace pgserver {
 	        this.lastRestart = source["lastRestart"];
 	        this.lastError = source["lastError"];
 	        this.nextAttempt = source["nextAttempt"];
+	    }
+	}
+	export class Notice {
+	    kind: string;
+	    title: string;
+	    message: string;
+	    source?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Notice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.title = source["title"];
+	        this.message = source["message"];
+	        this.source = source["source"];
 	    }
 	}
 
@@ -2909,8 +2987,158 @@ export namespace store {
 
 }
 
+export namespace telemetry {
+	
+	export class App {
+	    version: string;
+	    os: string;
+	    arch: string;
+	    build: string;
+	    installType: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new App(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.os = source["os"];
+	        this.arch = source["arch"];
+	        this.build = source["build"];
+	        this.installType = source["installType"];
+	    }
+	}
+	export class Report {
+	    schema: number;
+	    installId: string;
+	    app: App;
+	    kind: string;
+	    manual: boolean;
+	    occurredAt: string;
+	    component: string;
+	    errorType: string;
+	    message: string;
+	    stack: string;
+	    frames: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Report(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schema = source["schema"];
+	        this.installId = source["installId"];
+	        this.app = this.convertValues(source["app"], App);
+	        this.kind = source["kind"];
+	        this.manual = source["manual"];
+	        this.occurredAt = source["occurredAt"];
+	        this.component = source["component"];
+	        this.errorType = source["errorType"];
+	        this.message = source["message"];
+	        this.stack = source["stack"];
+	        this.frames = source["frames"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LocalCrash {
+	    id: string;
+	    report: Report;
+	    detail?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalCrash(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.report = this.convertValues(source["report"], Report);
+	        this.detail = source["detail"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace updater {
 	
+	export class JournalEntry {
+	    // Go type: time
+	    at: any;
+	    level: string;
+	    event: string;
+	    version?: string;
+	    message: string;
+	    count?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new JournalEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.at = this.convertValues(source["at"], null);
+	        this.level = source["level"];
+	        this.event = source["event"];
+	        this.version = source["version"];
+	        this.message = source["message"];
+	        this.count = source["count"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Status {
 	    enabled: boolean;
 	    currentVersion: string;
@@ -2923,9 +3151,16 @@ export namespace updater {
 	    downloadPage?: string;
 	    lastCheck?: string;
 	    error?: string;
+	    errorCode?: string;
 	    rolledBackFrom?: string;
 	    rolledBackTo?: string;
+	    rollbackReason?: string;
+	    rollbackCode?: string;
 	    backupPath?: string;
+	    downloaded?: number;
+	    total?: number;
+	    progress: number;
+	    applyError?: string;
 	    silentUpdates: boolean;
 	    silentUpdatesPolicy?: string;
 	
@@ -2946,9 +3181,16 @@ export namespace updater {
 	        this.downloadPage = source["downloadPage"];
 	        this.lastCheck = source["lastCheck"];
 	        this.error = source["error"];
+	        this.errorCode = source["errorCode"];
 	        this.rolledBackFrom = source["rolledBackFrom"];
 	        this.rolledBackTo = source["rolledBackTo"];
+	        this.rollbackReason = source["rollbackReason"];
+	        this.rollbackCode = source["rollbackCode"];
 	        this.backupPath = source["backupPath"];
+	        this.downloaded = source["downloaded"];
+	        this.total = source["total"];
+	        this.progress = source["progress"];
+	        this.applyError = source["applyError"];
 	        this.silentUpdates = source["silentUpdates"];
 	        this.silentUpdatesPolicy = source["silentUpdatesPolicy"];
 	    }

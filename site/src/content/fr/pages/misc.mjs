@@ -131,7 +131,7 @@ export function security() {
     <li><strong>Comptes</strong> : un administrateur local est créé au premier lancement ; rôles séparés et droits par site ; mots de passe hachés avec Argon2id.</li>
     <li><strong>Calculs</strong> : montants en centimes entiers ; exports contrôlés (longueurs, totaux, sommes de contrôle) ; CSV protégés contre l’injection de formules.</li>
     <li><strong>Pointeuses</strong> : lecture seule des pointages ; aucun gabarit biométrique conservé ; accès distant par WireGuard en espace utilisateur, sans route système.</li>
-    <li><strong>Aucune télémétrie</strong> : l’application n’envoie ni statistiques d’usage ni rapports d’erreur.</li>
+    <li><strong>Diagnostics facultatifs, désactivés par défaut</strong> : rapports de plantage et statistiques d’utilisation anonymes ne sont envoyés que si un administrateur les active ; ils ne contiennent aucun texte libre, seulement des types d’erreur techniques et des emplacements dans le code, et peuvent être bloqués par stratégie (<code>TelemetryDisabled</code>).</li>
   </ul>
   <h2 id="synchronisation">Synchronisation et sauvegardes chiffrées</h2>
   <p>La synchronisation multi-sites est optionnelle. Chaque modification est signée par son auteur (Ed25519) et chiffrée (AES-256-GCM) avec une clé de groupe distribuée par chiffrement hybride X25519 + ML-KEM-768 (résistant aux ordinateurs quantiques). Le relais ne peut ni lire, ni modifier, ni réordonner les modifications sans que les postes le détectent. Il voit uniquement des métadonnées : identifiants de groupe et de membres, clés publiques, libellés, rôles et sites, tailles, horodatages, adresses IP de connexion (comptées sous forme de hachage salé pour la limitation d’abus).</p>

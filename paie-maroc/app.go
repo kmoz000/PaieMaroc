@@ -26,6 +26,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pointerservice"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -129,9 +130,13 @@ func (app *App) startup(ctx context.Context) {
 		app.startupErr = fmt.Errorf("création du dossier de données: %w", err)
 		return
 	}
+	app.startTelemetry(ctx, appDir)
+	defer telemetryStartupDone()
 	app.printingConfigPath = filepath.Join(appDir, "printing.json")
 	app.signatureTemplatesPath = filepath.Join(appDir, "signature-templates.json")
+	dbStart := time.Now()
 	app.store, app.startupErr = app.openDatabase(ctx, appDir, override)
+	app.telemetryDatabaseOpened(dbStart, app.startupErr)
 	if app.startupErr == nil {
 		app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
 		app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
@@ -147,6 +152,7 @@ func (app *App) startup(ctx context.Context) {
 }
 
 func (app *App) shutdown(context.Context) {
+	stopTelemetry()
 	if app.attendanceSyncCancel != nil {
 		app.attendanceSyncCancel()
 		app.attendanceSyncWG.Wait()
@@ -363,6 +369,7 @@ func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchRes
 	if _, err := app.requireAnyModule(modulesPayrollCalc...); err != nil {
 		return payroll.BatchResult{}, err
 	}
+	defer telemetrySince("payroll_calc", time.Now())
 	result, issues := payroll.CalculateBatch(employees)
 	if len(issues) > 0 {
 		return payroll.BatchResult{}, fmt.Errorf(
@@ -481,6 +488,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 			})
 		}
 	}
+	streamStart := time.Now() // after the save dialog: generation time only
 	result, streamErr := exporter.Stream(
 		app.ctx,
 		exporter.StreamRequest{
@@ -498,6 +506,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if closeErr != nil {
 		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", closeErr)
 	}
+	telemetrySince("export", streamStart)
 	return result, nil
 }
 
@@ -536,6 +545,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 }
 
 func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (CNSSResult, error) {
+	defer telemetrySince("cnss_export", time.Now())
 	preEstablished, err := os.Open(preEstablishedPath)
 	if err != nil {
 		return CNSSResult{}, fmt.Errorf("ouverture du préétabli: %w", err)
@@ -586,6 +596,7 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 }
 
 func (app *App) generateExport(input ExportInput) (exporter.File, error) {
+	defer telemetrySince("export", time.Now())
 	if len(input.Employees) > 10_000 {
 		return exporter.File{}, errors.New("utilisez l'export massif sur disque au-delà de 10 000 salariés")
 	}
@@ -1116,7 +1127,7 @@ func (app *App) startAttendanceAutoSync(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	app.attendanceSyncCancel = cancel
 	app.attendanceSyncWG.Add(1)
-	go func() {
+	telemetry.Go("attendance", func() {
 		defer app.attendanceSyncWG.Done()
 		timer := time.NewTimer(30 * time.Second)
 		defer timer.Stop()
@@ -1142,7 +1153,7 @@ func (app *App) startAttendanceAutoSync(parent context.Context) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }
 
 func attendanceExportHeaders(columns []string) []string {

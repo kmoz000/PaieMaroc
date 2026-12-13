@@ -5,11 +5,9 @@ import (
 	"errors"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // fakeRunner records commands; reply decides each answer.
@@ -37,110 +35,13 @@ func (f *fakeRunner) called(prefix string) bool {
 	return false
 }
 
-func fakeWindowsServer(t *testing.T, reply func(ctx context.Context, name string, args []string) (string, error)) (*Server, *fakeRunner) {
-	root := t.TempDir()
-	runner := &fakeRunner{reply: reply}
-	server := &Server{cfg: Config{Root: root, Mode: ModeService, Service: ServiceName}, data: filepath.Join(root, "pgdata"), bin: root, runFn: runner.run}
-	return server, runner
-}
-
 var errNoService = errors.New("exit status 1060")
-
-// A standard user is never asked for administrator credentials: no elevated
-// PowerShell at all, ErrNotAdministrator at once (Ensure then uses pg_ctl).
-func TestStandardUserNeverTriggersElevation(t *testing.T) {
-	server, runner := fakeWindowsServer(t, func(_ context.Context, name string, _ []string) (string, error) {
-		if name == "sc.exe" {
-			return "", errNoService
-		}
-		t.Errorf("unexpected command %s", name)
-		return "", nil
-	})
-	started := time.Now()
-	_, err := server.startWindowsService(context.Background(), false, "S-1-5-21-1-2-3-1001")
-	if !errors.Is(err, ErrNotAdministrator) || time.Since(started) > time.Second {
-		t.Fatalf("err = %v after %v", err, time.Since(started))
-	}
-	if runner.called("powershell.exe") {
-		t.Fatalf("elevation attempted for a standard user: %v", runner.calls)
-	}
-}
-
-// A registered but stopped service is started with a plain sc start (no UAC).
-func TestRegisteredServiceStartsWithoutElevation(t *testing.T) {
-	server, runner := fakeWindowsServer(t, func(_ context.Context, name string, args []string) (string, error) {
-		if name == "sc.exe" && args[0] == "query" {
-			return "STATE : 1 STOPPED", nil
-		}
-		if name == "sc.exe" && args[0] == "start" {
-			return "START_PENDING", nil
-		}
-		return "", errors.New("unexpected")
-	})
-	supervisor, err := server.startWindowsService(context.Background(), false, "")
-	if err != nil || supervisor != "service Windows "+ServiceName || runner.called("powershell.exe") {
-		t.Fatalf("supervisor %q, %v, calls %v", supervisor, err, runner.calls)
-	}
-}
-
-// An elevation prompt nobody answers (or without a desktop) gives up after
-// ElevationTimeout instead of blocking the start for ever.
-func TestElevationPromptLeftOpenTimesOut(t *testing.T) {
-	previous := ElevationTimeout
-	ElevationTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { ElevationTimeout = previous })
-	server, runner := fakeWindowsServer(t, func(ctx context.Context, name string, _ []string) (string, error) {
-		if name == "powershell.exe" {
-			<-ctx.Done() // Start-Process -Verb RunAs -Wait never returns
-			return "", ctx.Err()
-		}
-		return "", errNoService
-	})
-	started := time.Now()
-	_, err := server.startWindowsService(context.Background(), true, "S-1-5-21-1-2-3-1001")
-	if err == nil || !strings.Contains(err.Error(), "sans réponse") || time.Since(started) > 3*time.Second {
-		t.Fatalf("err = %v after %v", err, time.Since(started))
-	}
-	if !runner.called("powershell.exe") {
-		t.Fatal("an administrator must still be offered the service")
-	}
-}
-
-// « Installer le service Windows » stops the user's cluster, elevates, and
-// starts the cluster again with pg_ctl when the elevation fails.
-func TestInstallServiceFallsBackToProcessOnRefusal(t *testing.T) {
-	server, runner := fakeWindowsServer(t, func(_ context.Context, name string, args []string) (string, error) {
-		switch {
-		case name == "sc.exe":
-			return "", errNoService
-		case name == "powershell.exe":
-			return "", errors.New("exit status 1223") // UAC refused
-		}
-		return "", nil
-	})
-	server.Supervisor = "processus en arrière-plan"
-	if !server.ServiceInstallable() {
-		t.Fatal("process-mode cluster must be installable as a service")
-	}
-	if err := server.InstallService(context.Background()); err == nil {
-		t.Fatal("refused elevation reported as success")
-	}
-	order := strings.Join(runner.calls, "\n")
-	stop, elevate, start := strings.Index(order, " stop"), strings.Index(order, "powershell.exe"), strings.LastIndex(order, " start")
-	if stop < 0 || elevate < stop || start < elevate || server.Supervisor != "processus en arrière-plan" {
-		t.Fatalf("calls:\n%s\nsupervisor %q", order, server.Supervisor)
-	}
-}
 
 func TestRootACLAndTooOpenDetection(t *testing.T) {
 	user := "S-1-5-21-1-2-3-1001"
-	plain := RootACL(user, false)
-	if len(plain) != 3 || plain[0] != (RootACE{user, "F"}) {
+	plain := RootACL(user)
+	if len(plain) != 3 || plain[0] != (RootACE{user, "F"}) || plain[1].SID != SIDSystem || plain[2].SID != SIDAdministrators {
 		t.Fatalf("RootACL = %+v", plain)
-	}
-	withService := RootACL(user, true)
-	if withService[len(withService)-1] != (RootACE{SIDNetworkService, "M"}) {
-		t.Fatalf("NetworkService missing: %+v", withService)
 	}
 	cases := []struct {
 		name      string
@@ -151,7 +52,8 @@ func TestRootACLAndTooOpenDetection(t *testing.T) {
 		{"inherited from ProgramData", false, []string{user, SIDSystem, SIDAdministrators}, true},
 		{"BUILTIN\\Users", true, []string{user, SIDSystem, SIDAdministrators, "S-1-5-32-545"}, true},
 		{"Everyone", true, []string{user, "S-1-1-0"}, true},
-		{"NetworkService without service", true, []string{user, SIDNetworkService}, true},
+		{"NetworkService of the old service", true, []string{user, "S-1-5-20"}, true},
+		{"another Windows account", true, []string{user, "S-1-5-21-1-2-3-1002"}, true},
 		{"locked down", true, []string{user, SIDSystem, SIDAdministrators}, false},
 	}
 	for _, c := range cases {

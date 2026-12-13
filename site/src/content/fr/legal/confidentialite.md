@@ -1,6 +1,6 @@
 ---
 title: Politique de confidentialité
-description: Quelles données traitent Radex Paie & RH, ses services (mises à jour, relais de synchronisation) et ce site, pourquoi, combien de temps, et vos droits (loi 09-08, RGPD).
+description: Données traitées par Radex Paie & RH (mises à jour, relais, diagnostics facultatifs) et ce site : finalités, durées de conservation et vos droits (loi 09-08, RGPD).
 path: /confidentialite/
 ---
 
@@ -11,7 +11,7 @@ Cette politique explique quelles données personnelles sont traitées lorsque vo
 ## En bref
 
 - **Vos données de paie restent sur vos postes.** L’application les enregistre dans une base PostgreSQL locale. Radex n’y a pas accès ; si vous activez la synchronisation, seules des copies chiffrées de bout en bout, illisibles pour Radex, transitent par le relais.
-- **Aucune télémétrie.** L’application n’envoie ni statistiques d’utilisation, ni rapports d’erreur, ni identifiant d’appareil.
+- **Diagnostics facultatifs, désactivés par défaut.** Rapports de plantage et statistiques d’utilisation anonymes ne sont envoyés que si un administrateur les active ; ils ne contiennent ni donnée de paie ni donnée personnelle, aucun texte libre (seulement des types d’erreur techniques et des emplacements dans le code), et peuvent être désactivés à tout moment.
 - **Synchronisation et sauvegardes distantes : optionnelles et chiffrées de bout en bout.** Le relais ne voit que des métadonnées techniques.
 - **Mises à jour :** l’application lit un fichier public en indiquant uniquement son numéro de version.
 - **Ce site** ne dépose aucun cookie et n’utilise aucun outil de mesure d’audience.
@@ -57,7 +57,25 @@ Le relais traite et conserve les **métadonnées** nécessaires à son fonctionn
 
 **Conservation :** les données d’un groupe sont conservées tant que le groupe est actif. Les sauvegardes automatiques sont limitées aux 7 plus récentes ; les sauvegardes manuelles sont conservées jusqu’à leur suppression par le propriétaire ou un administrateur du groupe. Sur demande du propriétaire du groupe{{#if relayRetention}}, ou après {{relayRetention}} d’inactivité{{/if}}, le groupe et ses données chiffrées sont supprimés. Les compteurs anti-abus hachés sont purgés au fil de l’eau, dès que leur fenêtre (une heure ou un jour) est dépassée.
 
-### 2.4 Préférences locales
+### 2.4 Rapports de plantage et statistiques d’utilisation (facultatifs) {#diagnostics}
+
+Ces deux envois sont **désactivés par défaut**. Ils ne sont activés que si un administrateur de l’installation coche « Envoyer les rapports de plantage » et/ou « Statistiques d’utilisation anonymes » (premier lancement ou Paramètres › Confidentialité) ; le choix vaut pour tous les utilisateurs du poste et se modifie à tout moment. Votre service informatique peut les interdire par stratégie (`HKLM\Software\Policies\RadexPaieRH`, valeur `TelemetryDisabled` = 1) ou par la variable d’environnement `RADEXPAIERH_TELEMETRY=0`.
+
+**Rapports de plantage** (en cas d’erreur interne, d’arrêt inattendu, d’échec du démarrage de la base de données ou d’une mise à jour) : version de l’application, système d’exploitation, architecture et version du système, type d’installation (.exe, MSIX, DMG, .deb), date de l’incident, type technique de l’erreur et emplacements dans le code (fichier, fonction, numéro de ligne), plus, le cas échéant, un code technique généré par l’application (par exemple `PG_INITDB_FAILED`, une classe d’erreur comme « index out of range » ou un code SQLSTATE de PostgreSQL). **Aucun texte libre n’est envoyé** : tout autre texte du message d’erreur, qui pourrait contenir une saisie (un nom, un identifiant…), est remplacé par « [texte retiré] » avant l’envoi, et le service le retire une seconde fois s’il en reçoit.
+
+**Statistiques d’utilisation anonymes** (une fois par jour) : nombre d’utilisations des pages et fonctions, nombre de démarrages, durées techniques agrégées (médiane et 95ᵉ centile du démarrage, de l’ouverture de la base, du calcul de paie, de la génération des PDF et des exports), et tailles par tranches (nombre de salariés, de sites et d’utilisateurs : 1–9, 10–49, 50–199, 200–999, 1000 et plus).
+
+Chaque envoi porte un **identifiant d’installation aléatoire**, sans lien avec votre société ni vos utilisateurs, que vous pouvez réinitialiser (« Réinitialiser l’identifiant »). Ne sont **jamais** envoyés : le nom de la société, les données des salariés (noms, CIN, CNSS, RIB, salaires, montants), les e-mails, les noms d’utilisateur ou d’ordinateur, les chemins de fichiers personnels, ni les paramètres ou le détail des requêtes SQL. Le texte des messages d’erreur n’étant jamais envoyé, aucun de ces éléments ne peut s’y trouver.
+
+Même sans accord, l’application conserve sur le poste un journal des 20 derniers incidents (Paramètres › Diagnostic), nettoyé, qui peut garder le message d’erreur détaillé : ce détail ne quitte pas le poste. Vous pouvez copier un rapport ou, sur votre demande expresse et après affichage exact du contenu, l’envoyer au support ; la même règle s’applique alors (aucun texte libre, « [texte retiré] »).
+
+**Destinataire :** le service `paie-telemetry.radex.ma`, exploité par Radex sur Cloudflare (Workers, Analytics Engine, D1, R2). L’adresse IP sert uniquement, sous forme de hachage salé, à limiter les abus ; elle n’est pas conservée.
+
+**Finalité :** détecter et corriger les erreurs, mesurer la stabilité et les performances, et savoir quelles fonctions améliorer. **Base :** votre consentement, retirable à tout moment.
+
+**Conservation :** rapports de plantage **90 jours** ; statistiques agrégées **12 mois**. La désactivation vide immédiatement la file d’attente locale des envois non encore transmis.
+
+### 2.5 Préférences locales
 
 La préférence d’installation silencieuse des mises à jour et les réglages d’affichage sont enregistrés sur le poste et ne sont pas transmis.
 
@@ -84,12 +102,12 @@ Vos données ne sont **jamais vendues ni louées**. Elles ne sont accessibles qu
 
 | Sous-traitant | Service | Données |
 |---|---|---|
-| Cloudflare, Inc. (États-Unis) | Hébergement du site, du relais (Workers, Durable Objects, D1, R2), des téléchargements et des mises à jour ; acheminement des e-mails ; Turnstile | Journaux techniques, métadonnées du relais, données chiffrées, messages du formulaire |
+| Cloudflare, Inc. (États-Unis) | Hébergement du site, du relais (Workers, Durable Objects, D1, R2), des téléchargements et des mises à jour, du service de diagnostics facultatifs (Workers, Analytics Engine, D1, R2) ; acheminement des e-mails ; Turnstile | Journaux techniques, métadonnées du relais, données chiffrées, rapports de plantage et statistiques anonymes (si activés), messages du formulaire |
 {{#if mailProvider}}| {{mailProvider}} | Messagerie de karim@radex.ma | Messages du formulaire et correspondance |{{/if}}
 
 ## 5. Transferts hors du Maroc {#transferts}
 
-Cloudflare exploite un réseau mondial ; certaines données (journaux techniques, métadonnées et données chiffrées du relais, messages de contact) peuvent être traitées hors du Maroc, notamment aux États-Unis et dans l’Union européenne. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi 09-08{{#if cndpTransfer}} ({{cndpTransfer}}){{/if}} et, pour les personnes situées dans l’Union européenne, par les clauses contractuelles types de la Commission européenne souscrites par Cloudflare.
+Cloudflare exploite un réseau mondial ; certaines données (journaux techniques, métadonnées et données chiffrées du relais, rapports de plantage et statistiques anonymes si vous les activez, messages de contact) peuvent être traitées hors du Maroc, notamment aux États-Unis et dans l’Union européenne. Ces transferts sont encadrés conformément aux articles 43 et 44 de la loi 09-08{{#if cndpTransfer}} ({{cndpTransfer}}){{/if}} et, pour les personnes situées dans l’Union européenne, par les clauses contractuelles types de la Commission européenne souscrites par Cloudflare.
 
 Les données de paie, elles, ne quittent pas vos postes ; lorsqu’elles transitent par le relais, elles sont chiffrées et illisibles pour Radex comme pour Cloudflare.
 
@@ -100,6 +118,8 @@ Nous appliquons des mesures adaptées : chiffrement de bout en bout de la synchr
 ## 7. Vos droits {#droits}
 
 Conformément à la loi 09-08 (articles 7 à 9), vous disposez d’un droit d’**accès**, de **rectification** et d’**opposition**, pour motif légitime, au traitement de vos données, ainsi que du droit de vous opposer à toute prospection. Si le RGPD vous est applicable, vous disposez en outre des droits d’**effacement**, de **limitation**, de **portabilité** et du droit de **retirer votre consentement** à tout moment.
+
+Vous pouvez retirer à tout moment votre accord aux rapports de plantage et aux statistiques d’utilisation en décochant les cases correspondantes dans Paramètres › Confidentialité : plus rien n’est envoyé et la file d’attente locale est vidée. Les données déjà reçues sont supprimées à l’échéance de leur durée de conservation ; l’identifiant d’installation étant aléatoire, indiquez-le (Paramètres › Confidentialité) si vous souhaitez leur suppression anticipée.
 
 Pour exercer vos droits, écrivez à [karim@radex.ma](mailto:karim@radex.ma) en précisant votre demande ; nous pourrons vous demander de justifier de votre identité. Nous répondons dans un délai d’un mois au plus.
 

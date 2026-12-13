@@ -1,36 +1,81 @@
 package pgserver
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestServiceScriptLocksFolderAndRegistersOnce(t *testing.T) {
-	script := ServiceScript(ServiceName, `C:\ProgramData\RadexPaieRH\postgres\postgres-17.12.0\bin\pg_ctl.exe`, `C:\ProgramData\RadexPaieRH\postgres`, `C:\ProgramData\RadexPaieRH\postgres\pgdata`, "S-1-5-21-1004336348-1177238915-682003330-1001", false)
-	for _, want := range []string{"/inheritance:r", "*S-1-5-20:(OI)(CI)M", "register -N RadexPaieRHDB", "NT AUTHORITY\\NetworkService", "-S auto", "Start-Service -Name RadexPaieRHDB"} {
+func TestElevatedCommandPropagatesExitCode(t *testing.T) {
+	if command := ElevatedCommand("exit 0"); !strings.Contains(command, "-Verb RunAs") || !strings.Contains(command, "exit $p.ExitCode") {
+		t.Errorf("elevated command = %s", command)
+	}
+}
+
+func TestRemoveServicesScriptOnlyKnownServices(t *testing.T) {
+	script, err := RemoveServicesScript([]string{ServiceName, LegacyServiceName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Stop-Service -Name RadexPaieRHDB", "sc.exe delete PaieMarocDB", "exit $failed"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q:\n%s", want, script)
 		}
 	}
-	if again := ServiceScript(ServiceName, "pg_ctl.exe", `C:\x`, `C:\x\pgdata`, "", true); strings.Contains(again, "register") {
-		t.Errorf("existing service registered twice:\n%s", again)
+	// Never deletes data folders.
+	if strings.Contains(script, "Remove-Item") || strings.Contains(script, "pgdata") {
+		t.Errorf("script touches data:\n%s", script)
 	}
-	if quoted := ServiceScript(ServiceName, "pg_ctl.exe", `C:\O'Brien`, `C:\O'Brien\pgdata`, "S-1-5-21-1-2-3-1001'; whoami #", false); !strings.Contains(quoted, `'C:\O''Brien'`) {
-		t.Errorf("single quote not escaped:\n%s", quoted)
+	if _, err := RemoveServicesScript([]string{"Spooler; whoami"}); err == nil {
+		t.Fatal("unknown service accepted")
 	}
-	// The user is granted by SID (names such as WORKGROUP\argon do not always
-	// resolve: "No mapping between account names and security IDs").
-	if !strings.Contains(script, "$user = 'S-1-5-21-1004336348-1177238915-682003330-1001'") || !strings.Contains(script, `"*${user}:(OI)(CI)F"`) ||
-		strings.Contains(script, "USERNAME") || strings.Contains(script, "USERDOMAIN") {
-		t.Errorf("user not granted by SID:\n%s", script)
+}
+
+// Service detection never elevates; removal elevates exactly once, bounded.
+func TestLegacyServicesDetectedWithoutElevationRemovedOnce(t *testing.T) {
+	runner := &fakeRunner{reply: func(_ context.Context, name string, args []string) (string, error) {
+		if name == "sc.exe" && args[1] == LegacyServiceName {
+			return "STATE : 4 RUNNING", nil
+		}
+		if name == "sc.exe" {
+			return "", errNoService
+		}
+		return "", nil
+	}}
+	found := RegisteredServices(context.Background(), runner.run, LegacyServiceNames)
+	if len(found) != 1 || found[0] != LegacyServiceName || runner.called("powershell.exe") {
+		t.Fatalf("found %v, calls %v", found, runner.calls)
 	}
-	if again := ServiceScript(ServiceName, "pg_ctl.exe", `C:\x`, `C:\x\pgdata`, "", true); !strings.Contains(again, "WindowsIdentity]::GetCurrent().User.Value") {
-		t.Errorf("no SID fallback:\n%s", again)
+	if !ServiceRunning(context.Background(), runner.run, LegacyServiceName) || ServiceRunning(context.Background(), runner.run, ServiceName) {
+		t.Fatal("ServiceRunning")
 	}
-	if quoted := ServiceScript(ServiceName, "pg_ctl.exe", `C:\x`, `C:\x\pgdata`, "S-1-5-21-1-2-3-1001'; whoami #", false); strings.Contains(quoted, "whoami") {
-		t.Errorf("invalid SID embedded in the script:\n%s", quoted)
+	if err := RemoveLegacyServices(context.Background(), runner.run, found); err != nil {
+		t.Fatal(err)
 	}
-	if command := ElevatedCommand("exit 0"); !strings.Contains(command, "-Verb RunAs") || !strings.Contains(command, "exit $p.ExitCode") {
-		t.Errorf("elevated command = %s", command)
+	elevations := 0
+	for _, call := range runner.calls {
+		if strings.HasPrefix(call, "powershell.exe") {
+			elevations++
+		}
+	}
+	if elevations != 1 {
+		t.Fatalf("elevations = %d", elevations)
+	}
+}
+
+func TestRemoveLegacyServicesPromptLeftOpenTimesOut(t *testing.T) {
+	previous := ElevationTimeout
+	ElevationTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { ElevationTimeout = previous })
+	runner := &fakeRunner{reply: func(ctx context.Context, _ string, _ []string) (string, error) {
+		<-ctx.Done()
+		return "", errors.New("killed")
+	}}
+	started := time.Now()
+	err := RemoveLegacyServices(context.Background(), runner.run, []string{ServiceName})
+	if err == nil || !strings.Contains(err.Error(), "sans réponse") || time.Since(started) > 5*time.Second {
+		t.Fatalf("err = %v", err)
 	}
 }

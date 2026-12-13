@@ -49,7 +49,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 > • Synchronisation optionnelle entre siège et établissements, chiffrée de bout en bout : le relais ne peut pas lire vos données.
 > • Comptes locaux, rôles et droits par site, mots de passe Argon2id.
 > • Sauvegardes et restauration ; sauvegarde automatique avant chaque nouvelle version.
-> • Aucune télémétrie. Fonctionne entièrement hors ligne.
+> • Fonctionne entièrement hors ligne. Rapports de plantage (sans texte libre : types d’erreur et emplacements dans le code) et statistiques anonymes facultatifs, désactivés par défaut.
 >
 > Radex Paie & RH est un outil d’aide : faites valider votre premier fichier bancaire par votre banque et votre première déclaration par la CNSS.
 
@@ -75,7 +75,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 14. Multi-sites : synchronisation chiffrée de bout en bout
 15. Comptes locaux, rôles et droits par site
 16. Base PostgreSQL locale : vos données restent chez vous
-17. Fonctionne hors ligne, sans télémétrie
+17. Fonctionne hors ligne ; diagnostics facultatifs, désactivés par défaut
 18. Import CSV contrôlé de gros effectifs
 19. Thème clair et sombre
 20. Sauvegarde automatique avant chaque mise à jour
@@ -136,7 +136,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 > • Optional end-to-end encrypted sync between head office and branches: the relay cannot read your data.
 > • Local accounts, roles and per-site permissions, Argon2id passwords.
 > • Backup and restore; automatic backup before every new version.
-> • No telemetry. Works fully offline.
+> • Works fully offline. Optional crash reports (no free text: technical error types and code locations only) and anonymous usage statistics, off by default.
 >
 > The user interface is in French. Radex Paie & RH is an assistance tool: have your bank validate your first transfer file and the CNSS your first filing.
 
@@ -162,7 +162,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 14. Multi-site: end-to-end encrypted synchronisation
 15. Local accounts, roles and per-site permissions
 16. Local PostgreSQL database: your data stays with you
-17. Works offline, no telemetry
+17. Works offline; optional diagnostics, off by default
 18. Validated CSV import for large workforces
 19. Light and dark themes
 20. Automatic backup before every update
@@ -181,7 +181,8 @@ Partner Center limits at the time of writing; re-check them in the form.
 |---|---|
 | Category | **Business** › Subcategory **Accounting & finance** |
 | Secondary category | Productivity (optional) |
-| Privacy policy | Required — the app accesses the Internet (updates, optional sync): `https://paie.radex.ma/confidentialite` |
+| Privacy policy | Required — the app accesses the Internet (updates, optional sync, optional diagnostics): `https://paie.radex.ma/confidentialite` |
+| Data collection (privacy / data declarations) | **Collects diagnostic data — optional.** Off by default; collected only if an administrator opts in: crash reports (app version, Windows version, install type, technical error type and code locations — file, function, line — plus app-generated error codes; no free text: any other message text is replaced by "[texte retiré]") and anonymous usage statistics (daily feature counts, timings, size ranges, random install ID). Not linked to identity, not used for advertising, not sold; processed by Cloudflare (`paie-telemetry.radex.ma`); retention 90 days (crash reports) / 12 months (aggregates). No personal or payroll data, no IP address stored. |
 | Website | `https://paie.radex.ma` |
 | Support contact | `https://paie.radex.ma/support` |
 | Display mode | Desktop only |
@@ -251,7 +252,7 @@ Paste into **Submission options › Notes for certification**:
 >
 > Restricted capabilities: runFullTrust — Win32 desktop application (Wails/WebView2). unvirtualizedResources — the app stores its database and settings in the real %APPDATA%\RadexPaieRH and %ProgramData%\RadexPaieRH so that data is preserved across reinstallations and shared with the standalone installer edition; it does not write elsewhere.
 >
-> Network: internetClient for the optional end-to-end encrypted multi-site sync (the built-in updater is disabled in the MSIX/Store package; updates come from the Store); internetClientServer / privateNetworkClientServer for the optional ZKTeco time-clock collector on the local network (a firewall rule restricted to private/domain networks is declared in the manifest). No telemetry, no ads, no in-app purchases.
+> Network: internetClient for the optional end-to-end encrypted multi-site sync (the built-in updater is disabled in the MSIX/Store package; updates come from the Store); internetClientServer / privateNetworkClientServer for the optional ZKTeco time-clock collector on the local network (a firewall rule restricted to private/domain networks is declared in the manifest). Optional diagnostic data (crash reports, anonymous usage statistics) is off by default and sent only if an administrator opts in (Paramètres › Confidentialité); it never contains payroll or personal data nor any free text (crash reports carry only technical error types and code locations) and can be disabled by policy (HKLM\Software\Policies\RadexPaieRH TelemetryDisabled=1). No ads, no in-app purchases.
 >
 > Privacy policy: https://paie.radex.ma/confidentialite — Support: https://paie.radex.ma/support
 

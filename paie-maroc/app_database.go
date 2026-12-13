@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/appdata"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -42,9 +42,13 @@ type DatabaseStatus struct {
 	Port       int              `json:"port"`
 	DataDir    string           `json:"dataDir"`
 	Migration  *SQLiteMigration `json:"migration"`
-	// ServiceInstallable: Windows cluster run as the user's process (standard
-	// user, or UAC declined); an administrator may install the service.
-	ServiceInstallable bool `json:"serviceInstallable"`
+	// LegacyServices: Windows services of an earlier version still
+	// registered (RadexPaieRHDB, PaieMarocDB); an administrator may remove
+	// them once with « Retirer l'ancien service Windows ».
+	LegacyServices []string `json:"legacyServices"`
+	// Notice explains where this account's database comes from (moved into
+	// the profile, belongs to another Windows account…), until dismissed.
+	Notice *pgserver.Notice `json:"notice"`
 	// Health is the watchdog's state (nil before the database started).
 	Health *pgserver.Health `json:"health"`
 	// LegacyFile is a SQLite database still waiting next to the data (not imported
@@ -56,15 +60,21 @@ type DatabaseStatus struct {
 // supervises it.
 type clusterPlace struct {
 	Root    string
-	Service string // "" = current name
-	Note    string // why a pre-rename location is still used
+	Service string // "" = current name (macOS launchd agent)
+	// InPlace: a machine-wide Windows cluster of an earlier version used where
+	// it is; its ACL is left alone (it may be shared with the old service).
+	InPlace  bool
+	Notice   *pgserver.Notice
+	Services []string
+	Fallback *clusterPlace
+	finalize func() error
 }
 
-// postgresPlace locates the cluster. On Windows the service runs as
-// NetworkService, which cannot read the user profile, so the cluster goes to
-// ProgramData unless a sandbox data dir is forced; the pre-rename
-// %ProgramData%\PaieMaroc\postgres is migrated there (one UAC prompt) and kept
-// in place, with its PaieMarocDB service, whenever that fails.
+// postgresPlace locates the cluster. Every OS account has its own private
+// cluster in its profile: <config>/RadexPaieRH/postgres on macOS and Linux,
+// %LOCALAPPDATA%\RadexPaieRH\postgres on Windows (moved there from the
+// machine-wide %ProgramData% folder of earlier versions, see
+// pgserver.PlacePerUser). A sandbox data dir keeps everything inside it.
 func postgresPlace(ctx context.Context, appDir string, dataDirOverride bool) clusterPlace {
 	legacy := legacyDataDir() && !dataDirOverride
 	if goruntime.GOOS != "windows" || dataDirOverride {
@@ -74,56 +84,134 @@ func postgresPlace(ctx context.Context, appDir string, dataDirOverride bool) clu
 		}
 		return place
 	}
+	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	if localAppData == "" {
+		localAppData, _ = os.UserCacheDir()
+	}
 	programData := strings.TrimSpace(os.Getenv("ProgramData"))
 	if programData == "" {
 		programData = `C:\ProgramData`
 	}
-	return windowsClusterPlace(ctx, programData, legacy || version == updater.DevVersion, elevatePowerShell)
+	// pgserver.ProcessAlive counts another session's postmaster as alive.
+	return windowsClusterPlace(ctx, localAppData, programData, version == updater.DevVersion, runCommand, pgserver.ProcessAlive)
 }
 
-// windowsClusterPlace decides between the current and pre-rename ProgramData
-// roots and runs the elevated migration when it is safe to.
-func windowsClusterPlace(ctx context.Context, programData string, keepLegacy bool, elevate func(ctx context.Context, script string) error) clusterPlace {
-	current := filepath.Join(programData, brand.DataDirName, "postgres")
-	old := filepath.Join(programData, brand.LegacyDataDirName, "postgres")
-	legacyPlace := func(note string) clusterPlace {
-		log.Println("postgres:", note)
-		return clusterPlace{Root: old, Service: pgserver.LegacyServiceName, Note: note}
-	}
-	if appdata.ClusterExists(current) || !appdata.ClusterExists(old) {
-		return clusterPlace{Root: current}
-	}
-	if keepLegacy {
-		return legacyPlace("base conservée dans " + old + " jusqu'à la validation de la mise à jour")
-	}
-	binRel := pgserver.BinRel(old)
-	if binRel == "" {
-		return legacyPlace("binaires PostgreSQL introuvables dans " + old)
-	}
-	script := pgserver.MigrationScript(pgserver.MigrationPlan{
-		OldRoot: old, NewRoot: current,
-		OldService: pgserver.LegacyServiceName, NewService: pgserver.ServiceName,
-		BinRel: binRel,
+// windowsClusterPlace: this Windows account's private cluster, never through
+// a service and never with a UAC prompt.
+func windowsClusterPlace(ctx context.Context, localAppData, programData string, noMove bool,
+	run func(ctx context.Context, name string, args ...string) (string, error), alive func(int) bool) clusterPlace {
+	found := pgserver.PlacePerUser(ctx, pgserver.PerUserOptions{
+		NewRoot: filepath.Join(localAppData, brand.DataDirName, "postgres"),
+		Legacy: []pgserver.LegacyRoot{
+			{Root: filepath.Join(programData, brand.DataDirName, "postgres"), Service: pgserver.ServiceName},
+			{Root: filepath.Join(programData, brand.LegacyDataDirName, "postgres"), Service: pgserver.LegacyServiceName},
+		},
+		NoMove: noMove,
+		Run:    run,
+		Alive:  alive,
+		Log:    func(line string) { log.Println("postgres:", line) },
 	})
-	if err := elevate(ctx, script); err != nil {
-		return legacyPlace("migration de la base vers " + current + " annulée: " + err.Error())
-	}
-	if !appdata.ClusterExists(current) {
-		return legacyPlace("migration de la base vers " + current + " non effectuée")
-	}
-	log.Println("postgres: base migrée vers", current)
-	return clusterPlace{Root: current}
+	return fromPerUser(found)
 }
 
-// elevatePowerShell runs script elevated (UAC) and fails on a non-zero exit.
-// The prompt is bounded by pgserver.ElevationTimeout: left open (or without a
-// desktop) it must not block the start.
-func elevatePowerShell(ctx context.Context, script string) error {
-	ctx, cancel := context.WithTimeout(ctx, pgserver.ElevationTimeout)
-	defer cancel()
-	out, err := runCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", pgserver.ElevatedCommand(script))
+func fromPerUser(found pgserver.PerUserPlace) clusterPlace {
+	place := clusterPlace{Root: found.Root, InPlace: found.InPlace, Notice: found.Notice, Services: found.Services,
+		finalize: func() error {
+			// The copy is the user's database from now on; only then is the
+			// machine-wide source retired.
+			if err := found.MarkOpened(); err != nil {
+				return err
+			}
+			return found.Finalize(time.Now())
+		}}
+	if found.Fallback != nil {
+		fallback := fromPerUser(*found.Fallback)
+		fallback.Notice = &pgserver.Notice{
+			Kind:  pgserver.NoticeFailed,
+			Title: "Base de données pas encore déplacée dans votre profil",
+			Message: "La copie de votre base dans votre profil Windows n'a pas démarré : la base est utilisée à son emplacement actuel (" +
+				found.Fallback.Root + "). Un nouvel essai a lieu au prochain démarrage. Aucune donnée n'a été modifiée.",
+			Source: found.Fallback.Root,
+		}
+		place.Fallback = &fallback
+	}
+	return place
+}
+
+// databasePlace remembers, for Paramètres, the legacy services and the data
+// folder of the running session.
+var databasePlace struct {
+	sync.Mutex
+	appDir   string
+	services []string
+}
+
+const (
+	databaseNoticeName          = "database-notice.json"
+	databaseNoticeDismissedName = "database-notice-dismissed.json"
+)
+
+// rememberDatabaseNotice keeps the notice until the user dismisses it; a
+// service notice that no longer applies disappears by itself, and a notice
+// once closed is not shown again for the same situation.
+func rememberDatabaseNotice(appDir string, notice *pgserver.Notice) {
+	path := filepath.Join(appDir, databaseNoticeName)
+	if notice != nil {
+		var dismissed pgserver.Notice
+		if raw, err := os.ReadFile(filepath.Join(appDir, databaseNoticeDismissedName)); err == nil &&
+			json.Unmarshal(raw, &dismissed) == nil && dismissed.Kind == notice.Kind && dismissed.Source == notice.Source {
+			return
+		}
+	}
+	if notice == nil {
+		if previous := readDatabaseNotice(appDir); previous != nil && (previous.Kind == pgserver.NoticeService || previous.Kind == pgserver.NoticeFailed) {
+			_ = os.Remove(path)
+		}
+		return
+	}
+	if err := writeJSONFile(path, notice); err != nil {
+		log.Println("postgres: avis:", err)
+	}
+}
+
+func readDatabaseNotice(appDir string) *pgserver.Notice {
+	raw, err := os.ReadFile(filepath.Join(appDir, databaseNoticeName))
 	if err != nil {
-		return fmt.Errorf("%v %s", err, strings.TrimSpace(out))
+		return nil
+	}
+	var notice pgserver.Notice
+	if json.Unmarshal(raw, &notice) != nil || notice.Message == "" {
+		return nil
+	}
+	return &notice
+}
+
+// GetDatabaseNotice returns the notice about this account's database (moved
+// into the profile, belongs to another Windows account…), or nil. Readable
+// before sign-in: a fresh private database starts at the setup wizard.
+func (app *App) GetDatabaseNotice() (*pgserver.Notice, error) {
+	databasePlace.Lock()
+	appDir := databasePlace.appDir
+	databasePlace.Unlock()
+	if appDir == "" {
+		return nil, nil
+	}
+	return readDatabaseNotice(appDir), nil
+}
+
+// DismissDatabaseNotice hides the notice for good.
+func (app *App) DismissDatabaseNotice() error {
+	databasePlace.Lock()
+	appDir := databasePlace.appDir
+	databasePlace.Unlock()
+	if appDir == "" {
+		return nil
+	}
+	if notice := readDatabaseNotice(appDir); notice != nil {
+		_ = writeJSONFile(filepath.Join(appDir, databaseNoticeDismissedName), notice)
+	}
+	if err := os.Remove(filepath.Join(appDir, databaseNoticeName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -131,36 +219,67 @@ func elevatePowerShell(ctx context.Context, script string) error {
 // openDatabase starts (or reuses) the bundled PostgreSQL, opens the store and
 // imports the SQLite-era base once.
 func (app *App) openDatabase(ctx context.Context, appDir string, dataDirOverride bool) (*store.Store, error) {
+	// Windows: always the user's own process (no service, no UAC prompt).
 	mode := pgserver.ModeService
-	if strings.EqualFold(brand.Env("PG_MODE"), "process") {
+	if goruntime.GOOS == "windows" || strings.EqualFold(brand.Env("PG_MODE"), "process") {
 		mode = pgserver.ModeProcess
 	}
 	place := postgresPlace(ctx, appDir, dataDirOverride)
-	server, err := pgserver.Ensure(ctx, pgserver.Config{
-		Root:    place.Root,
-		Service: place.Service,
-		BinDir:  brand.Env("PG_BIN"),
-		Mode:    mode,
-		Port:    postgresPort(),
-		Log:     func(line string) { log.Println("postgres:", line) },
-	})
+	ensure := func(place clusterPlace) (*pgserver.Server, error) {
+		return pgserver.Ensure(ctx, pgserver.Config{
+			Root:    place.Root,
+			Service: place.Service,
+			KeepACL: place.InPlace,
+			BinDir:  brand.Env("PG_BIN"),
+			Mode:    mode,
+			Port:    postgresPort(),
+			Alive:   processAlive,
+			Log:     func(line string) { log.Println("postgres:", line) },
+		})
+	}
+	server, err := ensure(place)
+	if err != nil && !errors.Is(err, pgserver.ErrNoBinaries) && place.Fallback != nil {
+		log.Println("postgres: la copie dans le profil ne démarre pas, ancienne base utilisée sur place:", err)
+		place = *place.Fallback
+		server, err = ensure(place)
+	}
+	databasePlace.Lock()
+	databasePlace.appDir, databasePlace.services = appDir, place.Services
+	databasePlace.Unlock()
+	rememberDatabaseNotice(appDir, place.Notice)
 	if errors.Is(err, pgserver.ErrNoBinaries) {
 		return nil, errors.New("PostgreSQL est introuvable dans l'installation de " + brand.DisplayName + " : réinstallez l'application")
 	}
 	if err != nil {
+		// The server did not come up: not a sign of a broken update.
+		noteUpdateInconclusive("base PostgreSQL non démarrée : " + err.Error())
 		return nil, fmt.Errorf("démarrage de la base PostgreSQL: %w", err)
 	}
 	app.pgServer = server
-	if err := backupBeforeUpgrade(ctx, appDir, server.DSN(pgserver.Database)); err != nil {
+	// From here a failure comes from this version (pre-update backup, schema
+	// migration): it counts against a fresh update, which may roll back.
+	failed := func(err error) (*store.Store, error) {
+		noteUpdateStartFailed(err.Error())
 		return nil, err
+	}
+	if err := backupBeforeUpgrade(ctx, appDir, server.DSN(pgserver.Database)); err != nil {
+		return failed(err)
 	}
 	database, err := store.Open(server.DSN(pgserver.Database))
 	if err != nil {
-		return nil, fmt.Errorf("ouverture de la base PostgreSQL: %w", err)
+		return failed(fmt.Errorf("ouverture de la base PostgreSQL: %w", err))
 	}
 	if err := app.migrateLegacyDatabase(ctx, database, appDir); err != nil {
 		_ = database.Close()
-		return nil, err
+		return failed(err)
+	}
+	// The store is open: this version works (updater health), and a cluster
+	// copied into the profile retires its machine-wide source.
+	markUpdateHealthy()
+	if place.finalize != nil {
+		if err := place.finalize(); err != nil {
+			log.Println("postgres: ancien dossier:", err)
+		}
 	}
 	// Restart PostgreSQL if it dies while the app runs (pg_ctl in process
 	// mode, the OS service otherwise); the pool reconnects by itself.
@@ -273,25 +392,32 @@ func (app *App) GetDatabaseStatus() (DatabaseStatus, error) {
 	return app.databaseStatus()
 }
 
-// InstallDatabaseService moves PostgreSQL under the Windows service
-// (« Installer le service Windows (administrateur) »): one UAC prompt, bounded
-// by pgserver.ElevationTimeout; on refusal the cluster keeps running as the
-// user's process.
-func (app *App) InstallDatabaseService() (DatabaseStatus, error) {
+// RemoveLegacyDatabaseServices removes the Windows services of earlier
+// versions (« Retirer l'ancien service Windows », administrators): one UAC
+// prompt, only on this click, bounded by pgserver.ElevationTimeout. The data
+// is untouched; a cluster still used in place moves into the profile at the
+// next start.
+func (app *App) RemoveLegacyDatabaseServices() (DatabaseStatus, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return DatabaseStatus{}, err
 	}
-	if app.pgServer == nil || !app.pgServer.ServiceInstallable() {
-		return DatabaseStatus{}, errors.New("le service Windows est déjà en place ou n'est pas disponible sur ce système")
+	databasePlace.Lock()
+	services := append([]string(nil), databasePlace.services...)
+	databasePlace.Unlock()
+	if len(services) == 0 {
+		return app.databaseStatus()
 	}
-	// The watchdog would restart the cluster while it changes hands.
-	if app.pgWatchdog != nil {
-		app.pgWatchdog.Stop()
+	ctx := app.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	err := app.pgServer.InstallService(app.ctx)
-	app.pgWatchdog = app.pgServer.Watch(app.ctx, watchConfig(app.store))
+	err := pgserver.RemoveLegacyServices(ctx, runCommand, services)
+	remaining := pgserver.RegisteredServices(ctx, runCommand, services)
+	databasePlace.Lock()
+	databasePlace.services = remaining
+	databasePlace.Unlock()
 	if err != nil {
-		return DatabaseStatus{}, fmt.Errorf("installation du service Windows: %w", err)
+		return DatabaseStatus{}, fmt.Errorf("ancien service Windows: %w", err)
 	}
 	return app.databaseStatus()
 }
@@ -305,7 +431,13 @@ func (app *App) databaseStatus() (DatabaseStatus, error) {
 		status.Supervisor = app.pgServer.Supervisor
 		status.Port = app.pgServer.Port()
 		status.DataDir = app.pgServer.DataDir()
-		status.ServiceInstallable = app.pgServer.ServiceInstallable()
+	}
+	databasePlace.Lock()
+	status.LegacyServices = append([]string{}, databasePlace.services...)
+	appDir := databasePlace.appDir
+	databasePlace.Unlock()
+	if appDir != "" {
+		status.Notice = readDatabaseNotice(appDir)
 	}
 	if app.pgWatchdog != nil {
 		health := app.pgWatchdog.Health()

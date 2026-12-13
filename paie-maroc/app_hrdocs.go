@@ -71,6 +71,7 @@ func (app *App) PreviewHRDocument(input HRDocumentInput, template hrdocs.Templat
 
 // RenderHRDocumentPDF returns the A4 PDF of a document (preview and Windows printing).
 func (app *App) RenderHRDocumentPDF(input HRDocumentInput) (PDFFile, error) {
+	defer telemetrySince("pdf_generation", time.Now())
 	request, err := app.hrDocumentRequest(input, nil)
 	if err != nil {
 		return PDFFile{}, err
@@ -448,6 +449,7 @@ func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []h
 
 // RenderPayslipsPDF returns the payslips of a month as one PDF (one page each).
 func (app *App) RenderPayslipsPDF(request PayslipExportRequest) (PDFFile, error) {
+	defer telemetrySince("pdf_generation", time.Now())
 	slips, company, letterhead, err := app.payslips(request)
 	if err != nil {
 		return PDFFile{}, err
@@ -540,6 +542,7 @@ func (app *App) livreFile(period string) (PDFFile, error) {
 
 // RenderLivrePDF returns the Livre de paie of a month as a landscape A4 PDF.
 func (app *App) RenderLivrePDF(period string) (PDFFile, error) {
+	defer telemetrySince("pdf_generation", time.Now())
 	return app.livreFile(period)
 }
 

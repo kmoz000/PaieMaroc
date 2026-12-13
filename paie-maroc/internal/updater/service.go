@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater/delta"
 	"github.com/ulikunitz/xz"
 )
@@ -49,9 +50,20 @@ type Status struct {
 	DownloadPage     string `json:"downloadPage,omitempty"`
 	LastCheck        string `json:"lastCheck,omitempty"`
 	Error            string `json:"error,omitempty"`
-	RolledBackFrom   string `json:"rolledBackFrom,omitempty"`
-	RolledBackTo     string `json:"rolledBackTo,omitempty"`
-	BackupPath       string `json:"backupPath,omitempty"`
+	// ErrorCode is the stable code of Error (telemetry.Code…), sent in
+	// crash reports instead of the text.
+	ErrorCode      string `json:"errorCode,omitempty"`
+	RolledBackFrom string `json:"rolledBackFrom,omitempty"`
+	RolledBackTo   string `json:"rolledBackTo,omitempty"`
+	RollbackReason string `json:"rollbackReason,omitempty"`
+	RollbackCode   string `json:"rollbackCode,omitempty"`
+	BackupPath     string `json:"backupPath,omitempty"`
+	// Progress of the download in state "downloading" (bytes and percent).
+	Downloaded int64 `json:"downloaded,omitempty"`
+	Total      int64 `json:"total,omitempty"`
+	Progress   int   `json:"progress"`
+	// ApplyError is why the last installation of a ready update failed.
+	ApplyError string `json:"applyError,omitempty"`
 	// SilentUpdates installs a ready update at the next start without the
 	// banner prompt. SilentUpdatesPolicy names the IT policy forcing it
 	// ("" = the user's choice in Paramètres).
@@ -113,10 +125,11 @@ func NewService(cfg Config) *Service {
 		if p := state.Pending; p != nil && cfg.Layout.Mode == ModeSwap {
 			if _, err := os.Lstat(p.Staged); err == nil {
 				s.status.State, s.status.AvailableVersion, s.status.Notes, s.status.ReleaseDate = "ready", p.Version, p.Notes, p.ReleaseDate
+				s.status.ApplyError = p.LastError
 			}
 		}
 		if r := state.RolledBack; r != nil {
-			s.status.RolledBackFrom, s.status.RolledBackTo, s.status.BackupPath = r.From, r.To, r.BackupPath
+			s.status.RolledBackFrom, s.status.RolledBackTo, s.status.BackupPath, s.status.RollbackReason, s.status.RollbackCode = r.From, r.To, r.BackupPath, r.Reason, r.Code
 		}
 	}
 	return s
@@ -213,13 +226,18 @@ func (s *Service) checkNow(ctx context.Context, manual bool) Status {
 		s.mu.Unlock()
 	}()
 
-	s.update(func(st *Status) { st.State, st.Error = "checking", "" })
+	s.update(func(st *Status) { st.State, st.Error, st.Progress, st.Downloaded, st.Total = "checking", "", 0, 0, 0 })
 	err := s.check(ctx, manual)
 	if err != nil {
 		log.Println("mise à jour:", err)
-		s.update(func(st *Status) { st.State, st.Error = "error", err.Error() })
+		s.update(func(st *Status) { st.State, st.Error, st.ErrorCode = "error", err.Error(), ErrorCode(err) })
+		s.journal(LevelError, "recherche", s.Status().AvailableVersion, "Échec : "+err.Error())
 	}
 	return s.Status()
+}
+
+func (s *Service) journal(level, event, version, message string) {
+	AppendJournal(s.cfg.StateDir, JournalEntry{Level: level, Event: event, Version: version, Message: message})
 }
 
 func (s *Service) check(ctx context.Context, manual bool) error {
@@ -237,16 +255,37 @@ func (s *Service) check(ctx context.Context, manual bool) error {
 		// Not an error for the user: the publisher has not re-signed lately.
 		log.Println("mise à jour:", fetchErr)
 		s.update(func(st *Status) { st.State, st.AvailableVersion = "stale", "" })
+		s.journal(LevelError, "recherche", "", "Informations du serveur périmées : "+fetchErr.Error())
 		return nil
 	}
 	if fetchErr != nil {
 		return fetchErr
 	}
 	version, _ := ParseVersion(manifest.Version)
-	if version.Compare(s.current) <= 0 || manifest.Version == state.SkipVersion {
+	if version.Compare(s.current) <= 0 {
 		s.update(func(st *Status) { st.State, st.AvailableVersion = "uptodate", "" })
+		s.journal(LevelInfo, "recherche", manifest.Version, "À jour (dernière version publiée : "+manifest.Version+").")
 		return nil
 	}
+	if manifest.Version == state.SkipVersion {
+		if !manual {
+			// Rolled back automatically: never re-downloaded in the
+			// background, but offered, and one click away.
+			s.update(func(st *Status) {
+				st.State, st.AvailableVersion, st.Notes, st.ReleaseDate, st.DownloadPage =
+					"available", manifest.Version, manifest.Notes, manifest.ReleaseDate, manifest.DownloadPage
+				st.Reason = "Cette version a été retirée automatiquement après un démarrage en échec. « Rechercher maintenant » la télécharge de nouveau."
+			})
+			s.journal(LevelInfo, "recherche", manifest.Version, "Version "+manifest.Version+" disponible, non retéléchargée automatiquement (retour automatique précédent).")
+			return nil
+		}
+		state.SkipVersion = ""
+		if err := SaveState(s.cfg.StateDir, state); err != nil {
+			return err
+		}
+		s.journal(LevelInfo, "recherche", manifest.Version, "Nouvel essai de la version "+manifest.Version+" demandé.")
+	}
+	s.update(func(st *Status) { st.Reason = s.cfg.Layout.Reason })
 	describe := func(st *Status, name string) {
 		st.State, st.AvailableVersion, st.Notes, st.ReleaseDate, st.DownloadPage =
 			name, manifest.Version, manifest.Notes, manifest.ReleaseDate, manifest.DownloadPage
@@ -264,12 +303,14 @@ func (s *Service) check(ctx context.Context, manual bool) error {
 				st.Reason = "Cette version est trop ancienne pour une mise à jour automatique : installez la nouvelle version manuellement."
 			}
 		})
+		s.journal(LevelInfo, "recherche", manifest.Version, "Version "+manifest.Version+" disponible (installation manuelle).")
 		return nil
 	}
 	if !manual && state.FailedVersion == manifest.Version && state.FailedAttempts >= MaxBackgroundFailures {
-		return fmt.Errorf("la version %s n'a pas pu être préparée après %d essais ; utilisez « Rechercher maintenant » pour réessayer", manifest.Version, state.FailedAttempts)
+		return telemetry.WithCode(telemetry.CodeUpdateRetries, fmt.Errorf("la version %s n'a pas pu être préparée après %d essais ; utilisez « Rechercher maintenant » pour réessayer", manifest.Version, state.FailedAttempts))
 	}
-	s.update(func(st *Status) { describe(st, "downloading") })
+	s.update(func(st *Status) { describe(st, "downloading"); st.ApplyError = "" })
+	s.journal(LevelInfo, "telechargement", manifest.Version, "Téléchargement de la version "+manifest.Version+".")
 	prepareErr := s.prepare(ctx, manifest, entry)
 	state, err = LoadState(s.cfg.StateDir)
 	if err != nil {
@@ -291,7 +332,8 @@ func (s *Service) check(ctx context.Context, manual bool) error {
 	if err := SaveState(s.cfg.StateDir, state); err != nil {
 		return err
 	}
-	s.update(func(st *Status) { describe(st, "ready") })
+	s.update(func(st *Status) { describe(st, "ready"); st.Progress = 100 })
+	s.journal(LevelInfo, "telechargement", manifest.Version, "Version "+manifest.Version+" téléchargée et vérifiée : prête au redémarrage.")
 	return nil
 }
 
@@ -350,7 +392,11 @@ func (s *Service) prepare(ctx context.Context, manifest Manifest, entry Platform
 	}
 
 	if layout.Kind == KindExe {
-		return os.Rename(output, layout.Staged())
+		if err := renameRetry(s.cfg.System.Rename, output, layout.Staged()); err != nil {
+			return telemetry.WithCode(telemetry.CodeUpdateStageFailed, fmt.Errorf("préparation du fichier: %w", err))
+		}
+		stripDownloadMark(layout.Staged())
+		return nil
 	}
 	archive, err := os.Open(output)
 	if err != nil {
@@ -369,7 +415,7 @@ func (s *Service) prepare(ctx context.Context, manifest Manifest, entry Platform
 	}
 	if err != nil {
 		_ = os.RemoveAll(layout.Staged())
-		return fmt.Errorf("préparation du paquet: %w", err)
+		return telemetry.WithCode(telemetry.CodeUpdateStageFailed, fmt.Errorf("préparation du paquet: %w", err))
 	}
 	return nil
 }
@@ -430,12 +476,35 @@ func (s *Service) downloadFull(ctx context.Context, entry Platform, output, work
 	})
 }
 
+// progressWriter reports download progress, at most once per percent.
+type progressWriter struct {
+	service *Service
+	total   int64
+	done    int64
+	percent int
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	p.done += int64(len(b))
+	percent := 0
+	if p.total > 0 {
+		percent = int(min(p.done*100/p.total, 100))
+	}
+	if percent != p.percent {
+		p.percent = percent
+		done, total := p.done, p.total
+		p.service.update(func(st *Status) { st.Downloaded, st.Total, st.Progress = done, total, percent })
+	}
+	return len(b), nil
+}
+
 func (s *Service) downloadTo(ctx context.Context, a Artifact, path string) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	err = s.client.Download(ctx, a, file)
+	s.update(func(st *Status) { st.Downloaded, st.Total, st.Progress = 0, a.Size, 0 })
+	err = s.client.Download(ctx, a, io.MultiWriter(file, &progressWriter{service: s, total: a.Size}))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -450,11 +519,11 @@ func (s *Service) downloadTo(ctx context.Context, a Artifact, path string) error
 func writeVerified(path string, entry Platform, produce func(io.Writer) error) error {
 	sum, err := writeHashed(path, produce)
 	if err == nil && sum != entry.SHA256 {
-		err = errors.New("empreinte SHA-256 finale incorrecte")
+		err = telemetry.WithCode(telemetry.CodeUpdateChecksum, errors.New("empreinte SHA-256 finale incorrecte"))
 	}
 	if err == nil {
 		if info, statErr := os.Stat(path); statErr != nil || info.Size() != entry.Size {
-			err = errors.New("taille finale incorrecte")
+			err = telemetry.WithCode(telemetry.CodeUpdateSize, errors.New("taille finale incorrecte"))
 		}
 	}
 	if err != nil {
@@ -466,7 +535,7 @@ func writeVerified(path string, entry Platform, produce func(io.Writer) error) e
 func verifyFile(path string, entry Platform) error {
 	sum, err := HashFile(path)
 	if err == nil && sum != entry.SHA256 {
-		err = errors.New("empreinte SHA-256 finale incorrecte")
+		err = telemetry.WithCode(telemetry.CodeUpdateChecksum, errors.New("empreinte SHA-256 finale incorrecte"))
 	}
 	if err != nil {
 		os.Remove(path)
@@ -506,7 +575,9 @@ func (s *Service) DismissRollback() error {
 			return err
 		}
 	}
-	s.update(func(st *Status) { st.RolledBackFrom, st.RolledBackTo, st.BackupPath = "", "", "" })
+	s.update(func(st *Status) {
+		st.RolledBackFrom, st.RolledBackTo, st.BackupPath, st.RollbackReason, st.RollbackCode = "", "", "", "", ""
+	})
 	return nil
 }
 
@@ -517,5 +588,19 @@ func (s *Service) RestartNow() error {
 		return errors.New("aucune mise à jour prête")
 	}
 	swapper := Swapper{Version: s.cfg.Version, Layout: s.cfg.Layout, StateDir: s.cfg.StateDir, System: s.cfg.System}
-	return swapper.ApplyPending()
+	if err := swapper.ApplyPending(); err != nil {
+		s.update(func(st *Status) {
+			st.ApplyError = err.Error()
+			if state, loadErr := LoadState(s.cfg.StateDir); loadErr == nil && state.Pending == nil {
+				st.State = "error"
+				st.Error = "installation impossible : " + err.Error()
+				st.ErrorCode = applyErrorCode(err)
+			}
+		})
+		return fmt.Errorf("installation de la mise à jour impossible : %w", err)
+	}
+	return nil
 }
+
+// Journal returns the last update events, newest first.
+func (s *Service) Journal() []JournalEntry { return LoadJournal(s.cfg.StateDir) }

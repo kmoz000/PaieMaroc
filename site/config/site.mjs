@@ -71,7 +71,7 @@ export const LEGAL = {
   contactRetention: null,
   mailProvider: "Zoho Mail (Zoho Corporation)",
   cndpTransfer: null,
-  lastUpdated: "12 décembre 2026",
+  lastUpdated: "13 décembre 2026",
 };
 
 /** True when a LEGAL field has a real value. */

@@ -54,7 +54,7 @@ export const FAQ = [
       },
       {
         q: "Radex a-t-il accès à mes données de paie ?",
-        a: `<p>Non. L’application ne contient aucune télémétrie. La synchronisation multi-sites et les sauvegardes distantes, si vous les activez, sont chiffrées de bout en bout : le relais ne voit que des métadonnées techniques (identifiants de groupe, tailles, horodatages, adresses IP de connexion). Voir la <a href="/confidentialite/">politique de confidentialité</a>.</p>`,
+        a: `<p>Non. Vos données de paie restent sur vos postes. Les rapports de plantage et les statistiques d’utilisation anonymes sont <strong>désactivés par défaut</strong> : ils ne sont envoyés que si un administrateur les active, ne contiennent jamais de donnée de paie ni de donnée personnelle, ni aucun texte libre (seulement des types d’erreur techniques et des emplacements dans le code), et peuvent être coupés à tout moment (Paramètres › Confidentialité). La synchronisation multi-sites et les sauvegardes distantes, si vous les activez, sont chiffrées de bout en bout : le relais ne voit que des métadonnées techniques (identifiants de groupe, tailles, horodatages, adresses IP de connexion). Voir la <a href="/confidentialite/">politique de confidentialité</a>.</p>`,
       },
       {
         q: "L’application fonctionne-t-elle sans Internet ?",

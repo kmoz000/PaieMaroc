@@ -14,7 +14,7 @@ const ROWS = [
   ["Documents RH", "Attestations, certificat de travail, solde de tout compte ; éditeur de modèles façon Word, import .docx.", "La personnalisation de vos modèles."],
   ["Multi-sites", "Synchronisation siège / établissements chiffrée de bout en bout, droits par site.", "Le partage des données entre vos sites."],
   ["Systèmes", "Windows 10 / 11, macOS 12+, Linux (Ubuntu 24.04+, Debian 13+).", "Les systèmes pris en charge par votre version."],
-  ["Données", "Base PostgreSQL 17 locale, aucune télémétrie, sauvegarde avant chaque mise à jour.", "L’emplacement et la sauvegarde de vos données."],
+  ["Données", "Base PostgreSQL 17 locale, diagnostics désactivés par défaut, sauvegarde avant chaque mise à jour.", "L’emplacement et la sauvegarde de vos données."],
 ];
 
 export default function sage() {

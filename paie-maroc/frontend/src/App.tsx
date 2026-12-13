@@ -92,6 +92,9 @@ import { VirtualTable } from "./virtual-rows";
 import { defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
 import { SiteChip, SiteColorPicker } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
+import { DatabaseNoticeBanner } from "./database-notice";
+import { TelemetryConsentBanner } from "./privacy-settings";
+import { trackFeature } from "./telemetry";
 import { SiteSyncToken } from "./site-sync-token";
 import { LoginScreen } from "./login-screen";
 import { FirstRunWizard } from "./first-run-wizard";
@@ -704,6 +707,7 @@ export default function App() {
   
   return (
       <DesktopFrame>
+        <DatabaseNoticeBanner />
         <FirstRunWizard onSuccess={(next) => setState(next as AuthState)} />
       </DesktopFrame>
     );
@@ -711,6 +715,7 @@ export default function App() {
   
   return (
       <DesktopFrame>
+        <DatabaseNoticeBanner />
         <LoginScreen onSuccess={(next) => setState(next as AuthState)} />
       </DesktopFrame>
     );
@@ -876,6 +881,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     setPeriods(result);
     setActivePeriod(select || activePeriod || result[0]?.period || "");
   }
+  // Anonymous page counts (dropped unless usage statistics are on).
+  useEffect(() => trackFeature(`page:${route}`), [route]);
   useEffect(() => {
     loadPeriods()
       .catch((error) => setMessage(friendlyError(error)))
@@ -1178,6 +1185,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         </header>
         <UpdateBanner />
         <UpgradeBackupNoticeBanner />
+        <DatabaseNoticeBanner />
+        <TelemetryConsentBanner isAdmin={user.role === "admin"} />
         <div className="workspace">
           {loading ? (
             <div className="panel loading">

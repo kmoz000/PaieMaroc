@@ -78,7 +78,8 @@ func legacyDataDir() bool {
 
 // stopLegacyCluster stops the PostgreSQL of a pre-rename folder before it
 // moves (macOS launchd agent, or a pg_ctl process on Linux). On Windows the
-// user folder holds no cluster: ProgramData is migrated separately.
+// roaming folder holds no cluster: it lives in %LOCALAPPDATA% (see
+// pgserver.PlacePerUser for the move from the machine-wide %ProgramData%).
 func stopLegacyCluster(root string) error {
 	opts := pgserver.StopOptions{Run: runCommand, Alive: processAlive, Interrupt: interruptProcess}
 	if goruntime.GOOS == "darwin" {

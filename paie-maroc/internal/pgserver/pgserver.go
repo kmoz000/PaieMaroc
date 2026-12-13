@@ -1,7 +1,8 @@
 // Package pgserver installs, starts and supervises the PostgreSQL server that
 // ships with Radex Paie & RH. The server listens on localhost only and keeps running
-// in the background as an OS service (launchd agent on macOS, Windows service
-// or per-user autostart on Windows) so the desktop app connects to it with pgx.
+// in the background (launchd agent on macOS, the user's own pg_ctl process on
+// Windows and Linux) so the desktop app connects to it with pgx. Every OS
+// account has its own private cluster in its profile.
 package pgserver
 
 import (
@@ -25,14 +26,24 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 	"github.com/ulikunitz/xz"
 )
 
 // Version is the bundled PostgreSQL build (zonky embedded-postgres-binaries).
 const Version = "17.12.0"
 
-// DefaultPort is the localhost port reserved for the application's PostgreSQL.
+// DefaultPort is the first localhost port tried for a new cluster. Each
+// account's cluster gets its own free port at initdb (two Windows sessions
+// may run side by side), stored in pg-credentials.json.
 const DefaultPort = 54329
+
+// portSearchSpan is how many ports after the preferred one are tried.
+const portSearchSpan = 200
+
+// StartTimeout bounds a cold start: the first start on Windows (antivirus
+// scanning fresh binaries, initdb) has been measured near 100 s.
+var StartTimeout = 180 * time.Second
 
 // User is the superuser created by initdb; Database is the payroll database.
 // Both keep their pre-rename names: they live inside existing clusters and
@@ -50,7 +61,9 @@ type Config struct {
 	Archive string
 	// BinDir points at already-extracted binaries (dev, tests).
 	BinDir string
-	Port   int
+	// Port forces the cluster's port at initdb (tests, e2e); 0 picks the
+	// first free port from DefaultPort.
+	Port int
 	// Mode selects how the server is kept alive: ModeService (OS service,
 	// default for the desktop app) or ModeProcess (detached pg_ctl, tests).
 	Mode Mode
@@ -61,6 +74,12 @@ type Config struct {
 	// Installations still running on their pre-rename folder pass the legacy
 	// name so that one cluster never has two supervisors.
 	Service string
+	// KeepACL leaves the root's permissions alone: a machine-wide cluster of
+	// an earlier version used in place until it can be moved (rewriting its
+	// ACL would lock another Windows account out).
+	KeepACL bool
+	// Alive reports whether a process exists (postmaster.pid); nil = the OS.
+	Alive func(pid int) bool
 }
 
 // Mode is the supervision strategy.
@@ -110,13 +129,10 @@ type Server struct {
 }
 
 // ErrNoBinaries means neither an archive nor a bin dir could be found.
-var ErrNoBinaries = errors.New("pgserver: binaires PostgreSQL introuvables")
+var ErrNoBinaries = telemetry.WithCode(telemetry.CodePGNoBinaries, errors.New("pgserver: binaires PostgreSQL introuvables"))
 
 // Ensure installs (first run), starts and waits for the cluster.
 func Ensure(ctx context.Context, cfg Config) (*Server, error) {
-	if cfg.Port == 0 {
-		cfg.Port = DefaultPort
-	}
 	if cfg.Root == "" {
 		return nil, errors.New("pgserver: Root requis")
 	}
@@ -127,8 +143,10 @@ func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 	// Before any file (credentials, pgdata) is written: on Windows the root
 	// would otherwise inherit ProgramData's ACL, readable by every user.
 	// Re-applied on every start to repair older installs.
-	if err := secureRootHook(ctx, server); err != nil {
-		server.logf("Droits du dossier PostgreSQL non restreints: %v", err)
+	if !cfg.KeepACL {
+		if err := secureRootHook(ctx, server); err != nil {
+			server.logf("Droits du dossier PostgreSQL non restreints: %v", err)
+		}
 	}
 	bin, err := server.binaries()
 	if err != nil {
@@ -142,11 +160,20 @@ func Ensure(ctx context.Context, cfg Config) (*Server, error) {
 		server.Supervisor = "déjà démarré"
 		return server, server.ensureDatabase(ctx, Database)
 	}
+	// Our own postmaster still starting (a previous launch, the watchdog):
+	// wait for it rather than taking it for a foreign program on the port.
+	if server.ownPostmasterRunning() {
+		server.logf("PostgreSQL démarre déjà, attente…")
+		if server.waitReady(ctx, StartTimeout) == nil {
+			server.Supervisor = "déjà démarré"
+			return server, server.ensureDatabase(ctx, Database)
+		}
+	}
 	if err := server.start(ctx); err != nil {
 		return nil, err
 	}
-	if err := server.waitReady(ctx, 60*time.Second); err != nil {
-		return nil, fmt.Errorf("pgserver: PostgreSQL ne répond pas sur localhost:%d: %w%s", server.creds.Port, err, server.logTail())
+	if err := server.waitReady(ctx, StartTimeout); err != nil {
+		return nil, telemetry.WithCode(telemetry.CodePGNotResponding, fmt.Errorf("pgserver: PostgreSQL ne répond pas sur localhost:%d: %w%s", server.creds.Port, err, server.logTail()))
 	}
 	if err := server.ensureDatabase(ctx, Database); err != nil {
 		return nil, err
@@ -245,7 +272,7 @@ func InstallBinaries(archive, root string) (string, error) {
 	}
 	if err := extractTxz(archive, tmp); err != nil {
 		_ = os.RemoveAll(tmp)
-		return "", fmt.Errorf("pgserver: extraction de %s: %w", filepath.Base(archive), err)
+		return "", telemetry.WithCode(telemetry.CodePGExtractFailed, fmt.Errorf("pgserver: extraction de %s: %w", filepath.Base(archive), err))
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.RemoveAll(tmp)
@@ -374,7 +401,7 @@ func (server *Server) credentialsPath() string {
 func (server *Server) initCluster(ctx context.Context) error {
 	if raw, err := os.ReadFile(server.credentialsPath()); err == nil {
 		if err := json.Unmarshal(raw, &server.creds); err != nil {
-			return fmt.Errorf("pgserver: identifiants illisibles: %w", err)
+			return telemetry.WithCode(telemetry.CodePGCredentials, fmt.Errorf("pgserver: identifiants illisibles: %w", err))
 		}
 		if _, err := os.Stat(filepath.Join(server.data, "PG_VERSION")); err == nil {
 			return nil
@@ -385,7 +412,15 @@ func (server *Server) initCluster(ctx context.Context) error {
 	if _, err := rand.Read(secret); err != nil {
 		return err
 	}
-	server.creds = Credentials{User: User, Password: hex.EncodeToString(secret), Port: server.cfg.Port, Version: Version}
+	port := server.cfg.Port
+	if port == 0 {
+		free, err := FreePort(DefaultPort)
+		if err != nil {
+			return err
+		}
+		port = free
+	}
+	server.creds = Credentials{User: User, Password: hex.EncodeToString(secret), Port: port, Version: Version}
 	_ = os.RemoveAll(server.data)
 	pwfile := filepath.Join(server.cfg.Root, ".pwfile")
 	if err := os.WriteFile(pwfile, []byte(server.creds.Password+"\n"), 0o600); err != nil {
@@ -395,11 +430,11 @@ func (server *Server) initCluster(ctx context.Context) error {
 	if out, err := server.run(ctx, server.tool("initdb"), "-D", server.data, "-U", User, "--pwfile="+pwfile,
 		"-A", "scram-sha-256", "-E", "UTF8", "--locale=C", "--no-instructions"); err != nil {
 		_ = os.RemoveAll(server.data)
-		return fmt.Errorf("pgserver: initdb: %w\n%s", err, tail(out, 800))
+		return telemetry.WithCode(telemetry.CodePGInitdbFailed, fmt.Errorf("pgserver: initdb: %w\n%s", err, tail(out, 800)))
 	}
 	// Localhost only, modest memory for a desktop.
 	conf := fmt.Sprintf("\n# Radex Paie & RH\nlisten_addresses = 'localhost'\nport = %d\nshared_buffers = 64MB\nmax_connections = 40\n"+
-		"logging_collector = on\nlog_directory = 'log'\nlog_filename = 'postgresql-%%a.log'\nlog_truncate_on_rotation = on\n", server.cfg.Port)
+		"logging_collector = on\nlog_directory = 'log'\nlog_filename = 'postgresql-%%a.log'\nlog_truncate_on_rotation = on\n", port)
 	file, err := os.OpenFile(filepath.Join(server.data, "postgresql.conf"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -411,8 +446,19 @@ func (server *Server) initCluster(ctx context.Context) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	raw, _ := json.MarshalIndent(server.creds, "", "  ")
-	return os.WriteFile(server.credentialsPath(), raw, 0o600)
+	return server.saveCredentials()
+}
+
+func (server *Server) saveCredentials() error {
+	raw, err := json.MarshalIndent(server.creds, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := server.credentialsPath() + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, server.credentialsPath())
 }
 
 func (server *Server) ping(ctx context.Context) error {
@@ -451,10 +497,109 @@ func portBusy(port int) bool {
 	return true
 }
 
+// portFree: nothing answers and the port can be bound on localhost (IPv4,
+// and IPv6 when the machine has it: listen_addresses = 'localhost').
+func portFree(port int) bool {
+	if portBusy(port) {
+		return false
+	}
+	for _, address := range []string{"127.0.0.1", "[::1]"} {
+		listener, err := net.Listen("tcp", address+":"+strconv.Itoa(port))
+		if err != nil {
+			if address == "[::1]" && !isAddrInUse(err) {
+				continue // no IPv6 loopback on this machine
+			}
+			return false
+		}
+		listener.Close()
+	}
+	return true
+}
+
+func isAddrInUse(err error) bool {
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "address already in use") || strings.Contains(text, "only one usage of each socket address")
+}
+
+// FreePort returns the first free localhost port from preferred on.
+func FreePort(preferred int) (int, error) {
+	for port := preferred; port < preferred+portSearchSpan && port < 65536; port++ {
+		if portFree(port) {
+			return port, nil
+		}
+	}
+	return 0, telemetry.WithCode(telemetry.CodePGNoFreePort, fmt.Errorf("pgserver: aucun port libre entre %d et %d", preferred, preferred+portSearchSpan-1))
+}
+
+// ownPostmasterRunning: postmaster.pid names a live process listening on our
+// port (lines 1 and 4 of the file).
+func (server *Server) ownPostmasterRunning() bool {
+	raw, err := os.ReadFile(filepath.Join(server.data, "postmaster.pid"))
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(string(raw), "\n")
+	if len(lines) < 4 {
+		return false
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(lines[0]))
+	port, _ := strconv.Atoi(strings.TrimSpace(lines[3]))
+	if pid <= 0 || port != server.creds.Port {
+		return false
+	}
+	if server.cfg.Alive != nil {
+		return server.cfg.Alive(pid)
+	}
+	// postmaster.pid is often stale (PostgreSQL killed at logoff) and its
+	// pid may be reused: ask pg_ctl, which applies PostgreSQL's own check.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = server.run(ctx, server.tool("pg_ctl"), "status", "-D", server.data)
+	return err == nil
+}
+
+// ProcessAlive reports whether a process exists; on Windows a process of
+// another session (access denied) counts as alive.
+func ProcessAlive(pid int) bool { return processAlive(pid) }
+
+// relocatePort moves the cluster to another free port: the stored one is
+// taken by another program (often another Windows session's cluster).
+// postgresql.conf keeps the last "port =" line, so one is appended.
+func (server *Server) relocatePort() error {
+	previous := server.creds.Port
+	port, err := FreePort(previous + 1)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(server.data, "postgresql.conf"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(file, "\n# Radex Paie & RH : port %d occupé\nport = %d\n", previous, port)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	server.creds.Port = port
+	if err := server.saveCredentials(); err != nil {
+		return err
+	}
+	server.logf("Port %d occupé par un autre programme : PostgreSQL utilise désormais le port %d.", previous, port)
+	return nil
+}
+
 func (server *Server) start(ctx context.Context) error {
 	if portBusy(server.creds.Port) {
-		// A server answers but refuses our credentials: another program owns the port.
-		return fmt.Errorf("pgserver: le port %d est déjà utilisé par un autre programme", server.creds.Port)
+		// A server answers but refuses our credentials: another program (or
+		// another Windows session's cluster) owns the port.
+		if server.cfg.Mode != ModeProcess {
+			return telemetry.WithCode(telemetry.CodePGPortInUse, fmt.Errorf("pgserver: le port %d est déjà utilisé par un autre programme", server.creds.Port))
+		}
+		if err := server.relocatePort(); err != nil {
+			return telemetry.WithCode(telemetry.CodePGPortInUse, fmt.Errorf("pgserver: le port %d est déjà utilisé et aucun autre n'est libre: %w", server.creds.Port, err))
+		}
 	}
 	if server.cfg.Mode == ModeService {
 		supervisor, err := server.startService(ctx)
@@ -464,8 +609,8 @@ func (server *Server) start(ctx context.Context) error {
 		}
 		server.logf("Service PostgreSQL indisponible (%v), démarrage en arrière-plan.", err)
 	}
-	if out, err := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-l", filepath.Join(server.cfg.Root, "postgres.log"), "-w", "-t", "60", "start"); err != nil {
-		return fmt.Errorf("pgserver: pg_ctl start: %w\n%s", err, tail(out, 800))
+	if out, err := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-l", filepath.Join(server.cfg.Root, "postgres.log"), "-w", "-t", strconv.Itoa(int(StartTimeout/time.Second)), "start"); err != nil {
+		return telemetry.WithCode(telemetry.CodePGCtlStartFailed, fmt.Errorf("pgserver: pg_ctl start: %w\n%s", err, tail(out, 800)))
 	}
 	if server.Supervisor == "" {
 		server.Supervisor = "processus en arrière-plan"

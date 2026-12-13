@@ -13,6 +13,7 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 )
 
 // Premium encrypted backups through the relay (Synchronisation tab) and the
@@ -210,7 +211,7 @@ func (app *App) RelaySetDailyBackup(on bool) (RelayStatusView, error) {
 
 // startRelayBackupSchedule checks hourly whether the daily upload is due.
 func (app *App) startRelayBackupSchedule(ctx context.Context) {
-	go func() {
+	telemetry.Go("relay_backup", func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
@@ -222,7 +223,7 @@ func (app *App) startRelayBackupSchedule(ctx context.Context) {
 			}
 			app.runDailyRelayBackup(ctx)
 		}
-	}()
+	})
 }
 
 func (app *App) runDailyRelayBackup(ctx context.Context) {

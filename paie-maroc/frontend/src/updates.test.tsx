@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { describeUpdate, formatCheckDate, isManagedByWindows, UpdateBannerView, UpdatesPanelView, UpgradeBackupNoticeView, type UpdateStatus } from "./updates";
+import {
+  describeUpdate, formatCheckDate, isManagedByWindows, UpdateBannerView, UpdateJournalView, UpdatesPanelView, UpgradeBackupNoticeView, type UpdateStatus,
+} from "./updates";
 
 const base: UpdateStatus = { enabled: true, currentVersion: "1.0.0", mode: "swap", state: "idle" };
 
@@ -111,5 +113,46 @@ describe("upgrade backup notice", () => {
     expect(screen.getByText(/b\.paiebak/)).toBeTruthy();
     fireEvent.click(screen.getByText("Fermer"));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  const noop = () => undefined;
+
+  it("ends every state in a clear French message, with download progress and apply failures", () => {
+    expect(describeUpdate({ ...base, state: "downloading", availableVersion: "1.1.0", progress: 42, downloaded: 25_000_000, total: 60_000_000 }))
+      .toMatch(/Téléchargement de la version 1\.1\.0 : 42 %.*25 Mo sur 60 Mo/);
+    expect(describeUpdate({ ...base, state: "available", availableVersion: "1.1.0" })).toContain("Nouvelle version 1.1.0 disponible");
+    expect(describeUpdate({ ...base, state: "ready", availableVersion: "1.1.0" })).toContain("prête au redémarrage");
+    expect(describeUpdate({ ...base, state: "ready", availableVersion: "1.1.0", applyError: "fichier verrouillé" }))
+      .toContain("Le dernier essai d’installation a échoué (fichier verrouillé)");
+    expect(describeUpdate({ ...base, state: "error", error: "page web au lieu des informations" })).toMatch(/^Échec de la recherche : page web/);
+    expect(describeUpdate(base)).toContain("Aucune recherche effectuée");
+  });
+
+  it("never leaves « Rechercher maintenant » disabled by a background state", () => {
+    for (const state of ["checking", "downloading", "error", "stale", "ready"]) {
+      const { unmount } = render(<UpdatesPanelView status={{ ...base, state, availableVersion: "1.1.0" }} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);
+      expect(screen.getByRole("button", { name: "Rechercher maintenant" })).toBeEnabled();
+      unmount();
+    }
+    render(<UpdatesPanelView status={{ ...base, state: "downloading", availableVersion: "1.1.0", progress: 30 }} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);
+    expect(screen.getByRole("progressbar", { name: "Téléchargement de la mise à jour" })).toHaveAttribute("value", "30");
+    expect(screen.getByText("Journal des mises à jour")).toBeInTheDocument();
+  });
+
+  it("shows why an update was rolled back", () => {
+    render(<UpdateBannerView status={{ ...base, rolledBackFrom: "1.1.0", rolledBackTo: "1.0.0", rollbackReason: "sauvegarde avant mise à jour impossible" }}
+      busy={false} error="" onRestart={noop} onLater={noop} />);
+    expect(screen.getByText(/Cause : sauvegarde avant mise à jour impossible/)).toBeTruthy();
+  });
+
+  it("lists the update journal, errors highlighted", () => {
+    render(<UpdateJournalView entries={[
+      { at: "2026-12-13T09:00:00Z", level: "erreur", event: "installation", message: "Installation de la version 1.1.0 impossible", count: 2 },
+      { at: "2026-12-13T08:00:00Z", level: "info", event: "recherche", message: "À jour." },
+    ]} />);
+    expect(screen.getByText(/Installation de la version 1\.1\.0 impossible/).closest("li")).toHaveClass("update-journal-error");
+    expect(screen.getByText(/×2/)).toBeTruthy();
+    render(<UpdateJournalView entries={[]} />);
+    expect(screen.getByText("Aucun événement enregistré.")).toBeTruthy();
   });
 });

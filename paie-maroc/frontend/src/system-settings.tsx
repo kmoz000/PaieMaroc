@@ -3,12 +3,13 @@ import {
   BackupDatabase,
   ChooseBackupToRestore,
   GetDatabaseStatus,
-  InstallDatabaseService,
   GetSystemPermissions,
   LoadDemoData,
+  RemoveLegacyDatabaseServices,
   RequestSystemPermission,
   RestoreDatabase,
 } from "../wailsjs/go/main/App";
+import { DatabaseNoticeView, type DatabaseNotice } from "./database-notice";
 
 export type PermissionCheck = {
   id: string;
@@ -225,7 +226,8 @@ type DatabaseStatusView = {
   port: number;
   dataDir: string;
   legacyFile: string;
-  serviceInstallable?: boolean;
+  legacyServices?: string[];
+  notice?: DatabaseNotice | null;
   migration?: { migratedAt: string; source: string; backup: string; rows: number };
   health?: { state: string; message: string; restarts: number; lastRestart?: string; lastError?: string; nextAttempt?: string } | null;
 };
@@ -244,19 +246,20 @@ export function databaseHealthText(health: DatabaseStatusView["health"]): string
 export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
   const [status, setStatus] = useState<DatabaseStatusView | null>(null);
   const [error, setError] = useState("");
-  const [installing, setInstalling] = useState(false);
-  const [installMessage, setInstallMessage] = useState("");
+  const [removing, setRemoving] = useState(false);
+  const [removeMessage, setRemoveMessage] = useState("");
 
-  async function installService() {
-    setInstalling(true);
-    setInstallMessage("Autorisation administrateur demandée (90 s au plus)…");
+  // One UAC prompt, only on this click: never at start-up.
+  async function removeLegacyServices() {
+    setRemoving(true);
+    setRemoveMessage("Autorisation administrateur demandée (90 s au plus)…");
     try {
-      setStatus((await InstallDatabaseService()) as DatabaseStatusView);
-      setInstallMessage("Service Windows installé : PostgreSQL démarre désormais avec Windows.");
+      setStatus((await RemoveLegacyDatabaseServices()) as DatabaseStatusView);
+      setRemoveMessage("Ancien service Windows retiré. Redémarrez Radex Paie & RH : la base sera déplacée dans votre profil Windows si elle ne l’est pas déjà.");
     } catch (reason) {
-      setInstallMessage(errorText(reason));
+      setRemoveMessage(errorText(reason));
     } finally {
-      setInstalling(false);
+      setRemoving(false);
     }
   }
 
@@ -289,7 +292,7 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
       <header className="settings-section-head">
         <div>
           <h3 id="database-title">Base de données</h3>
-          <p>PostgreSQL tourne en service d'arrière-plan sur ce poste, accessible uniquement en local.</p>
+          <p>PostgreSQL tourne en arrière-plan pour votre compte, accessible uniquement en local. Sous Windows, chaque compte a sa propre base privée.</p>
         </div>
       </header>
       {!isAdmin && <p className="muted">Réservé aux administrateurs.</p>}
@@ -302,13 +305,16 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
           <dd className={`database-health database-health-${status.health?.state ?? "unknown"}`} role="status">{databaseHealthText(status.health)}</dd>
           <dt>Port local</dt><dd>{status.port}</dd>
           <dt>Dossier des données</dt><dd><code>{status.dataDir}</code></dd>
-          {status.serviceInstallable && (
+          {status.legacyServices && status.legacyServices.length > 0 && (
             <>
-              <dt>Service Windows</dt>
+              <dt>Ancien service Windows</dt>
               <dd>
-                <p className="muted">PostgreSQL tourne pour votre seule session (compte standard ou autorisation refusée). Un administrateur peut l'installer comme service Windows, démarré avec le système.</p>
-                <button type="button" className="button secondary" disabled={installing} onClick={installService}>
-                  Installer le service Windows (administrateur)
+                <p className="muted">
+                  Le service {status.legacyServices.join(", ")} d’une version précédente est encore enregistré. Il n’est plus utilisé :
+                  un administrateur peut le retirer (une seule demande d’autorisation). Vos données ne sont pas supprimées.
+                </p>
+                <button type="button" className="button secondary" disabled={removing} onClick={removeLegacyServices}>
+                  Retirer l’ancien service Windows (administrateur)
                 </button>
               </dd>
             </>
@@ -321,7 +327,8 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
           )}
         </dl>
       )}
-      {installMessage && <p className="settings-message" role="status">{installMessage}</p>}
+      {status?.notice && <DatabaseNoticeView notice={status.notice} />}
+      {removeMessage && <p className="settings-message" role="status">{removeMessage}</p>}
     </section>
   );
 }

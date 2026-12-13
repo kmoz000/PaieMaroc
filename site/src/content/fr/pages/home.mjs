@@ -173,7 +173,7 @@ ${band()}
     ${mosaic(
       [
         ["Base locale", "PostgreSQL 17 embarqué en service local, accessible depuis le poste seulement. Tout fonctionne hors ligne."],
-        ["Aucune télémétrie", "Ni statistiques d’usage, ni rapports d’erreur, ni identifiant d’appareil ne sont envoyés."],
+        ["Diagnostics sur accord", "Rapports de plantage et statistiques anonymes désactivés par défaut : rien n’est envoyé sans l’accord d’un administrateur."],
         ["Chiffrement de bout en bout", "Synchronisation et sauvegardes distantes chiffrées (AES-256-GCM, X25519 + ML-KEM-768) : le relais ne peut pas lire."],
         ["Comptes et rôles", "Administrateur local, rôles séparés, droits par site, mots de passe Argon2id."],
         ["Mises à jour signées", "Manifeste Ed25519, empreintes SHA-256, sauvegarde préalable et retour arrière automatique."],

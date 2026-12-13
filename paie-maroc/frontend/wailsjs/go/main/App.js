@@ -30,6 +30,10 @@ export function ChooseBackupToRestore() {
   return window['go']['main']['App']['ChooseBackupToRestore']();
 }
 
+export function ClearCrashReports() {
+  return window['go']['main']['App']['ClearCrashReports']();
+}
+
 export function ClosePeriod(arg1) {
   return window['go']['main']['App']['ClosePeriod'](arg1);
 }
@@ -84,6 +88,10 @@ export function DeleteSignatureTemplate(arg1) {
 
 export function DeleteSite(arg1) {
   return window['go']['main']['App']['DeleteSite'](arg1);
+}
+
+export function DismissDatabaseNotice() {
+  return window['go']['main']['App']['DismissDatabaseNotice']();
 }
 
 export function DismissUpdateNotice() {
@@ -142,6 +150,10 @@ export function GetDashboard(arg1) {
   return window['go']['main']['App']['GetDashboard'](arg1);
 }
 
+export function GetDatabaseNotice() {
+  return window['go']['main']['App']['GetDatabaseNotice']();
+}
+
 export function GetDatabaseStatus() {
   return window['go']['main']['App']['GetDatabaseStatus']();
 }
@@ -174,6 +186,14 @@ export function GetSystemPermissions() {
   return window['go']['main']['App']['GetSystemPermissions']();
 }
 
+export function GetTelemetrySettings() {
+  return window['go']['main']['App']['GetTelemetrySettings']();
+}
+
+export function GetUpdateJournal() {
+  return window['go']['main']['App']['GetUpdateJournal']();
+}
+
 export function GetUpdateStatus() {
   return window['go']['main']['App']['GetUpdateStatus']();
 }
@@ -198,10 +218,6 @@ export function ImportRemoteSyncSnapshot(arg1) {
   return window['go']['main']['App']['ImportRemoteSyncSnapshot'](arg1);
 }
 
-export function InstallDatabaseService() {
-  return window['go']['main']['App']['InstallDatabaseService']();
-}
-
 export function LinkAttendanceEmployee(arg1, arg2, arg3) {
   return window['go']['main']['App']['LinkAttendanceEmployee'](arg1, arg2, arg3);
 }
@@ -220,6 +236,10 @@ export function ListAttendancePunchChanges(arg1) {
 
 export function ListAttendancePunches(arg1) {
   return window['go']['main']['App']['ListAttendancePunches'](arg1);
+}
+
+export function ListCrashReports() {
+  return window['go']['main']['App']['ListCrashReports']();
 }
 
 export function ListDocumentPrinters() {
@@ -284,6 +304,10 @@ export function NormalizeLogo(arg1) {
 
 export function OpenNavetteCSVFile(arg1, arg2) {
   return window['go']['main']['App']['OpenNavetteCSVFile'](arg1, arg2);
+}
+
+export function PreviewCrashReport(arg1) {
+  return window['go']['main']['App']['PreviewCrashReport'](arg1);
 }
 
 export function PreviewExport(arg1) {
@@ -370,6 +394,10 @@ export function RelayStatus() {
   return window['go']['main']['App']['RelayStatus']();
 }
 
+export function RemoveLegacyDatabaseServices() {
+  return window['go']['main']['App']['RemoveLegacyDatabaseServices']();
+}
+
 export function RenderHRDocumentPDF(arg1) {
   return window['go']['main']['App']['RenderHRDocumentPDF'](arg1);
 }
@@ -386,8 +414,16 @@ export function ReopenPeriod(arg1) {
   return window['go']['main']['App']['ReopenPeriod'](arg1);
 }
 
+export function ReportFrontendError(arg1) {
+  return window['go']['main']['App']['ReportFrontendError'](arg1);
+}
+
 export function RequestSystemPermission(arg1) {
   return window['go']['main']['App']['RequestSystemPermission'](arg1);
+}
+
+export function ResetTelemetryID() {
+  return window['go']['main']['App']['ResetTelemetryID']();
 }
 
 export function ResetUserPassword(arg1, arg2) {
@@ -502,8 +538,16 @@ export function SaveSite(arg1) {
   return window['go']['main']['App']['SaveSite'](arg1);
 }
 
+export function SaveTelemetrySettings(arg1) {
+  return window['go']['main']['App']['SaveTelemetrySettings'](arg1);
+}
+
 export function SaveTemplatePreviewPDF(arg1, arg2) {
   return window['go']['main']['App']['SaveTemplatePreviewPDF'](arg1, arg2);
+}
+
+export function SendCrashReport(arg1) {
+  return window['go']['main']['App']['SendCrashReport'](arg1);
 }
 
 export function SetDefaultPrinter(arg1) {
@@ -544,6 +588,14 @@ export function TestAttendanceDevice(arg1) {
 
 export function TestPointerWireGuard(arg1) {
   return window['go']['main']['App']['TestPointerWireGuard'](arg1);
+}
+
+export function TrackFeature(arg1) {
+  return window['go']['main']['App']['TrackFeature'](arg1);
+}
+
+export function TrackTiming(arg1, arg2) {
+  return window['go']['main']['App']['TrackTiming'](arg1, arg2);
 }
 
 export function ValidatePayroll(arg1) {

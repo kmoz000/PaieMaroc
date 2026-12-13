@@ -17,7 +17,7 @@ func legacyWindowsCluster(t *testing.T, programData string) string {
 	for name, content := range map[string]string{
 		"pgdata/PG_VERSION":               "17\n",
 		"pgdata/base/1/16384":             "payroll",
-		"credentials.json":                `{"user":"paiemaroc"}`,
+		"pg-credentials.json":             `{"user":"paiemaroc","password":"p","port":54329}`,
 		"postgres-17.12.0/bin/pg_ctl.exe": "",
 		"postgres-17.12.0/bin/pg_ctl":     "",
 	} {
@@ -32,77 +32,75 @@ func legacyWindowsCluster(t *testing.T, programData string) string {
 	return old
 }
 
-func TestWindowsClusterMigratesWithOneElevatedScript(t *testing.T) {
-	programData := t.TempDir()
-	old := legacyWindowsCluster(t, programData)
-	current := filepath.Join(programData, "RadexPaieRH", "postgres")
-	calls := 0
-	place := windowsClusterPlace(context.Background(), programData, false, func(_ context.Context, script string) error {
-		calls++
-		for _, want := range []string{"$oldSvc = 'PaieMarocDB'", "$newSvc = 'RadexPaieRHDB'", "Move-Item"} {
-			if !strings.Contains(script, want) {
-				t.Errorf("script lacks %q", want)
-			}
+// windowsRunner answers sc.exe queries (no service) and records every call:
+// a normal start must never run an elevated PowerShell.
+func windowsRunner(calls *[]string) func(ctx context.Context, name string, args ...string) (string, error) {
+	return func(_ context.Context, name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		if name == "sc.exe" {
+			return "", errors.New("exit status 1060")
 		}
-		// What the elevated script does on success.
-		if err := os.MkdirAll(filepath.Dir(current), 0o700); err != nil {
-			return err
-		}
-		return os.Rename(old, current)
-	})
-	if calls != 1 || place.Root != current || place.Service != "" {
-		t.Fatalf("place = %+v, calls = %d", place, calls)
-	}
-	// Next start: nothing to do.
-	again := windowsClusterPlace(context.Background(), programData, false, func(context.Context, string) error {
-		t.Fatal("no second elevation expected")
-		return nil
-	})
-	if again.Root != current {
-		t.Fatalf("again = %+v", again)
+		return "", nil
 	}
 }
 
-func TestWindowsClusterKeepsLegacyWhenElevationDeclinedOrFailed(t *testing.T) {
-	for name, elevate := range map[string]func(context.Context, string) error{
-		"declined": func(context.Context, string) error {
-			return errors.New("L'opération a été annulée par l'utilisateur")
-		},
-		"rolled back": func(context.Context, string) error { return nil }, // exit 0 but nothing moved
-	} {
-		t.Run(name, func(t *testing.T) {
-			programData := t.TempDir()
-			old := legacyWindowsCluster(t, programData)
-			place := windowsClusterPlace(context.Background(), programData, false, elevate)
-			if place.Root != old || place.Service != pgserver.LegacyServiceName || place.Note == "" {
-				t.Fatalf("place = %+v", place)
-			}
-			if _, err := os.Stat(filepath.Join(programData, "RadexPaieRH", "postgres", "pgdata")); !os.IsNotExist(err) {
-				t.Fatal("a new cluster folder must not appear next to the legacy one")
-			}
-		})
+// The pre-rename machine-wide cluster moves into this account's profile
+// (%LOCALAPPDATA%), without any UAC prompt; the old folder is renamed only
+// once the copy has opened.
+func TestWindowsClusterMovesIntoProfileWithoutElevation(t *testing.T) {
+	base := t.TempDir()
+	programData, localAppData := filepath.Join(base, "ProgramData"), filepath.Join(base, "Local")
+	old := legacyWindowsCluster(t, programData)
+	var calls []string
+	place := windowsClusterPlace(context.Background(), localAppData, programData, false, windowsRunner(&calls), func(int) bool { return false })
+	want := filepath.Join(localAppData, "RadexPaieRH", "postgres")
+	if place.Root != want || place.InPlace || place.Fallback == nil || place.Fallback.Root != old || place.Notice == nil {
+		t.Fatalf("place = %+v", place)
+	}
+	if place.Fallback.Notice == nil || place.Fallback.Notice.Kind != pgserver.NoticeFailed {
+		t.Fatalf("fallback notice = %+v", place.Fallback.Notice)
+	}
+	for _, call := range calls {
+		if strings.HasPrefix(call, "powershell") {
+			t.Fatalf("elevated call during a normal start: %s", call)
+		}
+	}
+	if !appdataClusterExists(old) {
+		t.Fatal("source moved before the copy opened")
+	}
+	if err := place.finalize(); err != nil {
+		t.Fatal(err)
+	}
+	if appdataClusterExists(old) {
+		t.Fatal("source not retired after the copy opened")
+	}
+	if matches, _ := filepath.Glob(old + ".migre-*"); len(matches) != 1 {
+		t.Fatalf("renamed source = %v", matches)
 	}
 }
 
-func TestWindowsClusterWaitsForHealthyUpdate(t *testing.T) {
-	programData := t.TempDir()
-	old := legacyWindowsCluster(t, programData)
-	place := windowsClusterPlace(context.Background(), programData, true, func(context.Context, string) error {
-		t.Fatal("no elevation while the update can still roll back")
-		return nil
-	})
-	if place.Root != old || place.Service != pgserver.LegacyServiceName {
+func TestWindowsFreshInstallUsesProfile(t *testing.T) {
+	base := t.TempDir()
+	var calls []string
+	place := windowsClusterPlace(context.Background(), filepath.Join(base, "Local"), filepath.Join(base, "ProgramData"), false, windowsRunner(&calls), func(int) bool { return false })
+	if place.Root != filepath.Join(base, "Local", "RadexPaieRH", "postgres") || place.InPlace || place.Notice != nil {
 		t.Fatalf("place = %+v", place)
 	}
 }
 
-func TestWindowsFreshInstallUsesNewRoot(t *testing.T) {
-	programData := t.TempDir()
-	place := windowsClusterPlace(context.Background(), programData, false, func(context.Context, string) error {
-		t.Fatal("nothing to migrate")
-		return nil
-	})
-	if place.Root != filepath.Join(programData, "RadexPaieRH", "postgres") || place.Service != "" {
+// Development builds never move real data.
+func TestWindowsDevBuildUsesMachineClusterInPlace(t *testing.T) {
+	base := t.TempDir()
+	programData := filepath.Join(base, "ProgramData")
+	old := legacyWindowsCluster(t, programData)
+	var calls []string
+	place := windowsClusterPlace(context.Background(), filepath.Join(base, "Local"), programData, true, windowsRunner(&calls), func(int) bool { return false })
+	if place.Root != old || !place.InPlace {
 		t.Fatalf("place = %+v", place)
 	}
+}
+
+func appdataClusterExists(root string) bool {
+	_, err := os.Stat(filepath.Join(root, "pgdata", "PG_VERSION"))
+	return err == nil
 }

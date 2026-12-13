@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -10,7 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 )
 
 // DefaultBaseURL is the public update bucket.
@@ -77,7 +81,7 @@ func (c *Client) idleTimeout() time.Duration {
 
 // timeoutError explains a request cut by one of the client's limits.
 func timeoutError(what string, limit time.Duration) error {
-	return fmt.Errorf("serveur de mises à jour injoignable : aucune réponse pour %s en %s, réessayez plus tard", what, frenchDuration(limit))
+	return telemetry.WithCode(telemetry.CodeUpdateUnreachable, fmt.Errorf("serveur de mises à jour injoignable : aucune réponse pour %s en %s, réessayez plus tard", what, frenchDuration(limit)))
 }
 
 func frenchDuration(d time.Duration) string {
@@ -119,19 +123,55 @@ func (c *Client) get(ctx context.Context, rel string) (*http.Response, error) {
 	}
 	request.Header.Set("User-Agent", c.UserAgent)
 	request.Header.Set("Cache-Control", "no-cache")
+	if rel == Channel+"/manifest.json" {
+		request.Header.Set("Accept", "application/json")
+	}
 	response, err := c.HTTP.Do(request)
 	if err != nil {
 		// Cut by one of the client's limits: say so in French (FetchManifest / Download).
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
 			return nil, cause
 		}
-		return nil, fmt.Errorf("serveur de mises à jour injoignable: %w", err)
+		return nil, telemetry.WithCode(telemetry.CodeUpdateUnreachable, fmt.Errorf("serveur de mises à jour injoignable: %w", err))
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
-		return nil, fmt.Errorf("serveur de mises à jour: %s (%s)", response.Status, rel)
+		if blocked(response) {
+			return nil, fmt.Errorf("%w (code %d)", ErrBlocked, response.StatusCode)
+		}
+		return nil, telemetry.WithCode(telemetry.CodeUpdateHTTPError, fmt.Errorf("serveur de mises à jour: %s (%s)", response.Status, rel))
 	}
 	return response, nil
+}
+
+// ErrBlocked: a protection in front of the update server (Cloudflare bot
+// check, company proxy or firewall, Wi-Fi portal) answered instead of it.
+var ErrBlocked = errors.New("le serveur de mises à jour a refusé la connexion automatique (protection anti-robots, proxy ou pare-feu de l'entreprise) ; réessayez plus tard ou autorisez paie-updates.radex.ma")
+
+// ErrHTMLPage: a web page came back instead of the signed manifest.
+var ErrHTMLPage = errors.New("le serveur de mises à jour a renvoyé une page web au lieu des informations de mise à jour (protection anti-robots, portail Wi-Fi ou proxy de l'entreprise) ; réessayez plus tard")
+
+// blocked recognises a challenge or a refusal by a protection layer.
+func blocked(response *http.Response) bool {
+	if response.Header.Get("Cf-Mitigated") != "" {
+		return true
+	}
+	switch response.StatusCode {
+	case http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusProxyAuthRequired:
+		return strings.Contains(strings.ToLower(response.Header.Get("Server")), "cloudflare") ||
+			strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/html") ||
+			response.StatusCode == http.StatusProxyAuthRequired
+	}
+	return false
+}
+
+// looksLikeHTML: a page (challenge, portal) rather than the JSON envelope.
+func looksLikeHTML(contentType string, body []byte) bool {
+	if strings.Contains(strings.ToLower(contentType), "text/html") {
+		return true
+	}
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	return len(trimmed) > 0 && trimmed[0] == '<'
 }
 
 // FetchManifest downloads and verifies <channel>/manifest.json.
@@ -149,10 +189,13 @@ func (c *Client) FetchManifest(ctx context.Context) (Manifest, error) {
 		if cause := context.Cause(ctx); cause != nil {
 			return Manifest{}, cause
 		}
-		return Manifest{}, fmt.Errorf("lecture du manifeste interrompue: %w", err)
+		return Manifest{}, telemetry.WithCode(telemetry.CodeUpdateInterrupted, fmt.Errorf("lecture du manifeste interrompue: %w", err))
 	}
 	if len(data) > maxManifestBytes {
-		return Manifest{}, errors.New("manifeste trop volumineux")
+		return Manifest{}, telemetry.WithCode(telemetry.CodeUpdateManifest, errors.New("manifeste trop volumineux"))
+	}
+	if looksLikeHTML(response.Header.Get("Content-Type"), data) {
+		return Manifest{}, ErrHTMLPage
 	}
 	manifest, err := VerifyManifest(data, c.Key)
 	if err != nil {
@@ -179,7 +222,7 @@ func (c *Client) Download(ctx context.Context, a Artifact, w io.Writer) error {
 	}
 	defer response.Body.Close()
 	if response.ContentLength > a.Size {
-		return fmt.Errorf("%s: taille inattendue", a.URL)
+		return telemetry.WithCode(telemetry.CodeUpdateSize, fmt.Errorf("%s: taille inattendue", a.URL))
 	}
 	timer.Reset(limit)
 	hash := sha256.New()
@@ -189,13 +232,13 @@ func (c *Client) Download(ctx context.Context, a Artifact, w io.Writer) error {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			return cause
 		}
-		return fmt.Errorf("téléchargement interrompu: %w", err)
+		return telemetry.WithCode(telemetry.CodeUpdateInterrupted, fmt.Errorf("téléchargement interrompu: %w", err))
 	}
 	if n != a.Size {
-		return fmt.Errorf("%s: %d octets reçus au lieu de %d", a.URL, n, a.Size)
+		return telemetry.WithCode(telemetry.CodeUpdateSize, fmt.Errorf("%s: %d octets reçus au lieu de %d", a.URL, n, a.Size))
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != a.SHA256 {
-		return fmt.Errorf("%s: empreinte SHA-256 incorrecte", a.URL)
+		return telemetry.WithCode(telemetry.CodeUpdateChecksum, fmt.Errorf("%s: empreinte SHA-256 incorrecte", a.URL))
 	}
 	return nil
 }

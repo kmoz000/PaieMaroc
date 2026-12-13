@@ -2,11 +2,12 @@
 //
 // It generates a throwaway ed25519 key, builds an ad-hoc signed application bundle
 // payload (macOS codesign --verify accepts ad-hoc signatures), and serves
-// stable/manifest.json in one of three modes chosen at runtime:
+// stable/manifest.json in one of four modes chosen at runtime:
 //
 //	ok        valid, signed, fresh manifest offering -version
 //	tampered  same envelope with the payload altered after signing
 //	expired   valid signature but "expires" in the past
+//	html      a bot-protection challenge page (HTTP 200, text/html)
 //
 // GET /__mode?m=<mode> switches the mode. The public key (base64) is written
 // to -pubkey-out; the listening address to -addr-out once ready. Only the
@@ -72,7 +73,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__mode", func(w http.ResponseWriter, r *http.Request) {
 		next := r.URL.Query().Get("m")
-		if next != "ok" && next != "tampered" && next != "expired" {
+		if next != "ok" && next != "tampered" && next != "expired" && next != "html" {
 			http.Error(w, "mode inconnu", http.StatusBadRequest)
 			return
 		}
@@ -85,6 +86,11 @@ func main() {
 		mu.Lock()
 		current := mode
 		mu.Unlock()
+		if current == "html" {
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			fmt.Fprint(w, "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Checking your browser</body></html>")
+			return
+		}
 		body := map[string][]byte{"ok": okEnvelope, "tampered": tamperedEnvelope, "expired": expiredEnvelope}[current]
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(body)

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   RestoreDatabase: vi.fn(),
   GetAuthState: vi.fn(),
   RelayJoin: vi.fn(),
+  SaveTelemetrySettings: vi.fn(),
   GetUpdateStatus: vi.fn(),
 }));
 
@@ -108,7 +109,9 @@ describe("FirstRunWizard", () => {
     expect(screen.getByRole("checkbox", { name: /Charger des données de démonstration/ })).not.toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Créer mon espace" }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(adminState));
-    expect(userCalls()).toEqual(["CreateInitialAdmin", "GetCompanySettings", "SaveCompanySettings", "ListSites", "SaveSite"]);
+    expect(userCalls()).toEqual(["CreateInitialAdmin", "GetCompanySettings", "SaveCompanySettings", "ListSites", "SaveSite", "SaveTelemetrySettings"]);
+    // Diagnostics are opt-in: both boxes start unticked and « no » is recorded so the question is not asked again.
+    expect(mocks.SaveTelemetrySettings).toHaveBeenCalledWith({ crashReports: false, usageStats: false });
     expect(mocks.CreateInitialAdmin).toHaveBeenCalledWith({
       displayName: "Karim Benali", username: "admin.paie", password: "Secret-Paie-2026", role: "admin",
     });
@@ -117,6 +120,18 @@ describe("FirstRunWizard", () => {
     });
     expect(mocks.SaveSite.mock.calls[0][0]).toMatchObject({ id: "SITE-01", name: "Casablanca", color: "#1E5AA8", isLocal: true });
     expect(mocks.LoadDemoData).not.toHaveBeenCalled();
+  });
+
+  it("records the opt-in diagnostics ticked on the summary", async () => {
+    render(<FirstRunWizard onSuccess={vi.fn()} />);
+    await fillToSummary();
+    const crash = screen.getByRole("checkbox", { name: /Envoyer les rapports de plantage/ });
+    const usage = screen.getByRole("checkbox", { name: /Statistiques d’utilisation anonymes/ });
+    expect(crash).not.toBeChecked();
+    expect(usage).not.toBeChecked();
+    await userEvent.click(crash);
+    await userEvent.click(screen.getByRole("button", { name: "Créer mon espace" }));
+    await waitFor(() => expect(mocks.SaveTelemetrySettings).toHaveBeenCalledWith({ crashReports: true, usageStats: false }));
   });
 
   it("loads the demo data last when the box is ticked", async () => {

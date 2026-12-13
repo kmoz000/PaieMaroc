@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/telemetry"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -18,6 +19,9 @@ import (
 var assets embed.FS
 
 func main() {
+	// A panic on the main goroutine is written to the local crash log (and
+	// queued only if crash reports are on) before the process dies.
+	defer telemetry.Recover("main")
 	// Move the pre-rename data folder first: the updater state lives in it.
 	prepareDataDir()
 	// Swap in a staged update (or roll back a broken one) before anything
@@ -68,13 +72,18 @@ func main() {
 		// database connections and OS failures (disk full, access denied…)
 		// never show raw English driver or system text.
 		ErrorFormatter: func(err error) any { return usererr.Message(err) },
-		OnStartup:      app.startup,
-		OnShutdown:     app.shutdown,
-		OnDomReady:     app.domReady,
+		// Records the panics Wails recovers in bound methods (local crash log).
+		Logger:     newTelemetryLogger(),
+		OnStartup:  app.startup,
+		OnShutdown: app.shutdown,
+		OnDomReady: app.domReady,
 		Bind: []interface{}{
 			app,
 		},
 	})
+	// Closed before the database opened (slow first start): not held
+	// against a fresh update.
+	noteExitBeforeHealthy()
 
 	if err != nil {
 		println("Erreur:", err.Error())

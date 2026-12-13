@@ -1,16 +1,21 @@
 package pgserver
 
-// Windows service and folder-protection logic kept free of build constraints
-// so that it is tested on every platform with fake runners; the Windows API
-// calls themselves live in acl_windows.go / service_windows.go.
+// Windows folder-protection and legacy-service logic kept free of build
+// constraints so that it is tested on every platform with fake runners; the
+// Windows API calls themselves live in acl_windows.go / service_windows.go.
+//
+// Since 0.5.2 every Windows account has its own private cluster in its
+// profile (%LOCALAPPDATA%\RadexPaieRH\postgres), run as the user's own
+// background process: no Windows service, no UAC prompt on a normal start.
+// Earlier versions registered a machine-wide RadexPaieRHDB (or PaieMarocDB)
+// service; it is only detected here, and removed when an administrator
+// clicks the one-time button in Paramètres.
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -19,43 +24,33 @@ import (
 const (
 	SIDSystem         = "S-1-5-18"
 	SIDAdministrators = "S-1-5-32-544"
-	SIDNetworkService = "S-1-5-20"
 )
 
 // ElevationTimeout bounds any UAC-elevated PowerShell: a prompt left open (or
-// impossible, e.g. without a desktop) must not keep the app from starting.
+// impossible, e.g. without a desktop) must not keep the app waiting.
 var ElevationTimeout = 90 * time.Second
-
-// ErrNotAdministrator: the user cannot elevate, so no service is registered;
-// PostgreSQL runs as this user's background process instead.
-var ErrNotAdministrator = errors.New("compte standard : le service Windows n'est pas installé, PostgreSQL tourne en arrière-plan pour cet utilisateur")
 
 var sidPattern = regexp.MustCompile(`^S-1-[0-9]+(-[0-9]+)+$`)
 
 // ValidSID reports a textual SID (S-1-…), safe to embed in a script.
 func ValidSID(sid string) bool { return sidPattern.MatchString(sid) }
 
-// RootACE is one allowed entry of the cluster root: a SID with full ("F") or
-// modify ("M") rights, inherited by every file below.
+// RootACE is one allowed entry of the cluster root: a SID with full ("F")
+// rights, inherited by every file below.
 type RootACE struct {
 	SID    string
 	Access string
 }
 
 // RootACL is the only access allowed on the cluster root (it holds
-// pg-credentials.json): the user, SYSTEM, Administrators, plus NetworkService
-// when the Windows service runs the cluster.
-func RootACL(userSID string, service bool) []RootACE {
-	entries := []RootACE{{userSID, "F"}, {SIDSystem, "F"}, {SIDAdministrators, "F"}}
-	if service {
-		entries = append(entries, RootACE{SIDNetworkService, "M"})
-	}
-	return entries
+// pg-credentials.json): the user, SYSTEM and Administrators, by SID.
+func RootACL(userSID string) []RootACE {
+	return []RootACE{{userSID, "F"}, {SIDSystem, "F"}, {SIDAdministrators, "F"}}
 }
 
 // ACLTooOpen reports a root DACL that must be rewritten: inheritance still
-// enabled (ProgramData lets BUILTIN\Users read) or an entry for any SID
-// outside allowed (Users, Everyone, Authenticated Users…).
+// enabled (a parent folder may let BUILTIN\Users read) or an entry for any SID
+// outside allowed (Users, Everyone, Authenticated Users, NetworkService…).
 func ACLTooOpen(protected bool, present []string, allowed []RootACE) bool {
 	if !protected {
 		return true
@@ -76,79 +71,66 @@ func ACLTooOpen(protected bool, present []string, allowed []RootACE) bool {
 // (Ensure). Replaced in tests.
 var secureRootHook = func(ctx context.Context, server *Server) error { return server.secureRoot(ctx) }
 
-// serviceRegistered reports whether the Windows service exists.
-func (server *Server) serviceRegistered(ctx context.Context) bool {
-	if runtime.GOOS != "windows" && server.runFn == nil {
-		return false
-	}
-	_, err := server.run(ctx, "sc.exe", "query", server.serviceName())
-	return err == nil
-}
+// LegacyServiceNames are the Windows services registered by earlier versions.
+var LegacyServiceNames = []string{ServiceName, LegacyServiceName}
 
-// startWindowsService starts the Windows service: as is when running, through
-// a plain `sc start` when registered, and only registers it (one UAC prompt,
-// bounded by ElevationTimeout) when the user can elevate. A standard user gets
-// ErrNotAdministrator at once: Ensure then runs PostgreSQL with pg_ctl.
-func (server *Server) startWindowsService(ctx context.Context, canElevate bool, userSID string) (string, error) {
-	name := server.serviceName()
-	out, err := server.run(ctx, "sc.exe", "query", name)
-	registered := err == nil
-	if registered && strings.Contains(out, "RUNNING") {
-		return "service Windows " + name, nil
-	}
-	if registered {
-		if _, startErr := server.run(ctx, "sc.exe", "start", name); startErr == nil {
-			return "service Windows " + name, nil
+// RegisteredServices returns which of names exist, with `sc.exe query`
+// (allowed to every user, never elevated).
+func RegisteredServices(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), names []string) []string {
+	found := []string{}
+	for _, name := range names {
+		if _, err := run(ctx, "sc.exe", "query", name); err == nil {
+			found = append(found, name)
 		}
 	}
-	if !canElevate {
-		return "", ErrNotAdministrator
-	}
-	if err := server.elevateServiceScript(ctx, registered, userSID); err != nil {
-		return "", err
-	}
-	return "service Windows " + name, nil
+	return found
 }
 
-// elevateServiceScript runs ServiceScript elevated, giving up after
-// ElevationTimeout (prompt ignored or no desktop to show it).
-func (server *Server) elevateServiceScript(ctx context.Context, registered bool, userSID string) error {
-	ctx, cancel := context.WithTimeout(ctx, ElevationTimeout)
-	defer cancel()
-	script := ServiceScript(server.serviceName(), server.tool("pg_ctl"), server.cfg.Root, server.data, userSID, registered)
-	out, err := server.run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ElevatedCommand(script))
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("demande d'autorisation administrateur sans réponse après %d s : service Windows non installé", int(ElevationTimeout/time.Second))
+// ServiceRunning reports a registered service in the RUNNING state.
+func ServiceRunning(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), name string) bool {
+	out, err := run(ctx, "sc.exe", "query", name)
+	return err == nil && strings.Contains(out, "RUNNING")
+}
+
+// RemoveServicesScript stops and deletes the given services (run elevated,
+// once, from the « Retirer l'ancien service Windows » button). The payroll
+// data is never touched.
+func RemoveServicesScript(names []string) (string, error) {
+	lines := []string{"$ErrorActionPreference = 'Continue'", "$failed = 0"}
+	for _, name := range names {
+		if name != ServiceName && name != LegacyServiceName {
+			return "", fmt.Errorf("service inconnu: %q", name)
+		}
+		lines = append(lines,
+			"if (Get-Service -Name "+name+" -ErrorAction SilentlyContinue) {",
+			"  Stop-Service -Name "+name+" -Force -ErrorAction SilentlyContinue",
+			"  & sc.exe delete "+name+" | Out-Null",
+			"  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1072) { $failed = 1 }",
+			"}",
+		)
 	}
+	lines = append(lines, "exit $failed")
+	return strings.Join(lines, "\n"), nil
+}
+
+// RemoveLegacyServices removes the services with one UAC prompt, bounded by
+// ElevationTimeout. run executes powershell.exe (injected for tests).
+func RemoveLegacyServices(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	script, err := RemoveServicesScript(names)
 	if err != nil {
-		return fmt.Errorf("enregistrement du service refusé ou impossible: %v %s", err, strings.TrimSpace(out))
-	}
-	return nil
-}
-
-// ServiceInstallable reports a Windows cluster run as the user's process
-// that an administrator may move under the Windows service.
-func (server *Server) ServiceInstallable() bool {
-	return (runtime.GOOS == "windows" || server.runFn != nil) && server.cfg.Mode == ModeService && server.Supervisor == "processus en arrière-plan"
-}
-
-// InstallService moves the cluster from the user's pg_ctl process to the
-// Windows service (« Installer le service Windows (administrateur) »). The
-// cluster is stopped first so the service can take the data directory; on
-// any failure (UAC refused, timeout) it is started again with pg_ctl.
-func (server *Server) InstallService(ctx context.Context) error {
-	if !server.ServiceInstallable() {
-		return errors.New("le service Windows est déjà en place ou n'est pas disponible sur ce système")
-	}
-	userSID, _ := currentUserSID()
-	registered := server.serviceRegistered(ctx)
-	_, _ = server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-m", "fast", "-w", "-t", "30", "stop")
-	if err := server.elevateServiceScript(ctx, registered, userSID); err != nil {
-		if out, startErr := server.run(ctx, server.tool("pg_ctl"), "-D", server.data, "-l", filepath.Join(server.cfg.Root, "postgres.log"), "-w", "-t", "60", "start"); startErr != nil {
-			return fmt.Errorf("%v ; redémarrage de PostgreSQL impossible: %s", err, tail(out, 300))
-		}
 		return err
 	}
-	server.Supervisor = "service Windows " + server.serviceName()
+	ctx, cancel := context.WithTimeout(ctx, ElevationTimeout)
+	defer cancel()
+	out, err := run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ElevatedCommand(script))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("demande d'autorisation administrateur sans réponse après %d s : ancien service conservé", int(ElevationTimeout/time.Second))
+	}
+	if err != nil {
+		return fmt.Errorf("suppression de l'ancien service refusée ou impossible (%v %s)", err, strings.TrimSpace(out))
+	}
 	return nil
 }

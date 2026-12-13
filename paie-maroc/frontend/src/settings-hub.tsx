@@ -9,6 +9,7 @@ import { useGuide } from "./guide/guide-context";
 import { HelpCenter } from "./guide/help-center";
 import { HelpTip } from "./guide/help-tip";
 import { SetupChecklistPanel } from "./guide/setup-checklist";
+import { DiagnosticPanel, PrivacyPanel } from "./privacy-settings";
 
 const tabs = [
   ["company", "Société & comptabilité"],
@@ -17,6 +18,8 @@ const tabs = [
   ["data", "Sauvegarde & données"],
   ["sync", "Synchronisation"],
   ["setup", "Configuration de l’entreprise"],
+  ["privacy", "Confidentialité"],
+  ["diagnostic", "Diagnostic"],
   ["help", "Aide"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
@@ -87,6 +90,8 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         )}
         {tab === "setup" && isAdmin && <SetupChecklistPanel placement="settings" />}
         {tab === "help" && <HelpCenter />}
+        {tab === "privacy" && <PrivacyPanel />}
+        {tab === "diagnostic" && <DiagnosticPanel isAdmin={isAdmin} />}
         {tab === "data" && (
           <div className="settings-stack">
             <UpdatesPanel />
