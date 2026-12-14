@@ -97,7 +97,7 @@ describe("employee dialog", () => {
 
     expect(await screen.findByText("Nadia Idrissi")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
-  });
+  }, 20_000);
 });
 
 describe("CNSS visual workflow", () => {

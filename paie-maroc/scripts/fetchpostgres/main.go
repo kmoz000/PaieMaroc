@@ -63,9 +63,20 @@ func fetch(platform, out string) error {
 		fmt.Println(target, "(déjà présent)")
 		return nil
 	}
-	url := fmt.Sprintf("https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-%s/%s/embedded-postgres-binaries-%s-%s.jar",
-		item.maven, version, item.maven, version)
-	jar, err := download(url)
+	name := fmt.Sprintf("embedded-postgres-binaries-%s-%s.jar", item.maven, version)
+	// Radex mirror first (Maven Central rate-limits CI runners with HTTP 429),
+	// then Maven Central. Either way the pinned SHA-256 below is enforced.
+	var jar []byte
+	var err error
+	for _, url := range []string{
+		"https://paie-dl.radex.ma/deps/postgres/" + name,
+		fmt.Sprintf("https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-%s/%s/%s", item.maven, version, name),
+	} {
+		if jar, err = download(url); err == nil {
+			break
+		}
+		fmt.Fprintln(os.Stderr, "fetchpostgres:", err)
+	}
 	if err != nil {
 		return err
 	}

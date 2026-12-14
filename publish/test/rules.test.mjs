@@ -9,6 +9,9 @@ test("allowed keys", () => {
   }
   assert.equal(keyRule("v0.5.0/x.msix").immutable, true);
   assert.equal(keyRule("latest/x.msix").immutable, false);
+  assert.equal(keyRule("deps/postgres/embedded-postgres-binaries-linux-amd64-17.12.0.jar").immutable, true);
+  assert.equal(keyRule("deps/postgres/other.jar"), null);
+  assert.equal(keyRule("deps/evil/embedded-postgres-binaries-linux-amd64-17.12.0.jar"), null);
 });
 
 test("refused keys", () => {

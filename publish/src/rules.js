@@ -1,11 +1,14 @@
 // Pure rules shared by the Worker and its tests.
 
 // Keys CI may write: download tree (latest/, vX.Y.Z/) and update tree
-// (stable/manifest.json, releases/X.Y.Z/...). Nothing else, never "..".
+// (stable/manifest.json, releases/X.Y.Z/...), plus the immutable mirror of the
+// pinned PostgreSQL archives (deps/postgres/<jar>, SHA-256 checked by
+// fetchpostgres) used when Maven Central rate-limits CI. Nothing else, never "..".
 const KEY_RULES = [
   { re: /^latest\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, immutable: false },
   { re: /^v\d{1,4}\.\d{1,4}\.\d{1,4}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, immutable: true },
   { re: /^stable\/manifest\.json$/, immutable: false },
+  { re: /^deps\/postgres\/embedded-postgres-binaries-[a-z0-9-]+-\d{1,3}\.\d{1,3}\.\d{1,3}\.jar$/, immutable: true },
   { re: /^releases\/\d{1,4}\.\d{1,4}\.\d{1,4}\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,200}$/, immutable: true },
 ];
 
@@ -29,6 +32,7 @@ const TYPES = {
   ".cer": "application/pkix-cert",
   ".txt": "text/plain; charset=utf-8",
   ".xz": "application/x-xz",
+  ".jar": "application/java-archive",
 };
 export function contentType(key) {
   const dot = key.lastIndexOf(".");
