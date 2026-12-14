@@ -64,10 +64,10 @@ describe("employee dialog", () => {
   it("shows validation feedback inside the open dialog", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: /Préparer la paie/ }, { timeout: 2000 }));
+    await user.click(await screen.findByRole("button", { name: /Collaborateurs/ }, { timeout: 2000 }));
 
     await user.click(
-      await screen.findByRole("button", { name: "Ajouter" }, { timeout: 2000 }),
+      await screen.findByRole("button", { name: "Nouveau collaborateur" }, { timeout: 2000 }),
     );
     await user.click(screen.getByRole("button", { name: "Enregistrer" }));
 
@@ -83,10 +83,10 @@ describe("employee dialog", () => {
   it("keeps a newly saved employee visible in the browser preview", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: /Préparer la paie/ }, { timeout: 2000 }));
+    await user.click(await screen.findByRole("button", { name: /Collaborateurs/ }, { timeout: 2000 }));
 
     await user.click(
-      await screen.findByRole("button", { name: "Ajouter" }, { timeout: 2000 }),
+      await screen.findByRole("button", { name: "Nouveau collaborateur" }, { timeout: 2000 }),
     );
     await user.type(screen.getByLabelText(/Prénom/), validEmployee.firstName);
     await user.type(screen.getByLabelText(/^Nom/), validEmployee.lastName);

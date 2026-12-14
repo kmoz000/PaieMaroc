@@ -56,6 +56,8 @@ export const maMessages = {
   cimr: "Le n° CIMR ne contient que des lettres et des chiffres (20 au maximum).",
   mutuelle: "Le n° de mutuelle ne contient que des lettres, chiffres, tirets ou barres (30 au maximum).",
   controlChars: "Caractères de contrôle interdits.",
+  passport: "Le n° de passeport contient 5 à 20 lettres ou chiffres, dont au moins un chiffre.",
+  residenceCard: "Le n° de carte de séjour contient 4 à 20 lettres ou chiffres, dont au moins un chiffre.",
 } as const;
 
 const ok = (value: string): Checked => ({ value, error: "" });
@@ -179,6 +181,20 @@ export function checkMutuelle(value: string): Checked {
   const c = value.replace(/\s+/g, "").toUpperCase();
   if (c === "") return ok("");
   return /^[A-Z0-9][A-Z0-9/-]{0,29}$/.test(c) ? ok(c) : fail(c, maMessages.mutuelle);
+}
+
+/** Foreign passport number: 5–20 letters and digits with at least one digit (à confirmer). */
+export function checkPassport(value: string): Checked {
+  const c = compact(value).toUpperCase();
+  if (c === "") return ok("");
+  return /^[A-Z0-9]{5,20}$/.test(c) && /[0-9]/.test(c) ? ok(c) : fail(c, maMessages.passport);
+}
+
+/** Carte de séjour (DGSN) number: 4–20 letters and digits with at least one digit (à confirmer). */
+export function checkResidenceCard(value: string): Checked {
+  const c = compact(value).toUpperCase();
+  if (c === "") return ok("");
+  return /^[A-Z0-9]{4,20}$/.test(c) && /[0-9]/.test(c) ? ok(c) : fail(c, maMessages.residenceCard);
 }
 
 /** Trimmed free text: no control characters, `max` characters at most. */

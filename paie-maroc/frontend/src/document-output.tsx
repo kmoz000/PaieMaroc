@@ -4,18 +4,20 @@
 // prints it on a chosen printer — window.print() does nothing in WKWebView.
 import { useEffect, useRef, useState } from "react";
 import "./document-output.css";
+import { t } from "./i18n";
+import { rawErrorText, translateError } from "./i18n/errors";
 
 export type PDFFile = { name: string; title: string; pdfBase64: string; pages: number };
 export type PrintOptions = { printer: string; copies: number; pageImages: string[] };
 export type Printer = { name: string; systemDefault: boolean; storedDefault: boolean };
 export type PrinterState = { printers: Printer[]; defaultPrinter: string; configured: boolean };
 
+/** Server error for display, in the interface language (French unchanged). */
 export const friendlyError = (error: unknown) => {
-  const text = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
-  const clean = text.replace(/^Error:\s*/, "");
+  const clean = rawErrorText(error);
   if (/operation not permitted|permission denied|EPERM|EACCES/i.test(clean))
-    return `${clean} — autorisez l’accès aux fichiers dans Paramètres › Autorisations système.`;
-  return clean;
+    return t("err.permissionHint", { message: translateError(clean) });
+  return translateError(clean);
 };
 
 export const isCancelled = (error: unknown) => /annulé/i.test(String(error));
@@ -76,7 +78,7 @@ export function PDFPages({ file, label }: { file: PDFFile | null; label: string 
           canvas.width = Math.round(viewport.width);
           canvas.height = Math.round(viewport.height);
           canvas.className = "docout-page";
-          canvas.setAttribute("aria-label", `${label} — page ${n} sur ${pdf.numPages}`);
+          canvas.setAttribute("aria-label", t("docout.pageSur", { label, n, numPages: pdf.numPages }));
           const context = canvas.getContext("2d");
           if (!context) throw new Error("Canvas indisponible");
           context.fillStyle = "#ffffff";
@@ -131,25 +133,25 @@ export function PrintDialog({
       <div className="dialog docout-print" onMouseDown={(event) => event.stopPropagation()}>
         <h3>{title}</h3>
         {error && <p className="field-error" role="alert">{error}</p>}
-        {!state && !error && <p className="docout-muted">Recherche des imprimantes…</p>}
+        {!state && !error && <p className="docout-muted">{t("docout.rechercheDesImprimantes")}</p>}
         {state && state.printers.length === 0 && (
-          <p className="docout-muted">Aucune imprimante détectée sur ce poste. Enregistrez le PDF ou installez une imprimante.</p>
+          <p className="docout-muted">{t("docout.aucuneImprimanteDetecteeSurCe")}</p>
         )}
         {state && state.printers.length > 0 && (
           <label className="docout-field">
-            <span>Imprimante</span>
+            <span>{t("docout.imprimante")}</span>
             <select value={printer} onChange={(event) => setPrinter(event.target.value)}>
               {state.printers.map((p) => (
                 <option key={p.name} value={p.name}>
                   {p.name}
-                  {p.systemDefault ? " · défaut système" : ""}
+                  {p.systemDefault ? t("docout.defautSysteme") : ""}
                 </option>
               ))}
             </select>
           </label>
         )}
         <label className="docout-field">
-          <span>Exemplaires</span>
+          <span>{t("docout.exemplaires")}</span>
           <input
             type="number"
             min={1}
@@ -160,10 +162,10 @@ export function PrintDialog({
         </label>
         <div className="dialog-foot">
           <button type="button" className="button secondary" onClick={close}>
-            Annuler
+            {t("common.cancel")}
           </button>
           <button type="button" className="button primary" disabled={!printer} onClick={() => confirm(printer, copies)}>
-            Imprimer
+            {t("docout.imprimer")}
           </button>
         </div>
       </div>

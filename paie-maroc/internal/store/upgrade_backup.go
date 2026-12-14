@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -13,13 +14,19 @@ import (
 // nothing and returns false when the database holds no application data
 // (fresh install).
 func BackupBeforeUpgrade(ctx context.Context, dsn, path string) (bool, error) {
+	return BackupBeforeUpgradeWithConfig(ctx, dsn, path, nil)
+}
+
+// BackupBeforeUpgradeWithConfig is BackupBeforeUpgrade with the configuration
+// files of the data folder in the backup header (see SetConfigFiles).
+func BackupBeforeUpgradeWithConfig(ctx context.Context, dsn, path string, configFiles func() map[string]json.RawMessage) (bool, error) {
 	db, err := openPostgres(dsn)
 	if err != nil {
 		return false, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	store := &Store{db: db}
+	store := &Store{db: db, configFiles: configFiles}
 	var found bool
 	err = store.withPgx(ctx, func(conn *pgx.Conn) error {
 		for _, table := range dataTables {

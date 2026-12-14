@@ -4,6 +4,7 @@
 import { useCallback, useState } from "react";
 import { ListDocumentPrinters, PrintLivre, RenderLivrePDF, SaveLivrePDF } from "../wailsjs/go/main/App";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor, type PDFFile, type PrinterState } from "./document-output";
+import { t } from "./i18n";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -13,11 +14,11 @@ export function LivreExportActions({ period, notify, disabled = false }: { perio
   const loadPrinters = useCallback(() => ListDocumentPrinters() as Promise<PrinterState>, []);
 
   async function save() {
-    if (!isNative()) return notify("L’export PDF nécessite l’application de bureau.");
+    if (!isNative()) return notify(t("ef.pdfDesktopOnly"));
     setWorking("Génération du PDF…");
     try {
       const saved = await SaveLivrePDF(period);
-      notify(`Livre de paie enregistré : ${saved.path}`);
+      notify(t("livre.livreDePaieEnregistre", { path: saved.path }));
     } catch (error) {
       if (!isCancelled(error)) notify(friendlyError(error));
     } finally {
@@ -31,7 +32,7 @@ export function LivreExportActions({ period, notify, disabled = false }: { perio
     try {
       const options = await printOptionsFor(printer, copies, async () => (await RenderLivrePDF(period)) as PDFFile);
       await PrintLivre(period, options as never);
-      notify(`Livre de paie ${period} envoyé à ${printer}.`);
+      notify(t("livre.livreDePaieEnvoyeA", { period, printer }));
     } catch (error) {
       notify(friendlyError(error));
     } finally {
@@ -43,17 +44,17 @@ export function LivreExportActions({ period, notify, disabled = false }: { perio
   return (
     <>
       <button type="button" className="button secondary" disabled={busy} onClick={() => void save()}>
-        {working && !printing ? working : "Livre de paie (PDF)"}
+        {working && !printing ? working : t("livre.livreDePaiePdf")}
       </button>
       <button
         type="button"
         className="button secondary"
         disabled={busy}
-        onClick={() => (isNative() ? setPrinting(true) : notify("L’impression nécessite l’application de bureau."))}
+        onClick={() => (isNative() ? setPrinting(true) : notify(t("livre.limpressionNecessiteLapplicationDeBureau")))}
       >
-        Imprimer le Livre de paie…
+        {t("livre.imprimerLeLivreDePaie")}
       </button>
-      {printing && <PrintDialog title={`Imprimer le Livre de paie · ${period}`} load={loadPrinters} close={() => setPrinting(false)} confirm={print} />}
+      {printing && <PrintDialog title={t("livre.imprimerLeLivreDePaie2", { period })} load={loadPrinters} close={() => setPrinting(false)} confirm={print} />}
     </>
   );
 }

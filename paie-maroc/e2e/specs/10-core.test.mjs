@@ -119,14 +119,13 @@ describe("core: one instance, demo company", () => {
   it("2a an employee is created from the form; invalid identifiers are refused", withShots("employee-form", async () => {
     const { page } = ui;
     await ui.nav("Collaborateurs");
-    await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+    await page.getByRole("button", { name: "Nouveau collaborateur", exact: true }).click();
     const form = page.locator("form").filter({ has: page.locator("input[name=cin]") });
     await form.locator("input[name=firstName]").fill("Yasmine");
     await form.locator("input[name=lastName]").fill("Tazi");
     await form.locator("input[name=id]").fill("E2E-001");
     await form.locator("input[name=cin]").fill("BK123456");
     await form.locator("input[name=cnss]").fill(cnssWithKey(12345678));
-    await form.locator("input[name=daysWorked]").fill("26");
     await form.locator("input[name=dependants]").fill("1");
     await form.locator("input[name=rib]").fill(ribWithKey("0117800000123456789012"));
     await form.locator("input[name=grossCentimes]").fill("9000");
@@ -137,13 +136,12 @@ describe("core: one instance, demo company", () => {
     assert.equal(created.cin, "BK123456");
 
     // The UI refuses an invalid CIN and shows the reason.
-    await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+    await page.getByRole("button", { name: "Nouveau collaborateur", exact: true }).click();
     await form.locator("input[name=firstName]").fill("Bad");
     await form.locator("input[name=lastName]").fill("Cin");
     await form.locator("input[name=id]").fill("E2E-BAD");
     await form.locator("input[name=cin]").fill("123");
     await form.locator("input[name=rib]").fill(ribWithKey("0117800000123456789013"));
-    await form.locator("input[name=daysWorked]").fill("26");
     await form.locator("input[name=grossCentimes]").fill("5000");
     await form.getByRole("button", { name: "Enregistrer" }).click();
     await page.getByText(/CIN/).filter({ hasText: /lettres|invalide|chiffres/ }).first().waitFor({ timeout: 5000 });
@@ -251,7 +249,7 @@ describe("core: one instance, demo company", () => {
 
   it("3c payslip renders, prints, and matches the calculation", withShots("payslip", async () => {
     const { page } = ui;
-    await ui.nav("Collaborateurs");
+    await ui.nav("Préparer la paie");
     await page.getByLabel("Rechercher un salarié").fill("Tazi");
     await page.waitForTimeout(600);
     const row = page.locator("tr, .row, li").filter({ hasText: "Yasmine Tazi" }).first();
@@ -282,8 +280,9 @@ describe("core: one instance, demo company", () => {
   it("3d close month (UI), reopen keeps frozen snapshots, copy to next month", withShots("close-reopen", async () => {
     const { page } = ui;
     const before = (await ui.call("ListPeriodEmployees", MONTH, "", "E2E-001", 1)).items[0];
-    await ui.nav("Collaborateurs");
+    await ui.nav("Préparer la paie");
     await page.getByRole("button", { name: "Clôturer le mois" }).click();
+    await page.getByRole("button", { name: "Confirmer la clôture" }).click();
     await waitFor("mois clôturé", async () =>
       (await ui.call("ListPeriods")).find((p) => p.period === MONTH)?.status === "closed");
     await page.getByRole("button", { name: "Rouvrir la période" }).waitFor();
@@ -447,7 +446,7 @@ describe("core: one instance, demo company", () => {
 
     await ui.reload(); // bindings above changed data behind the UI's back
     await page.waitForSelector(".sidebar nav button");
-    await ui.nav("Collaborateurs");
+    await ui.nav("Préparer la paie");
     // 2026-11 exists now: the UI opens the latest month, pick 2026-10 again.
     await page.getByLabel("Période active").selectOption(MONTH);
     await page.waitForTimeout(800);

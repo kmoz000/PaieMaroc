@@ -1,6 +1,7 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { reportError } from "./telemetry";
+import { t } from "./i18n";
 
 /**
  * Last-resort boundary around the application: a rendering error shows a
@@ -24,11 +25,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
       <div className="rx-auth" role="alert">
         <main className="rx-auth-main">
           <section className="rx-auth-card">
-            <h2>Un problème d’affichage est survenu</h2>
-            <p>Vos données ne sont pas affectées. Rechargez l’interface pour continuer.</p>
-            <p className="rx-note">Le détail technique est enregistré dans Paramètres › Diagnostic.</p>
+            <h2>{t("eb.unProblemeDaffichageEstSurvenu")}</h2>
+            <p>{t("eb.vosDonneesNeSontPas")}</p>
+            <p className="rx-note">{t("eb.leDetailTechniqueEstEnregistre")}</p>
             <button type="button" className="button primary" onClick={() => window.location.reload()}>
-              Recharger
+              {t("eb.recharger")}
             </button>
           </section>
         </main>

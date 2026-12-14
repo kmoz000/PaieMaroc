@@ -5,6 +5,9 @@ import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { GetUpdateStatus, Login } from "../wailsjs/go/main/App";
 import { friendlyError } from "./document-output";
 import radexLogo from "./assets/radex-logo.svg";
+import { t } from "./i18n";
+import { rawErrorText } from "./i18n/errors";
+import { LanguageSwitcher } from "./i18n/language-switcher";
 
 export type AuthResult = { setupRequired: boolean; authenticated: boolean; user?: unknown };
 
@@ -16,25 +19,19 @@ export type LoginErrorKind = "credentials" | "paused" | "unavailable" | "other";
 /** Classifies a Login error from its server message (auth.ErrInvalidCredentials,
  * « compte mis en pause », usererr.Unavailable / « base locale n'est pas prête »). */
 export function classifyLoginError(error: unknown): { kind: LoginErrorKind; message: string } {
-  const text = friendlyError(error);
+  // Classified on the server's French text; the message shown is translated.
+  const text = rawErrorText(error);
   if (/identifiant ou mot de passe incorrect/i.test(text))
-    return {
-      kind: "credentials",
-      message: "Identifiant ou mot de passe incorrect. Vérifiez la saisie (majuscules comprises) puis réessayez.",
-    };
-  if (/mis en pause/i.test(text))
-    return {
-      kind: "paused",
-      message: "Ce compte est mis en pause par l’administrateur. Demandez-lui de le réactiver dans Accès & utilisateurs.",
-    };
+    return { kind: "credentials", message: t("auth.error.credentials") };
+  if (/mis en pause/i.test(text)) return { kind: "paused", message: t("auth.error.paused") };
   if (/indisponible|pas prête|connection refused|ECONNREFUSED/i.test(text))
     return {
       kind: "unavailable",
-      message: `Base de données indisponible : la connexion n’a pas pu être vérifiée. ${
-        /indisponible/i.test(text) ? text : "Réessayez dans quelques secondes."
-      }`,
+      message: t("auth.error.unavailable", {
+        detail: /indisponible/i.test(text) ? friendlyError(error) : t("auth.error.retrySoon"),
+      }),
     };
-  return { kind: "other", message: text };
+  return { kind: "other", message: friendlyError(error) };
 }
 
 export function readLastUsername(): string {
@@ -124,15 +121,15 @@ export function PasswordField({
           className="rx-reveal"
           aria-pressed={visible}
           aria-controls={id}
-          aria-label={`Afficher le ${label.toLowerCase()}`}
+          aria-label={t("auth.showPassword", { label: label.toLowerCase() })}
           onClick={() => setVisible((shown) => !shown)}
         >
-          {visible ? "Masquer" : "Afficher"}
+          {visible ? t("common.hide") : t("common.show")}
         </button>
       </div>
       {capsLock && (
         <p id={capsId} className="rx-caps" role="status">
-          Verr. Maj est activé : le mot de passe distingue majuscules et minuscules.
+          {t("auth.capsLock")}
         </p>
       )}
       {children}
@@ -156,8 +153,9 @@ export function AuthFooter() {
   const version = useAppVersion();
   return (
     <footer className="rx-auth-footer">
-      {version && <span>Version {version}</span>}
+      {version && <span>{t("common.version", { version })}</span>}
       <span>© Radex</span>
+      <LanguageSwitcher compact />
     </footer>
   );
 }
@@ -177,7 +175,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
     if (busy) return;
     const name = username.trim().toLowerCase();
     if (!name || !password) {
-      setError({ kind: "other", message: "Saisissez votre identifiant et votre mot de passe." });
+      setError({ kind: "other", message: t("auth.missing") });
       return;
     }
     setError(null);
@@ -201,12 +199,12 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
   return (
     <div className="rx-auth">
       <main className="rx-auth-main">
-        <AuthBrand subtitle="Paie marocaine et ressources humaines" />
+        <AuthBrand subtitle={t("auth.subtitle")} />
         <form className="rx-auth-card" onSubmit={submit} noValidate aria-labelledby="rx-login-title">
-          <h2 id="rx-login-title">Se connecter</h2>
-          <p className="rx-auth-lead">Utilisez le compte créé par votre administrateur.</p>
+          <h2 id="rx-login-title">{t("auth.signIn")}</h2>
+          <p className="rx-auth-lead">{t("auth.lead")}</p>
           <div className={`rx-field ${error?.kind === "credentials" ? "invalid" : ""}`}>
-            <label htmlFor="rx-login-username">Identifiant</label>
+            <label htmlFor="rx-login-username">{t("auth.username")}</label>
             <input
               id="rx-login-username"
               value={username}
@@ -221,7 +219,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
             />
           </div>
           <PasswordField
-            label="Mot de passe"
+            label={t("auth.password")}
             value={password}
             onChange={setPassword}
             autoComplete="current-password"
@@ -238,7 +236,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
             )}
           </div>
           <button type="submit" className="button primary wide" disabled={busy} aria-busy={busy || undefined}>
-            {busy ? "Connexion…" : "Continuer"}
+            {busy ? t("auth.signingIn") : t("common.continue")}
           </button>
           <button
             type="button"
@@ -247,13 +245,11 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
             aria-controls="rx-forgot"
             onClick={() => setForgotOpen((open) => !open)}
           >
-            Mot de passe oublié ?
+            {t("auth.forgot")}
           </button>
           {forgotOpen && (
             <p id="rx-forgot" className="rx-note">
-              Les mots de passe ne sont jamais envoyés par e-mail. Un administrateur de Radex Paie & RH peut
-              réinitialiser le vôtre depuis <strong>Accès & utilisateurs</strong> ; vous choisirez ensuite un nouveau
-              mot de passe.
+              {t("auth.forgotBefore")} <strong>{t("nav.access")}</strong> {t("auth.forgotAfter")}
             </p>
           )}
         </form>

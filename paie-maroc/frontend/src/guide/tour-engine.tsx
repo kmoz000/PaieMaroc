@@ -7,6 +7,8 @@
 //   focus restored to where it was when the tour ends.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { translateKnown } from "../i18n/errors";
+import { t } from "../i18n";
 
 export type TourStep = { target: string; title: string; body: string };
 
@@ -230,7 +232,7 @@ export function TourOverlay({
       <div
         className="tour-spotlight"
         aria-hidden="true"
-        style={{ top: rect.top - 6, left: rect.left - 6, width: rect.width + 12, height: rect.height + 12 }}
+        style={{ top: 0, left: 0, transform: `translate(${rect.left - 6}px, ${rect.top - 6}px)`, width: rect.width + 12, height: rect.height + 12 }}
       />
       <div
         ref={popover}
@@ -244,27 +246,27 @@ export function TourOverlay({
         onKeyDown={onKeyDown}
       >
         <div className="tour-head">
-          <span className="eyebrow">{title}</span>
-          <button type="button" className="tour-close" aria-label="Fermer le guide" onClick={() => end(false)}>
+          <span className="eyebrow">{translateKnown(title)}</span>
+          <button type="button" className="tour-close" aria-label={t("tour.fermerLeGuide")} onClick={() => end(false)}>
             ×
           </button>
         </div>
-        <h2 id={`${id}-title`}>{step.title}</h2>
-        <p id={`${id}-body`}>{step.body}</p>
+        <h2 id={`${id}-title`}>{translateKnown(step.title)}</h2>
+        <p id={`${id}-body`}>{translateKnown(step.body)}</p>
         <div className="tour-foot">
           <span className="tour-count" aria-live="polite">
-            Étape {position} sur {steps.length}
+            {t("tour.stepOf", { position, total: steps.length })}
           </span>
           <button type="button" className="button secondary small" disabled={!hasPrevious} onClick={() => go(-1)}>
-            Précédent
+            {t("common.previous")}
           </button>
           {isLast ? (
             <button type="button" className="button primary small" data-tour-primary onClick={() => end(true)}>
-              Terminer
+              {t("tour.terminer")}
             </button>
           ) : (
             <button type="button" className="button primary small" data-tour-primary onClick={() => go(1)}>
-              Suivant
+              {t("common.next")}
             </button>
           )}
         </div>

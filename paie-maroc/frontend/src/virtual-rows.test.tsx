@@ -94,7 +94,7 @@ describe("Collaborateurs table virtualisation", () => {
     const { dataRows } = renderTable(rows, onEdit);
     expect(dataRows()[0].textContent).toContain("EMP-2000");
     expect(dataRows()[1].textContent).toContain("EMP-1999");
-    fireEvent.click(dataRows()[1].querySelector("button[title='Modifier la fiche']")!);
+    fireEvent.click(dataRows()[1].querySelector("button[title^='Jours, heures']")!);
     expect(onEdit).toHaveBeenCalledWith(rows[1].employee);
   });
 

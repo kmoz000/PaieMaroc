@@ -32,7 +32,7 @@ export type RibbonProps = {
   onError: (text: string) => void;
 };
 
-function Group({ label, children }: { label: string; children: ReactNode }) {
+export function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="wd-group" role="group" aria-label={label}>
       <div className="wd-group-body">{children}</div>
@@ -41,7 +41,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Btn({
+export function Btn({
   label,
   icon,
   onClick,
@@ -73,7 +73,7 @@ function Btn({
   );
 }
 
-function Popover({ label, icon, disabled, children }: { label: string; icon: ReactNode; disabled?: boolean; children: (close: () => void) => ReactNode }) {
+export function Popover({ label, icon, disabled, children }: { label: string; icon: ReactNode; disabled?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="wd-pop-wrap" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
@@ -99,7 +99,7 @@ function Popover({ label, icon, disabled, children }: { label: string; icon: Rea
   );
 }
 
-function Swatches({ colors, onPick, none }: { colors: string[]; onPick: (c: string | null) => void; none: string }) {
+export function Swatches({ colors, onPick, none }: { colors: string[]; onPick: (c: string | null) => void; none: string }) {
   return (
     <div className="wd-swatches">
       {colors.map((c) => (
@@ -139,7 +139,7 @@ function TableGrid({ onPick }: { onPick: (rows: number, cols: number) => void })
   );
 }
 
-const I = {
+export const I = {
   cut: "✂",
   copy: "⧉",
   paste: "📋",
@@ -150,7 +150,7 @@ const I = {
   left: "⯇",
 };
 
-function AlignIcon({ kind }: { kind: "left" | "center" | "right" | "justify" }) {
+export function AlignIcon({ kind }: { kind: "left" | "center" | "right" | "justify" }) {
   const lines = { left: [14, 10, 14, 8], center: [14, 10, 14, 8], right: [14, 10, 14, 8], justify: [14, 14, 14, 14] }[kind];
   return (
     <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true">

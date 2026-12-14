@@ -42,6 +42,10 @@ type SageConfig struct {
 	Mutuelle        SageAccount `json:"mutuelle"`
 	IncomeTax       SageAccount `json:"incomeTax"`
 	OtherDeductions SageAccount `json:"otherDeductions"`
+
+	// SectionByCostCenter uses the employee's centre de coût as the analytic
+	// section (the site when the employee has none).
+	SectionByCostCenter bool `json:"sectionByCostCenter"`
 }
 
 // DefaultSageConfig returns the CGNC accounts used by Moroccan payroll ODs.
@@ -154,6 +158,9 @@ func generateSage100(request Request) (File, error) {
 		site := strings.TrimSpace(row.Employee.SiteID)
 		if site == "" {
 			site = "SIEGE"
+		}
+		if center := strings.TrimSpace(row.Employee.CostCenter); config.SectionByCostCenter && center != "" {
+			site = center
 		}
 		agg, ok := bySite[site]
 		if !ok {

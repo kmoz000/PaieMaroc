@@ -49,7 +49,16 @@ func main() {
 	ctx := context.Background()
 	args := flag.Args()
 	if flag.NArg() > 0 && (args[0] == "year" || args[0] == "sage-kit") {
-		if err := yearCommands(ctx, *dsnFlag, args); err != nil {
+		address := *dsnFlag
+		if address == "" && *dataDir != "" {
+			// An e2e instance: its own cluster (pg-credentials.json).
+			derived, err := dsn(*dataDir)
+			if err != nil {
+				fail(err.Error())
+			}
+			address = derived
+		}
+		if err := yearCommands(ctx, address, args); err != nil {
 			fail(err.Error())
 		}
 		return

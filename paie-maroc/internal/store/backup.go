@@ -47,7 +47,21 @@ var appTables = []string{
 	"attendance_work_policy",
 	"employee_leaves",
 	"navette_entries",
+	// Employee history (fiche collaborateur): field changes and the journal
+	// of produced HR documents. No foreign keys; older backups have neither.
+	"employee_changes",
+	"hr_document_log",
 	"app_settings",
+	// Cross-site user administration (user_admin.go): the directory the
+	// group's instances publish and the audit of user commands (which also
+	// keeps a replayed command from applying twice). No foreign keys; older
+	// backups have neither.
+	"relay_user_directory",
+	"user_admin_audit",
+	// Relay identity conflicts and the installation codes of the group
+	// (sync_conflicts.go). No foreign keys; older backups have neither.
+	"sync_conflicts",
+	"relay_installation_codes",
 	// The relay cursor rewinds with the data on restore, so the chain is
 	// re-applied from that point. The outbox is not backed up: unsent local
 	// edits survive a restore and are still sent.
@@ -67,6 +81,44 @@ type backupHeader struct {
 	CreatedAt string        `json:"createdAt"`
 	Engine    string        `json:"engine"`
 	Tables    []backupTable `json:"tables"`
+	// Files are the configuration files kept outside the database (signature
+	// templates, printer, time-clock network without its keys). Older
+	// versions ignore the field; older backups simply have none.
+	Files map[string]json.RawMessage `json:"files,omitempty"`
+}
+
+// SetConfigFiles installs the provider of the configuration files that every
+// backup written by this store (manual, relay, safety copy before a restore)
+// carries in its header. The pre-update backup gets them through
+// BackupBeforeUpgradeWithConfig.
+func (store *Store) SetConfigFiles(provider func() map[string]json.RawMessage) {
+	store.configFiles = provider
+}
+
+func (store *Store) currentConfigFiles() map[string]json.RawMessage {
+	if store.configFiles == nil {
+		return nil
+	}
+	return store.configFiles()
+}
+
+// BackupConfigFiles returns the configuration files saved in a backup (none
+// for an older backup or a SQLite-era .db).
+func BackupConfigFiles(path string) (map[string]json.RawMessage, error) {
+	kind, err := backupKind(path)
+	if err != nil || kind != "dump" {
+		return nil, err
+	}
+	var files map[string]json.RawMessage
+	stop := errors.New("header read")
+	err = readDump(path, func(header backupHeader) error {
+		files = header.Files
+		return stop
+	}, func(*backupTable, []any) error { return nil })
+	if err != nil && !errors.Is(err, stop) {
+		return nil, err
+	}
+	return files, nil
 }
 
 type backupTable struct {
@@ -94,6 +146,15 @@ func (store *Store) Backup(ctx context.Context, path string) error {
 }
 
 func (store *Store) writeBackupFile(ctx context.Context, path string, skipMissing bool) error {
+	return store.writeBackupFileChecked(ctx, path, skipMissing, nil)
+}
+
+// writeBackupFileChecked writes the dump to a temporary file, flushes it to
+// disk, runs check on the complete temporary file (snapshots verify it
+// there), then renames it into place and flushes the folder. A crash at any
+// point leaves either the previous file or the complete new one, never a
+// partial dump under the final name.
+func (store *Store) writeBackupFileChecked(ctx context.Context, path string, skipMissing bool, check func(temp string) error) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("chemin de sauvegarde vide")
 	}
@@ -109,26 +170,35 @@ func (store *Store) writeBackupFile(ctx context.Context, path string, skipMissin
 			return err
 		}
 		defer tx.Rollback(ctx)
-		return writeDump(ctx, tx, file, skipMissing)
+		return writeDump(ctx, tx, file, skipMissing, store.currentConfigFiles())
 	})
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
 	if closeErr := file.Close(); writeErr == nil {
 		writeErr = closeErr
 	}
 	if writeErr != nil {
 		return fmt.Errorf("sauvegarde: %w", writeErr)
 	}
+	if check != nil {
+		if err := check(temp); err != nil {
+			return fmt.Errorf("vérification de la sauvegarde: %w", err)
+		}
+	}
 	if err := os.Rename(temp, path); err != nil {
 		return fmt.Errorf("remplacement de la sauvegarde: %w", err)
 	}
+	syncDir(filepath.Dir(path))
 	return nil
 }
 
 // writeDump writes every application table. skipMissing leaves out tables
 // the schema does not have yet (backup of an older schema before upgrade).
-func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool) error {
+func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool, files map[string]json.RawMessage) error {
 	header := backupHeader{
 		Format: BackupFormat, Version: BackupFormatVersion,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339), Engine: "PostgreSQL",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339), Engine: "PostgreSQL", Files: files,
 	}
 	for _, table := range appTables {
 		if skipMissing {
@@ -362,16 +432,34 @@ func (store *Store) Restore(ctx context.Context, path string) (string, error) {
 	if err := store.Backup(ctx, safety); err != nil {
 		return "", fmt.Errorf("copie de sécurité: %w", err)
 	}
-	err = store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
+	if err := store.restoreChecked(ctx, path, kind); err != nil {
+		return safety, err
+	}
+	return safety, nil
+}
+
+// RestoreSnapshot replaces every table by a snapshot the caller has already
+// verified, after having taken its own safety snapshot (no copy is written
+// next to the file). The replacement is a single transaction.
+func (store *Store) RestoreSnapshot(ctx context.Context, path string) error {
+	kind, err := backupKind(path)
+	if err != nil {
+		return err
+	}
+	return store.restoreChecked(ctx, path, kind)
+}
+
+func (store *Store) restoreChecked(ctx context.Context, path, kind string) error {
+	err := store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
 		if kind == "sqlite" {
 			return loadSQLite(ctx, tx, path)
 		}
 		return loadDump(ctx, tx, path)
 	})
 	if err != nil {
-		return safety, fmt.Errorf("restauration: %w", err)
+		return fmt.Errorf("restauration: %w", err)
 	}
-	return safety, nil
+	return nil
 }
 
 // ErrNotEmpty means an import was refused because the database already holds data.

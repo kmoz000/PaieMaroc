@@ -1,10 +1,14 @@
-import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StartupScreen } from "./startup-screen";
 import type { FormEvent, ReactElement, ReactNode } from "react";
 import {
+  ExportEmployeesCSV,
+  RemoveEmployeeFromPeriod,
+  AddEmployeesToPeriod,
   AttendanceProfiles,
   CalculatePayroll,
   ClosePeriod,
+  CreateEmployee,
   CreatePeriod,
   CreateUser,
   DeleteAttendanceHoliday,
@@ -17,8 +21,11 @@ import {
   GetAuthState,
   GetLeaveBalance,
   GetPointerConnectivity,
+  ImportEmployeesCSV,
   ImportEmployeesCSVToPeriod,
   LinkAttendanceEmployee,
+  ListEmployees,
+  SearchEmployees,
   ListAttendanceDevices,
   ListAttendanceHolidays,
   ListAttendancePunchChanges,
@@ -30,6 +37,7 @@ import {
   ListSites,
   ListUsers,
   Logout,
+  PeekMatricule,
   PreviewExport,
   ReopenPeriod,
   ResetUserPassword,
@@ -39,6 +47,7 @@ import {
   SaveAttendanceHoliday,
   SaveAttendancePunch,
   SaveAttendanceWorkPolicy,
+  SaveEmployee,
   SaveEmployeeLeave,
   SaveExport,
   SavePeriodEmployee,
@@ -56,8 +65,12 @@ import {
   TestAttendanceDevice,
   TestPointerWireGuard,
   ValidatePayroll,
+  SetMyLanguage,
 } from "../wailsjs/go/main/App";
 import { loadAllPages } from "./period-employees";
+import { SnapshotWarningHost } from "./snapshot-warning";
+import { AddToPeriodDialog, EmployeesDirectory } from "./period-roster";
+import { ChangePasswordScreen, RemoteUsersPanel } from "./remote-users";
 import {
   Quit,
   WindowMinimise,
@@ -73,7 +86,11 @@ import {
 } from "./cnss-guidance";
 import {
   annualLeaveEntitlement,
+  defaultCategories,
   employeePatterns,
+  exitMonth,
+  exitReasons,
+  isMoroccan,
   nextEmployeeID,
   seniorityRatePercent,
   seniorityYears,
@@ -88,7 +105,9 @@ import {
   checkCNSSNumber,
   checkEmail,
   checkMutuelle,
+  checkPassport,
   checkPhone,
+  checkResidenceCard,
   checkRIB,
   checkText,
   maInputMax,
@@ -96,6 +115,7 @@ import {
   type Checked,
 } from "./ma-validation";
 import {DateField, MonthField} from "./date-picker";
+import { Combobox, SearchSelect, employeeOptions, resetSuggestionCache } from "./combobox";
 import { parseWireGuardConfig } from "./wireguard-config";
 import { PayItemsEditor } from "./pay-items-editor";
 import { formatMAD } from "./format";
@@ -115,15 +135,42 @@ import { LoginScreen } from "./login-screen";
 import { FirstRunWizard } from "./first-run-wizard";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
 import { SetupChecklistPanel, SiteSetupButton } from "./guide/setup-checklist";
-import { HelpTip } from "./guide/help-tip";
+import { BlockingNoticesBanner, NotificationBell, focusFieldWhenReady, notifyDataChanged, onNoticeTarget, sendNoticeTarget } from "./notifications/data-notices";
+import type { NoticeTarget } from "./notifications/data-notices";
+import { LegalTip } from "./rules/legal-tip";
+import { FieldLabel, FieldRoot } from "./rules/rule-field";
+import { CommandPaletteHost } from "./command-palette/palette-host";
+import { matchScore } from "./command-palette/search-match";
+import { ENGINE_RULES } from "./rules/engine-values.generated";
+import { formatRate, ruleForExportFormat, ruleForIssue, setLegalPeriod, type RuleId } from "./rules/legal-catalog";
+import { exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, isCancelledExport, scopeTotals } from "./payroll-export";
+import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
+import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
 const SignaturePage = lazy(() => import("./signature-page"));
-const DashboardScreen = lazy(() => import("./dashboard"));
-const CompanySettingsPage = lazy(() => import("./settings-hub"));
-const HRDocumentsPage = lazy(() => import("./hr-documents"));
+/** One shared promise per lazy page: the idle prefetch and React.lazy use the
+ * same load, so a prefetched page renders without a loading panel. */
+function preloadable<T>(load: () => Promise<T>) {
+  let promise: Promise<T> | undefined;
+  return () => (promise ??= load());
+}
+const loadDashboard = preloadable(() => import("./dashboard"));
+const loadSettings = preloadable(() => import("./settings-hub"));
+const loadHRDocuments = preloadable(() => import("./hr-documents"));
+const loadEmployeeFile = preloadable(() => import("./employee-file"));
+const DashboardScreen = lazy(loadDashboard);
+const CompanySettingsPage = lazy(loadSettings);
+const HRDocumentsPage = lazy(loadHRDocuments);
+const EmployeeFilePage = lazy(loadEmployeeFile);
+/** Scrolls the workspace scroll box (scrollTop also works where scrollTo does not). */
+function scrollMainTo(top: number) {
+  const main = document.querySelector<HTMLElement>(".app-main");
+  if (main) main.scrollTop = top;
+}
+const prefetchPages = () => Promise.all([loadDashboard(), loadSettings(), loadHRDocuments(), loadEmployeeFile()]);
 
 type User = {
   id: number;
@@ -136,6 +183,12 @@ type User = {
   siteIds?: string[];
   createdAt: string;
   lastLoginAt: string;
+  /** Administered by the main site of the sync group: read-only here. */
+  managedByMain?: boolean;
+  /** Temporary password: the user must choose a new one first. */
+  mustChangePassword?: boolean;
+  /** Interface language saved for this user ("" until they choose). */
+  language?: string;
 };
 type Site = {
   id: string;
@@ -179,6 +232,7 @@ type AuthState = {
   user?: User;
 };
 type EmployeeErrors = Partial<Record<keyof Employee, string>>;
+type EmployeeDialogMode = "month" | "fiche";
 type Row = {
   employee: Employee;
   taxableGross?: number;
@@ -401,7 +455,7 @@ const demoEmployees: Employee[] = [
     lastName: "Benjelloun",
     cin: "BE152487",
     cnss: "168764720",
-    rib: "011780000012345678901234",
+    rib: "011780000012345678901393",
     daysWorked: 26,
     dependants: 2,
     grossCentimes: 1280000,
@@ -416,7 +470,7 @@ const demoEmployees: Employee[] = [
     lastName: "El Mansouri",
     cin: "BK652143",
     cnss: "123456784",
-    rib: "022780000098765432109876",
+    rib: "022780000098765432109887",
     daysWorked: 26,
     dependants: 1,
     grossCentimes: 940000,
@@ -431,7 +485,7 @@ const demoEmployees: Employee[] = [
     lastName: "Alaoui",
     cin: "AB782145",
     cnss: "987654326",
-    rib: "007780000055555555555555",
+    rib: "007780000055555555555546",
     daysWorked: 24,
     dependants: 0,
     grossCentimes: 760000,
@@ -496,21 +550,21 @@ const blankDevice: Device = {
 };
 const defaultWorkPolicy: WorkPolicy = {
   sector: "non_agricultural",
-  weeklyMinutes: 2640,
+  weeklyMinutes: ENGINE_RULES.workTime.legalWeeklyHours * 60,
   dayStart: "06:00",
   dayEnd: "21:00",
   breakMinutes: 60,
   graceMinutes: 5,
-  dayPremiumBasisPoints: 2500,
-  nightPremiumBasisPoints: 5000,
-  restDayPremiumBasisPoints: 5000,
-  restNightPremiumBasisPoints: 10000,
-  rulesVersion: "MA-CODE-TRAVAIL-184-201",
+  dayPremiumBasisPoints: ENGINE_RULES.attendancePremiums.dayBp,
+  nightPremiumBasisPoints: ENGINE_RULES.attendancePremiums.nightBp,
+  restDayPremiumBasisPoints: ENGINE_RULES.attendancePremiums.restDayBp,
+  restNightPremiumBasisPoints: ENGINE_RULES.attendancePremiums.restNightBp,
+  rulesVersion: ENGINE_RULES.attendanceRulesVersion,
 };
 // One amount format everywhere: "8 589,02 MAD" (see format.ts).
 const money = (value: number) => formatMAD(value);
-const friendlyError = (error: unknown) =>
-  String(error).replace(/^Error:\s*/, "");
+// Server errors in the interface language (known French messages → codes).
+const friendlyError = (error: unknown) => translateError(error);
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -520,7 +574,7 @@ const initials = (name: string) =>
     .join("")
     .toUpperCase();
 const roleName = (role: string) =>
-  role === "admin" ? "Administrateur" : "Gestionnaire paie";
+  role === "admin" ? t("role.admin") : t("role.payroll");
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const p: Record<string, ReactElement> = {
@@ -650,6 +704,8 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
+      // Arrows point the other way in Arabic (RTL); see .icon-directional.
+      className={name === "arrow" || name === "logout" || name === "send" ? "icon-directional" : undefined}
     >
       {p[name]}
     </svg>
@@ -666,18 +722,49 @@ function loadAllPeriodEmployees(period: string): Promise<Employee[]> {
   );
 }
 
+/** Collaborateurs known in the browser preview but not in its demo month. */
+const demoOutsideMonth: Employee[] = [
+  {
+    id: "AT-0040",
+    firstName: "Omar",
+    lastName: "Chraibi",
+    cin: "BH334455",
+    cnss: "",
+    rib: "",
+    daysWorked: 26,
+    dependants: 0,
+    grossCentimes: 520000,
+    exemptCentimes: 0,
+    advanceCentimes: 0,
+    hireDate: "2026-10-01",
+    jobTitle: "Magasinier",
+    department: "Logistique",
+  },
+];
+
+/** Every collaborateur (fiches), all cursor pages. */
+function loadAllEmployees(): Promise<Employee[]> {
+  if (!isNative) return Promise.resolve([...demoEmployees, ...demoOutsideMonth]);
+  return loadAllPages<Employee>(
+    async (cursor) => (await ListEmployees(cursor, "", 200)) as unknown as { items: Employee[]; nextCursor: string },
+  );
+}
+
 function localCalc(employees: Employee[]): Batch {
-  const pct = (v: number, r: number) => Math.round(v * r);
+  // Browser preview only (the app calculates in Go); rates from the engine snapshot.
+  const pct = (v: number, bp: number) => Math.round((v * bp) / 10_000);
+  const { cnss, amo, employerOnly } = ENGINE_RULES;
   const rows = employees.map((employee) => {
     const taxable = employee.grossCentimes - employee.exemptCentimes,
-      employeeCnss = pct(Math.min(taxable, 600000), 0.0448),
-      employeeAmo = pct(taxable, 0.0226),
+      cnssBase = Math.min(taxable, cnss.monthlyCeilingCentimes),
+      employeeCnss = pct(cnssBase, cnss.employeeRateBp),
+      employeeAmo = pct(taxable, amo.employeeRateBp),
       netPay =
         employee.grossCentimes -
         employeeCnss -
         employeeAmo -
         employee.advanceCentimes,
-      charges = pct(Math.min(taxable, 600000), 0.0898) + pct(taxable, 0.1211);
+      charges = pct(cnssBase, cnss.employerRateBp) + pct(taxable, amo.employerRateBp + employerOnly.familyAllowanceRateBp + employerOnly.trainingTaxRateBp);
     return {
       employee,
       employeeCnss,
@@ -699,6 +786,17 @@ function localCalc(employees: Employee[]): Batch {
   };
 }
 
+/** Employee search of the command palette (browser preview: the demo roster). */
+function searchEmployeesForPalette(query: string, siteId: string, cursor: string) {
+  if (isNative) return SearchEmployees(query, siteId, cursor, 20);
+  const items = demoEmployees.filter(
+    (e) =>
+      (siteId === "ALL" || (e.siteId || "SITE-01") === siteId) &&
+      matchScore(query, `${e.firstName} ${e.lastName}`, `${e.id} ${e.jobTitle ?? ""}`) !== null,
+  );
+  return Promise.resolve({ items, nextCursor: "" });
+}
+
 export default function App() {
   const [state, setState] = useState<AuthState | null>(null),
     [startupError, setStartupError] = useState(""),
@@ -706,6 +804,20 @@ export default function App() {
     [databaseReady, setDatabaseReady] = useState(!isNative),
     [authAttempt, setAuthAttempt] = useState(0);
   const onDatabaseReady = useCallback(() => setDatabaseReady(true), []);
+  // The whole tree re-renders when the interface language changes (t() reads
+  // the current language at render time).
+  useLocale();
+  const signedInAs = state?.authenticated ? (state.user?.username ?? "") : "";
+  // Each user keeps their own language; signed out, the device default applies.
+  // Applied at sign-in only (a later state refresh never flips the language);
+  // a choice made while signed in is saved in the database.
+  const signedInLanguage = state?.authenticated ? (state.user?.language ?? "") : "";
+  const signedInLanguageRef = useRef(signedInLanguage);
+  signedInLanguageRef.current = signedInLanguage;
+  useEffect(() => {
+    setUserLanguageSaver(isNative && signedInAs ? (locale) => SetMyLanguage(locale) : null);
+    applyUserLocale(signedInAs, signedInLanguageRef.current);
+  }, [signedInAs]);
   useEffect(() => {
     const timer = window.setTimeout(() => setBootReady(true), 720);
   
@@ -760,6 +872,20 @@ export default function App() {
       </DesktopFrame>
     );
 
+  if (state.user.mustChangePassword)
+    return (
+      <DesktopFrame>
+        <ChangePasswordScreen<AuthState>
+          displayName={state.user.displayName}
+          onChanged={(next) => setState(next)}
+          onLogout={async () => {
+            if (isNative) await Logout();
+            setState({ setupRequired: false, authenticated: false });
+          }}
+        />
+      </DesktopFrame>
+    );
+
   return (
     <DesktopFrame>
       <Workspace
@@ -783,25 +909,25 @@ function DesktopFrame({ children }: { children: ReactNode }) {
       <header className="desktop-titlebar" onDoubleClick={toggleMaximise}>
         <div className="frame-origin">
           <strong>Radex Paie & RH</strong>
-          <span>POSTE LOCAL</span>
+          <span>{t("app.posteLocal")}</span>
         </div>
         <div className="frame-center">
           <Icon name="lock" size={11} />
-          Espace de paie sécurisé
+          {t("app.espaceDePaieSecurise")}
         </div>
         {isNative && !isMac && (
           <div className="window-controls">
             <button
               type="button"
               onClick={() => WindowMinimise()}
-              aria-label="Réduire la fenêtre"
+              aria-label={t("app.reduireLaFenetre")}
             >
               <i className="minimise" />
             </button>
             <button
               type="button"
               onClick={() => WindowToggleMaximise()}
-              aria-label="Agrandir ou restaurer la fenêtre"
+              aria-label={t("app.agrandirOuRestaurerLaFenetre")}
             >
               <i className="maximise" />
             </button>
@@ -809,7 +935,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
               type="button"
               className="close-window"
               onClick={() => Quit()}
-              aria-label="Fermer Radex Paie & RH"
+              aria-label={t("app.fermerRadexPaieRh")}
             >
               <i className="close" />
             </button>
@@ -817,6 +943,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
         )}
       </header>
       <div className="desktop-body">{children}</div>
+      <SnapshotWarningHost />
     </div>
   );
 }
@@ -831,15 +958,15 @@ function BootSequence() {
           alt="Radex Paie & RH — Gestion des Ressources Humaines"
         />
       </div>
-      <div className="boot-progress" aria-label="Chargement de Radex Paie & RH">
+      <div className="boot-progress" aria-label={t("app.chargementDeRadexPaieRh")}>
         <i />
       </div>
       <div className="boot-stages">
-        <span>Base locale</span>
-        <span>Règles de paie</span>
-        <span>Espace prêt</span>
+        <span>{t("app.baseLocale")}</span>
+        <span>{t("app.reglesDePaie")}</span>
+        <span>{t("app.espacePret")}</span>
       </div>
-      <p>Préparation de votre poste de paie…</p>
+      <p>{t("app.preparationDeVotrePosteDe")}</p>
     </div>
   );
 }
@@ -872,7 +999,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [employees, setEmployees] = useState<Employee[]>([]),
     [batch, setBatch] = useState<Batch>(blankBatch),
     [loading, setLoading] = useState(true),
-    [message, setMessage] = useState("Données privées · stockage local"),
+    [message, setMessage] = useState(() => t("shell.privateData")),
     [sites, setSites] = useState<Site[]>([
       {
         id: "SITE-01",
@@ -895,7 +1022,20 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [activeSiteId, setActiveSiteId] = useState(() =>
       userLimitedToSites(user) ? user.siteIds![0] : "ALL",
     ),
-    [editing, setEditing] = useState<Employee | null>(null),
+    // "month": the month's variables (Préparer la paie); "fiche": identity and
+    // contract (Collaborateurs).
+    // focus: form field opened from the notifications centre (« Compléter »).
+    [editing, setEditing] = useState<{ value: Employee; mode: EmployeeDialogMode; focus?: string } | null>(null),
+    // Collaborateurs: master records, whatever the month (null = not loaded).
+    [directory, setDirectory] = useState<Employee[] | null>(null),
+    [directoryLoading, setDirectoryLoading] = useState(false),
+    [addingToPeriod, setAddingToPeriod] = useState(false),
+    // Solde de tout compte to open prefilled in Documents RH (leaver of the month).
+    [stcPrefill, setStcPrefill] = useState<{ employeeId: string; nonce: number } | null>(null),
+    // Last collaborateur taken out of the month (« Réintégrer » banner).
+    [lastRemoved, setLastRemoved] = useState<{ employee: Employee; period: string } | null>(null),
+    // Fiche collaborateur opened from the list of this route (null = the list).
+    [employeeFile, setEmployeeFile] = useState<{ employee: Employee; route: Route; scrollTop: number; opener: HTMLElement | null } | null>(null),
     [periodDialog, setPeriodDialog] = useState(false),
     [refresh, setRefresh] = useState(0);
   const period = periods.find((item) => item.period === activePeriod),
@@ -923,6 +1063,104 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   }
   // Anonymous page counts (dropped unless usage statistics are on).
   useEffect(() => trackFeature(`page:${route}`), [route]);
+  // Legal tooltips quote the rules of the selected month's year.
+  useEffect(() => setLegalPeriod(activePeriod), [activePeriod]);
+  useEffect(() => {
+    const idle = (window as { requestIdleCallback?: (fn: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+    const start = () => void prefetchPages().catch(() => undefined);
+    const handle = idle ? idle(start, { timeout: 1500 }) : window.setTimeout(start, 1500);
+    return () => (idle ? (window as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(handle) : window.clearTimeout(handle));
+  }, []);
+  // A page change starts at the top instead of keeping the previous page's scroll.
+  useEffect(() => {
+    scrollMainTo(0);
+    setEmployeeFile((current) => (current && current.route !== route ? null : current));
+  }, [route]);
+  // Page changes are transitions: the current page stays on screen until a
+  // lazy page is ready, instead of flashing a loading panel of another size.
+  const goTo = useCallback((next: Route) => startTransition(() => setRoute(next)), []);
+  // « Compléter » in the notifications centre: open the record and its field.
+  async function completeNotice(target: NoticeTarget) {
+    if (target.scope === "employee") {
+      const page = isNative ? ((await ListEmployees("", target.entityId, 5)) as unknown as { items: Employee[] }) : { items: [] };
+      const found = page.items.find((item) => item.id === target.entityId);
+      if (!found) return setMessage(t("app.salarieIntrouvable", { entityId: target.entityId }));
+      goTo("employees");
+      setEditing({ mode: "fiche", value: found, focus: target.field });
+    } else if (target.scope === "company") {
+      goTo("settings");
+      focusFieldWhenReady(target.field);
+    } else if (target.scope === "system") {
+      goTo("settings");
+      sendNoticeTarget(target);
+    } else if (target.scope === "site") {
+      goTo("sites");
+      sendNoticeTarget(target);
+    } else {
+      setActivePeriod(target.entityId);
+      goTo(target.field === "attendance" ? "attendance" : "payroll");
+    }
+  }
+  const fileOpen = employeeFile !== null && employeeFile.route === route;
+  useEffect(() => {
+    if (fileOpen) scrollMainTo(0);
+  }, [fileOpen]);
+  function openEmployeeFile(employee: Employee) {
+    const main = document.querySelector(".app-main");
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // A transition keeps the list on screen until the (prefetched) file renders.
+    startTransition(() => setEmployeeFile({ employee, route, scrollTop: main?.scrollTop ?? 0, opener }));
+  }
+  /** « Nouveau collaborateur » (Collaborateurs page and command palette). */
+  function createEmployee() {
+    setEditing({
+      mode: "fiche",
+      value: {
+        id: nextEmployeeID([...(directory ?? []), ...employees]),
+        firstName: "",
+        lastName: "",
+        cin: "",
+        cnss: "",
+        rib: "",
+        daysWorked: 26,
+        dependants: 0,
+        grossCentimes: 600000,
+        exemptCentimes: 0,
+        advanceCentimes: 0,
+        siteId: activeSiteId === "ALL" ? undefined : activeSiteId,
+      },
+    });
+  }
+  /** Opens the fiche of an employee by matricule (command palette, recents). */
+  async function openEmployeeById(id: string) {
+    try {
+      const found = isNative
+        ? ((await ListEmployees("", id, 5)) as unknown as { items: Employee[] }).items.find((item) => item.id === id)
+        : [...(directory ?? []), ...employees, ...demoEmployees].find((item) => item.id === id);
+      if (!found) return setMessage(`Salarié ${id} introuvable.`);
+      // Route and fiche change together: the file belongs to the route it opened on.
+      // Only the employees / payroll pages render a fiche.
+      const target = (["employees", "payroll", "cnss", "exports"] as Route[]).find(hasModuleAccess);
+      if (!target) return setMessage(`Fiche de ${found.firstName} ${found.lastName} : accès restreint au module Collaborateurs.`);
+      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      startTransition(() => {
+        setRoute(target);
+        setEmployeeFile({ employee: found, route: target, scrollTop: 0, opener });
+      });
+    } catch (error) {
+      setMessage(friendlyError(error));
+    }
+  }
+  function closeEmployeeFile() {
+    const scrollTop = employeeFile?.scrollTop ?? 0;
+    const opener = employeeFile?.opener;
+    setEmployeeFile(null);
+    // Back to the list exactly where it was, focus on the name that opened it.
+    requestAnimationFrame(() => {
+      scrollMainTo(scrollTop);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    });
+  }
   useEffect(() => {
     loadPeriods()
       .catch((error) => setMessage(friendlyError(error)))
@@ -973,43 +1211,186 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       cancelled = true;
     };
   }, [activePeriod, refresh]);
-  async function saveEmployee(employee: Employee) {
-    if (!activePeriod || !canEdit) {
-      const reason =
-        "Sélectionnez une période brouillon avant d’ajouter un salarié.";
+  async function reloadDirectory() {
+    setDirectoryLoading(true);
+    try {
+      setDirectory(await loadAllEmployees());
+    } catch (error) {
+      setMessage(friendlyError(error));
+    } finally {
+      setDirectoryLoading(false);
+    }
+  }
+  // Collaborateurs lists the fiches (master records), loaded on first visit.
+  useEffect(() => {
+    if (route === "employees" && directory === null) void reloadDirectory();
+  }, [route, directory]);
+  /**
+   * Saves from the month (variables) or from Collaborateurs (fiche). A fiche
+   * already in the draft month, or a new one while a month is in draft, is
+   * saved with the month (the new hire is paid this month); otherwise only the
+   * fiche changes.
+   */
+  async function saveEmployee(employee: Employee, mode: EmployeeDialogMode, created = false) {
+    const inMonth = !created && employees.some((item) => item.id === employee.id);
+    const isNew = created || (!inMonth && !(directory ?? []).some((item) => item.id === employee.id));
+    const toMonth = Boolean(activePeriod && canEdit && (mode === "month" || inMonth || isNew));
+    if (mode === "month" && !toMonth) {
+      const reason = "Sélectionnez une période brouillon avant de saisir les variables du mois.";
       setMessage(reason);
       throw new Error(reason);
     }
     try {
-      const alreadyExists = employees.some((item) => item.id === employee.id);
-      const updatedEmployees = alreadyExists
-        ? employees.map((item) => (item.id === employee.id ? employee : item))
-        : [...employees, employee];
-      if (isNative) await SavePeriodEmployee(activePeriod, employee as never);
-      setEmployees(updatedEmployees);
       if (isNative) {
-        await loadPeriods(activePeriod);
-        setRefresh((value) => value + 1);
-      } else {
-        setBatch(localCalc(updatedEmployees));
-        if (!alreadyExists) {
-          setPeriods((current) =>
-            current.map((item) =>
-              item.period === activePeriod
-                ? { ...item, employeeCount: item.employeeCount + 1 }
-                : item,
-            ),
-          );
+        // A creation never overwrites: the server numbers an empty matricule
+        // (Paramètres › Numérotation) and refuses one already attributed.
+        if (created) employee = { ...employee, ...((await CreateEmployee(employee as never)) as unknown as Employee) };
+        if (toMonth) {
+          try {
+            await SavePeriodEmployee(activePeriod, employee as never);
+          } catch (monthError) {
+            if (!created) throw monthError;
+            // The fiche exists now: retrying the creation would be refused.
+            void reloadDirectory();
+            setEditing(null);
+            setMessage(t("app.creeeMatriculeNonAjouteeA", { firstName: employee.firstName, lastName: employee.lastName, id: employee.id, activePeriod, monthError: friendlyError(monthError) }));
+            return;
+          }
+        } else if (!created) await SaveEmployee(employee as never);
+        resetSuggestionCache();
+        notifyDataChanged(); // the bell re-checks (a fixed field clears its notice)
+      }
+      if (toMonth) {
+        const updatedEmployees = inMonth
+          ? employees.map((item) => (item.id === employee.id ? employee : item))
+          : [...employees, employee];
+        setEmployees(updatedEmployees);
+        if (isNative) {
+          await loadPeriods(activePeriod);
+          setRefresh((value) => value + 1);
+        } else {
+          setBatch(localCalc(updatedEmployees));
+          if (!inMonth) {
+            setPeriods((current) =>
+              current.map((item) =>
+                item.period === activePeriod
+                  ? { ...item, employeeCount: item.employeeCount + 1 }
+                  : item,
+              ),
+            );
+          }
         }
       }
+      if (directory !== null) {
+        if (isNative) void reloadDirectory();
+        else
+          setDirectory((current) =>
+            (current ?? []).some((item) => item.id === employee.id)
+              ? (current ?? []).map((item) => (item.id === employee.id ? employee : item))
+              : [...(current ?? []), employee],
+          );
+      }
+      const name = `${employee.firstName} ${employee.lastName}${created ? ` (matricule ${employee.id})` : ""}`;
       setMessage(
-        `${employee.firstName} ${employee.lastName} enregistré·e dans ${activePeriod}`,
+        mode === "month"
+          ? t("app.variablesDeEnregistreesDans", { name, activePeriod })
+          : toMonth && isNew
+            ? t("app.creeeEtAjouteeALa", { name, activePeriod })
+            : toMonth
+              ? t("app.ficheDeEnregistreePaieRecalculee", { name, activePeriod })
+              : t("app.ficheDeEnregistree", { name }),
       );
       setEditing(null);
     } catch (error) {
       const reason = friendlyError(error);
       setMessage(reason);
       throw new Error(reason);
+    }
+  }
+  async function addToPeriod(ids: string[]) {
+    if (!activePeriod || !canEdit) throw new Error("Choisissez un mois en brouillon.");
+    let added = ids.length;
+    if (isNative) {
+      added = await AddEmployeesToPeriod(activePeriod, ids);
+      await loadPeriods(activePeriod);
+      setRefresh((value) => value + 1);
+    } else {
+      const picked = (directory ?? (await loadAllEmployees())).filter(
+        (item) => ids.includes(item.id) && !employees.some((e) => e.id === item.id),
+      );
+      const updated = [...employees, ...picked];
+      added = picked.length;
+      setEmployees(updated);
+      setBatch(localCalc(updated));
+      setPeriods((current) =>
+        current.map((item) => (item.period === activePeriod ? { ...item, employeeCount: item.employeeCount + added } : item)),
+      );
+    }
+    setMessage(t("app.collaborateurSAjouteSA", { added, activePeriod }));
+    return added;
+  }
+  /** « Retirer de ce mois »: confirmed; « Réintégrer » is the picker (or the toast action). */
+  async function removeFromPeriod(employee: Employee) {
+    if (!activePeriod || !canEdit) return;
+    const name = `${employee.firstName} ${employee.lastName}`.trim();
+    if (!confirm(t("roster.removeConfirm", { name, period: activePeriod }))) return;
+    try {
+      if (isNative) {
+        await RemoveEmployeeFromPeriod(activePeriod, employee.id);
+        await loadPeriods(activePeriod);
+        setRefresh((value) => value + 1);
+      } else {
+        const updated = employees.filter((item) => item.id !== employee.id);
+        setEmployees(updated);
+        setBatch(localCalc(updated));
+      }
+      setMessage(t("roster.removed", { name, period: activePeriod }));
+      setLastRemoved({ employee, period: activePeriod });
+    } catch (error) {
+      setMessage(friendlyError(error));
+    }
+  }
+  async function reintegrate() {
+    if (!lastRemoved) return;
+    const { employee, period: month } = lastRemoved;
+    setLastRemoved(null);
+    try {
+      if (month === activePeriod) await addToPeriod([employee.id]);
+    } catch (error) {
+      setMessage(friendlyError(error));
+    }
+  }
+  function prepareSTC(employee: Employee) {
+    setStcPrefill({ employeeId: employee.id, nonce: Date.now() });
+    goTo("hrdocs");
+  }
+  async function exportEmployees() {
+    if (!isNative) return;
+    try {
+      const count = await ExportEmployeesCSV();
+      setMessage(t("emp.exported", { count }));
+    } catch (error) {
+      if (!/annul/i.test(String(error))) setMessage(friendlyError(error));
+    }
+  }
+  async function importEmployees() {
+    try {
+      if (!isNative) {
+        setMessage(t("app.importCsvDisponibleDansLapplication"));
+        return;
+      }
+      const result = canEdit && activePeriod ? await ImportEmployeesCSVToPeriod(activePeriod) : await ImportEmployeesCSV();
+      setMessage(
+        t("app.collaborateurSImporteSRejet", { imported: result.imported.toLocaleString("fr"), rejected: result.rejected }) +
+          (canEdit && activePeriod ? t("app.ajoutesALaPaie", { activePeriod }) : ""),
+      );
+      setRefresh((value) => value + 1);
+      await loadPeriods(activePeriod);
+      void reloadDirectory();
+    } catch (error) {
+      const reason = friendlyError(error);
+      // Cancellation is detected on the server text (French), not the translation.
+      if (!/annul/i.test(String(error))) setMessage(reason);
     }
   }
   async function createPeriod(value: string, copyFrom: string) {
@@ -1019,8 +1400,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       setPeriodDialog(false);
       setMessage(
         copyFrom
-          ? `Paie ${value} créée à partir de ${copyFrom}`
-          : `Paie ${value} créée`,
+          ? t("toast.periodCreatedFrom", { period: value, from: copyFrom })
+          : t("toast.periodCreated", { period: value }),
       );
     } catch (error) {
       setMessage(friendlyError(error));
@@ -1031,7 +1412,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     try {
       if (isNative) await ClosePeriod(period.period);
       await loadPeriods(period.period);
-      setMessage(`Paie ${period.period} clôturée`);
+      setMessage(t("toast.periodClosed", { period: period.period }));
     } catch (error) {
       setMessage(friendlyError(error));
     }
@@ -1041,7 +1422,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     try {
       if (isNative) await ReopenPeriod(period.period);
       await loadPeriods(period.period);
-      setMessage(`Paie ${period.period} rouverte`);
+      setMessage(t("toast.periodReopened", { period: period.period }));
     } catch (error) {
       setMessage(friendlyError(error));
     }
@@ -1049,14 +1430,14 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   async function removePeriod() {
     if (
       !period ||
-      !confirm(`Supprimer définitivement la paie ${period.period} ?`)
+      !confirm(t("confirm.deletePeriod", { period: period.period }))
     )
       return;
     try {
       if (isNative) await DeletePeriod(period.period);
       setActivePeriod("");
       await loadPeriods();
-      setMessage(`Paie ${period.period} supprimée`);
+      setMessage(t("toast.periodDeleted", { period: period.period }));
     } catch (error) {
       setMessage(friendlyError(error));
     }
@@ -1066,41 +1447,41 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     items: [Route, string, string][];
   }[] = [
     {
-      label: "DOCUMENTS",
+      label: t("nav.section.documents"),
       items: [
-        ["signature", "Signer un document", "pen"],
-        ["hrdocs", "Documents RH", "pen"],
+        ["signature", t("nav.signature"), "pen"],
+        ["hrdocs", t("nav.hrdocs"), "pen"],
       ],
     },
     {
-      label: "PILOTAGE",
+      label: t("nav.section.steering"),
       items: [
-        ["overview", "Vue d’ensemble", "grid"],
-        ["employees", "Collaborateurs", "users"],
-        ["payroll", "Préparer la paie", "calc"],
-        ["periods", "Mois & clôtures", "calendar"],
+        ["overview", t("nav.overview"), "grid"],
+        ["employees", t("nav.employees"), "users"],
+        ["payroll", t("nav.payroll"), "calc"],
+        ["periods", t("nav.periods"), "calendar"],
       ],
     },
     {
-      label: "CONFORMITÉ & SORTIES",
+      label: t("nav.section.compliance"),
       items: [
-        ["cnss", "Déclaration CNSS", "shield"],
-        ["exports", "Exports bancaires", "send"],
+        ["cnss", t("nav.cnss"), "shield"],
+        ["exports", t("nav.exports"), "send"],
       ],
     },
     {
-      label: "ATELIER",
+      label: t("nav.section.workshop"),
       items: [
-        ["attendance", "Journal de pointage", "clock"],
-        ["devices", "Pointeuses ZKTeco", "device"],
+        ["attendance", t("nav.attendance"), "clock"],
+        ["devices", t("nav.devices"), "device"],
       ],
     },
   ];
   if (user.role === "admin") {
-    navSections[3].items.push(["sites", "Multi-Sites & Synchro", "database"]);
-    navSections[3].items.push(["access", "Accès & utilisateurs", "key"]);
+    navSections[3].items.push(["sites", t("nav.sites"), "database"]);
+    navSections[3].items.push(["access", t("nav.access"), "key"]);
   }
-  navSections[3].items.push(["settings", "Paramètres société", "key"]);
+  navSections[3].items.push(["settings", t("nav.settings"), "key"]);
   const hasModuleAccess = (mod: Route) => userHasModule(user, mod);
   const visibleSections = navSections
     .map((s) => ({ ...s, items: s.items.filter(([v]) => hasModuleAccess(v)) }))
@@ -1113,6 +1494,14 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         : employees.filter((e) => (e.siteId || "SITE-01") === activeSiteId),
     [employees, activeSiteId],
   );
+  const visibleDirectory = useMemo(
+    () =>
+      activeSiteId === "ALL"
+        ? (directory ?? [])
+        : (directory ?? []).filter((e) => (e.siteId || "SITE-01") === activeSiteId),
+    [directory, activeSiteId],
+  );
+  const rosterIds = useMemo(() => new Set(employees.map((e) => e.id)), [employees]);
   const firstAllowedRoute = nav[0]?.[0];
   const routeAllowed = nav.some((item) => item[0] === route);
   useEffect(() => {
@@ -1126,7 +1515,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     <div className="app-shell">
       <aside className="sidebar">
         <Brand light />
-        <nav aria-label="Navigation principale" data-tour="nav">
+        <nav aria-label={t("nav.aria")} data-tour="nav">
           {visibleSections.map((section) => (
             <section key={section.label}>
               <small>{section.label}</small>
@@ -1134,7 +1523,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <button
                   key={value}
                   className={route === value ? "active" : ""}
-                  onClick={() => setRoute(value)}
+                  onClick={() => goTo(value)}
                 >
                   <span className="nav-code">
                     {String(
@@ -1152,12 +1541,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="local-pill">
             <Icon name="lock" />
             <span>
-              <strong>Coffre de paie local</strong>
-              <small>PostgreSQL · cet appareil</small>
+              <strong>{t("shell.localVault")}</strong>
+              <small>{t("shell.localVaultDetail")}</small>
             </span>
-            <em>LOCAL</em>
+            <em>{t("shell.localBadge")}</em>
           </div>
-          <button className="account" onClick={onLogout}>
+          <button className="account" onClick={onLogout} title={t("shell.logout")}>
             <b>{initials(user.displayName)}</b>
             <span>
               <strong>{user.displayName}</strong>
@@ -1172,23 +1561,23 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="workspace-title">
             <span>RX/{String(activeIndex).padStart(2, "0")}</span>
             <strong>{activeLabel}</strong>
-            <small>Gestion de paie marocaine</small>
+            <small>{t("shell.tagline")}</small>
           </div>
           <div className="top-actions">
             <span className="save-status">
               <Icon name="check" size={12} />
-              <span className="save-status-text">Enregistré</span>
+              <span className="save-status-text">{t("shell.saved")}</span>
             </span>
             {sites.length > 0 && (
               <div className={`site-select${activeSiteId === "ALL" ? " all" : ""}`} style={siteStyle(siteColorOf(sites, activeSiteId))}>
               <SelectField
-                label="Site actif"
+                label={t("shell.activeSite")}
                 value={activeSiteId}
                 set={setActiveSiteId}
                 compact
                 required={false}
               >
-                <option value="ALL">Tous les sites ({sites.length})</option>
+                <option value="ALL">{t("shell.allSites", { count: sites.length })}</option>
                 {sites.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
                 ))}
@@ -1197,21 +1586,41 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             )}
             <div className="tour-anchor" data-tour="period-select">
             <SelectField
-              label="Période active"
+              label={t("shell.activePeriod")}
               value={activePeriod}
               set={setActivePeriod}
               compact
               required={false}
             >
-              <option value="">Choisir une période</option>
+              <option value="">{t("shell.choosePeriod")}</option>
               {periods.map((item) => (
                 <option key={item.period} value={item.period}>
                   {item.period} ·{" "}
-                  {item.status === "closed" ? "Clôturée" : "Brouillon"}
+                  {item.status === "closed" ? t("common.closed") : t("common.draft")}
                 </option>
               ))}
             </SelectField>
             </div>
+            <CommandPaletteHost
+              username={user.username}
+              siteId={activeSiteId}
+              isAdmin={user.role === "admin"}
+              pages={nav.map(([value, label]) => ({ route: value, label }))}
+              periods={periods}
+              activePeriod={activePeriod}
+              sites={userLimitedToSites(user) ? sites.filter((site) => user.siteIds!.includes(site.id)) : sites}
+              searchEmployees={searchEmployeesForPalette}
+              openEmployee={(id) => void openEmployeeById(id)}
+              newEmployee={() => {
+                goTo("employees");
+                createEmployee();
+              }}
+              newPeriod={() => setPeriodDialog(true)}
+              selectPeriod={setActivePeriod}
+              selectSite={setActiveSiteId}
+              goTo={(next) => goTo(next as Route)}
+            />
+            <NotificationBell activeSiteId={activeSiteId} onComplete={(target) => void completeNotice(target)} />
             <GuideButton />
             <button
               className="button primary"
@@ -1219,7 +1628,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               onClick={() => setPeriodDialog(true)}
             >
               <Icon name="plus" />
-              Nouveau mois
+              {t("shell.newMonth")}
             </button>
           </div>
         </header>
@@ -1238,7 +1647,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               fallback={
                 <div className="panel loading">
                   <span className="spinner" />
-                  Ouverture de l'atelier de signature…
+                  {t("shell.openingSignature")}
                 </div>
               }
             >
@@ -1255,16 +1664,16 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               notify={setMessage}
             />
           ) : route === "overview" || route === "settings" || route === "hrdocs" ? (
-            <Suspense fallback={<div className="panel loading"><span className="spinner" />Chargement…</div>}>
+            <Suspense fallback={<div className="panel loading"><span className="spinner" />{t("common.loading")}</div>}>
               {route === "overview" ? (
                 <>
                   {user.role === "admin" && <SetupChecklistPanel placement="overview" />}
-                  <DashboardScreen navigate={setRoute} sites={sites} />
+                  <DashboardScreen navigate={goTo} sites={sites} />
                 </>
               ) : route === "settings" ? (
                 <CompanySettingsPage isAdmin={user.role === "admin"} notify={setMessage} />
               ) : (
-                <HRDocumentsPage employees={visibleEmployees} notify={setMessage} />
+                <HRDocumentsPage employees={visibleEmployees} notify={setMessage} stcPrefill={stcPrefill} />
               )}
             </Suspense>
           ) : route === "access" ? (
@@ -1283,6 +1692,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               activePeriod={activePeriod}
               isAdmin={user.role === "admin"}
               notify={setMessage}
+              onPayrollChanged={() => {
+                // Navette days applied to the month: the roster must not stay stale.
+                setRefresh((value) => value + 1);
+                loadPeriods(activePeriod).catch((error) => setMessage(friendlyError(error)));
+              }}
             />
           ) : route === "periods" ? (
             <PeriodsPage
@@ -1294,29 +1708,100 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               remove={removePeriod}
             />
           ) : (
-            <PayrollPage
-              sites={sites}
-              route={route}
-              period={period}
-              employees={employees}
-              batch={batch}
-              canEdit={Boolean(canEdit)}
-              edit={setEditing}
-              close={close}
-              reopen={reopen}
-              notify={setMessage}
-              imported={() => {
-                setRefresh((value) => value + 1);
-                loadPeriods(activePeriod).catch((error) =>
-                  setMessage(friendlyError(error)),
-                );
-              }}
-            />
+            <>
+              {fileOpen && employeeFile && (
+                <Suspense fallback={<div className="panel loading employee-file-loading"><span className="spinner" />{t("app.ouvertureDeLaFiche")}</div>}>
+                  <EmployeeFilePage
+                    employee={employeeFile.employee}
+                    siteName={(siteId) => {
+                      const site = sites.find((item) => item.id === (siteId || "SITE-01"));
+                      return site ? `${site.name} (${site.id})` : siteId || "SITE-01";
+                    }}
+                    onBack={closeEmployeeFile}
+                    notify={setMessage}
+                  />
+                </Suspense>
+              )}
+              {/* The list stays mounted (search, scroll) while a file is open. */}
+              <div className="page-keep" hidden={fileOpen}>
+                {route === "employees" ? (
+                  <>
+                    <div className="page-title">
+                      <div>
+                        <span className="eyebrow">{t("app.referentielDuPersonnel")}</span>
+                        <h1>{t("nav.employees")}</h1>
+                        <p>{t("app.employeesLead")}</p>
+                      </div>
+                      <div aria-hidden="true" />
+                    </div>
+                    <EmployeesDirectory
+                      employees={visibleDirectory}
+                      loading={directoryLoading}
+                      rosterIds={rosterIds}
+                      period={activePeriod}
+                      sites={sites}
+                      canEdit
+                      onCreate={createEmployee}
+                      onImport={() => void importEmployees()}
+                      onExport={isNative ? () => void exportEmployees() : undefined}
+                      onEdit={(employee) =>
+                        // In the draft month, edit the month's row so its values are kept.
+                        setEditing({ mode: "fiche", value: (canEdit && employees.find((e) => e.id === employee.id)) || employee })
+                      }
+                      onOpen={openEmployeeFile}
+                    />
+                  </>
+                ) : (
+                <>
+                {(route === "payroll" || route === "exports" || route === "cnss") && (
+                  <BlockingNoticesBanner
+                    key={`${route}-${activeSiteId}-${refresh}`}
+                    siteId={activeSiteId}
+                    action={route === "payroll" ? t("app.leCalculDeLaPaie") : route === "cnss" ? t("app.laDeclarationCnss") : t("app.lesExports")}
+                  />
+                )}
+                {route === "payroll" && lastRemoved && lastRemoved.period === activePeriod && (
+                  <div className="banner" role="status" data-testid="reintegrate-banner">
+                    <div>
+                      <strong>
+                        {t("roster.removed", {
+                          name: `${lastRemoved.employee.firstName} ${lastRemoved.employee.lastName}`.trim(),
+                          period: lastRemoved.period,
+                        })}
+                      </strong>
+                    </div>
+                    <button type="button" className="button secondary small" onClick={() => void reintegrate()}>
+                      {t("roster.reintegrate")}
+                    </button>
+                  </div>
+                )}
+                <PayrollPage
+                  sites={sites}
+                  activeSiteId={activeSiteId}
+                  route={route}
+                  period={period}
+                  employees={employees}
+                  batch={batch}
+                  canEdit={Boolean(canEdit)}
+                  edit={(value) => setEditing({ value, mode: "month" })}
+                  open={openEmployeeFile}
+                  close={close}
+                  reopen={reopen}
+                  notify={setMessage}
+                  addEmployees={() => setAddingToPeriod(true)}
+                  navigate={goTo}
+                  removeEmployee={(value) => void removeFromPeriod(value)}
+                  prepareSTC={prepareSTC}
+                />
+                </>
+                )}
+              </div>
+            </>
           )}
           <footer className="statusbar">
             <span>
               <Icon name="database" size={14} />
-              PostgreSQL · pagination bornée · calcul Go
+              {t("app.postgresqlPaginationBorneeCalculGo")}
             </span>
             <strong>{message}</strong>
           </footer>
@@ -1324,12 +1809,40 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       </main>
       {editing && (
         <EmployeeDialog
-          value={editing}
+          value={editing.value}
+          mode={editing.mode}
+          focus={editing.focus}
+          period={activePeriod}
           sites={sites}
           close={() => setEditing(null)}
-          save={saveEmployee}
+          save={(value, created) => saveEmployee(value, editing.mode, created)}
+          openFiche={
+            editing.mode === "month"
+              ? () => {
+                  const value = editing.value;
+                  setEditing(null);
+                  goTo("employees");
+                  setEditing({ mode: "fiche", value });
+                }
+              : undefined
+          }
         />
       )}{" "}
+      {addingToPeriod && period && (
+        <AddToPeriodDialog
+          period={period.period}
+          load={loadAllEmployees}
+          rosterIds={rosterIds}
+          sites={sites}
+          initialSiteId={activeSiteId}
+          add={addToPeriod}
+          close={() => setAddingToPeriod(false)}
+          goToEmployees={() => {
+            setAddingToPeriod(false);
+            goTo("employees");
+          }}
+        />
+      )}
       {periodDialog && (
         <PeriodDialog
           periods={periods}
@@ -1348,13 +1861,29 @@ export function PayrollEmployeeTable({
   canEdit,
   onPayslip,
   onEdit,
+  onOpen,
   sites,
+  status,
+  period,
+  onRemove,
+  onSTC,
 }: {
   rows: Row[];
   canEdit: boolean;
   onPayslip: (row: Row) => void;
+  /** Opens the month's variables of the row. */
   onEdit: (employee: Employee) => void;
+  /** AAAA-MM of the month shown (exit badge of the leavers of this month). */
+  period?: string;
+  /** « Retirer de ce mois » (draft month only). */
+  onRemove?: (employee: Employee) => void;
+  /** Opens the solde de tout compte prefilled for a leaver of this month. */
+  onSTC?: (employee: Employee) => void;
+  /** Opens the fiche collaborateur (history) when set. */
+  onOpen?: (employee: Employee) => void;
   sites?: Site[];
+  /** State of a row after « Contrôler » (default: not checked yet). */
+  status?: (employeeId: string) => "unchecked" | "ok" | "issue" | "closed";
 }) {
   return (
     <VirtualTable
@@ -1366,13 +1895,18 @@ export function PayrollEmployeeTable({
       head={
         <thead>
           <tr>
-            <th>COLLABORATEUR</th>
-            <th className="num">JOURS</th>
-            <th className="num">BRUT</th>
-            <th className="num">RETENUES</th>
-            <th className="num">NET</th>
-            <th>ÉTAT</th>
-            <th><span className="visually-hidden">Actions</span></th>
+            <th>{t("app.collaborateur")}</th>
+            <th className="num">{t("app.col.days")}</th>
+            <th className="num">{t("app.col.gross")}</th>
+            <th className="num">
+              {t("app.retenues")}
+              <LegalTip rule="cnss" />
+              <LegalTip rule="amo" />
+              <LegalTip rule="irScale" />
+            </th>
+            <th className="num">{t("app.col.net")}</th>
+            <th>{t("app.etat")}</th>
+            <th><span className="visually-hidden">{t("app.actions")}</span></th>
           </tr>
         </thead>
       }
@@ -1388,12 +1922,28 @@ export function PayrollEmployeeTable({
                   )}
                 </b>
                 <span>
-                  <strong>
-                    {row.employee.firstName} {row.employee.lastName}
-                  </strong>
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      className="person-open"
+                      onClick={() => onOpen(row.employee)}
+                      title={t("app.ouvrirLaFicheEtLhistorique")}
+                    >
+                      <strong>
+                        {row.employee.firstName} {row.employee.lastName}
+                      </strong>
+                    </button>
+                  ) : (
+                    <strong>
+                      {row.employee.firstName} {row.employee.lastName}
+                    </strong>
+                  )}
                   <small>
-                    {row.employee.id} · CNSS {row.employee.cnss}
+                    <bdi>{row.employee.id}</bdi> {t("app.cnss")} <bdi>{row.employee.cnss}</bdi>
                     {sites && sites.length > 1 && <> · <SiteChip sites={sites} siteId={row.employee.siteId} /></>}
+                    {period && exitMonth(row.employee) === period && (
+                      <> · <em className="badge warning" data-testid="exit-badge">{t("roster.exitBadge", { date: formatDisplayDate(row.employee.exitDate ?? "") })}</em></>
+                    )}
                   </small>
                 </span>
               </div>
@@ -1413,25 +1963,50 @@ export function PayrollEmployeeTable({
               <strong>{money(row.netPay)}</strong>
             </td>
             <td>
-              <em className="badge success">Prêt</em>
+              {(() => {
+                switch (status?.(row.employee.id) ?? "unchecked") {
+                  case "closed":
+                    return <em className="badge neutral">{t("ef.closedBadge")}</em>;
+                  case "ok":
+                    return <em className="badge success">{t("app.controle")}</em>;
+                  case "issue":
+                    return <em className="badge warning">{t("app.aCorriger")}</em>;
+                  default:
+                    return <em className="badge neutral">{t("app.aControler")}</em>;
+                }
+              })()}
             </td>
             <td>
               <div className="row-actions">
                 <button
                   className="button secondary small"
                   onClick={() => onPayslip(row)}
-                  title="Afficher et imprimer le bulletin de paie"
+                  title={t("app.afficherEtImprimerLeBulletin")}
                 >
-                  Bulletin
+                  {t("app.bulletin")}
                 </button>
                 <button
-                  className="icon-button"
+                  className="button secondary small"
                   disabled={!canEdit}
                   onClick={() => onEdit(row.employee)}
-                  title="Modifier la fiche"
+                  title={t("app.joursHeuresSupplementairesPrimesEt")}
                 >
-                  <Icon name="more" />
+                  {t("app.variables")}
                 </button>
+                {onSTC && period && exitMonth(row.employee) === period && (
+                  <button className="button secondary small" onClick={() => onSTC(row.employee)}>
+                    {t("roster.prepareStc")}
+                  </button>
+                )}
+                {onRemove && canEdit && (
+                  <button
+                    className="button secondary small"
+                    onClick={() => onRemove(row.employee)}
+                    title={t("roster.removeTitle")}
+                  >
+                    {t("roster.remove")}
+                  </button>
+                )}
               </div>
             </td>
           </tr>
@@ -1439,7 +2014,7 @@ export function PayrollEmployeeTable({
       }}
       after={
         rows.length === 0 && (
-          <div className="empty-table">Aucun salarié dans cette période.</div>
+          <div className="empty-table">{t("app.aucunSalarieDansCettePeriode")}</div>
         )
       }
     />
@@ -1453,25 +2028,43 @@ function PayrollPage({
   batch,
   canEdit,
   edit,
+  open,
   close,
   reopen,
   notify,
-  imported,
+  addEmployees,
+  navigate,
   sites,
+  activeSiteId,
+  removeEmployee,
+  prepareSTC,
 }: {
   sites?: Site[];
+  /** Site selector of the header ("ALL" = every site): scope of the exports. */
+  activeSiteId?: string;
+  /** « Retirer de ce mois » (confirmed, reversible with « Réintégrer »). */
+  removeEmployee?: (value: Employee) => void;
+  /** Opens the STC of a leaver of the month (Documents RH). */
+  prepareSTC?: (value: Employee) => void;
   route: Route;
   period?: Period;
   employees: Employee[];
   batch: Batch;
   canEdit: boolean;
   edit: (value: Employee) => void;
+  /** Opens the fiche collaborateur from the table. */
+  open?: (value: Employee) => void;
   close: () => void;
   reopen: () => void;
   notify: (value: string) => void;
-  imported: () => void;
+  /** Opens « Ajouter des collaborateurs » (existing fiches only). */
+  addEmployees?: () => void;
+  navigate?: (route: Route) => void;
 }) {
   const [search, setSearch] = useState(""),
+    // Result of « Contrôler » (null = not run since the last change).
+    [issues, setIssues] = useState<{ employeeId: string; field: string; message: string }[] | null>(null),
+    [confirmClose, setConfirmClose] = useState(false),
     [busy, setBusy] = useState(false),
     [format, setFormat] = useState("simt500"),
     [cnssResult, setCNSSResult] = useState<CNSSResult | null>(null),
@@ -1499,50 +2092,25 @@ function PayrollPage({
       ),
     [employees, period?.employeeCount, period?.status],
   );
-  function add() {
-    if (canEdit)
-      edit({
-        id: nextEmployeeID(employees),
-        firstName: "",
-        lastName: "",
-        cin: "",
-        cnss: "",
-        rib: "",
-        daysWorked: 26,
-        dependants: 0,
-        grossCentimes: 600000,
-        exemptCentimes: 0,
-        advanceCentimes: 0,
-      });
-  }
+  // A new roster or new values make the previous control result obsolete.
+  useEffect(() => {
+    setIssues(null);
+    setConfirmClose(false);
+  }, [employees]);
   async function validate() {
     setBusy(true);
     try {
-      const issues = isNative ? await ValidatePayroll(employees as never) : [];
+      const found = isNative
+        ? ((await ValidatePayroll(employees as never)) as { employeeId: string; field: string; message: string }[])
+        : employees.flatMap((employee) =>
+            validateEmployee(employee).map((issue) => ({ employeeId: employee.id, field: String(issue.field), message: issue.message })),
+          );
+      setIssues(found ?? []);
       notify(
-        issues.length
-          ? `${issues.length} anomalie(s) à corriger`
-          : `${employees.length} salariés contrôlés · aucune anomalie`,
+        found?.length
+          ? t("app.anomalieSACorrigerAvant", { foundCount: found.length })
+          : t("app.salariesControlesAucuneAnomalie", { employeesCount: employees.length }),
       );
-    } catch (error) {
-      notify(friendlyError(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function importCSV() {
-    if (!period || !canEdit) return;
-    setBusy(true);
-    try {
-      if (!isNative) {
-        notify("Import CSV mensuel disponible dans l’application bureau");
-        return;
-      }
-      const result = await ImportEmployeesCSVToPeriod(period.period);
-      notify(
-        `${result.imported.toLocaleString("fr")} salarié(s) importé(s) · ${result.rejected} rejet(s)`,
-      );
-      imported();
     } catch (error) {
       notify(friendlyError(error));
     } finally {
@@ -1555,10 +2123,10 @@ function PayrollPage({
       setCNSSIssue({
         code: "BDS-010",
         title: "Précontrôle bloquant",
-        detail: `Corrigez ${cnssReadiness.errors.length} anomalie(s) affichée(s) avant de choisir le préétabli.`,
+        detail: t("app.corrigezAnomalieSAfficheeS", { errorsCount: cnssReadiness.errors.length }),
         cancelled: false,
       });
-      notify("BDS bloqué · corrigez les anomalies affichées");
+      notify(t("app.bdsBloqueCorrigezLesAnomalies"));
       return;
     }
     setBusy(true);
@@ -1573,13 +2141,13 @@ function PayrollPage({
             "La sélection du préétabli et l’écriture du fichier sont disponibles dans l’application bureau.",
           cancelled: true,
         });
-        notify("Assistant e-BDS disponible dans l’application bureau");
+        notify(t("app.assistantEBdsDisponibleDans"));
         return;
       }
       const result = (await GenerateCNSSBDS(period.period)) as CNSSResult;
       setCNSSResult(result);
       notify(
-        `BDS généré · ${result.employeeCount} salariés · ${result.entrantCount} entrant(s)`,
+        t("app.bdsGenereSalariesEntrantS", { employeeCount: result.employeeCount, entrantCount: result.entrantCount }),
       );
     } catch (error) {
       const issue = describeCNSSError(error);
@@ -1589,21 +2157,21 @@ function PayrollPage({
       setBusy(false);
     }
   }
+  // Exports follow the site selector of the header (payroll-export.ts).
+  const scope = exportScope(employees, sites, activeSiteId);
+  // On « Exports bancaires » the tiles show the exported site, not the company.
+  const siteTiles = route === "exports" && scope.siteId !== "ALL" ? scopeTotals(batch.rows, scope.siteId) : null;
   async function exportCompany() {
     const fallback = { name: "Mon entreprise", affiliateCnss: "", rib: "", participant: "" };
     if (!isNative) return fallback;
-    const settings = await GetCompanySettings();
-    if (!settings.name || settings.rib.length !== 24)
-      throw new Error("Renseignez la raison sociale et le RIB (24 chiffres) dans Paramètres société.");
-    return {
-      name: settings.name,
-      affiliateCnss: settings.affiliateCnss,
-      rib: settings.rib,
-      participant: settings.participant || settings.rib.slice(0, 3),
-    };
+    return exportCompanyFor(await GetCompanySettings(), scope.site);
   }
   async function exportFile() {
     if (!period) return;
+    if (!scope.employees.length) {
+      notify(t("app.aucunSalarieAExporterPour", { scopeLabel: scope.label, period: period.period }));
+      return;
+    }
     setBusy(true);
     let company;
     try {
@@ -1616,21 +2184,22 @@ function PayrollPage({
     const input = {
       format,
       company,
-      employees,
+      employees: scope.employees,
       period: period.period,
       executionDate: `${period.period}-28`,
       batchNumber: 1,
     };
     try {
       if (!isNative) {
-        notify(`Aperçu ${format.toUpperCase()} prêt`);
+        notify(t("app.apercuPret", { format: format.toUpperCase() }));
         return;
       }
       const preview = await PreviewExport(input as never);
-      notify(`${preview.name} contrôlé · ${money(preview.totalCentimes)}`);
-      await SaveExport(input as never);
+      notify(t("app.controleLigneSChoisissezOu", { name: preview.name, scopeLabel: scope.label, recordCount: preview.recordCount, format: exportTotalLabel(format), totalCentimes: money(preview.totalCentimes) }));
+      const saved = await SaveExport(input as never);
+      notify(exportSavedMessage(format, scope.label, { name: preview.name, ...saved }));
     } catch (error) {
-      notify(friendlyError(error));
+      notify(isCancelledExport(error) ? t("app.exportAnnuleAucunFichierEnregistre") : friendlyError(error));
     } finally {
       setBusy(false);
     }
@@ -1640,19 +2209,20 @@ function PayrollPage({
     setBusy(true);
     try {
       if (!isNative) {
-        notify(`Export massif ${streamFormat.toUpperCase()} prêt pour ${period.period}`);
+        notify(t("app.exportMassifPretPour", { streamFormat: streamFormat.toUpperCase(), period: period.period }));
         return;
       }
-      const res = await SaveAllEmployeesExport({
+      const res = (await SaveAllEmployeesExport({
         format: streamFormat,
         company: await exportCompany(),
         period: period.period,
         executionDate: `${period.period}-28`,
         batchNumber: 1,
-      } as never);
-      notify(`Export massif terminé · ${(res as { recordCount?: number }).recordCount ?? ""} lignes`);
+        siteId: scope.siteId,
+      } as never)) as { recordCount?: number; totalCentimes?: number };
+      notify(t("app.exportMassifTermineLigneS", { scopeLabel: scope.label, recordCount: res.recordCount ?? 0, totalCentimes: money(res.totalCentimes ?? 0) }));
     } catch (error) {
-      notify(friendlyError(error));
+      notify(isCancelledExport(error) ? t("app.exportAnnuleAucunFichierEnregistre") : friendlyError(error));
     } finally {
       setBusy(false);
     }
@@ -1664,42 +2234,66 @@ function PayrollPage({
     <>
       <div className="page-title">
         <div>
-          <span className="eyebrow">PAIE MENSUELLE · {active}</span>
+          <span className="eyebrow">{t("app.monthlyPayEyebrow", { period: active })}</span>
           <h1>
             {route === "overview"
-              ? `Votre paie ${active} est prête à avancer.`
+              ? t("app.votrePaieEstPreteA", { active })
               : route === "employees"
-                ? "Collaborateurs"
+                ? t("nav.employees")
                 : route === "cnss"
-                  ? "Déclaration e-BDS"
+                  ? t("app.declarationEBds")
                   : route === "exports"
-                    ? "Exports bancaires"
-                    : "Préparer la paie"}
+                    ? t("nav.exports")
+                    : t("nav.payroll")}
           </h1>
           <p>
             {period.status === "closed"
-              ? "Cette période est clôturée. Rouvrez-la pour apporter une correction."
-              : "Les modifications sont enregistrées uniquement dans ce mois."}
+              ? t("app.cettePeriodeEstClotureeRouvrez")
+              : t("app.lesModificationsSontEnregistreesUniqueme")}
           </p>
         </div>
         <div data-tour="payroll-actions">
           {period.status === "closed" ? (
             <button className="button secondary" onClick={reopen}>
-              Rouvrir la période
+              {t("app.rouvrirLaPeriode")}
             </button>
-          ) : (
-            <>
-              <button
-                className="button secondary"
-                onClick={validate}
-                disabled={busy}
-              >
-                Contrôler
-              </button>
-              <button className="button primary" onClick={close}>
-                Clôturer le mois
-              </button>
-            </>
+          ) : route === "payroll" && (
+            // Contrôler and Clôturer belong to « Préparer la paie » only.
+            confirmClose ? (
+              <span className="close-confirm" role="group" aria-label={t("app.confirmerLaCloture")}>
+                <small>
+                  {issues?.length
+                    ? t("app.anomalieSNonCorrigeeS", { issuesCount: issues.length })
+                    : ""}
+                  {period.employeeCount} bulletin(s) figés · net {money(batch.netTotalCentimes)}
+                </small>
+                <button className="button secondary" onClick={() => setConfirmClose(false)}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    setConfirmClose(false);
+                    close();
+                  }}
+                >
+                  {t("app.confirmerLaCloture")}
+                </button>
+              </span>
+            ) : (
+              <>
+                <button
+                  className="button secondary"
+                  onClick={validate}
+                  disabled={busy}
+                >
+                  {t("app.controler")}
+                </button>
+                <button className="button primary" onClick={() => setConfirmClose(true)} disabled={!employees.length}>
+                  {t("app.cloturerLeMois")}
+                </button>
+              </>
+            )
           )}
         </div>
       </div>
@@ -1707,7 +2301,7 @@ function PayrollPage({
         <div className="banner brand">
           <Icon name="lock" />
           <div>
-            <strong>Période clôturée</strong>
+            <strong>{t("app.periodeCloturee")}</strong>
             <small>
               Les exports restent accessibles; toute modification exige une
               réouverture.
@@ -1717,27 +2311,28 @@ function PayrollPage({
       )}
       <div className="metrics" data-tour="payroll-metrics">
         <Metric
-          label="NET À PAYER"
-          value={money(batch.netTotalCentimes)}
-          detail="Virements du mois"
+          label={t("app.netAPayer")}
+          value={money(siteTiles?.netCentimes ?? batch.netTotalCentimes)}
+          detail={siteTiles ? `Virements · ${scope.label}` : t("app.virementsDuMois")}
           icon="send"
         />
         <Metric
-          label="MASSE SALARIALE"
-          value={money(batch.grossTotalCentimes)}
-          detail="Brut mensuel"
+          label={t("app.masseSalariale")}
+          value={money(siteTiles?.grossCentimes ?? batch.grossTotalCentimes)}
+          detail={siteTiles ? `Brut · ${scope.label}` : t("app.brutMensuel")}
           icon="calc"
         />
         <Metric
-          label="CHARGES EMPLOYEUR"
-          value={money(batch.employerChargesTotal)}
+          label={t("app.chargesEmployeur")}
+          value={money(siteTiles?.employerChargesCentimes ?? batch.employerChargesTotal)}
           detail="CNSS · AMO · AF · TFP"
+          rule="employerCharges"
           icon="shield"
         />
         <Metric
-          label="COLLABORATEURS"
-          value={String(period.employeeCount || employees.length)}
-          detail={`${employees.length} chargé(s) à l’écran`}
+          label={t("app.collaborateurs")}
+          value={String(siteTiles ? siteTiles.count : period.employeeCount || employees.length)}
+          detail={siteTiles ? t("app.auTotal", { scopeLabel: scope.label, employeesCount: employees.length }) : t("app.chargeSALecran", { employeesCount: employees.length })}
           icon="users"
         />
       </div>
@@ -1759,12 +2354,16 @@ function PayrollPage({
                 <Icon name="send" />
               </span>
               <div>
-                <h2>Remise bancaire & Bordereaux</h2>
-                <p>Choisissez le format confirmé par votre banque ou le bordereau de contrôle CNSS.</p>
-                <HelpTip topic="bankFormats" />
+                <h2>{t("app.remiseBancaireBordereaux")}</h2>
+                <p>{t("app.choisissezLeFormatConfirmePar")}</p>
+                <p className="export-scope" data-testid="export-scope">
+                  Périmètre : <strong>{scope.label}</strong> · {scope.employees.length} salarié(s)
+                  {scope.site?.rib ? t("app.ribDuSite2") : ""}
+                </p>
+                {ruleForExportFormat(format) && <LegalTip rule={ruleForExportFormat(format)!} />}
               </div>
             </div>
-            <div className="format-picker" role="group" aria-label="Format d’export">
+            <div className="format-picker" role="group" aria-label={t("app.formatDexport")}>
               {[
                 ["simt500", "SIMT 500", "TXT"],
                 ["csv", "CSV universel", "CSV"],
@@ -1791,26 +2390,26 @@ function PayrollPage({
                 onClick={exportFile}
                 disabled={busy}
               >
-                Contrôler et exporter
+                {t("app.controlerEtExporter")}
                 <Icon name="arrow" />
               </button>
               <button
                 className="button secondary"
                 onClick={() => exportStream(format === "simt500" ? "simt500" : "csv")}
                 disabled={busy}
-                title="Exporte toute la période en flux constant (ZIP à 99 999 opérations pour SIMT500)"
+                title={t("app.exporteTouteLaPeriodeEn")}
               >
-                Export massif ({format === "simt500" ? "SIMT500 ZIP" : "CSV streaming"})
+                Export massif ({format === "simt500" ? "SIMT500 ZIP" : t("app.csvStreaming")})
               </button>
               <button
                 className="button secondary"
                 disabled={busy || !period}
-                title="Cumuls annuels par salarié (base de la déclaration 9421)"
+                title={t("app.cumulsAnnuelsParSalarieBase")}
                 onClick={async () => {
                   if (!period || !isNative) return;
                   try {
                     const path = await SaveAnnualSummary(period.period.slice(0, 4));
-                    notify(`État annuel enregistré · ${path}`);
+                    notify(t("app.etatAnnuelEnregistre", { path }));
                   } catch (error) {
                     notify(friendlyError(error));
                   }
@@ -1822,16 +2421,22 @@ function PayrollPage({
                 className="button secondary"
                 onClick={() => setShowLivre((v) => !v)}
               >
-                {showLivre ? "Masquer le Livre de paie" : "Livre de paie (Art. 370)"}
+                {showLivre ? t("app.masquerLeLivreDePaie") : t("app.livreDePaieArt370")}
               </button>
               <PayslipExportActions period={active} notify={notify} disabled={!batch.rows.length} />
             </div>
+            {siteTiles && (
+              <p className="export-scope" data-testid="export-scope-note">
+                « Contrôler et exporter » et l’export massif suivent le site sélectionné ; le Livre de paie, les bulletins et
+                l’état annuel couvrent tous les sites autorisés.
+              </p>
+            )}
           </section>
           {showLivre && (
             <section className="panel table-panel livre-panel">
               <div className="panel-head">
                 <div>
-                  <h2>Livre de paie MENSUEL · {active}</h2>
+                  <h2>Livre de paie MENSUEL · {active}{siteTiles ? t("app.tousLesSites2") : ""}</h2>
                   <p>Ventilation par salarié et rubriques Sage 100 Paie & RH ({batch.rulesVersion}) · Édition en MAD.</p>
                 </div>
                 <div className="table-actions">
@@ -1842,19 +2447,19 @@ function PayrollPage({
                 <table className="livre-table">
                   <thead>
                     <tr>
-                      <th>RUBRIQUES</th>
+                      <th>{t("app.rubriques")}</th>
                       {batch.rows.map((r) => (
                         <th key={r.employee.id}>
                           <div>{r.employee.id}</div>
                           <small>{r.employee.lastName} {r.employee.firstName}</small>
                         </th>
                       ))}
-                      <th>Total</th>
+                      <th>{t("app.total")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
-                      <td>10 · Jours travaillés</td>
+                      <td>10 · Jours travaillés <LegalTip rule="daysWorked" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{r.employee.daysWorked.toFixed(2)}</td>)}
                       <td><strong>{batch.rows.reduce((s, r) => s + r.employee.daysWorked, 0).toFixed(2)}</strong></td>
                     </tr>
@@ -1864,32 +2469,32 @@ function PayrollPage({
                       <td><strong>{money(batch.rows.reduce((s, r) => s + r.employee.grossCentimes - r.employee.exemptCentimes, 0))}</strong></td>
                     </tr>
                     <tr>
-                      <td>5010 · Indemnité de Transport / Exonéré</td>
+                      <td>5010 · Indemnité de Transport / Exonéré <LegalTip rule="exempt" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employee.exemptCentimes)}</td>)}
                       <td><strong>{money(batch.rows.reduce((s, r) => s + r.employee.exemptCentimes, 0))}</strong></td>
                     </tr>
                     <tr className="subtotal">
-                      <td><strong>Total Brut</strong></td>
+                      <td><strong>{t("app.totalBrut")}</strong></td>
                       {batch.rows.map((r) => <td key={r.employee.id}><strong>{money(r.employee.grossCentimes)}</strong></td>)}
                       <td><strong>{money(batch.grossTotalCentimes)}</strong></td>
                     </tr>
                     <tr>
-                      <td>7010 · Cotisation CNSS (4,48%)</td>
+                      <td>7010 · Cotisation CNSS ({formatRate(ENGINE_RULES.cnss.employeeRateBp)}) <LegalTip rule="cnss" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employeeCnss)}</td>)}
                       <td><strong>{money(batch.rows.reduce((s, r) => s + r.employeeCnss, 0))}</strong></td>
                     </tr>
                     <tr>
-                      <td>7020 · Cotisation AMO (2,26%)</td>
+                      <td>7020 · Cotisation AMO ({formatRate(ENGINE_RULES.amo.employeeRateBp)}) <LegalTip rule="amo" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employeeAmo)}</td>)}
                       <td><strong>{money(batch.rows.reduce((s, r) => s + r.employeeAmo, 0))}</strong></td>
                     </tr>
                     <tr>
-                      <td>7950 · Frais Professionnels</td>
+                      <td>7950 · Frais Professionnels <LegalTip rule="professionalExpense" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.professionalExpense ?? 0)}</td>)}
                       <td><strong>{money(batch.rows.reduce((s, r) => s + (r.professionalExpense ?? 0), 0))}</strong></td>
                     </tr>
                     <tr>
-                      <td>8010 · Prélèvement IGR / IR Net</td>
+                      <td>8010 · Prélèvement IGR / IR Net <LegalTip rule="irScale" /> <LegalTip rule="family" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.incomeTax)}</td>)}
                       <td><strong>{money(batch.incomeTaxTotal)}</strong></td>
                     </tr>
@@ -1904,17 +2509,17 @@ function PayrollPage({
                       <td><strong>{money(batch.netTotalCentimes)}</strong></td>
                     </tr>
                     <tr>
-                      <td>Cotisations patronales sociales</td>
+                      <td>{t("app.cotisationsPatronalesSociales")} <LegalTip rule="employerCharges" /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.employerCost - r.employee.grossCentimes)}</td>)}
                       <td><strong>{money(batch.employerChargesTotal)}</strong></td>
                     </tr>
                     <tr>
-                      <td>Congés acquis dans le mois</td>
-                      {batch.rows.map((r) => <td key={r.employee.id}>1,50</td>)}
-                      <td><strong>{(batch.rows.length * 1.5).toFixed(2)}</strong></td>
+                      <td>{t("app.congesAcquisDansLeMois")} <LegalTip rule="leave" /></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{formatAmount(ENGINE_RULES.leave.daysPerMonth)}</td>)}
+                      <td><strong>{formatAmount(batch.rows.length * ENGINE_RULES.leave.daysPerMonth)}</strong></td>
                     </tr>
                     <tr>
-                      <td><strong>Coût total employeur</strong></td>
+                      <td><strong>{t("app.coutTotalEmployeur")}</strong></td>
                       {batch.rows.map((r) => <td key={r.employee.id}><strong>{money(r.employerCost)}</strong></td>)}
                       <td><strong>{money(batch.employerCostCentimes)}</strong></td>
                     </tr>
@@ -1933,29 +2538,51 @@ function PayrollPage({
         </>
       ) : (
         <>
+          {issues && issues.length > 0 && (
+            <section className="panel control-issues" role="region" aria-label={t("app.anomaliesDuControle")}>
+              <div className="panel-head">
+                <div>
+                  <h2>{issues.length} anomalie(s) à corriger</h2>
+                  <p>{t("app.cliquezSurUnCollaborateurPour")}</p>
+                </div>
+              </div>
+              <ul>
+                {issues.slice(0, 50).map((issue, index) => {
+                  const employee = employees.find((e) => e.id === issue.employeeId);
+                  return (
+                    <li key={`${issue.employeeId}-${issue.field}-${index}`}>
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={!employee || !canEdit}
+                        onClick={() => employee && edit(employee)}
+                      >
+                        {employee ? `${employee.firstName} ${employee.lastName}` : issue.employeeId} ({issue.employeeId})
+                      </button>{" "}
+                      · {issue.message}
+                      {ruleForIssue(issue.field, issue.message) && <LegalTip rule={ruleForIssue(issue.field, issue.message)!} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
           <section className="panel table-panel" data-tour="payroll-table">
             <div className="panel-head">
               <div>
-                <h2>Paie de {active}</h2>
-                <p>Une fiche salarié, des valeurs mensuelles indépendantes.</p>
+                <h2>{t("app.payOf", { period: active })}</h2>
+                <p>{t("app.joursHeuresSupplementairesPrimesEt2")}</p>
               </div>
               <div className="table-actions" data-tour="payroll-add">
                 <SearchField value={search} set={setSearch} />
                 <button
-                  className="button secondary"
-                  onClick={importCSV}
-                  disabled={!canEdit || busy}
-                >
-                  <Icon name="database" />
-                  Importer CSV
-                </button>
-                <button
                   className="button primary"
-                  onClick={add}
-                  disabled={!canEdit}
+                  onClick={addEmployees}
+                  disabled={!canEdit || !addEmployees}
+                  title={t("app.choisirDesCollaborateursExistantsLa")}
                 >
                   <Icon name="plus" />
-                  Ajouter
+                  {t("app.ajouterDesCollaborateurs")}
                 </button>
               </div>
             </div>
@@ -1964,35 +2591,52 @@ function PayrollPage({
               canEdit={canEdit}
               onPayslip={setPayslipRow}
               onEdit={edit}
+              onOpen={open}
               sites={sites}
+              period={period.period}
+              onRemove={period.status === "draft" ? removeEmployee : undefined}
+              onSTC={prepareSTC}
+              status={(id) =>
+                period.status === "closed"
+                  ? "closed"
+                  : issues === null
+                    ? "unchecked"
+                    : issues.some((issue) => issue.employeeId === id)
+                      ? "issue"
+                      : "ok"
+              }
             />
             <div className="panel-foot">
               <span>
-                {rows.length} affiché(s) sur {period.employeeCount}
+                {t("app.shownOf", { count: rows.length, total: period.employeeCount })}
               </span>
-              <span>Double contrôle avant clôture</span>
+              <span>{issues === null ? t("app.controlezAvantDeCloturer") : issues.length ? `${issues.length} anomalie(s)` : t("app.controleSansAnomalie")}</span>
             </div>
           </section>
-          <section className="flow-grid">
-            <Flow
-              number="01"
-              icon="users"
-              title="Fiches uniques"
-              text="Ajoutez chaque salarié une seule fois, puis modifiez sa fiche."
-            />
-            <Flow
-              number="02"
-              icon="calendar"
-              title="Valeurs par mois"
-              text="Salaires, jours et avances restent attachés à leur période."
-            />
-            <Flow
-              number="03"
-              icon="check"
-              title="Clôture réversible"
-              text="Contrôlez, clôturez, puis rouvrez avec un droit administrateur."
-            />
-          </section>
+          <ol className="payroll-steps" aria-label={t("app.etapesDeLaPaie")}>
+            <li className={employees.length ? "done" : ""}>
+              <b>{t("app.step.employees")}</b>
+              <span>{t("app.inPayroll", { count: period.employeeCount, period: active })}</span>
+            </li>
+            <li>
+              <b>{t("app.step.attendance")}</b>
+              <span>{t("app.navetteDuMoisPuisAppliquer")}</span>
+              {navigate && <button type="button" className="link-button" onClick={() => navigate("attendance")}>{t("app.ouvrirLePointage")}</button>}
+            </li>
+            <li>
+              <b>{t("app.step.variables")}</b>
+              <span>{t("app.primesHeuresSupAvancesVariables")}</span>
+            </li>
+            <li className={issues !== null && issues.length === 0 ? "done" : ""}>
+              <b>{t("app.step.control")}</b>
+              <span>{issues === null ? t("app.pasEncoreControle") : issues.length ? `${issues.length} anomalie(s)` : t("app.aucuneAnomalie")}</span>
+            </li>
+            <li className={period.status === "closed" ? "done" : ""}>
+              <b>{t("app.step.close")}</b>
+              <span>{period.status === "closed" ? t("app.moisCloture") : t("app.cloturezPuisDeclarezEtVirez")}</span>
+              {navigate && <button type="button" className="link-button" onClick={() => navigate("exports")}>{t("app.ouvrirLesExports")}</button>}
+            </li>
+          </ol>
         </>
       )}
       {payslipRow && (
@@ -2034,10 +2678,10 @@ function PayslipDialog({
 }) {
   const e = row.employee;
   return (
-    <div className="backdrop" role="dialog" aria-modal="true" aria-label={`Bulletin de paie ${e.firstName} ${e.lastName}`} onMouseDown={close}>
+    <div className="backdrop" role="dialog" aria-modal="true" aria-label={t("app.bulletinDePaie", { firstName: e.firstName, lastName: e.lastName })} onMouseDown={close}>
       <div className="dialog payslip-dialog" onMouseDown={(ev) => ev.stopPropagation()}>
         <DialogHead
-          eyebrow={`BULLETIN DE PAIE · ${period} · ${row.rulesVersion || rulesVersion}`}
+          eyebrow={t("app.bulletinDePaie2", { period, rulesVersion: row.rulesVersion || rulesVersion })}
           title={`${e.gender === "F" ? "Mme" : "M."} ${e.lastName} ${e.firstName} · ${e.id}`}
           close={close}
         />
@@ -2049,7 +2693,7 @@ function PayslipDialog({
         />
         <div className="dialog-foot">
           <button type="button" className="button secondary" onClick={close}>
-            Fermer
+            {t("common.close")}
           </button>
           <PayslipExportActions period={period} employeeIds={[e.id]} notify={notify} />
         </div>
@@ -2079,22 +2723,22 @@ function PeriodsPage({
     <>
       <div className="page-title">
         <div>
-          <span className="eyebrow">HISTORIQUE DE PAIE</span>
-          <h1>Mois & clôtures</h1>
+          <span className="eyebrow">{t("app.historiqueDePaie")}</span>
+          <h1>{t("nav.periods")}</h1>
           <p>
-            Revenez sur n’importe quel mois ou repartez de la paie précédente.
+            {t("app.revenezSurNimporteQuelMois")}
           </p>
         </div>
         <button className="button primary" onClick={create}>
           <Icon name="plus" />
-          Nouveau mois
+          {t("shell.newMonth")}
         </button>
       </div>
       <section className="period-layout">
         <div className="panel period-list">
           <div className="panel-head">
             <div>
-              <h2>Historique des mois</h2>
+              <h2>{t("app.historiqueDesMois")}</h2>
               <p>{periods.length} période(s) · sélectionnez un mois pour l’activer.</p>
             </div>
           </div>
@@ -2111,14 +2755,14 @@ function PeriodsPage({
                 <strong>{item.period}</strong>
                 <small>
                   {item.copiedFrom
-                    ? `Repris depuis ${item.copiedFrom}`
-                    : "Créé depuis le référentiel"}
+                    ? t("app.reprisDepuis", { copiedFrom: item.copiedFrom })
+                    : t("app.creeDepuisLeReferentiel")}
                 </small>
               </span>
               <em
                 className={`badge ${item.status === "closed" ? "neutral" : "success"}`}
               >
-                {item.status === "closed" ? "Clôturée" : "Brouillon"}
+                {item.status === "closed" ? t("common.closed") : t("common.draft")}
               </em>
               <b>{money(item.grossCentimes)}</b>
             </button>
@@ -2126,40 +2770,39 @@ function PeriodsPage({
         </div>
         {selected && (
           <aside className="panel period-detail">
-            <span className="eyebrow">PÉRIODE SÉLECTIONNÉE</span>
+            <span className="eyebrow">{t("app.periodeSelectionnee")}</span>
             <h2>{selected.period}</h2>
             <dl>
               <div>
-                <dt>État</dt>
+                <dt>{t("app.etat2")}</dt>
                 <dd>
-                  {selected.status === "closed" ? "Clôturée" : "Brouillon"}
+                  {selected.status === "closed" ? t("common.closed") : t("common.draft")}
                 </dd>
               </div>
               <div>
-                <dt>Salariés</dt>
+                <dt>{t("app.salaries")}</dt>
                 <dd>{selected.employeeCount}</dd>
               </div>
               <div>
-                <dt>Masse brute</dt>
+                <dt>{t("app.masseBrute")}</dt>
                 <dd>{money(selected.grossCentimes)}</dd>
               </div>
               <div>
-                <dt>Source</dt>
-                <dd>{selected.copiedFrom || "Référentiel"}</dd>
+                <dt>{t("app.source")}</dt>
+                <dd>{selected.copiedFrom || t("app.referentiel")}</dd>
               </div>
             </dl>
             {selected.status === "closed" && (
               <button className="button secondary wide" onClick={reopen}>
-                Rouvrir pour modifier
+                {t("app.rouvrirPourModifier")}
               </button>
             )}
             <button className="button danger wide" onClick={remove}>
               <Icon name="trash" />
-              Supprimer ce mois
+              {t("app.supprimerCeMois")}
             </button>
             <p className="danger-note">
-              La suppression efface uniquement cette paie mensuelle, jamais les
-              fiches salariés.
+              {t("app.deleteMonthNote")}
             </p>
           </aside>
         )}
@@ -2214,6 +2857,17 @@ export function SitesPage({
   const draftColor = draft.color || (editing ? siteColorOf(sites, draft.id) : defaultSiteColor(sites.map((s) => s.color)));
   // Company settings: fallback for « Reprendre les données du premier site ».
   const [company, setCompany] = useState<{ address?: string; city?: string; affiliateCnss?: string; rib?: string } | null>(null);
+  // « Compléter » from the notifications centre: open that site on the field.
+  useEffect(
+    () =>
+      onNoticeTarget("site", (target) => {
+        const site = sites.find((item) => item.id === target.entityId);
+        if (!site) return;
+        setDraft({ ...site, syncToken: "", color: siteColorOf(sites, site.id) });
+        focusFieldWhenReady(target.field);
+      }),
+    [sites],
+  );
   useEffect(() => {
     if (!isNative) return;
     let live = true;
@@ -2232,7 +2886,7 @@ export function SitesPage({
     const issues = validateSiteDraft(draft);
     if (Object.keys(issues).length) {
       setSiteErrors(issues);
-      notify(Object.values(issues)[0] ?? "Corrigez les champs signalés.");
+      notify(Object.values(issues)[0] ?? t("app.corrigezLesChampsSignales"));
       return;
     }
     try {
@@ -2242,7 +2896,7 @@ export function SitesPage({
       }
       setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", rib: "", syncEndpoint: "", syncToken: "", color: "" });
       setSiteErrors({});
-      notify(`Site ${draft.id} enregistré.`);
+      notify(t("app.siteEnregistre", { id: draft.id }));
     } catch (err) {
       const message = friendlyError(err);
       const field = message.match(/^(name|address|cnssAffiliate|rib):\s*/)?.[1] as SiteField | undefined;
@@ -2255,7 +2909,7 @@ export function SitesPage({
     setSyncingId(siteId);
     try {
       if (!isNative) {
-        notify(`Synchro WireGuard simulée avec ${siteId}`);
+        notify(t("app.synchroWireguardSimuleeAvec", { siteId }));
         return;
       }
       const msg = await SyncWithRemoteSite(siteId);
@@ -2274,7 +2928,7 @@ export function SitesPage({
         await DeleteSite(id);
         await reload();
       }
-      notify(`Site ${id} supprimé.`);
+      notify(t("app.siteSupprime", { id }));
     } catch (err) {
       notify(friendlyError(err));
     }
@@ -2285,9 +2939,9 @@ export function SitesPage({
     <>
       <div className="page-title pm-solo-title">
         <div>
-          <span className="eyebrow">MULTI-SITES & WIREGUARD</span>
-          <h1>Sites & Synchro Live</h1>
-          <p>Partagez les fiches salariés, pointages et navettes entre sites via le tunnel WireGuard.</p>
+          <span className="eyebrow">{t("app.multiSitesWireguard")}</span>
+          <h1>{t("app.sitesSynchroLive")}</h1>
+          <p>{t("app.partagezLesFichesSalariesPointages")}</p>
         </div>
       </div>
       <div className="access-layout">
@@ -2295,15 +2949,15 @@ export function SitesPage({
           <div className="panel-head">
             <div>
               <h2>Établissements ({sites.length})</h2>
-              <p>Chaque site peut être synchronisé en direct via WireGuard ou LAN.</p>
+              <p>{t("app.chaqueSitePeutEtreSynchronise")}</p>
             </div>
           </div>
           {sites.map((s) => (
             <div className="user-row site-row" key={s.id} style={siteStyle(siteColorOf(sites, s.id))}>
               <b className="avatar large site-avatar">{s.id.slice(0, 2)}</b>
               <span>
-                <strong>{s.name} {s.isLocal && <em>Local</em>}</strong>
-                <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || "Local uniquement"}</small>
+                <strong>{s.name} {s.isLocal && <em>{t("app.local")}</em>}</strong>
+                <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || t("app.localUniquement")}</small>
                 <small>Synchro : {siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
                 {/* The Sites page is only in the admin menu; the backend re-checks admin + site scope. */}
                 {!s.isLocal && <SiteSyncToken site={s} isAdmin onChanged={reload} />}
@@ -2314,7 +2968,7 @@ export function SitesPage({
                   disabled={syncingId === s.id}
                   onClick={() => syncNow(s.id)}
                 >
-                  {syncingId === s.id ? "Synchro…" : "Synchroniser"}
+                  {syncingId === s.id ? t("app.synchro") : t("app.synchroniser")}
                 </button>
               )}
               <SiteSetupButton siteId={s.id} siteName={s.name} onSaved={reload} />
@@ -2323,7 +2977,7 @@ export function SitesPage({
                 onClick={() => setDraft({ ...s, syncToken: "", color: siteColorOf(sites, s.id) })}
                 aria-label={`Modifier ${s.name}`}
               >
-                Modifier
+                {t("common.edit")}
               </button>
               {!s.isLocal && s.id !== "SITE-01" && (
                 <button className="icon-button" onClick={() => remove(s.id)} aria-label={`Supprimer ${s.name}`}>
@@ -2334,50 +2988,51 @@ export function SitesPage({
           ))}
         </section>
         <form className="panel invite-card pm-side-form" onSubmit={save}>
-          <span className="eyebrow">{editing ? `MODIFIER ${draft.id}` : "NOUVEAU SITE"}</span>
-          <h2>Ajouter / modifier un site</h2>
-          <h3 className="pm-form-section">Identité</h3>
-          <TextField label="Code site" value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder="ODYSSEE-PARK" />
-          <TextField label="Nom du site" value={draft.name} set={(name) => setSiteField("name", name)} placeholder="Odyssée Park (Artus)" error={siteErrors.name} maxLength={maLimits.name} />
+          <span className="eyebrow">{editing ? `MODIFIER ${draft.id}` : t("app.nouveauSite")}</span>
+          <h2>{t("app.ajouterModifierUnSite")}</h2>
+          <h3 className="pm-form-section">{t("wizard.identity")}</h3>
+          <TextField label={t("app.codeSite")} value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder={t("app.odysseePark")} />
+          <TextField label={t("wizard.siteName")} value={draft.name} set={(name) => setSiteField("name", name)} placeholder={t("app.odysseeParkArtus")} error={siteErrors.name} maxLength={maLimits.name} />
           <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
-          <h3 className="pm-form-section">Coordonnées</h3>
+          <h3 className="pm-form-section">{t("app.coordonnees")}</h3>
           {prefill && (
             <div className="pm-prefill">
               <button type="button" className="button secondary small" onClick={() => setDraft({ ...draft, address: prefill.address, cnssAffiliate: prefill.cnssAffiliate, rib: prefill.rib })}>
-                Reprendre les données du premier site
+                {t("app.reprendreLesDonneesDuPremier")}
               </button>
               <small>Adresse, n° CNSS et RIB de « {prefill.from} », modifiables ensuite.</small>
             </div>
           )}
-          <TextField label="Adresse" value={draft.address} set={(address) => setSiteField("address", address)} placeholder="Agadir / Casablanca" required={false} error={siteErrors.address} maxLength={maLimits.address} />
-          <TextField label="N° Affilié CNSS" value={draft.cnssAffiliate} set={(cnssAffiliate) => setSiteField("cnssAffiliate", cnssAffiliate)} placeholder="7 chiffres" required={false} error={siteErrors.cnssAffiliate} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} onBlur={checkSiteOnBlur("cnssAffiliate", checkCNSSAffiliate)} />
-          <TextField label="RIB du site" value={draft.rib} set={(rib) => setSiteField("rib", rib)} placeholder="24 chiffres" required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
-          <h3 className="pm-form-section">Synchronisation</h3>
-          <TextField label="Endpoint Synchro (WireGuard / LAN)" value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
-          <TextField label="Jeton de synchro partagé" value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder="Secret inter-sites" required={false} />
+          <TextField label={t("wizard.address")} value={draft.address} set={(address) => setSiteField("address", address)} placeholder={t("app.agadirCasablanca")} required={false} error={siteErrors.address} maxLength={maLimits.address} />
+          <TextField name="cnssAffiliate" rule="cnssAffiliate" label={t("app.nAffilieCnss")} value={draft.cnssAffiliate} set={(cnssAffiliate) => setSiteField("cnssAffiliate", cnssAffiliate)} placeholder={t("wizard.cnssHint")} required={false} error={siteErrors.cnssAffiliate} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} onBlur={checkSiteOnBlur("cnssAffiliate", checkCNSSAffiliate)} />
+          <TextField name="rib" rule="rib" label={t("app.ribDuSite")} value={draft.rib} set={(rib) => setSiteField("rib", rib)} placeholder={t("app.24Chiffres")} required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
+          <h3 className="pm-form-section">{t("settings.tab.sync")}</h3>
+          <TextField label={t("app.endpointSynchroWireguardLan")} value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
+          <TextField label={t("app.jetonDeSynchroPartage")} value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder={t("app.secretInterSites")} required={false} />
           <label className="pm-check">
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
-            Passer par le tunnel WireGuard
+            {t("app.passerParLeTunnelWireguard")}
           </label>
-          <button className="button primary wide">Enregistrer le site</button>
+          <button className="button primary wide">{t("app.enregistrerLeSite")}</button>
         </form>
       </div>
     </>
   );
 }
 
-const allModulesList: { id: Route; label: string }[] = [
-  { id: "overview", label: "Vue d’ensemble" },
-  { id: "employees", label: "Collaborateurs" },
-  { id: "payroll", label: "Préparer la paie" },
-  { id: "periods", label: "Mois & clôtures" },
-  { id: "cnss", label: "Déclaration CNSS" },
-  { id: "exports", label: "Exports & Sage 100" },
-  { id: "attendance", label: "Pointage & Navette" },
-  { id: "devices", label: "Pointeuses ZKTeco" },
-  { id: "signature", label: "Signer un document" },
-  { id: "hrdocs", label: "Documents RH" },
-  { id: "settings", label: "Paramètres société" },
+// Labels are i18n keys (resolved at render: the language can change).
+const allModulesList: { id: Route; label: MessageKey }[] = [
+  { id: "overview", label: "nav.overview" },
+  { id: "employees", label: "nav.employees" },
+  { id: "payroll", label: "nav.payroll" },
+  { id: "periods", label: "nav.periods" },
+  { id: "cnss", label: "nav.cnss" },
+  { id: "exports", label: "nav.exportsSage" },
+  { id: "attendance", label: "nav.attendanceNavette" },
+  { id: "devices", label: "nav.devices" },
+  { id: "signature", label: "nav.signature" },
+  { id: "hrdocs", label: "nav.hrdocs" },
+  { id: "settings", label: "nav.settings" },
 ];
 
 function AccessPage({
@@ -2427,7 +3082,7 @@ function AccessPage({
       setUsername("");
       setPassword("");
       await load();
-      notify(`Compte ${created} créé`);
+      notify(t("app.compteCree", { created }));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2436,7 +3091,7 @@ function AccessPage({
     try {
       if (isNative) await SetUserEnabled(user.id, !user.enabled);
       await load();
-      notify(`${user.displayName} ${user.enabled ? "désactivé" : "réactivé"}`);
+      notify(`${user.displayName} ${user.enabled ? t("app.desactive") : t("app.reactive")}`);
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2446,7 +3101,7 @@ function AccessPage({
     if (!reset) return;
     try {
       if (isNative) await ResetUserPassword(reset.id, resetPassword);
-      notify(`Mot de passe de ${reset.displayName} réinitialisé`);
+      notify(t("app.motDePasseDeReinitialise", { displayName: reset.displayName }));
       setReset(null);
       setResetPassword("");
     } catch (error) {
@@ -2459,7 +3114,7 @@ function AccessPage({
       if (isNative) await SetUserPaused(user.id, nextPaused);
       else setUsers((cur) => cur.map((u) => u.id === user.id ? { ...u, paused: nextPaused } : u));
       await load();
-      notify(`${user.displayName} ${nextPaused ? "mis en pause" : "repris"}`);
+      notify(`${user.displayName} ${nextPaused ? t("app.misEnPause") : "repris"}`);
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2471,7 +3126,7 @@ function AccessPage({
       if (isNative) await SetUserPermissions(permUser.id, permModules, permSites);
       else setUsers((cur) => cur.map((u) => u.id === permUser.id ? { ...u, allowedModules: permModules, siteIds: permSites } : u));
       await load();
-      notify(`Droits mis à jour pour ${permUser.displayName}`);
+      notify(t("app.droitsMisAJourPour", { displayName: permUser.displayName }));
       setPermUser(null);
     } catch (error) {
       notify(friendlyError(error));
@@ -2482,11 +3137,10 @@ function AccessPage({
     <>
       <div className="page-title pm-solo-title">
         <div>
-          <span className="eyebrow">ADMINISTRATION</span>
-          <h1>Accès & utilisateurs</h1>
+          <span className="eyebrow">{t("app.administration")}</span>
+          <h1>{t("nav.access")}</h1>
           <p>
-            Donnez uniquement les droits nécessaires à chaque membre de
-            l’équipe.
+            {t("app.accessLead")}
           </p>
         </div>
       </div>
@@ -2494,7 +3148,7 @@ function AccessPage({
         <section className="panel users-panel">
           <div className="panel-head">
             <div>
-              <h2>Utilisateurs</h2>
+              <h2>{t("app.utilisateurs")}</h2>
               <p>
                 {users.filter((user) => user.enabled).length} compte(s) actif(s)
               </p>
@@ -2506,18 +3160,25 @@ function AccessPage({
               <span>
                 <strong>
                   {user.displayName}
-                  {user.id === current.id && <em>Vous</em>}
+                  {user.id === current.id && <em>{t("app.vous")}</em>}
                 </strong>
                 <small>
                   @{user.username} · {roleName(user.role)}
+                  {user.managedByMain && " · géré par le site principal"}
                 </small>
               </span>
               <div className="pm-row-actions">
+              {user.managedByMain && (
+                <em className="badge neutral" title={t("app.seulLadministrateurDuSitePrincipal")}>
+                  {t("app.sitePrincipal")}
+                </em>
+              )}
               <em className={`badge ${user.enabled && !user.paused ? "success" : "neutral"}`}>
-                {!user.enabled ? "Désactivé" : user.paused ? "En pause" : "Actif"}
+                {!user.enabled ? t("app.desactive2") : user.paused ? t("app.enPause") : t("app.actif")}
               </em>
               <button
                 className="icon-button labeled"
+                disabled={user.managedByMain}
                 onClick={() => {
                   setPermUser(user);
                   setPermModules(user.allowedModules?.length ? user.allowedModules : ["*"]);
@@ -2525,64 +3186,65 @@ function AccessPage({
                 }}
               >
                 <Icon name="shield" />
-                Modules
+                {t("app.modules")}
               </button>
               <button
                 className="icon-button labeled"
+                disabled={user.managedByMain}
                 onClick={() => setReset(user)}
               >
                 <Icon name="key" />
-                Mot de passe
+                {t("auth.password")}
               </button>
               <button
                 className="button secondary small"
-                disabled={user.id === current.id}
+                disabled={user.id === current.id || user.managedByMain}
                 onClick={() => togglePause(user)}
               >
-                {user.paused ? "Reprendre" : "Pause"}
+                {user.paused ? t("app.reprendre") : t("app.pause")}
               </button>
               <button
                 className="button secondary small"
-                disabled={user.id === current.id}
+                disabled={user.id === current.id || user.managedByMain}
                 onClick={() => toggle(user)}
               >
-                {user.enabled ? "Désactiver" : "Réactiver"}
+                {user.enabled ? t("app.desactiver") : t("app.reactiver")}
               </button>
               </div>
             </div>
           ))}
         </section>
         <form className="panel invite-card pm-side-form" onSubmit={add}>
-          <span className="eyebrow">NOUVEL ACCÈS</span>
-          <h2>Ajouter un utilisateur</h2>
+          <span className="eyebrow">{t("app.nouvelAcces")}</span>
+          <h2>{t("app.ajouterUnUtilisateur")}</h2>
           <p>
-            Le mot de passe temporaire est communiqué hors de l’application.
+            {t("app.leMotDePasseTemporaire")}
           </p>
           <TextField
-            label="Nom complet"
+            label={t("wizard.fullName")}
             value={displayName}
             set={setDisplayName}
-            placeholder="Salma Alaoui"
+            placeholder={t("app.salmaAlaoui")}
           />
           <TextField
-            label="Identifiant"
+            label={t("auth.username")}
             value={username}
             set={setUsername}
             placeholder="salma.rh"
           />
           <TextField
-            label="Mot de passe temporaire"
+            label={t("app.motDePasseTemporaire")}
             value={password}
             set={setPassword}
             type="password"
-            placeholder="12 caractères minimum"
+            placeholder={t("app.12CaracteresMinimum")}
           />
-          <SelectField label="Rôle" value={role} set={setRole}>
-            <option value="manager">Gestionnaire paie</option>
-            <option value="admin">Administrateur</option>
+          <SelectField label={t("app.role")} value={role} set={setRole}>
+            <option value="manager">{t("role.payroll")}</option>
+            <option value="admin">{t("role.admin")}</option>
           </SelectField>
           <button className="button primary wide">
-            Créer le compte
+            {t("app.creerLeCompte")}
             <Icon name="arrow" />
           </button>
         </form>
@@ -2591,16 +3253,16 @@ function AccessPage({
         <div className="backdrop">
           <form className="dialog compact" onSubmit={saveReset}>
             <DialogHead
-              eyebrow="SÉCURITÉ"
-              title={`Réinitialiser ${reset.displayName}`}
+              eyebrow={t("app.securite")}
+              title={t("app.reinitialiser", { displayName: reset.displayName })}
               close={() => setReset(null)}
             />
             <TextField
-              label="Nouveau mot de passe"
+              label={t("app.nouveauMotDePasse")}
               value={resetPassword}
               set={setResetPassword}
               type="password"
-              placeholder="12 caractères minimum"
+              placeholder={t("app.12CaracteresMinimum")}
             />
             <div className="dialog-actions">
               <button
@@ -2608,9 +3270,9 @@ function AccessPage({
                 className="button secondary"
                 onClick={() => setReset(null)}
               >
-                Annuler
+                {t("common.cancel")}
               </button>
-              <button className="button primary">Mettre à jour</button>
+              <button className="button primary">{t("app.mettreAJour")}</button>
             </div>
           </form>
         </div>
@@ -2619,7 +3281,7 @@ function AccessPage({
         <div className="backdrop" onMouseDown={() => setPermUser(null)}>
           <form className="dialog compact" onSubmit={savePermissions} onMouseDown={(e) => e.stopPropagation()}>
             <DialogHead
-              eyebrow="RESTRICTION DES MODULES & SITES"
+              eyebrow={t("app.restrictionDesModulesSites")}
               title={permUser.displayName}
               close={() => setPermUser(null)}
             />
@@ -2630,7 +3292,7 @@ function AccessPage({
                   checked={permModules.includes("*")}
                   onChange={(e) => setPermModules(e.target.checked ? ["*"] : ["overview", "payroll", "attendance"])}
                 />
-                Accès complet à tous les modules
+                {t("app.accesCompletATousLes")}
               </label>
               {!permModules.includes("*") && (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -2645,20 +3307,20 @@ function AccessPage({
                           )
                         }
                       />
-                      {m.label}
+                      {t(m.label)}
                     </label>
                   ))}
                 </div>
               )}
               <div style={{ borderTop: "1px solid var(--border, #e2e5e0)", paddingTop: 8 }}>
-                <strong style={{ display: "block", marginBottom: 4 }}>Sites autorisés :</strong>
+                <strong style={{ display: "block", marginBottom: 4 }}>{t("app.sitesAutorises")}</strong>
                 <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <input
                     type="checkbox"
                     checked={permSites.includes("*")}
                     onChange={(e) => setPermSites(e.target.checked ? ["*"] : sites.slice(0, 1).map((s) => s.id))}
                   />
-                  Tous les sites
+                  {t("app.tousLesSites")}
                 </label>
                 {!permSites.includes("*") && (
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
@@ -2681,12 +3343,14 @@ function AccessPage({
               </div>
             </div>
             <div className="dialog-actions">
-              <button type="button" className="button secondary" onClick={() => setPermUser(null)}>Annuler</button>
-              <button className="button primary">Enregistrer les droits</button>
+              <button type="button" className="button secondary" onClick={() => setPermUser(null)}>{t("common.cancel")}</button>
+              <button className="button primary">{t("app.enregistrerLesDroits")}</button>
             </div>
           </form>
         </div>
       )}
+      {/* Main instance of a sync group only (renders nothing elsewhere). */}
+      <RemoteUsersPanel notify={notify} />
     </>
   );
 }
@@ -2698,6 +3362,7 @@ function AttendancePage({
   activePeriod,
   isAdmin,
   notify,
+  onPayrollChanged,
 }: {
   employees: Employee[];
   sites: Site[];
@@ -2705,6 +3370,8 @@ function AttendancePage({
   activePeriod: string;
   isAdmin: boolean;
   notify: (value: string) => void;
+  /** Navette applied to the month: the payroll roster must reload. */
+  onPayrollChanged?: () => void;
 }) {
   // Punches carry the employee, not the site: colour journal rows by the employee's site.
   const siteOfEmployee = useMemo(() => new Map(employees.map((e) => [e.id, e.siteId || "SITE-01"])), [employees]);
@@ -2846,7 +3513,7 @@ function AttendancePage({
   async function synchronize() {
     const targets = devices.filter((device) => device.enabled && device.protocol === "standalone");
     if (!targets.length) {
-      notify("Aucune pointeuse Standalone active à synchroniser.");
+      notify(t("app.aucunePointeuseStandaloneActiveA"));
       return;
     }
     setSyncing(true);
@@ -2863,7 +3530,7 @@ function AttendancePage({
         }
       }
       await loadJournal();
-      notify(`${imported} nouveau(x) pointage(s) · ${ignored} déjà présent(s) · ${unlinked} à rattacher`);
+      notify(t("app.nouveauXPointageSDeja", { imported, ignored, unlinked }));
     } catch (error) {
       notify(friendlyError(error));
     } finally {
@@ -2877,7 +3544,7 @@ function AttendancePage({
       if (isNative) await SaveAttendanceHoliday(holidayDraft as never);
       setHolidayDraft({ ...holidayDraft, name: "" });
       await loadReferenceData();
-      notify("Jour spécial enregistré avec son coefficient.");
+      notify(t("app.jourSpecialEnregistreAvecSon"));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2886,7 +3553,7 @@ function AttendancePage({
     try {
       if (isNative) await DeleteAttendanceHoliday(date);
       await loadReferenceData();
-      notify("Jour spécial supprimé.");
+      notify(t("app.jourSpecialSupprime"));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2895,7 +3562,7 @@ function AttendancePage({
     event.preventDefault();
     try {
       if (isNative) await SaveAttendanceWorkPolicy(policy as never);
-      notify("Règles de temps enregistrées et versionnées.");
+      notify(t("app.reglesDeTempsEnregistreesEt"));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -2903,7 +3570,7 @@ function AttendancePage({
 
   async function quickPoint(empId: string, date: string, timeStr: string, direction: "entry" | "exit", note = "") {
     if (!empId) {
-      notify("Sélectionnez un salarié pour pointer.");
+      notify(t("app.selectionnezUnSalariePourPointer"));
       return;
     }
     const occurredAt = new Date(`${date}T${timeStr}:00`).toISOString();
@@ -2916,7 +3583,7 @@ function AttendancePage({
           occurredAt,
           direction,
           verification: "manual",
-          note: note || "Pointage manuel interactif",
+          note: note || t("app.pointageManuelInteractif2"),
           reason: "Pointage manuel interactif",
         } as never);
         await loadJournal();
@@ -2939,7 +3606,7 @@ function AttendancePage({
               direction,
               verification: "manual",
               source: "manual",
-              note: note || "Pointage manuel interactif",
+              note: note || t("app.pointageManuelInteractif2"),
               edited: false,
               updatedAt: "",
               unlinked: false,
@@ -2948,7 +3615,7 @@ function AttendancePage({
           ],
         }));
       }
-      notify(`${direction === "entry" ? "Entrée" : "Sortie"} enregistrée (${date} ${timeStr}).`);
+      notify(t("app.enregistree", { direction: direction === "entry" ? t("app.entree") : t("app.sortie"), date, timeStr }));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -3008,7 +3675,7 @@ function AttendancePage({
       }
       await refreshLeaveBalance(leaveDraft.employeeId);
       setLeaveDraft({ ...leaveDraft, note: "" });
-      notify("Congé / absence enregistré.");
+      notify(t("app.congeAbsenceEnregistre"));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -3023,7 +3690,7 @@ function AttendancePage({
       } else {
         setLeaves((cur) => cur.filter((l) => l.id !== id));
       }
-      notify("Congé supprimé.");
+      notify(t("app.congeSupprime"));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -3102,9 +3769,9 @@ function AttendancePage({
     <>
       <div className="page-title attendance-title">
         <div>
-          <span className="eyebrow">TEMPS → CONTRÔLE → PAIE</span>
-          <h1>Journal de pointage</h1>
-          <p>Événements bruts, corrections tracées, calendrier et règles horaires dans un même flux.</p>
+          <span className="eyebrow">{t("app.tempsControlePaie")}</span>
+          <h1>{t("nav.attendance")}</h1>
+          <p>{t("app.evenementsBrutsCorrectionsTraceesCalendr")}</p>
         </div>
         <div className="page-title-actions">
           {isAdmin && (
@@ -3113,24 +3780,24 @@ function AttendancePage({
             </button>
           )}
           <button className="button primary" onClick={synchronize} disabled={!isAdmin || syncing}>
-            <Icon name="device" /> {syncing ? "Synchronisation…" : "Synchroniser"}
+            <Icon name="device" /> {syncing ? t("app.synchronisation") : t("app.synchroniser")}
           </button>
         </div>
       </div>
 
-      <div className="attendance-flow" aria-label="Flux de traitement du pointage">
-        <span><b>01</b><strong>Collecte</strong><small>Pointeuses toutes les 5 min</small></span>
-        <span><b>02</b><strong>Contrôle</strong><small>Liens, doublons, anomalies</small></span>
-        <span><b>03</b><strong>Validation</strong><small>Correction avec motif</small></span>
-        <span><b>04</b><strong>Paie</strong><small>Impact après approbation</small></span>
+      <div className="attendance-flow" aria-label={t("app.fluxDeTraitementDuPointage")}>
+        <span><b>01</b><strong>{t("app.collecte")}</strong><small>{t("app.pointeusesToutesLes5Min")}</small></span>
+        <span><b>02</b><strong>{t("app.controle2")}</strong><small>{t("app.liensDoublonsAnomalies")}</small></span>
+        <span><b>03</b><strong>{t("app.validation")}</strong><small>{t("app.correctionAvecMotif")}</small></span>
+        <span><b>04</b><strong>{t("app.paie")}</strong><small>{t("app.impactApresApprobation")}</small></span>
       </div>
 
       <div className="attendance-tabs" role="tablist">
-        <button className={view === "journal" ? "active" : ""} onClick={() => setView("journal")}>Journal</button>
-        <button className={view === "navette" ? "active" : ""} onClick={() => { setView("navette"); loadNavette(); }}>État Navette</button>
-        <button className={view === "leaves" ? "active" : ""} onClick={() => { setView("leaves"); refreshLeaveBalance(leaveDraft.employeeId); }}>Congés & absences</button>
-        <button className={view === "calendar" ? "active" : ""} onClick={() => setView("calendar")}>Calendrier & coefficients</button>
-        <button className={view === "rules" ? "active" : ""} onClick={() => setView("rules")}>Règles de travail</button>
+        <button className={view === "journal" ? "active" : ""} onClick={() => setView("journal")}>{t("app.journal")}</button>
+        <button className={view === "navette" ? "active" : ""} onClick={() => { setView("navette"); loadNavette(); }}>{t("app.etatNavette")}</button>
+        <button className={view === "leaves" ? "active" : ""} onClick={() => { setView("leaves"); refreshLeaveBalance(leaveDraft.employeeId); }}>{t("app.congesAbsences")}</button>
+        <button className={view === "calendar" ? "active" : ""} onClick={() => setView("calendar")}>{t("app.calendrierCoefficients")}</button>
+        <button className={view === "rules" ? "active" : ""} onClick={() => setView("rules")}>{t("app.reglesDeTravail")}</button>
       </div>
 
       {view === "journal" && (
@@ -3139,8 +3806,8 @@ function AttendancePage({
             <section className="panel att-quick">
               <div className="att-quick-head">
                 <div>
-                  <span className="eyebrow">POINTAGE MANUEL INTERACTIF</span>
-                  <strong>Saisie rapide en 1 clic</strong>
+                  <span className="eyebrow">{t("app.pointageManuelInteractif")}</span>
+                  <strong>{t("app.saisieRapideEn1Clic")}</strong>
                 </div>
                 <div className="att-actions">
                   <button
@@ -3162,54 +3829,48 @@ function AttendancePage({
                     className="button primary"
                     onClick={() => quickFullDay(quickEmployeeId, quickDate)}
                   >
-                    Journée 09h–18h
+                    {t("app.journee09h18h")}
                   </button>
                 </div>
               </div>
               <div className="att-quick-grid">
-                <SelectField label="Salarié" value={quickEmployeeId} set={setQuickEmployeeId} compact required={false}>
-                  <option value="">Choisir un salarié…</option>
-                  {employees.map((e) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName} ({e.id})</option>)}
-                </SelectField>
-                <DateField label="Date" value={quickDate} set={setQuickDate} compact />
-                <TextField label="Heure" type="time" value={quickTime} set={setQuickTime} compact />
-                <TextField label="Note" value={quickNote} set={setQuickNote} placeholder="Ex. Télétravail, mission…" compact required={false} />
+                <SearchSelect label={t("app.salarie")} value={quickEmployeeId} set={setQuickEmployeeId} compact options={employeeOptions(employees, "Choisir un salarié…")} />
+                <DateField label={t("app.date")} value={quickDate} set={setQuickDate} compact />
+                <TextField label={t("app.heure")} type="time" value={quickTime} set={setQuickTime} compact />
+                <TextField label={t("app.note")} value={quickNote} set={setQuickNote} placeholder={t("app.exTeletravailMission")} compact required={false} />
               </div>
             </section>
           )}
           <section className="panel attendance-filters">
-            <DateField label="Du" value={filter.from} set={(from) => setFilter({ ...filter, from })} compact />
-            <DateField label="Au" value={filter.to} set={(to) => setFilter({ ...filter, to })} compact />
-            <SelectField label="Salarié" value={filter.employeeId} set={(employeeId) => setFilter({ ...filter, employeeId })} compact required={false}>
-              <option value="">Tous les salariés</option>
-              {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.firstName} {employee.lastName}</option>)}
-            </SelectField>
-            <SelectField label="Pointeuse" value={String(filter.deviceId)} set={(value) => setFilter({ ...filter, deviceId: Number(value) })} compact required={false}>
-              <option value="0">Toutes les pointeuses</option>
+            <DateField label={t("app.du")} value={filter.from} set={(from) => setFilter({ ...filter, from })} compact />
+            <DateField label={t("app.au")} value={filter.to} set={(to) => setFilter({ ...filter, to })} compact />
+            <SearchSelect label={t("app.salarie")} value={filter.employeeId} set={(employeeId) => setFilter({ ...filter, employeeId })} compact options={employeeOptions(employees, "Tous les salariés")} />
+            <SelectField label={t("app.pointeuse")} value={String(filter.deviceId)} set={(value) => setFilter({ ...filter, deviceId: Number(value) })} compact required={false}>
+              <option value="0">{t("app.toutesLesPointeuses")}</option>
               {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
             </SelectField>
-            <TextField label="Recherche" value={filter.query} set={(query) => setFilter({ ...filter, query })} placeholder="Matricule, nom ou ID ZK" compact required={false} />
-            <button className="button secondary" onClick={() => loadJournal()}><Icon name="search" /> Appliquer</button>
+            <TextField label={t("app.recherche")} value={filter.query} set={(query) => setFilter({ ...filter, query })} placeholder={t("app.matriculeNomOuIdZk")} compact required={false} />
+            <button className="button secondary" onClick={() => loadJournal()}><Icon name="search" /> {t("app.appliquer")}</button>
           </section>
           <div className="attendance-metrics">
-            <span><small>ÉVÉNEMENTS</small><strong>{page.total.toLocaleString("fr")}</strong></span>
-            <span><small>NON RATTACHÉS</small><strong>{page.unlinked.toLocaleString("fr")}</strong></span>
-            <span><small>CORRIGÉS SUR LA PAGE</small><strong>{page.items.filter((item) => item.edited).length}</strong></span>
-            <span><small>SYNC AUTO</small><strong>5 min</strong></span>
+            <span><small>{t("app.evenements")}</small><strong>{page.total.toLocaleString("fr")}</strong></span>
+            <span><small>{t("app.nonRattaches")}</small><strong>{page.unlinked.toLocaleString("fr")}</strong></span>
+            <span><small>{t("app.corrigesSurLaPage")}</small><strong>{page.items.filter((item) => item.edited).length}</strong></span>
+            <span><small>{t("app.syncAuto")}</small><strong>{t("app.5Min")}</strong></span>
           </div>
           {page.unlinked > 0 && (
             <div className="banner attendance-warning"><Icon name="warning" /><div><strong>{page.unlinked} événement(s) attendent un salarié</strong><small>Associez l’ID ZKTeco depuis la page Pointeuses; l’historique déjà reçu sera rattaché automatiquement.</small></div></div>
           )}
           <section className="panel table-panel attendance-table">
             <div className="panel-head">
-              <div><h2>{journalMode === "events" ? "Événements horodatés" : "Vue journalière"}</h2><p>{loadingJournal ? "Lecture du coffre local…" : `${page.items.length} ligne(s) chargée(s), mémoire bornée`}</p></div>
+              <div><h2>{journalMode === "events" ? t("app.evenementsHorodates") : t("app.vueJournaliere")}</h2><p>{loadingJournal ? t("app.lectureDuCoffreLocal") : t("app.ligneSChargeeSMemoire", { itemsCount: page.items.length })}</p></div>
               <div className="table-actions">
                 <div className="view-switch">
-                  <button className={journalMode === "events" ? "active" : ""} onClick={() => setJournalMode("events")}>Événements</button>
-                  <button className={journalMode === "grid" ? "active" : ""} onClick={() => setJournalMode("grid")}>Grille interactive</button>
-                  <button className={journalMode === "days" ? "active" : ""} onClick={() => setJournalMode("days")}>Par jour</button>
+                  <button className={journalMode === "events" ? "active" : ""} onClick={() => setJournalMode("events")}>{t("app.evenements2")}</button>
+                  <button className={journalMode === "grid" ? "active" : ""} onClick={() => setJournalMode("grid")}>{t("app.grilleInteractive")}</button>
+                  <button className={journalMode === "days" ? "active" : ""} onClick={() => setJournalMode("days")}>{t("app.parJour")}</button>
                 </div>
-                <button className="button secondary" onClick={() => setExportOpen(true)} disabled={!isAdmin}><Icon name="send" /> Export personnalisé</button>
+                <button className="button secondary" onClick={() => setExportOpen(true)} disabled={!isAdmin}><Icon name="send" /> {t("app.exportPersonnalise")}</button>
               </div>
             </div>
             {journalMode === "grid" ? (
@@ -3222,17 +3883,17 @@ function AttendancePage({
                 before={
                   <div className="att-week-nav">
                     <div className="att-week-pager">
-                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(-7)}>← Semaine préc.</button>
+                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(-7)}>{t("app.semainePrec")}</button>
                       <strong>Semaine du {gridDays[0]} au {gridDays[6]}</strong>
-                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(7)}>Semaine suiv. →</button>
+                      <button type="button" className="button secondary small" onClick={() => shiftGridWeek(7)}>{t("app.semaineSuiv")}</button>
                     </div>
-                    <small>Cliquez sur une cellule pour pointer ou corriger le jour</small>
+                    <small>{t("app.cliquezSurUneCellulePour")}</small>
                   </div>
                 }
                 head={
                     <thead>
                       <tr>
-                        <th>SALARIÉ</th>
+                        <th>{t("app.salarie2")}</th>
                         {gridDays.map((d) => {
                           const isHol = holidays.some((h) => h.date === d);
                         
@@ -3277,7 +3938,7 @@ function AttendancePage({
                                   className={`button ${isSelected ? "primary" : "secondary"}`}
                                   onClick={() => setSelectedCell(isSelected ? null : { employeeId: emp.id, date: d })}
                                 >
-                                  {anom > 0 ? `⚠ ${formatMinutes(mins)}` : mins > 0 ? `✓ ${formatMinutes(mins)}` : onLeave ? "🏖 Congé" : "+"}
+                                  {anom > 0 ? `⚠ ${formatMinutes(mins)}` : mins > 0 ? `✓ ${formatMinutes(mins)}` : onLeave ? t("app.conge") : "+"}
                                 </button>
                               </td>
                             );
@@ -3307,7 +3968,7 @@ function AttendancePage({
                               </button>
                             </>
                           )}
-                          <button type="button" className="button secondary" onClick={() => setSelectedCell(null)}>Fermer</button>
+                          <button type="button" className="button secondary" onClick={() => setSelectedCell(null)}>{t("common.close")}</button>
                         </div>
                       </div>
                       <div className="att-actions att-day-punches">
@@ -3315,7 +3976,7 @@ function AttendancePage({
                           .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
                           .map((p) => (
                             <span key={p.id} className="badge neutral">
-                              {p.direction === "entry" ? "Entrée" : p.direction === "exit" ? "Sortie" : "À qualifier"} · {p.occurredAt.slice(11, 16)} ({punchSourceLabel(p.source)})
+                              {p.direction === "entry" ? t("app.entree") : p.direction === "exit" ? t("app.sortie") : t("app.aQualifier")} · {p.occurredAt.slice(11, 16)} ({punchSourceLabel(p.source)})
                             </span>
                           ))}
                       </div>
@@ -3327,18 +3988,18 @@ function AttendancePage({
               <VirtualTable
                 count={page.items.length}
                 colSpan={7}
-                head={<thead><tr><th>SALARIÉ</th><th>DATE & HEURE</th><th>SENS</th><th>PREUVE</th><th>POINTEUSE</th><th>ÉTAT</th><th /></tr></thead>}
+                head={<thead><tr><th>{t("app.salarie2")}</th><th>{t("app.dateHeure")}</th><th>SENS</th><th>PREUVE</th><th>{t("app.pointeuse2")}</th><th>{t("app.etat")}</th><th /></tr></thead>}
                 renderRow={(index, rowProps) => {
                   const punch = page.items[index];
                   return (
                     <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
-                      <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || "Non rattaché"}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
+                      <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || t("app.nonRattache")}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
                       <td>{new Date(punch.occurredAt).toLocaleString("fr-MA")}</td>
-                      <td><em className="badge neutral">{punch.direction === "entry" ? "Entrée" : punch.direction === "exit" ? "Sortie" : "À qualifier"}</em></td>
+                      <td><em className="badge neutral">{punch.direction === "entry" ? t("app.entree") : punch.direction === "exit" ? t("app.sortie") : t("app.aQualifier")}</em></td>
                       <td>{verificationLabel(punch.verification)}</td>
-                      <td>{punch.deviceName || "Saisie manuelle"}</td>
-                      <td>{punch.edited ? <em className="badge neutral">Corrigé</em> : punch.source === "device" ? "Brut" : "Manuel"}</td>
-                      <td>{isAdmin && <button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> Contrôler</button>}</td>
+                      <td>{punch.deviceName || t("app.saisieManuelle")}</td>
+                      <td>{punch.edited ? <em className="badge neutral">{t("app.corrige")}</em> : punch.source === "device" ? t("dash.brut") : t("app.manuel")}</td>
+                      <td>{isAdmin && <button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> {t("app.controler")}</button>}</td>
                     </tr>
                   );
                 }}
@@ -3347,30 +4008,30 @@ function AttendancePage({
               <VirtualTable
                 count={dailyRows.length}
                 colSpan={6}
-                head={<thead><tr><th>SALARIÉ</th><th>DATE</th><th>PREMIÈRE ENTRÉE</th><th>DERNIÈRE SORTIE</th><th>TRAVAIL LU</th><th>ANOMALIES</th></tr></thead>}
+                head={<thead><tr><th>{t("app.salarie2")}</th><th>DATE</th><th>{t("app.premiereEntree")}</th><th>{t("app.derniereSortie")}</th><th>{t("app.travailLu")}</th><th>{t("app.anomalies")}</th></tr></thead>}
                 renderRow={(index, rowProps) => {
                   const row = dailyRows[index];
                   return (
                     <tr key={`${row.items[0].employeeId}-${row.items[0].occurredAt.slice(0, 10)}`} {...rowProps}>
-                      <td className="site-framed" style={row.items[0].employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(row.items[0].employeeId))) : undefined}><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || "Non rattaché"}</small></span></td>
+                      <td className="site-framed" style={row.items[0].employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(row.items[0].employeeId))) : undefined}><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || t("app.nonRattache")}</small></span></td>
                       <td>{row.items[0].occurredAt.slice(0, 10)}</td>
                       <td>{row.items.find((item) => item.direction !== "exit")?.occurredAt.slice(11, 16) || "—"}</td>
                       <td>{[...row.items].reverse().find((item) => item.direction === "exit")?.occurredAt.slice(11, 16) || "—"}</td>
                       <td>{formatMinutes(row.minutes)}</td>
-                      <td>{row.anomalies ? <em className="badge neutral">{row.anomalies} à revoir</em> : "Contrôlé"}</td>
+                      <td>{row.anomalies ? <em className="badge neutral">{row.anomalies} à revoir</em> : t("app.controle")}</td>
                     </tr>
                   );
                 }}
               />
             )}
-            <div className="panel-foot"><span>Tri du plus récent · données locales PostgreSQL</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>Charger la suite</button>}</div>
+            <div className="panel-foot"><span>{t("app.triDuPlusRecentDonnees")}</span>{page.nextCursor > 0 && <button className="button secondary small" onClick={() => loadJournal(page.nextCursor, true)}>{t("app.chargerLaSuite")}</button>}</div>
           </section>
           {periodSummary.length > 0 && (
             <section className="panel table-panel att-summary">
               <div className="panel-head">
                 <div>
                   <h2>Synthèse mensuelle · {month}</h2>
-                  <p>Calculée selon les règles marocaines (Code du travail Art. 184–201) et les jours fériés confirmés.</p>
+                  <p>{t("app.calculeeSelonLesReglesMarocaines")}</p>
                 </div>
               </div>
               <VirtualTable
@@ -3379,13 +4040,13 @@ function AttendancePage({
                 head={
                   <thead>
                     <tr>
-                      <th>SALARIÉ</th>
-                      <th>JOURS POINTÉS</th>
-                      <th>HEURES TRAVAILLÉES</th>
-                      <th>RETARDS</th>
-                      <th>HEURES SUPP.</th>
-                      <th>FÉRIÉS</th>
-                      <th>ANOMALIES</th>
+                      <th>{t("app.salarie2")}</th>
+                      <th>{t("app.joursPointes")}</th>
+                      <th>{t("app.heuresTravaillees")}</th>
+                      <th>{t("app.retards")}</th>
+                      <th>{t("app.heuresSupp")}</th>
+                      <th>{t("app.feries")}</th>
+                      <th>{t("app.anomalies")}</th>
                     </tr>
                   </thead>
                 }
@@ -3414,26 +4075,26 @@ function AttendancePage({
           <section className="panel table-panel">
             <div className="panel-head">
               <div>
-                <h2>Congés & Absences</h2>
-                <p>Suivi légal marocain (Art. 231 : 1,5 j/mois + 1,5 j par tranche de 5 ans d’ancienneté, plafonné à 30 j/an).</p>
+                <h2>{t("app.congesAbsences2")}</h2>
+                <p>{t("app.suiviLegalMarocainArt231")}</p>
               </div>
             </div>
             {leaveBalance && (
               <div className="attendance-metrics att-leave-metrics">
-                <span><small>DROIT ANNUEL</small><strong>{leaveBalance.annualEntitlement} j</strong></span>
-                <span><small>ACQUIS À DATE</small><strong>{leaveBalance.accruedDays} j</strong></span>
-                <span><small>PRIS (PAYÉS)</small><strong>{leaveBalance.takenPaidDays} j</strong></span>
-                <span><small>SOLDE RESTANT</small><strong>{leaveBalance.remainingDays} j</strong></span>
+                <span><small>{t("app.droitAnnuel")} <LegalTip rule="leave" /></small><strong>{leaveBalance.annualEntitlement} j</strong></span>
+                <span><small>{t("app.acquisADate")}</small><strong>{leaveBalance.accruedDays} j</strong></span>
+                <span><small>{t("app.prisPayes")}</small><strong>{leaveBalance.takenPaidDays} j</strong></span>
+                <span><small>{t("app.soldeRestant")}</small><strong>{leaveBalance.remainingDays} j</strong></span>
               </div>
             )}
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>SALARIÉ</th>
+                    <th>{t("app.salarie2")}</th>
                     <th>TYPE</th>
-                    <th>PÉRIODE</th>
-                    <th>JOURS</th>
+                    <th>{t("app.periode")}</th>
+                    <th>{t("app.col.days")}</th>
                     <th>NOTE</th>
                     <th />
                   </tr>
@@ -3444,7 +4105,7 @@ function AttendancePage({
                       <td><strong>{l.employeeName}</strong><small>{l.employeeId}</small></td>
                       <td>
                         <em className="badge neutral">
-                          {l.leaveType === "conge_paye" ? "Congé payé" : l.leaveType === "maladie" ? "Maladie" : l.leaveType === "maternite" ? "Maternité" : l.leaveType === "exceptionnel" ? "Exceptionnel" : "Sans solde"}
+                          {l.leaveType === "conge_paye" ? t("leave.conge_paye") : l.leaveType === "maladie" ? t("leave.maladie") : l.leaveType === "maternite" ? t("leave.maternite") : l.leaveType === "exceptionnel" ? t("app.exceptionnel") : t("app.sansSolde")}
                         </em>
                       </td>
                       <td>{l.startDate} → {l.endDate}</td>
@@ -3452,7 +4113,7 @@ function AttendancePage({
                       <td>{l.note || "—"}</td>
                       <td>
                         {isAdmin && (
-                          <button className="icon-button" onClick={() => removeLeave(l.id)} aria-label="Supprimer ce congé">
+                          <button className="icon-button" onClick={() => removeLeave(l.id)} aria-label={t("app.supprimerCeConge")}>
                             <Icon name="trash" />
                           </button>
                         )}
@@ -3461,37 +4122,36 @@ function AttendancePage({
                   ))}
                 </tbody>
               </table>
-              {leaves.length === 0 && <div className="empty-table">Aucun congé ou absence enregistré.</div>}
+              {leaves.length === 0 && <div className="empty-table">{t("app.aucunCongeOuAbsenceEnregistre")}</div>}
             </div>
           </section>
           <form className="panel holiday-form pm-side-form" onSubmit={saveLeave}>
-            <span className="eyebrow">NOUVELLE DEMANDE</span>
-            <h2>Enregistrer un congé</h2>
-            <SelectField
-              label="Salarié"
+            <span className="eyebrow">{t("app.nouvelleDemande")}</span>
+            <h2>{t("app.enregistrerUnConge")}</h2>
+            <SearchSelect
+              label={t("app.salarie")}
               value={leaveDraft.employeeId}
               set={(employeeId) => {
                 setLeaveDraft({ ...leaveDraft, employeeId });
                 refreshLeaveBalance(employeeId);
               }}
-            >
-              {employees.map((e) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>)}
-            </SelectField>
+              options={employeeOptions(employees)}
+            />
             <SelectField
-              label="Type d’absence"
+              label={t("app.typeDabsence")}
               value={leaveDraft.leaveType}
               set={(leaveType) => setLeaveDraft({ ...leaveDraft, leaveType: leaveType as LeaveRecord["leaveType"] })}
             >
-              <option value="conge_paye">Congé payé annuel (Art. 231)</option>
-              <option value="maladie">Arrêt maladie</option>
-              <option value="maternite">Congé maternité (14 sem. · Art. 152)</option>
-              <option value="exceptionnel">Absence exceptionnelle (mariage / naissance…)</option>
-              <option value="sans_solde">Congé sans solde</option>
+              <option value="conge_paye">{t("app.congePayeAnnuelArt231")}</option>
+              <option value="maladie">{t("app.arretMaladie")}</option>
+              <option value="maternite">{t("app.congeMaternite14SemArt")}</option>
+              <option value="exceptionnel">{t("app.absenceExceptionnelleMariageNaissance")}</option>
+              <option value="sans_solde">{t("leave.sans_solde")}</option>
             </SelectField>
-            <DateField label="Du" value={leaveDraft.startDate} set={(startDate) => setLeaveDraft({ ...leaveDraft, startDate })} />
-            <DateField label="Au" value={leaveDraft.endDate} set={(endDate) => setLeaveDraft({ ...leaveDraft, endDate })} />
+            <DateField label={t("app.du")} value={leaveDraft.startDate} set={(startDate) => setLeaveDraft({ ...leaveDraft, startDate })} />
+            <DateField label={t("app.au")} value={leaveDraft.endDate} set={(endDate) => setLeaveDraft({ ...leaveDraft, endDate })} />
             <TextField
-              label="Nombre de jours ouvrables"
+              label={t("app.nombreDeJoursOuvrables")}
               type="number"
               value={String(leaveDraft.days)}
               set={(v) => setLeaveDraft({ ...leaveDraft, days: Number(v) })}
@@ -3499,14 +4159,15 @@ function AttendancePage({
               max={365}
               step={0.5}
             />
-            <TextField
-              label="Motif / justificatif"
+            <Combobox
+              kind="leaveNote"
+              label={t("app.motifJustificatif")}
               value={leaveDraft.note}
               set={(note) => setLeaveDraft({ ...leaveDraft, note })}
-              placeholder="Ex. Certificat médical, congé annuel…"
+              placeholder={t("app.exCertificatMedicalCongeAnnuel")}
               required={false}
             />
-            <button className="button primary wide" disabled={!isAdmin}>Enregistrer le congé</button>
+            <button className="button primary wide" disabled={!isAdmin}>{t("app.enregistrerLeConge")}</button>
           </form>
         </div>
       )}
@@ -3517,9 +4178,10 @@ function AttendancePage({
           onRowsChange={setNavetteRows}
           month={month}
           siteId={activeSiteId}
-          siteLabel={activeSiteId === "ALL" ? `Tous les sites (${sites.length})` : sites.find((s) => s.id === activeSiteId)?.name || activeSiteId}
+          siteLabel={activeSiteId === "ALL" ? t("app.tousLesSites3", { sitesCount: sites.length }) : sites.find((s) => s.id === activeSiteId)?.name || activeSiteId}
           notify={notify}
           sites={sites}
+          onApplied={onPayrollChanged}
         />
       )}
 
@@ -3530,49 +4192,49 @@ function AttendancePage({
             {holidays.map((holiday) => (
               <article key={holiday.date}>
                 <time>{holiday.date.slice(8, 10)}<small>{new Date(`${holiday.date}T12:00:00`).toLocaleDateString("fr-MA", { month: "short" })}</small></time>
-                <span><strong>{holiday.name}</strong><small>{holiday.kind === "company" ? "Jour entreprise" : holiday.kind === "religious" ? "Fête religieuse" : "Fête nationale"} · {holiday.status === "confirmed" ? "Confirmé" : "À confirmer"}</small></span>
+                <span><strong>{holiday.name}</strong><small>{holiday.kind === "company" ? t("app.jourEntreprise") : holiday.kind === "religious" ? t("app.feteReligieuse") : t("app.feteNationale")} · {holiday.status === "confirmed" ? t("app.confirme") : t("app.aConfirmer")}</small></span>
                 <b>+{holiday.premiumBasisPoints / 100}%</b>
                 {isAdmin && holiday.kind === "company" && <button className="icon-button" onClick={() => removeHoliday(holiday.date)} aria-label={`Supprimer ${holiday.name}`}><Icon name="trash" /></button>}
               </article>
             ))}
-            {holidays.length === 0 && <div className="empty-table">Aucun jour férié ni jour spécial ce mois-ci.</div>}
+            {holidays.length === 0 && <div className="empty-table">{t("app.aucunJourFerieNiJour")}</div>}
           </section>
           <form className="panel holiday-form pm-side-form" onSubmit={saveHoliday}>
-            <span className="eyebrow">RÈGLE EXCEPTIONNELLE</span><h2>Ajouter un jour spécial</h2>
-            <DateField label="Date" value={holidayDraft.date} set={(date) => setHolidayDraft({ ...holidayDraft, date })} />
-            <TextField label="Libellé" value={holidayDraft.name} set={(name) => setHolidayDraft({ ...holidayDraft, name })} placeholder="Ex. inventaire annuel" />
-            <SelectField label="Type" value={holidayDraft.kind} set={(kind) => setHolidayDraft({ ...holidayDraft, kind: kind as Holiday["kind"] })}>
-              <option value="company">Jour spécial entreprise</option><option value="religious">Fête religieuse</option><option value="national">Fête nationale</option>
+            <span className="eyebrow">{t("app.regleExceptionnelle")}</span><h2>{t("app.ajouterUnJourSpecial")}</h2>
+            <DateField label={t("app.date")} value={holidayDraft.date} set={(date) => setHolidayDraft({ ...holidayDraft, date })} />
+            <TextField label={t("app.libelle")} value={holidayDraft.name} set={(name) => setHolidayDraft({ ...holidayDraft, name })} placeholder={t("app.exInventaireAnnuel")} />
+            <SelectField label={t("app.type")} value={holidayDraft.kind} set={(kind) => setHolidayDraft({ ...holidayDraft, kind: kind as Holiday["kind"] })}>
+              <option value="company">{t("app.jourSpecialEntreprise")}</option><option value="religious">{t("app.feteReligieuse")}</option><option value="national">{t("app.feteNationale")}</option>
             </SelectField>
-            <TextField label="Majoration horaire (%)" type="number" value={String(holidayDraft.premiumBasisPoints / 100)} set={(value) => setHolidayDraft({ ...holidayDraft, premiumBasisPoints: Math.round(Number(value) * 100) })} min={0} max={500} step={1} />
-            <SelectField label="Validation" value={holidayDraft.status} set={(status) => setHolidayDraft({ ...holidayDraft, status: status as Holiday["status"] })}>
-              <option value="confirmed">Confirmé</option><option value="provisional">À confirmer</option>
+            <TextField label={t("app.majorationHoraire")} type="number" value={String(holidayDraft.premiumBasisPoints / 100)} set={(value) => setHolidayDraft({ ...holidayDraft, premiumBasisPoints: Math.round(Number(value) * 100) })} min={0} max={500} step={1} />
+            <SelectField label={t("app.validation")} value={holidayDraft.status} set={(status) => setHolidayDraft({ ...holidayDraft, status: status as Holiday["status"] })}>
+              <option value="confirmed">{t("app.confirme")}</option><option value="provisional">{t("app.aConfirmer")}</option>
             </SelectField>
-            <TextField label="Source / décision" value={holidayDraft.source} set={(source) => setHolidayDraft({ ...holidayDraft, source })} />
-            <button className="button primary wide" disabled={!isAdmin}>Enregistrer le jour et son taux</button>
+            <TextField label={t("app.sourceDecision")} value={holidayDraft.source} set={(source) => setHolidayDraft({ ...holidayDraft, source })} />
+            <button className="button primary wide" disabled={!isAdmin}>{t("app.enregistrerLeJourEtSon")}</button>
           </form>
         </div>
       )}
 
       {view === "rules" && (
         <form className="panel attendance-rules" onSubmit={savePolicy}>
-          <div className="rules-heading"><div><span className="eyebrow">RÉFÉRENTIEL VERSIONNÉ</span><h2>Temps de travail et majorations</h2><p>Base privée non agricole : 44 h/semaine. Toute proposition vers la paie doit rester contrôlée par l’administrateur.</p></div><em>{policy.rulesVersion}</em></div>
+          <div className="rules-heading"><div><span className="eyebrow">{t("app.referentielVersionne")}</span><h2>{t("app.tempsDeTravailEtMajorations")}</h2><p>{t("app.basePriveeNonAgricole44")}</p></div><em>{policy.rulesVersion}</em></div>
           <div className="form-grid rules-grid">
-            <SelectField label="Secteur" value={policy.sector} set={(sector) => setPolicy({ ...policy, sector: sector as WorkPolicy["sector"], weeklyMinutes: sector === "agricultural" ? 2496 * 60 / 52 : 2640 })}>
-              <option value="non_agricultural">Non agricole</option><option value="agricultural">Agricole</option>
+            <SelectField label={t("app.secteur")} value={policy.sector} set={(sector) => setPolicy({ ...policy, sector: sector as WorkPolicy["sector"], weeklyMinutes: sector === "agricultural" ? (ENGINE_RULES.workTime.annualHoursAgricultural * 60) / 52 : ENGINE_RULES.workTime.legalWeeklyHours * 60 })}>
+              <option value="non_agricultural">{t("app.nonAgricole")}</option><option value="agricultural">{t("app.agricole")}</option>
             </SelectField>
-            <TextField label="Durée hebdomadaire (heures)" type="number" value={String(policy.weeklyMinutes / 60)} set={(value) => setPolicy({ ...policy, weeklyMinutes: Math.round(Number(value) * 60) })} min={1} max={168} step={0.25} />
-            <TextField label="Début plage de jour" type="time" value={policy.dayStart} set={(dayStart) => setPolicy({ ...policy, dayStart })} />
-            <TextField label="Fin plage de jour" type="time" value={policy.dayEnd} set={(dayEnd) => setPolicy({ ...policy, dayEnd })} />
-            <TextField label="Pause quotidienne (min)" type="number" value={String(policy.breakMinutes)} set={(value) => setPolicy({ ...policy, breakMinutes: Number(value) })} min={0} max={720} />
-            <TextField label="Tolérance retard (min)" type="number" value={String(policy.graceMinutes)} set={(value) => setPolicy({ ...policy, graceMinutes: Number(value) })} min={0} max={180} />
-            <TextField label="Majoration jour ouvrable (%)" type="number" value={String(policy.dayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, dayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField label="Majoration nuit ouvrable (%)" type="number" value={String(policy.nightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, nightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField label="Repos hebdomadaire de jour (%)" type="number" value={String(policy.restDayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restDayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField label="Repos hebdomadaire de nuit (%)" type="number" value={String(policy.restNightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restNightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="workTime" label={t("app.dureeHebdomadaireHeures")} type="number" value={String(policy.weeklyMinutes / 60)} set={(value) => setPolicy({ ...policy, weeklyMinutes: Math.round(Number(value) * 60) })} min={1} max={168} step={0.25} />
+            <TextField label={t("app.debutPlageDeJour")} type="time" value={policy.dayStart} set={(dayStart) => setPolicy({ ...policy, dayStart })} />
+            <TextField label={t("app.finPlageDeJour")} type="time" value={policy.dayEnd} set={(dayEnd) => setPolicy({ ...policy, dayEnd })} />
+            <TextField label={t("app.pauseQuotidienneMin")} type="number" value={String(policy.breakMinutes)} set={(value) => setPolicy({ ...policy, breakMinutes: Number(value) })} min={0} max={720} />
+            <TextField label={t("app.toleranceRetardMin")} type="number" value={String(policy.graceMinutes)} set={(value) => setPolicy({ ...policy, graceMinutes: Number(value) })} min={0} max={180} />
+            <TextField rule="attendancePremiums" label={t("app.majorationJourOuvrable")} type="number" value={String(policy.dayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, dayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" label={t("app.majorationNuitOuvrable")} type="number" value={String(policy.nightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, nightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" label={t("app.reposHebdomadaireDeJour")} type="number" value={String(policy.restDayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restDayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" label={t("app.reposHebdomadaireDeNuit")} type="number" value={String(policy.restNightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restNightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
           </div>
-          <div className="legal-control"><Icon name="shield" /><div><strong>Garde-fou de calcul</strong><small>Les congés, absences justifiées, repos compensateur et conventions collectives peuvent changer le résultat. Le journal calcule une proposition; il ne modifie pas le brut mensuel sans validation dédiée.</small></div></div>
-          <div className="dialog-actions"><button className="button primary" disabled={!isAdmin}>Enregistrer les règles</button></div>
+          <div className="legal-control"><Icon name="shield" /><div><strong>{t("app.gardeFouDeCalcul")}</strong><small>Les congés, absences justifiées, repos compensateur et conventions collectives peuvent changer le résultat. Le journal calcule une proposition; il ne modifie pas le brut mensuel sans validation dédiée.</small></div></div>
+          <div className="dialog-actions"><button className="button primary" disabled={!isAdmin}>{t("app.enregistrerLesRegles")}</button></div>
         </form>
       )}
 
@@ -3638,7 +4300,7 @@ function AttendancePunchDialog({
       };
       if (isNative) await SaveAttendancePunch(input as never);
       await saved();
-      notify(value ? "Pointage corrigé; l’ancienne valeur reste dans l’historique." : "Pointage manuel ajouté et journalisé.");
+      notify(value ? t("app.pointageCorrigeLancienneValeurReste") : t("app.pointageManuelAjouteEtJournalise"));
     } catch (caught) {
       setError(friendlyError(caught));
     }
@@ -3647,30 +4309,28 @@ function AttendancePunchDialog({
   return (
     <div className="backdrop" onMouseDown={close}>
       <form className="dialog attendance-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
-        <DialogHead eyebrow={value ? "CORRECTION AUDITÉE" : "SAISIE CONTRÔLÉE"} title={value ? "Corriger le pointage" : "Ajouter un pointage"} close={close} />
+        <DialogHead eyebrow={value ? t("app.correctionAuditee") : t("app.saisieControlee")} title={value ? t("app.corrigerLePointage") : t("app.ajouterUnPointage")} close={close} />
         <div className="form-grid two">
-          <SelectField label="Salarié" value={employeeId} set={setEmployeeId}>
-            <option value="">Choisir…</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.firstName} {employee.lastName} · {employee.id}</option>)}
-          </SelectField>
+          <SearchSelect label={t("app.salarie")} value={employeeId} set={setEmployeeId} required options={employeeOptions(employees, "Choisir…")} />
           <div className="date-time-fields">
-            <DateField label="Date" value={occurredDate} set={(date) => setOccurredAt(`${date}T${occurredTime || "08:00"}`)} />
-            <TextField label="Heure" type="time" value={occurredTime} set={(time) => setOccurredAt(`${occurredDate}T${time}`)} />
+            <DateField label={t("app.date")} value={occurredDate} set={(date) => setOccurredAt(`${date}T${occurredTime || "08:00"}`)} />
+            <TextField label={t("app.heure")} type="time" value={occurredTime} set={(time) => setOccurredAt(`${occurredDate}T${time}`)} />
           </div>
-          <SelectField label="Sens" value={direction} set={(next) => setDirection(next as Punch["direction"])}>
-            <option value="entry">Entrée</option><option value="exit">Sortie</option><option value="unknown">À qualifier</option>
+          <SelectField label={t("app.sens")} value={direction} set={(next) => setDirection(next as Punch["direction"])}>
+            <option value="entry">{t("app.entree")}</option><option value="exit">{t("app.sortie")}</option><option value="unknown">{t("app.aQualifier")}</option>
           </SelectField>
-          <SelectField label="Méthode" value={verification} set={setVerification}>
-            <option value="manual">Saisie manuelle</option><option value="face">Visage</option><option value="fingerprint">Empreinte</option><option value="card">Badge</option><option value="password">Code</option><option value="other">Autre</option>
+          <SelectField label={t("app.methode")} value={verification} set={setVerification}>
+            <option value="manual">{t("app.saisieManuelle")}</option><option value="face">{t("app.visage")}</option><option value="fingerprint">{t("app.empreinte")}</option><option value="card">{t("app.badge")}</option><option value="password">{t("app.code")}</option><option value="other">{t("app.autre")}</option>
           </SelectField>
-          <SelectField label="Pointeuse d’origine" value={String(deviceId)} set={(next) => setDeviceId(Number(next))} required={false}>
-            <option value="0">Aucune · saisie manuelle</option>{devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
+          <SelectField label={t("app.pointeuseDorigine")} value={String(deviceId)} set={(next) => setDeviceId(Number(next))} required={false}>
+            <option value="0">{t("app.aucuneSaisieManuelle")}</option>{devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
           </SelectField>
-          <TextField label="Note" value={note} set={setNote} required={false} placeholder="Justificatif ou contexte" />
-          {value && <div className="span-two"><TextField label="Motif obligatoire de la correction" value={reason} set={setReason} placeholder="Au moins 5 caractères" minLength={5} /></div>}
+          <TextField label={t("app.note")} value={note} set={setNote} required={false} placeholder={t("app.justificatifOuContexte")} />
+          {value && <div className="span-two"><TextField label={t("app.motifObligatoireDeLaCorrection")} value={reason} set={setReason} placeholder={t("app.auMoins5Caracteres")} minLength={5} /></div>}
         </div>
-        {history.length > 0 && <div className="audit-strip"><strong>Historique immuable</strong>{history.map((item) => <span key={item.id}><b>{item.changedBy}</b> · {item.reason} · {new Date(item.changedAt).toLocaleString("fr-MA")}</span>)}</div>}
+        {history.length > 0 && <div className="audit-strip"><strong>{t("app.historiqueImmuable")}</strong>{history.map((item) => <span key={item.id}><b>{item.changedBy}</b> · {item.reason} · {new Date(item.changedAt).toLocaleString("fr-MA")}</span>)}</div>}
         {error && <div className="form-error dialog-error"><Icon name="warning" />{error}</div>}
-        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>Annuler</button><button className="button primary">{value ? "Enregistrer la correction" : "Ajouter au journal"}</button></div>
+        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary">{value ? t("app.enregistrerLaCorrection") : t("app.ajouterAuJournal")}</button></div>
       </form>
     </div>
   );
@@ -3690,8 +4350,8 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
     try {
       if (isNative) {
         const result = await SaveAttendanceExport({ filter: { ...filter, cursor: 0 }, columns } as never);
-        notify(`${result.recordCount.toLocaleString("fr")} pointage(s) exporté(s) vers ${result.path}`);
-      } else notify("Export personnalisé prêt en mode aperçu.");
+        notify(t("app.pointageSExporteSVers", { recordCount: result.recordCount.toLocaleString("fr"), path: result.path }));
+      } else notify(t("app.exportPersonnalisePretEnMode"));
       close();
     } catch (caught) { setError(friendlyError(caught)); }
     finally { setBusy(false); }
@@ -3700,13 +4360,13 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
   return (
     <div className="backdrop" onMouseDown={close}>
       <form className="dialog compact export-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
-        <DialogHead eyebrow="EXPORT SUR MESURE" title="Choisir les colonnes" close={close} />
-        <p className="dialog-intro">Le filtre actuel est conservé. Le CSV est écrit en flux pour rester rapide même avec un historique massif.</p>
+        <DialogHead eyebrow={t("app.exportSurMesure")} title={t("app.choisirLesColonnes")} close={close} />
+        <p className="dialog-intro">{t("app.leFiltreActuelEstConserve")}</p>
         <div className="column-picker">{options.map(([key, label]) => (
           <label key={key}><input type="checkbox" checked={columns.includes(key)} onChange={(event) => setColumns(event.target.checked ? [...columns, key] : columns.filter((column) => column !== key))} /><span>{label}</span></label>
         ))}</div>
         {error && <div className="form-error dialog-error"><Icon name="warning" />{error}</div>}
-        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>Annuler</button><button className="button primary" disabled={busy || columns.length === 0}>{busy ? "Écriture…" : "Enregistrer le CSV"}</button></div>
+        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary" disabled={busy || columns.length === 0}>{busy ? t("app.ecriture") : t("app.enregistrerLeCsv")}</button></div>
       </form>
     </div>
   );
@@ -3725,13 +4385,20 @@ function displayDateTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("fr-MA");
 }
 
+/** AAAA-MM-JJ → JJ/MM/AAAA (Moroccan display); other values unchanged. */
+function formatDisplayDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
+}
+
 function punchSourceLabel(value: string) {
   return ({ device: "pointeuse", manual: "saisie manuelle" } as Record<string, string>)[value] || value;
 }
 
 function verificationLabel(value: string) {
 
-  return ({ face: "Visage", fingerprint: "Empreinte", card: "Badge", password: "Code", manual: "Manuel", other: "Autre" } as Record<string, string>)[value] || value;
+  // French labels resolved through the catalog (interface language).
+  return translateKnown(({ face: "Visage", fingerprint: "Empreinte", card: "Badge", password: "Code", manual: "Manuel", other: "Autre" } as Record<string, string>)[value] || value);
 }
 
 function formatMinutes(value: number) {
@@ -3786,7 +4453,7 @@ function DevicesPage({
         : { ...editing, id: editing.id || 2 };
       setEditing(saved as Device);
       await load();
-      notify(`${saved.name} enregistrée`);
+      notify(t("app.enregistree2", { name: saved.name }));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -3795,7 +4462,7 @@ function DevicesPage({
     setTesting(true);
     try {
       if (!isNative) {
-        notify("MB10-VL joignable · 4 ms");
+        notify(t("app.mb10VlJoignable4Ms"));
         return;
       }
       const result = await TestAttendanceDevice(editing as never);
@@ -3813,7 +4480,7 @@ function DevicesPage({
       if (isNative)
         await LinkAttendanceEmployee(editing.id, linkEmployee, deviceUserID);
       notify(
-        `Identifiant ZKTeco ${deviceUserID} lié au salarié ${linkEmployee}`,
+        t("app.identifiantZktecoLieAuSalarie", { deviceUserID, linkEmployee }),
       );
       setLinkEmployee("");
       setDeviceUserID("");
@@ -3827,11 +4494,10 @@ function DevicesPage({
     <>
       <div className="page-title">
         <div>
-          <span className="eyebrow">TEMPS & PRÉSENCE</span>
-          <h1>Pointeuses ZKTeco</h1>
+          <span className="eyebrow">{t("app.tempsPresence")}</span>
+          <h1>{t("nav.devices")}</h1>
           <p>
-            Connectez plusieurs terminaux sans copier les empreintes ni les
-            visages dans Radex Paie & RH.
+            {t("app.devicesLead")}
           </p>
         </div>
         <button
@@ -3839,16 +4505,15 @@ function DevicesPage({
           onClick={() => setEditing({ ...blankDevice })}
         >
           <Icon name="plus" />
-          Ajouter une pointeuse
+          {t("app.ajouterUnePointeuse")}
         </button>
       </div>
       <div className="banner blue">
         <Icon name="shield" />
         <div>
-          <strong>Profil prioritaire MB10-VL</strong>
+          <strong>{t("app.profilPrioritaireMb10Vl")}</strong>
           <small>
-            TCP/IP · ADMS · visage · empreinte · badge optionnel. Détection
-            réseau avant synchronisation.
+            {t("app.mb10Profile")}
           </small>
         </div>
       </div>
@@ -3857,7 +4522,7 @@ function DevicesPage({
         <section className="panel device-list">
           <div className="panel-head">
             <div>
-              <h2>Terminaux</h2>
+              <h2>{t("app.terminaux")}</h2>
               <p>{devices.length} pointeuse(s) configurée(s)</p>
             </div>
           </div>
@@ -3873,51 +4538,51 @@ function DevicesPage({
               <span>
                 <strong>{device.name}</strong>
                 <small>
-                  {device.model} · {device.transport === "wireguard" ? "Tunnel privé" : "Réseau local"} · {device.host}:{device.port}
+                  {device.model} · {device.transport === "wireguard" ? t("app.tunnelPrive") : t("app.reseauLocal")} · {device.host}:{device.port}
                 </small>
               </span>
               <em
                 className={`badge ${device.lastStatus === "online" ? "success" : "neutral"}`}
               >
                 {device.lastStatus === "online"
-                  ? "En ligne"
+                  ? t("app.enLigne")
                   : device.lastStatus === "offline"
-                    ? "Hors ligne"
-                    : "À tester"}
+                    ? t("app.horsLigne")
+                    : t("app.aTester")}
               </em>
               <b>{device.linkedUsers} lié(s)</b>
             </button>
           ))}
           {devices.length === 0 && (
-            <div className="empty-table">Aucune pointeuse configurée. Renseignez le formulaire pour ajouter la première.</div>
+            <div className="empty-table">{t("app.aucunePointeuseConfigureeRenseignezLe")}</div>
           )}
         </section>
         <form className="panel device-form" onSubmit={save}>
-          <span className="eyebrow">CONFIGURATION</span>
-          <h2>{editing.id ? "Modifier la pointeuse" : "Nouvelle pointeuse"}</h2>
+          <span className="eyebrow">{t("app.configuration")}</span>
+          <h2>{editing.id ? t("app.modifierLaPointeuse") : t("app.nouvellePointeuse")}</h2>
           <div className="form-grid">
             <TextField
-              label="Nom"
+              label={t("field.lastName")}
               value={editing.name}
               set={(value) => setEditing({ ...editing, name: value })}
             />
             <TextField
-              label="Modèle"
+              label={t("app.modele")}
               value={editing.model}
               set={(value) => setEditing({ ...editing, model: value })}
             />
             <SelectField
-              label="Mode de connexion"
+              label={t("app.modeDeConnexion")}
               value={editing.protocol}
               set={(value) => setEditing({ ...editing, protocol: value })}
-              hint="Adaptateur utilisé pour dialoguer avec la pointeuse"
+              hint={t("app.adaptateurUtilisePourDialoguerAvec")}
             >
-              <option value="standalone">Standalone TCP/IP</option>
-              <option value="adms">PUSH / ADMS</option>
-              <option value="biotime">API ZKBio Time</option>
+              <option value="standalone">{t("app.standaloneTcpIp")}</option>
+              <option value="adms">{t("app.pushAdms")}</option>
+              <option value="biotime">{t("app.apiZkbioTime")}</option>
             </SelectField>
             <SelectField
-              label="Chemin réseau"
+              label={t("app.cheminReseau")}
               value={editing.transport}
               set={(value) =>
                 setEditing({
@@ -3925,30 +4590,30 @@ function DevicesPage({
                   transport: value as Device["transport"],
                 })
               }
-              hint="Le tunnel reste interne à Radex Paie & RH"
+              hint={t("app.leTunnelResteInterneA")}
             >
-              <option value="lan">Réseau local direct</option>
-              <option value="wireguard">WireGuard espace utilisateur</option>
+              <option value="lan">{t("app.reseauLocalDirect")}</option>
+              <option value="wireguard">{t("app.wireguardEspaceUtilisateur")}</option>
             </SelectField>
             <TextField
-              label="Adresse IP / hôte"
+              label={t("app.adresseIpHote")}
               value={editing.host}
               set={(value) => setEditing({ ...editing, host: value })}
             />
             <TextField
-              label="Port"
+              label={t("app.port")}
               value={String(editing.port)}
               set={(value) => setEditing({ ...editing, port: Number(value) })}
             />
             {editing.protocol === "adms" && (
               <TextField
-                label="N° de série ZKTeco"
+                label={t("app.nDeSerieZkteco")}
                 value={editing.serialNumber}
                 set={(value) =>
                   setEditing({ ...editing, serialNumber: value })
                 }
-                placeholder="Ex. CLQF24001234"
-                hint="Doit correspondre exactement au paramètre SN envoyé par la pointeuse"
+                placeholder={t("app.exClqf24001234")}
+                hint={t("app.doitCorrespondreExactementAuParametre")}
                 pattern="[A-Za-z0-9._-]{1,64}"
                 maxLength={64}
               />
@@ -3984,37 +4649,32 @@ function DevicesPage({
               onClick={test}
               disabled={testing}
             >
-              {testing ? "Test…" : "Tester la connexion"}
+              {testing ? t("app.test") : t("app.testerLaConnexion")}
             </button>
             <button className="button primary">
-              Enregistrer
+              {t("common.save")}
               <Icon name="arrow" />
             </button>
           </div>
           {editing.id > 0 && (
             <div className="link-form">
               <div>
-                <strong>Lier un salarié</strong>
-                <small>ID numérique, sans zéro initial.</small>
+                <strong>{t("app.lierUnSalarie")}</strong>
+                <small>{t("app.idNumeriqueSansZeroInitial")}</small>
               </div>
-              <SelectField
-                label="Salarié"
+              <SearchSelect
+                label={t("app.salarie")}
                 value={linkEmployee}
                 set={setLinkEmployee}
                 compact
-              >
-                <option value="">Choisir…</option>
-                {employees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.firstName} {employee.lastName}
-                  </option>
-                ))}
-              </SelectField>
+                required
+                options={employeeOptions(employees, "Choisir…")}
+              />
               <TextField
-                label="ID pointeuse"
+                label={t("app.idPointeuse")}
                 value={deviceUserID}
                 set={setDeviceUserID}
-                placeholder="ID ZKTeco"
+                placeholder={t("app.idZkteco")}
                 compact
               />
               <button
@@ -4022,7 +4682,7 @@ function DevicesPage({
                 className="button secondary"
                 onClick={(event) => link(event as unknown as FormEvent)}
               >
-                Lier
+                {t("app.lier")}
               </button>
             </div>
           )}
@@ -4031,11 +4691,9 @@ function DevicesPage({
       <section className="panel protocol-note">
         <Icon name="database" />
         <div>
-          <strong>Compatibilité par adaptateurs</strong>
+          <strong>{t("app.compatibiliteParAdaptateurs")}</strong>
           <p>
-            MB10-VL : Standalone/ADMS. Autres familles : PUSH/ADMS ou ZKBio Time
-            selon le firmware. Les gabarits biométriques ne quittent jamais la
-            pointeuse.
+            {t("app.compatNote")}
           </p>
         </div>
       </section>
@@ -4150,7 +4808,7 @@ function PointerConnectivityPanel({
         wireGuard: { ...current.wireGuard, privateKey: identity.privateKey },
       }));
       setGeneratedPublicKey(identity.publicKey);
-      notify("Nouvelle identité WireGuard créée. La clé privée restera masquée.");
+      notify(t("app.nouvelleIdentiteWireguardCreeeLa"));
     } catch (reason) {
       setError(friendlyError(reason));
     }
@@ -4176,7 +4834,7 @@ function PointerConnectivityPanel({
       }));
       setImportText("");
       setError("");
-      notify("Configuration importée : clés Interface et Peer placées dans les bons champs.");
+      notify(t("app.configurationImporteeClesInterfaceEt"));
     } catch (reason) {
       setError(friendlyError(reason));
     }
@@ -4198,7 +4856,7 @@ function PointerConnectivityPanel({
             resolvedEndpoint: "172.239.44.171:51820",
             receivedBytes: 128,
             sentBytes: 128,
-            message: `Pointeuse ${testTarget} joignable via WireGuard en 18 ms`,
+            message: t("app.pointeuseJoignableViaWireguardEn", { testTarget }),
           };
       setTestResult(result as PointerConnectivityTest);
       if (isNative) {
@@ -4243,7 +4901,7 @@ function PointerConnectivityPanel({
           } as PointerConnectivityStatus);
       applyStatus(next as PointerConnectivityStatus);
       setGeneratedPublicKey("");
-      notify("Connectivité des pointeuses enregistrée et services rechargés.");
+      notify(t("app.connectiviteDesPointeusesEnregistreeEt"));
       setOpen(false);
     } catch (reason) {
       setError(friendlyError(reason));
@@ -4259,53 +4917,53 @@ function PointerConnectivityPanel({
       <header className="pointer-connectivity-head">
         <div className="pointer-service-mark"><Icon name="shield" size={20} /></div>
         <div>
-          <span className="eyebrow">PASSERELLE POINTEUSES</span>
-          <h2>Connexions locales et sites distants</h2>
-          <p>Services réservés aux terminaux configurés. Aucune route système ni interface noyau n’est créée.</p>
+          <span className="eyebrow">{t("app.passerellePointeuses")}</span>
+          <h2>{t("app.connexionsLocalesEtSitesDistants")}</h2>
+          <p>{t("app.servicesReservesAuxTerminauxConfigures")}</p>
         </div>
         <div className="pointer-service-state">
           <span className={status?.collectorActive ? "active" : "idle"}>
-            Collecteur {status?.collectorActive ? "actif" : "arrêté"}
+            Collecteur {status?.collectorActive ? "actif" : t("app.arrete")}
           </span>
           <span className={status?.wireGuardActive ? "active" : "idle"}>
-            WireGuard {status?.wireGuardHandshake ? "connecté" : status?.wireGuardActive ? "initialisé" : "arrêté"}
+            WireGuard {status?.wireGuardHandshake ? t("app.connecte") : status?.wireGuardActive ? t("app.initialise") : t("app.arrete")}
           </span>
         </div>
         <button className="button secondary" onClick={() => setOpen((value) => !value)} disabled={!isAdmin}>
-          <Icon name="key" /> {open ? "Fermer" : "Configurer"}
+          <Icon name="key" /> {open ? t("common.close") : t("app.configurer")}
         </button>
       </header>
 
       <div className="pointer-paths">
         <article>
           <b>01</b><Icon name="device" />
-          <span><strong>Standalone</strong><small>Radex Paie & RH appelle la pointeuse. Aucun port entrant à ouvrir.</small></span>
+          <span><strong>{t("app.standalone")}</strong><small>{t("app.radexPaieRhAppelleLa")}</small></span>
         </article>
         <article>
           <b>02</b><Icon name="send" />
-          <span><strong>PUSH / ADMS</strong><small>La pointeuse envoie son journal au collecteur TCP autorisé.</small></span>
+          <span><strong>{t("app.pushAdms")}</strong><small>{t("app.laPointeuseEnvoieSonJournal")}</small></span>
         </article>
         <article>
           <b>03</b><Icon name="lock" />
-          <span><strong>Site derrière NAT</strong><small>WireGuard fonctionne dans Radex Paie & RH, uniquement vers les plages définies.</small></span>
+          <span><strong>{t("app.siteDerriereNat")}</strong><small>{t("app.wireguardFonctionneDansRadexPaie")}</small></span>
         </article>
       </div>
 
-      {status?.lastError && <div className="pointer-error" role="alert"><Icon name="warning" /><span><strong>Service non démarré</strong><small>{status.lastError}</small></span></div>}
-      {error && <div className="pointer-error" role="alert"><Icon name="warning" /><span><strong>Configuration à corriger</strong><small>{error}</small></span></div>}
+      {status?.lastError && <div className="pointer-error" role="alert"><Icon name="warning" /><span><strong>{t("app.serviceNonDemarre")}</strong><small>{status.lastError}</small></span></div>}
+      {error && <div className="pointer-error" role="alert"><Icon name="warning" /><span><strong>{t("app.configurationACorriger")}</strong><small>{error}</small></span></div>}
 
       {status?.wireGuardActive && <div className="wireguard-diagnostic">
         <div className="wireguard-diagnostic-copy">
-          <span className="eyebrow">TEST DU TUNNEL</span>
-          <strong>{status.wireGuardHandshake ? "Handshake établi" : "En attente du premier handshake"}</strong>
-          <small>Endpoint résolu : {status.wireGuardResolvedEndpoint || "en attente"}</small>
+          <span className="eyebrow">{t("app.testDuTunnel")}</span>
+          <strong>{status.wireGuardHandshake ? t("app.handshakeEtabli") : t("app.enAttenteDuPremierHandshake")}</strong>
+          <small>Endpoint résolu : {status.wireGuardResolvedEndpoint || t("app.enAttente")}</small>
         </div>
-        <TextField label="IP de la pointeuse à tester" value={testTarget} set={setTestTarget} placeholder="10.255.255.34" inputMode="decimal" />
+        <TextField label={t("app.ipDeLaPointeuseA")} value={testTarget} set={setTestTarget} placeholder="10.255.255.34" inputMode="decimal" />
         <button type="button" className="button secondary" onClick={testTunnel} disabled={testingTunnel}>
-          <Icon name="send" /> {testingTunnel ? "Test…" : "Tester le ping"}
+          <Icon name="send" /> {testingTunnel ? t("app.test") : t("app.testerLePing")}
         </button>
         {testResult && <div className={testResult.reachable ? "wireguard-test-result success" : "wireguard-test-result failure"} role="status">
-          <strong>{testResult.reachable ? `${testResult.latencyMilliseconds} ms` : testResult.handshakeEstablished ? "Tunnel OK · cible muette" : "Aucun handshake"}</strong>
+          <strong>{testResult.reachable ? `${testResult.latencyMilliseconds} ms` : testResult.handshakeEstablished ? t("app.tunnelOkCibleMuette") : t("app.aucunHandshake")}</strong>
           <small>{testResult.message}</small>
           <small>{testResult.resolvedEndpoint} · RX {testResult.receivedBytes} o · TX {testResult.sentBytes} o</small>
         </div>}
@@ -4314,56 +4972,56 @@ function PointerConnectivityPanel({
       {open && (
         <form className="pointer-setup" onSubmit={save}>
           <fieldset>
-            <legend><span>01</span><div><strong>Collecteur PUSH / ADMS</strong><small>À activer seulement si une pointeuse initie la connexion.</small></div></legend>
+            <legend><span>01</span><div><strong>{t("app.collecteurPushAdms")}</strong><small>{t("app.aActiverSeulementSiUne")}</small></div></legend>
             <label className="pointer-check">
               <input type="checkbox" checked={draft.hook.enabled} onChange={(event) => setDraft({ ...draft, hook: { ...draft.hook, enabled: event.target.checked } })} />
-              <span><strong>Recevoir les journaux des pointeuses</strong><small>Écoute locale limitée aux réseaux autorisés ci-dessous.</small></span>
+              <span><strong>{t("app.recevoirLesJournauxDesPointeuses")}</strong><small>{t("app.ecouteLocaleLimiteeAuxReseaux")}</small></span>
             </label>
             {draft.hook.enabled && <div className="pointer-grid">
-              <TextField label="Adresse d’écoute" value={draft.hook.bindAddress} set={(bindAddress) => setDraft({ ...draft, hook: { ...draft.hook, bindAddress } })} hint="0.0.0.0 écoute les interfaces locales" />
-              <TextField label="Port ADMS" type="number" value={String(draft.hook.port)} set={(port) => setDraft({ ...draft, hook: { ...draft.hook, port: Number(port) } })} min={1} max={65535} />
-              <TextField label="Réseaux de pointeuses autorisés" value={draft.hook.allowedNetworks.join(", ")} set={(value) => setDraft({ ...draft, hook: { ...draft.hook, allowedNetworks: networkList(value) } })} hint="CIDR séparés par des virgules" placeholder="192.168.10.0/24" />
-              <div className="firewall-copy"><Icon name="shield" /><span><strong>Autorisation du pare-feu</strong><small>{status?.firewallGuidance}</small></span></div>
+              <TextField label={t("app.adresseDecoute")} value={draft.hook.bindAddress} set={(bindAddress) => setDraft({ ...draft, hook: { ...draft.hook, bindAddress } })} hint={t("app.0000Ecoute")} />
+              <TextField label={t("app.portAdms")} type="number" value={String(draft.hook.port)} set={(port) => setDraft({ ...draft, hook: { ...draft.hook, port: Number(port) } })} min={1} max={65535} />
+              <TextField label={t("app.reseauxDePointeusesAutorises")} value={draft.hook.allowedNetworks.join(", ")} set={(value) => setDraft({ ...draft, hook: { ...draft.hook, allowedNetworks: networkList(value) } })} hint={t("app.cidrSeparesParDesVirgules")} placeholder="192.168.10.0/24" />
+              <div className="firewall-copy"><Icon name="shield" /><span><strong>{t("app.autorisationDuPareFeu")}</strong><small>{status?.firewallGuidance}</small></span></div>
               <label className="pointer-check consent">
                 <input type="checkbox" checked={draft.hook.firewallConsent} onChange={(event) => setDraft({ ...draft, hook: { ...draft.hook, firewallConsent: event.target.checked } })} required />
-                <span><strong>J’autorise cette écoute entrante</strong><small>Je limiterai l’accès au réseau privé des pointeuses.</small></span>
+                <span><strong>{t("app.jautoriseCetteEcouteEntrante")}</strong><small>{t("app.jeLimiteraiLaccesAuReseau")}</small></span>
               </label>
             </div>}
           </fieldset>
 
           <fieldset>
-            <legend><span>02</span><div><strong>WireGuard en espace utilisateur</strong><small>Pour joindre une passerelle distante derrière NAT, sans pilote noyau.</small></div></legend>
+            <legend><span>02</span><div><strong>{t("app.wireguardEnEspaceUtilisateur")}</strong><small>{t("app.pourJoindreUnePasserelleDistante")}</small></div></legend>
             <label className="pointer-check">
               <input type="checkbox" checked={draft.wireGuard.enabled} onChange={(event) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, enabled: event.target.checked } })} />
-              <span><strong>Activer le tunnel privé des pointeuses</strong><small>Seules les fiches marquées « WireGuard » l’utiliseront.</small></span>
+              <span><strong>{t("app.activerLeTunnelPriveDes")}</strong><small>{t("app.seulesLesFichesMarqueesWireguard")}</small></span>
             </label>
             {draft.wireGuard.enabled && <>
               <div className="wireguard-import">
-                <div><strong>Importer un fichier WireGuard</strong><small>Collez le contenu complet. DNS est ignoré car le tunnel ne sert qu’aux pointeuses.</small></div>
-                <textarea aria-label="Configuration WireGuard à importer" value={importText} onChange={(event) => setImportText(event.target.value)} placeholder={'[Interface]\nPrivateKey = …\nAddress = 10.255.255.36/32\n\n[Peer]\nPublicKey = …\nEndpoint = wg.example.ma:51820\nAllowedIPs = 10.255.255.32/27'} spellCheck={false} />
-                <button type="button" className="button secondary" onClick={importConfiguration} disabled={!importText.trim()}>Analyser et remplir</button>
+                <div><strong>{t("app.importerUnFichierWireguard")}</strong><small>{t("app.collezLeContenuCompletDns")}</small></div>
+                <textarea aria-label={t("app.configurationWireguardAImporter")} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder={'[Interface]\nPrivateKey = …\nAddress = 10.255.255.36/32\n\n[Peer]\nPublicKey = …\nEndpoint = wg.example.ma:51820\nAllowedIPs = 10.255.255.32/27'} spellCheck={false} />
+                <button type="button" className="button secondary" onClick={importConfiguration} disabled={!importText.trim()}>{t("app.analyserEtRemplir")}</button>
               </div>
               <div className="pointer-grid wireguard-grid">
-                <TextField label="Adresse privée Radex Paie & RH" value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} placeholder="10.77.0.2/32" />
-                <TextField label="[Interface] PrivateKey" type="password" value={draft.wireGuard.privateKey || ""} set={(privateKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, privateKey } })} required={!status?.config.wireGuard.hasPrivateKey} autoComplete="new-password" hint={status?.config.wireGuard.hasPrivateKey ? "Laisser vide pour conserver la clé protégée" : "Clé privée de cette application"} />
-                <TextField label="[Peer] PublicKey" value={draft.wireGuard.peerPublicKey} set={(peerPublicKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, peerPublicKey } })} hint="Clé publique de la passerelle distante" />
-                <TextField label="Passerelle WireGuard · [Peer] Endpoint" value={draft.wireGuard.endpoint} set={(endpoint) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, endpoint } })} placeholder="vpn.societe.ma:51820" hint="Nom DNS ou adresse IP — résolution automatique au démarrage" />
-                <TextField label="Sous-réseaux distants des pointeuses" value={draft.wireGuard.allowedIPs.join(", ")} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, allowedIPs: networkList(value) } })} hint="Les routes par défaut sont refusées" placeholder="10.90.0.0/24" />
-                <TextField label="Clé prépartagée (optionnelle)" type="password" value={draft.wireGuard.presharedKey || ""} set={(presharedKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, presharedKey } })} required={false} autoComplete="new-password" />
+                <TextField label={t("app.adressePriveeRadexPaieRh")} value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} placeholder="10.77.0.2/32" />
+                <TextField label="[Interface] PrivateKey" type="password" value={draft.wireGuard.privateKey || ""} set={(privateKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, privateKey } })} required={!status?.config.wireGuard.hasPrivateKey} autoComplete="new-password" hint={status?.config.wireGuard.hasPrivateKey ? t("app.laisserVidePourConserverLa") : t("app.clePriveeDeCetteApplication")} />
+                <TextField label="[Peer] PublicKey" value={draft.wireGuard.peerPublicKey} set={(peerPublicKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, peerPublicKey } })} hint={t("app.clePubliqueDeLaPasserelle")} />
+                <TextField label="Passerelle WireGuard · [Peer] Endpoint" value={draft.wireGuard.endpoint} set={(endpoint) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, endpoint } })} placeholder={t("app.vpnSocieteMa51820")} hint={t("app.nomDnsOuAdresseIp")} />
+                <TextField label={t("app.sousReseauxDistantsDesPointeuses")} value={draft.wireGuard.allowedIPs.join(", ")} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, allowedIPs: networkList(value) } })} hint={t("app.lesRoutesParDefautSont")} placeholder="10.90.0.0/24" />
+                <TextField label={t("app.clePrepartageeOptionnelle")} type="password" value={draft.wireGuard.presharedKey || ""} set={(presharedKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, presharedKey } })} required={false} autoComplete="new-password" />
               </div>
               <div className="wireguard-identity">
-                <div><small>CLÉ PUBLIQUE LOCALE À COPIER SUR LA PASSERELLE</small><strong>{localPublicKey || "Générez d’abord l’identité Radex Paie & RH"}</strong></div>
-                <button type="button" className="button secondary" onClick={generateIdentity}>Générer l’identité</button>
+                <div><small>{t("app.clePubliqueLocaleACopier")}</small><strong>{localPublicKey || t("app.generezDabordLidentiteRadexPaie")}</strong></div>
+                <button type="button" className="button secondary" onClick={generateIdentity}>{t("app.genererLidentite")}</button>
               </div>
               <div className="pointer-grid compact-network-grid">
-                <TextField label="Maintien NAT (secondes)" type="number" value={String(draft.wireGuard.persistentKeepaliveSeconds)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, persistentKeepaliveSeconds: Number(value) } })} min={0} max={3600} hint="25 s recommandé derrière NAT" />
+                <TextField label={t("app.maintienNatSecondes")} type="number" value={String(draft.wireGuard.persistentKeepaliveSeconds)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, persistentKeepaliveSeconds: Number(value) } })} min={0} max={3600} hint={t("app.25SRecommandeDerriereNat")} />
                 <TextField label="MTU" type="number" value={String(draft.wireGuard.mtu)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, mtu: Number(value) } })} min={1280} max={9000} />
               </div>
             </>}
           </fieldset>
           <div className="pointer-setup-actions">
-            <span><Icon name="lock" /><small>La clé privée n’est jamais renvoyée à l’interface après enregistrement.</small></span>
-            <button className="button primary" disabled={saving}>{saving ? "Démarrage…" : "Enregistrer et appliquer"}<Icon name="arrow" /></button>
+            <span><Icon name="lock" /><small>{t("app.laClePriveeNestJamais")}</small></span>
+            <button className="button primary" disabled={saving}>{saving ? t("app.demarrage") : t("app.enregistrerEtAppliquer")}<Icon name="arrow" /></button>
           </div>
         </form>
       )}
@@ -4373,19 +5031,54 @@ function PointerConnectivityPanel({
 
 function EmployeeDialog({
   value,
+  mode = "fiche",
+  period = "",
   sites = [],
   close,
   save,
+  openFiche,
+  focus,
 }: {
   value: Employee;
+  /** "month": variables of the active month only; "fiche": identity and contract. */
+  mode?: EmployeeDialogMode;
+  period?: string;
   sites?: Site[];
   close: () => void;
-  save: (value: Employee) => Promise<void>;
+  /** created: new record, saved with CreateEmployee (never overwrites). */
+  save: (value: Employee, created?: boolean) => Promise<void>;
+  /** Month mode: switches to the full fiche (Collaborateurs). */
+  openFiche?: () => void;
+  /** Field to focus on open (« Compléter » in the notifications centre). */
+  focus?: string;
 }) {
+  const fiche = mode === "fiche";
   const [employee, setEmployee] = useState(value),
     [error, setError] = useState(""),
     [errors, setErrors] = useState<EmployeeErrors>({}),
     [busy, setBusy] = useState(false);
+  // Matricule of a new employee: proposed by the numbering scheme (not
+  // reserved); left untouched, the server attributes the next free one.
+  const isNew = !value.firstName;
+  const [matricule, setMatricule] = useState<{ proposed: string; auto: boolean; editable: boolean }>({ proposed: "", auto: false, editable: true });
+  const idTouched = useRef(false);
+  const peekSite = employee.siteId || "SITE-01",
+    peekHire = employee.hireDate || "";
+  useEffect(() => {
+    if (!isNew || !isNative) return;
+    let cancelled = false;
+    PeekMatricule(peekSite, peekHire)
+      .then((preview) => {
+        if (cancelled) return;
+        const auto = preview.mode === "auto";
+        setMatricule({ proposed: preview.value, auto, editable: preview.editable });
+        if (!idTouched.current) setEmployee((current) => ({ ...current, id: auto ? preview.value : "" }));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isNew, peekSite, peekHire]);
   const update = (next: Employee, field: keyof Employee) => {
     setEmployee(next);
     setErrors((current) => ({ ...current, [field]: undefined }));
@@ -4395,11 +5088,14 @@ function EmployeeDialog({
     window.requestAnimationFrame(() =>
       document.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus(),
     );
+  useEffect(() => {
+    if (focus) focusFieldWhenReady(focus);
+  }, [focus]);
   // On blur: put the normalised value back and show the format error inline
   // (moroccan-data-formats rules, ma-validation.ts).
   const checkOnBlur =
     (
-      field: "cin" | "cnss" | "rib" | "phone" | "email" | "cimrNumber" | "mutuelleNumber",
+      field: "cin" | "cnss" | "rib" | "phone" | "email" | "cimrNumber" | "mutuelleNumber" | "idDocNumber",
       check: (value: string) => Checked,
     ) =>
     () => {
@@ -4414,7 +5110,7 @@ function EmployeeDialog({
       role="dialog"
       aria-modal="true"
       aria-label={
-        value.firstName ? "Modifier le salarié" : "Ajouter un salarié"
+        value.firstName ? t("app.modifierLeSalarie") : t("app.ajouterUnSalarie")
       }
       onMouseDown={close}
     >
@@ -4434,17 +5130,20 @@ function EmployeeDialog({
             setError(
               issues.length === 1
                 ? issues[0].message
-                : `Corrigez les ${issues.length} champs signalés.`,
+                : t("app.corrigezLesChampsSignales2", { issuesCount: issues.length }),
             );
             focusField(issues[0].field);
             return;
           }
           setBusy(true);
           try {
-            await save(employee);
+            // Untouched proposal (or non-editable scheme): the server numbers it.
+            const serverNumbered =
+              isNew && isNative && matricule.auto && (!matricule.editable || !idTouched.current || employee.id === matricule.proposed);
+            await save(serverNumbered ? { ...employee, id: "" } : employee, isNew && isNative);
           } catch (reason) {
             const message = friendlyError(reason);
-            const field = employeeFieldFromError(message);
+            const field = employeeFieldFromError(String(reason).replace(/^Error:\s*/, ""));
             setError(message.replace(/^[^:]+:\s*/, ""));
             if (field) {
               setErrors((current) => ({
@@ -4459,44 +5158,69 @@ function EmployeeDialog({
         }}
       >
         <DialogHead
-          eyebrow="FICHE SALARIÉ COMPLÈTE · SAGE 100 PAIE & RH"
+          eyebrow={fiche ? t("app.ficheSalarieCompleteSage100") : t("app.variablesDuMoisPaie", { period })}
           title={
             employee.firstName
               ? `${employee.firstName} ${employee.lastName}`
-              : "Nouveau collaborateur"
+              : t("app.nouveauCollaborateur")
           }
           close={close}
         />
         <div className="form-grid two employee-form-body">
+          {!fiche && (
+            <p className="span-two muted">
+              {employee.id} · CIN {employee.cin || "—"} · CNSS {employee.cnss || "—"}
+              {openFiche && (
+                <>
+                  {" · "}
+                  <button type="button" className="link-button" onClick={openFiche}>
+                    Modifier la fiche (Collaborateurs)
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          {fiche && (<>
           <TextField
             name="firstName"
-            label="Prénom"
+            label={t("field.firstName")}
             value={employee.firstName}
             set={(firstName) => update({ ...employee, firstName }, "firstName")}
             error={errors.firstName}
           />
           <TextField
             name="lastName"
-            label="Nom"
+            label={t("field.lastName")}
             value={employee.lastName}
             set={(lastName) => update({ ...employee, lastName }, "lastName")}
             error={errors.lastName}
           />
           <TextField
             name="id"
-            label="Matricule unique"
-            hint="A–Z · 0–9 · . _ / -"
+            rule="matricule"
+            label={t("app.matriculeUnique")}
+            hint={
+              isNew && matricule.auto
+                ? matricule.editable
+                  ? t("app.proposeAttribueALenregistrement")
+                  : t("app.attribueAutomatiquement")
+                : "A–Z · 0–9 · . _ / -"
+            }
             value={employee.id}
-            set={(id) => update({ ...employee, id: id.toUpperCase() }, "id")}
-            readOnly={Boolean(value.firstName)}
+            set={(id) => {
+              idTouched.current = true;
+              update({ ...employee, id: id.toUpperCase() }, "id");
+            }}
+            readOnly={!isNew || (matricule.auto && !matricule.editable)}
             error={errors.id}
             pattern={employeePatterns.id}
             maxLength={32}
           />
           <TextField
             name="cin"
+            rule="cin"
             label="CIN"
-            hint="Ex. AB123456"
+            hint={isMoroccan(employee) ? t("app.exAb123456") : t("emp.cinForeignHint")}
             value={employee.cin}
             set={(cin) =>
               update({ ...employee, cin: cin.toUpperCase() }, "cin")
@@ -4504,12 +5228,58 @@ function EmployeeDialog({
             error={errors.cin}
             pattern={employeePatterns.cin}
             maxLength={12}
+            required={isMoroccan(employee)}
             onBlur={checkOnBlur("cin", checkCIN)}
           />
+          {fiche && (<>
+          <Combobox
+            kind="nationality"
+            name="nationality"
+            label={t("field.nationality")}
+            hint={t("emp.nationalityHint")}
+            value={employee.nationality || ""}
+            set={(nationality) => update({ ...employee, nationality }, "nationality")}
+            options={[t("emp.moroccan")]}
+            error={errors.nationality}
+            maxLength={maLimits.name}
+          />
+          {!isMoroccan(employee) && (<>
+          <SelectField
+            name="idDocType"
+            label={t("field.idDocType")}
+            value={employee.idDocType || ""}
+            set={(idDocType) => update({ ...employee, idDocType }, "idDocType")}
+            required={!employee.cin}
+          >
+            <option value="">{t("emp.choose")}</option>
+            <option value="passport">{t("idDoc.passport")}</option>
+            <option value="residence">{t("idDoc.residence")}</option>
+          </SelectField>
+          {errors.idDocType && <p className="form-error" role="alert">{errors.idDocType}</p>}
+          <TextField
+            name="idDocNumber"
+            label={t("field.idDocNumber")}
+            value={employee.idDocNumber || ""}
+            set={(idDocNumber) => update({ ...employee, idDocNumber: idDocNumber.toUpperCase() }, "idDocNumber")}
+            error={errors.idDocNumber}
+            maxLength={24}
+            required={!employee.cin}
+            onBlur={checkOnBlur("idDocNumber", employee.idDocType === "residence" ? checkResidenceCard : checkPassport)}
+          />
+          <DateField
+            name="idDocExpiry"
+            label={t("field.idDocExpiry")}
+            value={employee.idDocExpiry || ""}
+            set={(idDocExpiry) => update({ ...employee, idDocExpiry }, "idDocExpiry")}
+            required={false}
+          />
+          </>)}
+          </>)}
           <TextField
             name="cnss"
-            label="N° CNSS"
-            hint="9 chiffres · vide si nouvel entrant"
+            rule="cnssNumber"
+            label={t("field.cnss")}
+            hint={t("app.9ChiffresVideSiNouvel")}
             value={employee.cnss}
             set={(cnss) =>
               update({ ...employee, cnss: cnss.replace(/[^0-9]/g, "") }, "cnss")
@@ -4520,9 +5290,12 @@ function EmployeeDialog({
             inputMode="numeric"
             onBlur={checkOnBlur("cnss", checkCNSSNumber)}
           />
+          </>)}
+          {!fiche && (
           <TextField
             name="daysWorked"
-            label="Jours ce mois"
+            rule="daysWorked"
+            label={t("app.joursCeMois")}
             hint="0–30"
             type="number"
             value={String(employee.daysWorked)}
@@ -4536,9 +5309,12 @@ function EmployeeDialog({
             min={0}
             max={30}
           />
+          )}
+          {fiche && (<>
           <TextField
             name="dependants"
-            label="Personnes à charge"
+            rule="family"
+            label={t("field.dependants")}
             hint="0–6"
             type="number"
             value={String(employee.dependants)}
@@ -4555,8 +5331,9 @@ function EmployeeDialog({
           <div className="span-two">
             <TextField
               name="rib"
-              label="RIB marocain · 24 chiffres"
-              hint="Chiffres uniquement"
+              rule="rib"
+              label={t("app.ribMarocain24Chiffres")}
+              hint={t("wizard.digitsOnly")}
               value={employee.rib}
               set={(rib) =>
                 update({ ...employee, rib: rib.replace(/[^0-9]/g, "") }, "rib")
@@ -4568,9 +5345,11 @@ function EmployeeDialog({
               onBlur={checkOnBlur("rib", checkRIB)}
             />
           </div>
+          </>)}
           <TextField
             name="grossCentimes"
-            label={isItemized(employee) ? "Salaire brut (calculé à la paie)" : "Salaire brut ce mois (MAD)"}
+            rule="checkGross"
+            label={isItemized(employee) ? t("app.salaireBrutCalculeALa") : t("app.salaireBrutCeMoisMad")}
             readOnly={isItemized(employee)}
             type="number"
             value={String(employee.grossCentimes / 100)}
@@ -4589,7 +5368,8 @@ function EmployeeDialog({
           />
           <TextField
             name="exemptCentimes"
-            label="Montant exonéré (MAD)"
+            rule="exempt"
+            label={t("app.montantExonereMad")}
             type="number"
             value={String(employee.exemptCentimes / 100)}
             set={(value) =>
@@ -4605,9 +5385,11 @@ function EmployeeDialog({
             min={0}
             step={0.01}
           />
+          {!fiche && (
           <TextField
             name="advanceCentimes"
-            label="Avance ce mois (MAD)"
+            rule="checkAdvance"
+            label={t("app.avanceCeMoisMad")}
             type="number"
             value={String(employee.advanceCentimes / 100)}
             set={(value) =>
@@ -4623,98 +5405,155 @@ function EmployeeDialog({
             min={0}
             step={0.01}
           />
+          )}
           <PayItemsEditor
             employee={employee}
             onChange={(next) => update(next, "items")}
           />
-          <TextField
+          {fiche && (<>
+          <Combobox
+            kind="jobTitle"
             name="jobTitle"
-            label="Poste / Fonction"
-            hint="Optionnel · affiché sur le bulletin"
+            label={t("app.posteFonction")}
+            hint={t("app.optionnelAfficheSurLeBulletin")}
             value={employee.jobTitle || ""}
             set={(jobTitle) => update({ ...employee, jobTitle }, "jobTitle")}
             error={errors.jobTitle}
             maxLength={80}
           />
           <DateField
-            label="Date d’embauche"
+            name="hireDate"
+            rule="checkHireDate"
+            label={t("field.hireDate")}
             value={employee.hireDate || ""}
             set={(hireDate) => update({ ...employee, hireDate }, "hireDate")}
             required={false}
           />
-          <SelectField
-            label="Site / Établissement"
-            value={employee.siteId || "SITE-01"}
-            set={(siteId) => update({ ...employee, siteId }, "siteId")}
+          <DateField
+            name="exitDate"
+            label={t("field.exitDate")}
+            value={employee.exitDate || ""}
+            set={(exitDate) => update({ ...employee, exitDate }, "exitDate")}
             required={false}
+            min={employee.hireDate || undefined}
+          />
+          <SelectField
+            name="exitReason"
+            label={t("field.exitReason")}
+            hint={t("emp.exitHint")}
+            value={employee.exitReason || ""}
+            set={(exitReason) => update({ ...employee, exitReason }, "exitReason")}
+            required={Boolean(employee.exitDate)}
           >
-            {(sites.length ? sites : [{ id: "SITE-01", name: "Siège principal" }]).map((s) => (
-              <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
+            <option value="">{t("emp.choose")}</option>
+            {exitReasons.map((reason) => (
+              <option key={reason} value={reason}>{t(`exitReason.${reason}`)}</option>
             ))}
           </SelectField>
-          <TextField
+          {(errors.exitDate || errors.exitReason) && (
+            <p className="form-error span-two" role="alert">{errors.exitDate || errors.exitReason}</p>
+          )}
+          <SearchSelect
+            label={t("app.siteEtablissement")}
+            value={employee.siteId || "SITE-01"}
+            set={(siteId) => update({ ...employee, siteId }, "siteId")}
+            options={(sites.length ? sites : [{ id: "SITE-01", name: "Siège principal" }]).map((s) => ({ value: s.id, label: s.name, hint: s.id }))}
+          />
+          <Combobox
+            kind="department"
             name="department"
-            label="Département / Service"
+            label={t("app.departementService")}
             value={employee.department || ""}
             set={(department) => update({ ...employee, department }, "department")}
             required={false}
             error={errors.department}
             maxLength={maLimits.name}
           />
+          <Combobox
+            kind="category"
+            name="category"
+            label={t("field.category")}
+            value={employee.category || ""}
+            set={(category) => update({ ...employee, category }, "category")}
+            options={defaultCategories.map((category) => t(`category.${category}`))}
+            error={errors.category}
+            maxLength={maLimits.name}
+          />
+          <Combobox
+            kind="costCenter"
+            name="costCenter"
+            label={t("field.costCenter")}
+            value={employee.costCenter || ""}
+            set={(costCenter) => update({ ...employee, costCenter }, "costCenter")}
+            error={errors.costCenter}
+            maxLength={maLimits.name}
+          />
+          <Combobox
+            kind="city"
+            name="city"
+            label={t("field.city")}
+            value={employee.city || ""}
+            set={(city) => update({ ...employee, city }, "city")}
+            error={errors.city}
+            maxLength={maLimits.name}
+          />
           <SelectField
-            label="Type de contrat"
+            label={t("app.typeDeContrat")}
+            name="contractType"
             value={employee.contractType || "CDI"}
             set={(contractType) => update({ ...employee, contractType }, "contractType")}
             required={false}
           >
             <option value="CDI">CDI</option>
             <option value="CDD">CDD</option>
-            <option value="ANAPEC">ANAPEC / Idmaj</option>
-            <option value="Stage">Stage</option>
+            <option value="ANAPEC">{t("app.anapecIdmaj")}</option>
+            <option value="Stage">{t("app.stage")}</option>
           </SelectField>
           <SelectField
-            label="Jour de repos (Navette)"
+            label={t("app.jourDeReposNavette")}
             value={employee.restDay || "DIM"}
             set={(restDay) => update({ ...employee, restDay }, "restDay")}
             required={false}
           >
-            <option value="DIM">Dimanche (DIM)</option>
-            <option value="SAM">Samedi (SAM)</option>
-            <option value="LUN">Lundi (LUN)</option>
-            <option value="MAR">Mardi (MAR)</option>
-            <option value="MER">Mercredi (MER)</option>
-            <option value="JEU">Jeudi (JEU)</option>
-            <option value="VEN">Vendredi (VEN)</option>
+            <option value="DIM">{t("app.dimancheDim")}</option>
+            <option value="SAM">{t("app.samediSam")}</option>
+            <option value="LUN">{t("app.lundiLun")}</option>
+            <option value="MAR">{t("app.mardiMar")}</option>
+            <option value="MER">{t("app.mercrediMer")}</option>
+            <option value="JEU">{t("app.jeudiJeu")}</option>
+            <option value="VEN">{t("app.vendrediVen")}</option>
           </SelectField>
           <SelectField
-            label="Sexe"
+            label={t("field.gender")}
             value={employee.gender || "M"}
             set={(gender) => update({ ...employee, gender }, "gender")}
             required={false}
           >
-            <option value="M">Masculin</option>
-            <option value="F">Féminin</option>
+            <option value="M">{t("app.masculin")}</option>
+            <option value="F">{t("app.feminin")}</option>
           </SelectField>
           <SelectField
-            label="Situation familiale (S.F)"
-            value={employee.maritalStatus || "Célibataire"}
+            label={t("app.situationFamilialeSF")}
+            value={employee.maritalStatus || t("app.celibataire")}
             set={(maritalStatus) => update({ ...employee, maritalStatus }, "maritalStatus")}
             required={false}
           >
-            <option value="Célibataire">Célibataire</option>
-            <option value="Marié(e)">Marié(e)</option>
-            <option value="Divorcé(e)">Divorcé(e)</option>
-            <option value="Veuf(ve)">Veuf(ve)</option>
+            <option value="Célibataire">{t("app.celibataire")}</option>
+            <option value="Marié(e)">{t("app.marieE")}</option>
+            <option value="Divorcé(e)">{t("app.divorceE")}</option>
+            <option value="Veuf(ve)">{t("app.veufVe")}</option>
           </SelectField>
           <DateField
-            label="Date de naissance"
+            name="birthDate"
+            rule="minAge"
+            label={t("field.birthDate")}
             value={employee.birthDate || ""}
             set={(birthDate) => update({ ...employee, birthDate }, "birthDate")}
             required={false}
           />
           <TextField
             name="childrenCount"
-            label="Enfants (Nb Enf)"
+            label={t("app.enfantsNbEnf")}
             type="number"
             value={String(employee.childrenCount ?? 0)}
             set={(v) => update({ ...employee, childrenCount: Number(v) }, "childrenCount")}
@@ -4724,28 +5563,30 @@ function EmployeeDialog({
             error={errors.childrenCount}
           />
           <SelectField
-            label="Mode de règlement"
-            value={employee.paymentMethod || "Virement"}
+            label={t("app.modeDeReglement")}
+            value={employee.paymentMethod || t("app.virement")}
             set={(paymentMethod) => update({ ...employee, paymentMethod }, "paymentMethod")}
             required={false}
           >
-            <option value="Virement">Virement</option>
-            <option value="Chèque">Chèque</option>
-            <option value="Espèces">Espèces</option>
+            <option value="Virement">{t("app.virement")}</option>
+            <option value="Chèque">{t("app.cheque")}</option>
+            <option value="Espèces">{t("app.especes")}</option>
           </SelectField>
-          <TextField
+          <Combobox
+            kind="bankName"
             name="bankName"
-            label="Banque"
+            label={t("wizard.bank")}
             value={employee.bankName || ""}
             set={(bankName) => update({ ...employee, bankName }, "bankName")}
-            placeholder="Attijariwafa / BMCE / CIH…"
+            placeholder={t("app.attijariwafaBmceCih")}
             required={false}
             error={errors.bankName}
             maxLength={maLimits.name}
           />
           <TextField
             name="mutuelleNumber"
-            label="N° Mutuelle"
+            rule="mutuelleNumber"
+            label={t("app.nMutuelle")}
             value={employee.mutuelleNumber || ""}
             set={(mutuelleNumber) => update({ ...employee, mutuelleNumber }, "mutuelleNumber")}
             required={false}
@@ -4755,7 +5596,8 @@ function EmployeeDialog({
           />
           <TextField
             name="cimrNumber"
-            label="N° CIMR"
+            rule="cimrNumber"
+            label={t("field.cimrNumber")}
             value={employee.cimrNumber || ""}
             set={(cimrNumber) => update({ ...employee, cimrNumber }, "cimrNumber")}
             required={false}
@@ -4765,7 +5607,8 @@ function EmployeeDialog({
           />
           <TextField
             name="cimrRateBp"
-            label="Taux CIMR salarié (%)"
+            rule="cimr"
+            label={t("app.tauxCimrSalarie")}
             type="number"
             value={String((employee.cimrRateBp ?? 0) / 100)}
             set={(v) => update({ ...employee, cimrRateBp: Math.round(Number(v) * 100) }, "cimrRateBp")}
@@ -4776,11 +5619,11 @@ function EmployeeDialog({
           />
           <TextField
             name="phone"
-            label="Téléphone"
+            label={t("field.phone")}
             value={employee.phone || ""}
             set={(phone) => update({ ...employee, phone }, "phone")}
             required={false}
-            hint="06 12 34 56 78 ou +212…"
+            hint={t("app.0612345678")}
             error={errors.phone}
             inputMode="tel"
             maxLength={maInputMax.phone}
@@ -4788,7 +5631,7 @@ function EmployeeDialog({
           />
           <TextField
             name="email"
-            label="Email"
+            label={t("app.email")}
             value={employee.email || ""}
             set={(email) => update({ ...employee, email }, "email")}
             required={false}
@@ -4800,7 +5643,7 @@ function EmployeeDialog({
           <div className="span-two">
             <TextField
               name="address"
-              label="Adresse"
+              label={t("wizard.address")}
               value={employee.address || ""}
               set={(address) => update({ ...employee, address }, "address")}
               required={false}
@@ -4808,15 +5651,18 @@ function EmployeeDialog({
               maxLength={maLimits.address}
             />
           </div>
-          {employee.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) && (
+          </>)}
+          {fiche && employee.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) && (
             <div className="span-two banner brand employee-seniority">
               <Icon name="check" />
               <div>
                 <strong>
                   Ancienneté : {seniorityYears(employee.hireDate)} an(s) · Prime légale Art. 350 : +{seniorityRatePercent(seniorityYears(employee.hireDate))}%
+                  <LegalTip rule="seniority" />
                 </strong>
                 <small>
                   Droit annuel aux congés payés (Art. 231) : {annualLeaveEntitlement(seniorityYears(employee.hireDate))} jours ouvrables/an.
+                  <LegalTip rule="leave" />
                 </small>
               </div>
             </div>
@@ -4831,22 +5677,32 @@ function EmployeeDialog({
         <div className="secure-note">
           <Icon name="calendar" />
           <span>
-            <strong>Flux mensuel</strong>L’identité est mise à jour une seule
-            fois; les montants restent liés au mois actif.
+            <strong>{fiche ? t("app.ficheUnique") : t("app.ceMoisSeulement")}</strong>
+            {fiche
+              ? t("app.identiteEtContratSontCommuns")
+              : t("app.joursHeuresSupplementairesPrimesEt3")}
           </span>
         </div>
         <div className="dialog-actions">
           <button type="button" className="button secondary" onClick={close}>
-            Annuler
+            {t("common.cancel")}
           </button>
           <button className="button primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Enregistrer"}
+            {busy ? t("common.saving") : t("common.save")}
           </button>
         </div>
       </form>
     </div>
   );
 }
+/** Month proposed by « Nouveau mois »: the one after the latest, else the current month. */
+export function suggestNextPeriod(existing: string[], today: Date): string {
+  const latest = [...existing].filter((p) => /^\d{4}-\d{2}$/.test(p)).sort().pop();
+  if (!latest) return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+  const [year, month] = latest.split("-").map(Number);
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+}
+
 function PeriodDialog({
   periods,
   close,
@@ -4856,9 +5712,7 @@ function PeriodDialog({
   close: () => void;
   create: (period: string, copy: string) => void;
 }) {
-  const now = new Date(),
-    suggested = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
-    [period, setPeriod] = useState(suggested),
+  const [period, setPeriod] = useState(() => suggestNextPeriod(periods.map((item) => item.period), new Date())),
     [source, setSource] = useState(periods[0]?.period || "");
 
   return (
@@ -4871,18 +5725,18 @@ function PeriodDialog({
         }}
       >
         <DialogHead
-          eyebrow="NOUVELLE PAIE"
-          title="Créer un mois"
+          eyebrow={t("app.nouvellePaie")}
+          title={t("app.creerUnMois")}
           close={close}
         />
-        <MonthField label="Période" value={period} set={setPeriod} />
+        <MonthField label={t("app.periode2")} value={period} set={setPeriod} />
         <SelectField
-          label="Reprendre les salaires de"
+          label={t("app.reprendreLesSalairesDe")}
           value={source}
           set={setSource}
           required={false}
         >
-          <option value="">Aucun mois · valeurs du référentiel</option>
+          <option value="">{t("app.aucunMoisValeursDuReferentiel")}</option>
           {periods.map((item) => (
             <option key={item.period} value={item.period}>
               {item.period}
@@ -4892,17 +5746,19 @@ function PeriodDialog({
         <div className="banner mini">
           <Icon name="check" />
           <div>
-            <strong>Reprise intelligente</strong>
+            <strong>{t("app.repriseIntelligente")}</strong>
             <small>
-              Salaires et jours sont copiés; les avances repartent à zéro.
+              {source
+                ? t("app.tousLesCollaborateursSalairesEt", { source })
+                : t("app.tousLesCollaborateursAvecLes")}
             </small>
           </div>
         </div>
         <div className="dialog-actions">
           <button type="button" className="button secondary" onClick={close}>
-            Annuler
+            {t("common.cancel")}
           </button>
-          <button className="button primary">Créer la période</button>
+          <button className="button primary">{t("app.creerLaPeriode")}</button>
         </div>
       </form>
     </div>
@@ -4913,17 +5769,22 @@ function Metric({
   value,
   detail,
   icon,
+  rule,
 }: {
   label: string;
   value: string;
   detail: string;
   icon: string;
+  rule?: RuleId;
 }) {
 
   return (
     <article className="panel metric">
       <div>
-        <span>{label}</span>
+        <span>
+          {label}
+          {rule && <LegalTip rule={rule} />}
+        </span>
         <i className="metric-icon" aria-hidden="true">
           <Icon name={icon} size={16} />
         </i>
@@ -4975,6 +5836,7 @@ function TextField({
   max,
   step,
   onBlur,
+  rule,
 }: {
   name?: string;
   label: string;
@@ -5005,17 +5867,20 @@ function TextField({
   step?: number;
   /** Normalisation / format check when the field loses focus. */
   onBlur?: () => void;
+  /** Legal tooltip (« ? ») of the rule behind this field. */
+  rule?: RuleId;
 }) {
   const id = useId(),
     errorID = `${id}-error`;
 
   return (
-    <label
+    <FieldRoot
+      rule={rule}
       className={`field pm-control ${compact ? "compact-control" : ""} ${error ? "invalid" : ""}`}
       htmlFor={id}
     >
       <span className="control-label">
-        {label}
+        <FieldLabel id={id} label={label} rule={rule} />
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
@@ -5042,16 +5907,16 @@ function TextField({
         />
         {(readOnly || type === "month") && (
           <span className="control-stamp" aria-hidden="true">
-            {readOnly ? "LIÉ" : "MOIS"}
+            {readOnly ? t("app.lie") : "MOIS"}
           </span>
         )}
       </span>
       {error && (
         <small className="field-error" id={errorID}>
-          {error}
+          {translateKnown(error)}
         </small>
       )}
-    </label>
+    </FieldRoot>
   );
 }
 
@@ -5063,6 +5928,8 @@ function SelectField({
   hint,
   compact = false,
   required = true,
+  name,
+  rule,
 }: {
   label: string;
   value: string;
@@ -5071,21 +5938,26 @@ function SelectField({
   hint?: string;
   compact?: boolean;
   required?: boolean;
+  name?: string;
+  /** Legal tooltip (« ? ») of the rule behind this field. */
+  rule?: RuleId;
 }) {
   const id = useId();
 
   return (
-    <label
+    <FieldRoot
+      rule={rule}
       className={`field pm-control select-control ${compact ? "compact-control" : ""}`}
       htmlFor={id}
     >
       <span className="control-label">
-        {label}
+        <FieldLabel id={id} label={label} rule={rule} />
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
         <select
           id={id}
+          name={name}
           value={value}
           onChange={(event) => set(event.target.value)}
           required={required}
@@ -5096,7 +5968,7 @@ function SelectField({
           <i />
         </span>
       </span>
-    </label>
+    </FieldRoot>
   );
 }
 
@@ -5112,23 +5984,23 @@ function SearchField({
   return (
     <div className="search-control" role="search">
       <label className="visually-hidden" htmlFor={id}>
-        Rechercher un salarié
+        {t("app.rechercherUnSalarie")}
       </label>
       <Icon name="search" />
       <span>
-        <small>RECHERCHE</small>
+        <small>{t("app.recherche2")}</small>
         <input
           id={id}
           value={value}
           onChange={(event) => set(event.target.value)}
-          placeholder="Nom, CIN ou CNSS"
+          placeholder={t("app.nomCinOuCnss")}
         />
       </span>
       {value && (
         <button
           type="button"
           onClick={() => set("")}
-          aria-label="Effacer la recherche"
+          aria-label={t("app.effacerLaRecherche")}
         >
           ×
         </button>
@@ -5152,7 +6024,7 @@ function DialogHead({
         <span className="eyebrow">{eyebrow}</span>
         <h2>{title}</h2>
       </div>
-      <button type="button" onClick={close} aria-label="Fermer la fenêtre" data-dialog-close>
+      <button type="button" onClick={close} aria-label={t("common.closeWindow")} data-dialog-close>
         ×
       </button>
     </div>
@@ -5182,66 +6054,67 @@ function CNSSWorkbench({
       <header className="bds-head">
         <div>
           <span className="eyebrow">ASSISTANT E-BDS · {period.period}</span>
-          <h2>Contrôler avant de remettre</h2>
+          <h2>{t("app.controlerAvantDeRemettre")}</h2>
           <p>
-            Un seul fichier à choisir : le préétabli CNSS du mois. Les données
-            de paie viennent de la période enregistrée.
+            {t("app.bdsLead")}
           </p>
-          <HelpTip topic="cnss" />
+          <LegalTip rule="exportBds" />
+          <LegalTip rule="cnss" />
+          <LegalTip rule="cnssAffiliate" />
         </div>
         <span
           className={`bds-status ${readiness.canGenerate ? "ready" : "blocked"}`}
         >
           <Icon name={readiness.canGenerate ? "check" : "warning"} size={14} />
-          {readiness.canGenerate ? "Prêt à contrôler" : "Correction requise"}
+          {readiness.canGenerate ? t("app.pretAControler") : t("app.correctionRequise")}
         </span>
       </header>
 
       <div className="bds-layout">
-        <ol className="bds-steps" aria-label="Étapes de génération BDS">
+        <ol className="bds-steps" aria-label={t("app.etapesDeGenerationBds")}>
           <li className={readiness.canGenerate ? "complete" : "blocked"}>
             <b>01</b>
             <span>
-              <strong>Période enregistrée</strong>
+              <strong>{t("app.periodeEnregistree")}</strong>
               <small>
                 {period.employeeCount.toLocaleString("fr")} salarié(s) · données
                 PostgreSQL du mois
               </small>
             </span>
-            <em>{readiness.canGenerate ? "PRÊT" : "À CORRIGER"}</em>
+            <em>{readiness.canGenerate ? "PRÊT" : t("app.aCorriger2")}</em>
           </li>
           <li className={busy || completed ? "active" : "waiting"}>
             <b>02</b>
             <span>
-              <strong>Préétabli CNSS</strong>
+              <strong>{t("app.preetabliCnss")}</strong>
               <small>
-                Contrôle A00–A03, période et ordre des immatriculations
+                {t("app.controleA00a03PeriodeEtOrdre")}
               </small>
             </span>
-            <em>{busy ? "LECTURE" : completed ? "VALIDÉ" : "À CHOISIR"}</em>
+            <em>{busy ? "LECTURE" : completed ? t("app.valide") : t("app.aChoisir")}</em>
           </li>
           <li className={completed ? "complete" : "waiting"}>
             <b>03</b>
             <span>
-              <strong>Fichier BDS</strong>
-              <small>Assemblage B00–B06 et contrôle des totaux</small>
+              <strong>{t("app.fichierBds")}</strong>
+              <small>{t("app.assemblageB00b06EtControleDes")}</small>
             </span>
-            <em>{completed ? "CRÉÉ" : "EN ATTENTE"}</em>
+            <em>{completed ? t("app.cree") : t("app.enAttente2")}</em>
           </li>
         </ol>
 
         <div className="bds-control">
           <div className="bds-summary">
             <span>
-              <small>SALARIÉS DU MOIS</small>
+              <small>{t("app.salariesDuMois")}</small>
               <strong>{period.employeeCount.toLocaleString("fr")}</strong>
             </span>
             <span>
-              <small>ENTRANTS REPÉRÉS</small>
+              <small>{t("app.entrantsReperes")}</small>
               <strong>{readiness.entrantCount.toLocaleString("fr")}</strong>
             </span>
             <span>
-              <small>BLOCAGES</small>
+              <small>{t("app.blocages")}</small>
               <strong>{readiness.errors.length}</strong>
             </span>
           </div>
@@ -5263,7 +6136,7 @@ function CNSSWorkbench({
             <div className="bds-result" role="status">
               <Icon name="check" size={20} />
               <div>
-                <span className="eyebrow">BDS GÉNÉRÉ ET CONTRÔLÉ</span>
+                <span className="eyebrow">{t("app.bdsGenereEtControle")}</span>
                 <strong>
                   {result.employeeCount.toLocaleString("fr")} salariés ·{" "}
                   {result.entrantCount.toLocaleString("fr")} entrant(s)
@@ -5276,10 +6149,9 @@ function CNSSWorkbench({
 
           <div className="bds-action">
             <div>
-              <strong>Le fichier source reste intact</strong>
+              <strong>{t("app.leFichierSourceResteIntact")}</strong>
               <small>
-                En cas d’erreur, Radex Paie & RH supprime automatiquement la sortie
-                incomplète.
+                {t("app.bdsSafety")}
               </small>
             </div>
             <button
@@ -5288,10 +6160,10 @@ function CNSSWorkbench({
               disabled={busy || !readiness.canGenerate}
             >
               {busy
-                ? "Contrôle en cours…"
+                ? t("app.controleEnCours")
                 : completed
-                  ? "Générer à nouveau"
-                  : "Choisir et générer"}
+                  ? t("app.genererANouveau")
+                  : t("app.choisirEtGenerer")}
               <Icon name="arrow" />
             </button>
           </div>
@@ -5348,10 +6220,9 @@ function EmptyState() {
       <span>
         <Icon name="calendar" size={26} />
       </span>
-      <h2>Commencez par créer un mois de paie</h2>
+      <h2>{t("app.commencezParCreerUnMois")}</h2>
       <p>
-        Chaque mois garde ses propres salaires, jours, avances et état de
-        clôture.
+        {t("app.emptyLead")}
       </p>
       <button
         className="button primary"
@@ -5361,7 +6232,7 @@ function EmptyState() {
             ?.click()
         }
       >
-        Créer un mois
+        {t("app.creerUnMois")}
         <Icon name="arrow" />
       </button>
     </section>
@@ -5383,12 +6254,12 @@ function CenteredError({ message, onRetry }: { message: string; onRetry?: () => 
   return (
     <div className="boot error">
       <Brand />
-      <h1>Impossible d’ouvrir Radex Paie & RH</h1>
+      <h1>{t("app.impossibleDouvrirRadexPaieRh")}</h1>
       <p>{message}</p>
       {onRetry && (
         <div className="startup-actions">
           <button type="button" className="primary" onClick={onRetry}>
-            Réessayer
+            {t("common.retry")}
           </button>
         </div>
       )}

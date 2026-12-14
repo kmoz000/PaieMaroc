@@ -1,4 +1,5 @@
 import { Suspense, lazy } from "react";
+import { t } from "./i18n";
 
 // Pure helpers stay importable without loading the editor chunk (TipTap, pdfjs, docx-preview).
 export {
@@ -20,13 +21,13 @@ export default function TemplateEditor({ isAdmin }: { isAdmin: boolean }) {
   if (!isNative()) {
     return (
       <section className="panel settings-section">
-        <h3>Modèles de documents</h3>
-        <p>L'éditeur de modèles est disponible dans l'application de bureau.</p>
+        <h3>{t("settings.tab.templates")}</h3>
+        <p>{t("tpl.lEditeurDeModelesEst")}</p>
       </section>
     );
   }
   return (
-    <Suspense fallback={<div className="wd-loading" role="status">Chargement de l'éditeur…</div>}>
+    <Suspense fallback={<div className="wd-loading" role="status">{t("tpl.chargementDeLEditeur")}</div>}>
       <TemplateWorkspace isAdmin={isAdmin} />
     </Suspense>
   );

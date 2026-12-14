@@ -69,17 +69,12 @@ export const TOURS: Record<GuidePage, Tour> = {
       {
         target: '[data-tour="payroll-table"]',
         title: "Fiches salariés",
-        body: "Chaque salarié a une fiche unique (CIN, CNSS, RIB, contrat). Cliquez sur une ligne pour la modifier.",
+        body: "Chaque salarié a une fiche unique (CIN, CNSS, RIB, contrat), quel que soit le mois. « Modifier » ouvre la fiche, le nom ouvre l’historique.",
       },
       {
         target: '[data-tour="payroll-add"]',
-        title: "Ajouter ou importer",
-        body: "Ajoutez un salarié à la main ou importez un fichier CSV. Le mois doit être en brouillon.",
-      },
-      {
-        target: '[data-tour="payroll-metrics"]',
-        title: "Totaux du mois",
-        body: "Net à payer, masse salariale et charges employeur sont recalculés à chaque modification.",
+        title: "Créer ou importer",
+        body: "Créez les fiches ici (à la main ou par CSV). Si un mois est en brouillon, la nouvelle fiche y est ajoutée ; sinon « Préparer la paie » la propose.",
       },
       header[1],
     ],
@@ -90,7 +85,12 @@ export const TOURS: Record<GuidePage, Tour> = {
       {
         target: '[data-tour="payroll-table"]',
         title: "Valeurs du mois",
-        body: "Jours travaillés, heures supplémentaires, primes et avances sont propres à ce mois. Ouvrez une fiche pour les saisir.",
+        body: "Jours travaillés, heures supplémentaires, primes et avances sont propres à ce mois : bouton « Variables » de chaque ligne.",
+      },
+      {
+        target: '[data-tour="payroll-add"]',
+        title: "Collaborateurs du mois",
+        body: "« Ajouter des collaborateurs » choisit des fiches existantes (recherche, site, département). Les fiches se créent dans Collaborateurs.",
       },
       {
         target: '[data-tour="payroll-actions"]',

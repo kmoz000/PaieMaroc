@@ -86,7 +86,7 @@ for (const f of html.filter((f) => rel(f).startsWith("/articles/") && rel(f) !==
 }
 
 // 3. Home page budget (light theme; hidden tab panels and dark variants excluded).
-const size = (p) => statSync(path.join(dist, p)).size;
+const size = (p) => statSync(path.join(dist, p.split("?")[0])).size;
 let budget = Buffer.byteLength(homeHtml);
 const refs = new Set();
 for (const [, href] of homeHtml.matchAll(/<(?:link rel="stylesheet"|script) (?:href|src)="(\/assets\/[^"]+)"/g)) refs.add(href);

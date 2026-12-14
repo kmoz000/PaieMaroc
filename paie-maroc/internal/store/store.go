@@ -23,12 +23,14 @@ import (
 
 const (
 	maxPageSize = 200
-	commitEvery = 5_000
 )
 
 // Store keeps payroll data on disk and exposes bounded pages to Wails.
 type Store struct {
-	db *sql.DB
+	db          *sql.DB
+	configFiles func() map[string]json.RawMessage // see SetConfigFiles
+	// installationGuard: see SetInstallationGuard (matricule.go).
+	installationGuard func(ctx context.Context, code string) error
 }
 
 type Page struct {
@@ -119,14 +121,30 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	defer tx.Rollback()
+	if err := upsertInTx(ctx, tx, employee); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// upsertInTx is Upsert inside tx (employee already validated and computed).
+func upsertInTx(ctx context.Context, tx *sql.Tx, employee payroll.Employee) error {
 	if err := checkUniqueIdentifiers(ctx, tx, employee); err != nil {
 		return err
 	}
+	before, existed, err := masterInTx(ctx, tx, employee.ID)
+	if err != nil {
+		return err
+	}
+	employee.PersonUID = resolvePersonUID(before.PersonUID, employee.PersonUID)
 	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(employee)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	if err := journalEmployeeSave(ctx, tx, before, existed, employee.ID); err != nil {
+		return err
 	}
 	// A change of contractual terms on the master record applies to the months
 	// still in preparation; closed months keep their snapshot.
@@ -148,12 +166,22 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 	if err := rows.Close(); err != nil {
 		return err
 	}
+	// An exit leaves the employee out of the draft months after the exit
+	// month (closed months keep their payslips).
+	exitMonth := employee.ExitMonth()
 	for _, period := range drafts {
+		if exitMonth != "" && period > exitMonth {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM payroll_entries WHERE period = ? AND employee_id = ?`,
+				period, strings.TrimSpace(employee.ID)); err != nil {
+				return fmt.Errorf("sortie du salarié: %w", err)
+			}
+			continue
+		}
 		if err := refreshPeriodEntries(ctx, tx, period, true, employee.ID); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ErrEmployeeHasPayroll refuses deleting an employee whose payslips are recorded
@@ -179,7 +207,12 @@ func (store *Store) Delete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("matricule vide")
 	}
-	result, err := store.db.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id)
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("suppression salarié: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id)
 	if isForeignKeyViolation(err) {
 		return ErrEmployeeHasPayroll
 	}
@@ -189,7 +222,12 @@ func (store *Store) Delete(ctx context.Context, id string) error {
 	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
 		return errors.New("salarié introuvable")
 	}
-	return nil
+	// The history journals go with the employee: a matricule reused later
+	// must not show the previous person's changes or documents.
+	if err := deleteEmployeeJournals(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // List uses keyset pagination, so page cost stays stable as the table grows.
@@ -320,7 +358,9 @@ func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) 
 	return nil
 }
 
-// ImportCSV streams records and commits bounded batches; it never loads the file in memory.
+// ImportCSV streams records in one transaction (all or nothing: an import
+// interrupted by an error, a crash or a kill leaves no partial state); it
+// never loads the file in memory.
 func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
 	buffered := bufio.NewReaderSize(reader, 64*1024)
@@ -340,6 +380,11 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 	if err != nil {
 		return ImportStats{}, err
 	}
+	// Read before the transaction holds the only pooled connection.
+	numbering, err := store.newImportNumbering(ctx)
+	if err != nil {
+		return ImportStats{}, err
+	}
 
 	transaction, statement, err := store.importTransaction(ctx)
 	if err != nil {
@@ -350,7 +395,6 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 
 	stats := ImportStats{Errors: []string{}}
 	line := 1
-	inBatch := 0
 	for {
 		line++
 		record, readErr := csvReader.Read()
@@ -368,25 +412,16 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
 			continue
 		}
+		if assignErr := numbering.assign(ctx, transaction, &employee); assignErr != nil {
+			stats.Rejected++
+			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
+			continue
+		}
+		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, execErr := statement.ExecContext(ctx, employeeArgs(employee)...); execErr != nil {
 			return stats, fmt.Errorf("import ligne %d: %w", line, execErr)
 		}
 		stats.Imported++
-		inBatch++
-		if inBatch < commitEvery {
-			continue
-		}
-		if err := statement.Close(); err != nil {
-			return stats, fmt.Errorf("finalisation lot: %w", err)
-		}
-		if err := transaction.Commit(); err != nil {
-			return stats, fmt.Errorf("validation lot: %w", err)
-		}
-		transaction, statement, err = store.importTransaction(ctx)
-		if err != nil {
-			return stats, err
-		}
-		inBatch = 0
 	}
 	if err := statement.Close(); err != nil {
 		return stats, fmt.Errorf("finalisation import: %w", err)
@@ -399,7 +434,7 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 }
 
 // ImportCSVForPeriod streams a large employee file into the unique employee
-// register and the selected draft month in bounded transactions.
+// register and the selected draft month in one transaction (all or nothing).
 func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
 	buffered := bufio.NewReaderSize(reader, 64*1024)
@@ -418,6 +453,11 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	if err != nil {
 		return ImportStats{}, err
 	}
+	// Read before a batch holds the only pooled connection.
+	numbering, err := store.newImportNumbering(ctx)
+	if err != nil {
+		return ImportStats{}, err
+	}
 
 	var transaction *sql.Tx
 	var employeeStatement, periodStatement *sql.Stmt
@@ -431,7 +471,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 			transaction = nil
 			return err
 		}
-		employeeStatement, err = transaction.PrepareContext(ctx, upsertSQL)
+		employeeStatement, err = transaction.PrepareContext(ctx, importUpsertSQL)
 		if err != nil {
 			_ = transaction.Rollback()
 			transaction = nil
@@ -469,7 +509,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	}()
 
 	stats := ImportStats{Errors: []string{}}
-	line, inBatch := 1, 0
+	line := 1
 	for {
 		line++
 		record, readErr := csvReader.Read()
@@ -487,6 +527,12 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
 			continue
 		}
+		if assignErr := numbering.assign(ctx, transaction, &employee); assignErr != nil {
+			stats.Rejected++
+			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
+			continue
+		}
+		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, err := employeeStatement.ExecContext(ctx, employeeArgs(employee)...); err != nil {
 			return stats, fmt.Errorf("import salarié ligne %d: %w", line, err)
 		}
@@ -495,16 +541,6 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 			return stats, fmt.Errorf("import paie ligne %d: %w", line, err)
 		}
 		stats.Imported++
-		inBatch++
-		if inBatch == commitEvery {
-			if err := commitBatch(); err != nil {
-				return stats, fmt.Errorf("validation lot: %w", err)
-			}
-			if err := openBatch(); err != nil {
-				return stats, fmt.Errorf("nouveau lot: %w", err)
-			}
-			inBatch = 0
-		}
 	}
 	if err := commitBatch(); err != nil {
 		return stats, fmt.Errorf("validation import: %w", err)
@@ -793,11 +829,78 @@ func (store *Store) prepare() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
 			ON attendance_devices (lower(serial_number)) WHERE serial_number <> ''`,
+		// Employee file history (employee_history.go). Local journals: no
+		// foreign key so a restore or a sync never depends on them.
+		`CREATE TABLE IF NOT EXISTS employee_changes (
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			employee_id TEXT NOT NULL,
+			kind TEXT NOT NULL CHECK(kind IN ('create', 'change', 'transfer')),
+			changes_json TEXT NOT NULL DEFAULT '[]',
+			changed_by BIGINT,
+			changed_by_label TEXT NOT NULL DEFAULT '',
+			changed_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		`CREATE INDEX IF NOT EXISTS employee_changes_emp_idx ON employee_changes (employee_id, changed_at DESC, id DESC)`,
+		`CREATE TABLE IF NOT EXISTS hr_document_log (
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			employee_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			input_hash TEXT NOT NULL,
+			input_json TEXT NOT NULL DEFAULT '{}',
+			last_action TEXT NOT NULL CHECK(last_action IN ('generate', 'save', 'print')),
+			uses BIGINT NOT NULL DEFAULT 1,
+			created_by BIGINT,
+			created_by_label TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
+			UNIQUE (employee_id, input_hash)
+		)`,
+		`CREATE INDEX IF NOT EXISTS hr_document_log_emp_idx ON hr_document_log (employee_id, created_at DESC, id DESC)`,
+		// Users managed by the main instance of a sync group (user_admin.go):
+		// managed_by is the owner's member kid; a temporary credential set by
+		// the main admin must be changed at the next login.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_by TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BIGINT NOT NULL DEFAULT 0 CHECK(must_change_password IN (0, 1))`,
+		// Interface language chosen by each user ('' = the computer's default).
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '' CHECK(language IN ('', 'fr', 'en', 'ar'))`,
+		// Users published by every instance of the group (no password hashes).
+		`CREATE TABLE IF NOT EXISTS relay_user_directory (
+			member_kid TEXT PRIMARY KEY,
+			label TEXT NOT NULL DEFAULT '',
+			sites TEXT NOT NULL DEFAULT '',
+			users_json TEXT NOT NULL DEFAULT '[]',
+			published_at TEXT NOT NULL DEFAULT '',
+			received_at TEXT NOT NULL DEFAULT paie_now()
+		)`,
+		// Audit of cross-site user administration: commands issued here
+		// (origin 'issued') and commands applied or refused here ('applied').
+		// One row per (command, origin): a replayed command is never applied twice.
+		`CREATE TABLE IF NOT EXISTS user_admin_audit (
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			command_id TEXT NOT NULL,
+			origin TEXT NOT NULL CHECK(origin IN ('issued', 'applied')),
+			target_kid TEXT NOT NULL DEFAULT '',
+			target_label TEXT NOT NULL DEFAULT '',
+			author_kid TEXT NOT NULL DEFAULT '',
+			author_label TEXT NOT NULL DEFAULT '',
+			op TEXT NOT NULL,
+			username TEXT NOT NULL,
+			status TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT paie_now(),
+			updated_at TEXT NOT NULL DEFAULT paie_now(),
+			UNIQUE (command_id, origin)
+		)`,
+		`CREATE INDEX IF NOT EXISTS user_admin_audit_time_idx ON user_admin_audit (created_at DESC, id DESC)`,
 	}
 	// Skip all DDL when this exact schema is already installed: even
 	// IF NOT EXISTS statements lock their tables (CREATE INDEX takes SHARE,
 	// ALTER TABLE takes ACCESS EXCLUSIVE), which would block a routine start
 	// behind any open write transaction.
+	statements = append(statements, profileSchemaStatements...)      // profile merge, exit month (store.go)
+	statements = append(statements, syncConflictSchemaStatements...) // relay identity conflicts (sync_conflicts.go)
+	statements = append(statements, searchSchemaStatements...)       // global search (search.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
@@ -843,7 +946,7 @@ func (store *Store) importTransaction(ctx context.Context) (*sql.Tx, *sql.Stmt, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("début lot: %w", err)
 	}
-	statement, err := transaction.PrepareContext(ctx, upsertSQL)
+	statement, err := transaction.PrepareContext(ctx, importUpsertSQL)
 	if err != nil {
 		_ = transaction.Rollback()
 		return nil, nil, fmt.Errorf("préparation import: %w", err)
@@ -890,7 +993,9 @@ func mapColumns(header []string) (map[string]int, error) {
 	for index, name := range header {
 		columns[csvColumnKey(name)] = index
 	}
-	required := []string{"matricule", "prenom", "nom", "cin", "cnss", "rib", "jours", "personnes_a_charge", "salaire_brut_mad"}
+	// matricule may be absent: rows without one are numbered by the
+	// matricule scheme (Paramètres › Numérotation des matricules).
+	required := []string{"prenom", "nom", "cin", "cnss", "rib", "jours", "personnes_a_charge", "salaire_brut_mad"}
 	for _, name := range required {
 		if _, exists := columns[name]; !exists {
 			return nil, fmt.Errorf("colonne obligatoire absente: %s", name)
@@ -932,7 +1037,17 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 		CNSS: value("cnss"), RIB: value("rib"), DaysWorked: days, Dependants: dependants,
 		GrossCentimes: gross, ExemptCentimes: exempt, AdvanceCentimes: advance,
 	}
-	if issues := payroll.Validate(employee); len(issues) > 0 {
+	if err := applyCSVProfileColumns(&employee, value); err != nil {
+		return payroll.Employee{}, err
+	}
+	check := employee
+	if check.ID == "" {
+		check.ID = "AUTO" // numbered at insert time (importNumbering)
+	}
+	if issues := payroll.Validate(check); len(issues) > 0 {
+		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
+	}
+	if issues := payroll.ValidateIdentityFields(check); len(issues) > 0 {
 		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
 	// Same key check as a manual save (payroll.ValidateForSave): an import
@@ -944,6 +1059,76 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 		return payroll.Employee{}, fmt.Errorf("rib: %s", mavalid.MsgRIBKey)
 	}
 	return employee, nil
+}
+
+// csvFirst returns the first non-empty value among column aliases.
+func csvFirst(value func(string) string, names ...string) string {
+	for _, name := range names {
+		if v := value(name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// csvDate accepts AAAA-MM-JJ or JJ/MM/AAAA (Excel FR) and returns AAAA-MM-JJ.
+func csvDate(raw, label string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if parsed, err := time.Parse("2006-01-02", raw); err == nil {
+		return parsed.Format("2006-01-02"), nil
+	}
+	if parsed, err := time.Parse("02/01/2006", raw); err == nil {
+		return parsed.Format("2006-01-02"), nil
+	}
+	return "", fmt.Errorf("%s: date invalide (AAAA-MM-JJ ou JJ/MM/AAAA)", label)
+}
+
+// csvExitReasons maps the folded labels of a CSV to the exit reason codes.
+var csvExitReasons = map[string]string{
+	"demission": "demission", "licenciement": "licenciement", "fin_cdd": "fin_cdd", "fin_de_cdd": "fin_cdd",
+	"fin_de_contrat": "fin_cdd", "rupture_conventionnelle": "rupture_conventionnelle", "retraite": "retraite",
+	"deces": "deces", "autre": "autre",
+}
+
+// applyCSVProfileColumns reads the optional descriptive columns of the
+// employee CSV (ville, nationalité, pièce d'identité, catégorie, centre de
+// coût, sortie). Absent columns leave the fields empty (kept on update).
+func applyCSVProfileColumns(employee *payroll.Employee, value func(string) string) error {
+	employee.City = value("ville")
+	employee.Nationality = value("nationalite")
+	employee.Category = csvFirst(value, "categorie", "qualification")
+	employee.CostCenter = csvFirst(value, "centre_de_cout", "centre_cout", "agence")
+	docType, ok := payroll.ParseIDDocType(csvFirst(value, "type_piece", "type_de_piece", "piece_identite_type"))
+	if !ok {
+		return errors.New("type_piece: CIN, passeport ou carte de séjour")
+	}
+	employee.IDDocType = docType
+	employee.IDDocNumber = csvFirst(value, "numero_piece", "n_piece", "numero_de_piece", "passeport", "carte_de_sejour")
+	if employee.IDDocType == "" && employee.IDDocNumber != "" {
+		if value("passeport") != "" {
+			employee.IDDocType = payroll.IDDocPassport
+		} else if value("carte_de_sejour") != "" {
+			employee.IDDocType = payroll.IDDocResidence
+		}
+	}
+	var err error
+	if employee.IDDocExpiry, err = csvDate(csvFirst(value, "expiration_piece", "date_expiration_piece", "expiration"), "expiration_piece"); err != nil {
+		return err
+	}
+	if employee.ExitDate, err = csvDate(csvFirst(value, "date_de_sortie", "date_sortie"), "date_sortie"); err != nil {
+		return err
+	}
+	if reason := csvColumnKey(csvFirst(value, "motif_de_sortie", "motif_sortie")); reason != "" {
+		code, known := csvExitReasons[reason]
+		if !known {
+			return errors.New("motif_sortie: démission, licenciement, fin_cdd, rupture_conventionnelle, retraite, décès ou autre")
+		}
+		employee.ExitReason = code
+	}
+	return nil
 }
 
 func parseOptionalMAD(value string) (int64, error) {
@@ -1004,6 +1189,16 @@ type employeeProfile struct {
 	CIMRNumber     string `json:"cimrNumber,omitempty"`
 	CIMRRateBP     int    `json:"cimrRateBp,omitempty"`
 	RestDay        string `json:"restDay,omitempty"`
+	City           string `json:"city,omitempty"`
+	Category       string `json:"category,omitempty"`
+	CostCenter     string `json:"costCenter,omitempty"`
+	Nationality    string `json:"nationality,omitempty"`
+	IDDocType      string `json:"idDocType,omitempty"`
+	IDDocNumber    string `json:"idDocNumber,omitempty"`
+	IDDocExpiry    string `json:"idDocExpiry,omitempty"`
+	ExitDate       string `json:"exitDate,omitempty"`
+	ExitReason     string `json:"exitReason,omitempty"`
+	PersonUID      string `json:"personUid,omitempty"`
 
 	BaseSalaryCentimes       int64 `json:"baseSalaryCentimes,omitempty"`
 	MutuelleEmployeeCentimes int64 `json:"mutuelleEmployeeCentimes,omitempty"`
@@ -1028,6 +1223,16 @@ func encodeProfileJSON(e payroll.Employee) string {
 		CIMRNumber:     strings.TrimSpace(e.CIMRNumber),
 		CIMRRateBP:     e.CIMRRateBP,
 		RestDay:        strings.TrimSpace(e.RestDay),
+		City:           strings.TrimSpace(e.City),
+		Category:       strings.TrimSpace(e.Category),
+		CostCenter:     strings.TrimSpace(e.CostCenter),
+		Nationality:    strings.TrimSpace(e.Nationality),
+		IDDocType:      strings.TrimSpace(e.IDDocType),
+		IDDocNumber:    strings.ToUpper(mavalid.Compact(e.IDDocNumber)),
+		IDDocExpiry:    strings.TrimSpace(e.IDDocExpiry),
+		ExitDate:       strings.TrimSpace(e.ExitDate),
+		ExitReason:     strings.TrimSpace(e.ExitReason),
+		PersonUID:      strings.TrimSpace(e.PersonUID),
 
 		BaseSalaryCentimes:       e.BaseSalaryCentimes,
 		MutuelleEmployeeCentimes: e.MutuelleEmployeeCentimes,
@@ -1064,6 +1269,9 @@ func applyProfileJSON(e *payroll.Employee, raw string) {
 	e.CIMRNumber = p.CIMRNumber
 	e.CIMRRateBP = p.CIMRRateBP
 	e.RestDay = p.RestDay
+	e.City, e.Category, e.CostCenter = p.City, p.Category, p.CostCenter
+	e.Nationality, e.IDDocType, e.IDDocNumber, e.IDDocExpiry = p.Nationality, p.IDDocType, p.IDDocNumber, p.IDDocExpiry
+	e.ExitDate, e.ExitReason, e.PersonUID = p.ExitDate, p.ExitReason, p.PersonUID
 	e.BaseSalaryCentimes = p.BaseSalaryCentimes
 	e.MutuelleEmployeeCentimes = p.MutuelleEmployeeCentimes
 	e.MutuelleEmployerCentimes = p.MutuelleEmployerCentimes
@@ -1116,8 +1324,48 @@ ON CONFLICT(id) DO UPDATE SET
 	hire_date=CASE WHEN excluded.hire_date <> '' THEN excluded.hire_date ELSE employees.hire_date END,
 	job_title=CASE WHEN excluded.job_title <> '' THEN excluded.job_title ELSE employees.job_title END,
 	site_id=CASE WHEN ?15 <> '' THEN ?15 ELSE employees.site_id END,
-	profile_json=CASE WHEN excluded.profile_json <> '{}' THEN excluded.profile_json ELSE employees.profile_json END,
+	profile_json=CASE WHEN excluded.profile_json <> '{}'
+		THEN (excluded.profile_json::jsonb || ` + keepPersonUIDSQL + `)::text
+		ELSE employees.profile_json END,
 	updated_at=paie_now()`
+
+// keepPersonUIDSQL keeps the stored person UID: it is never replaced by a
+// bulk write (sync snapshot, import).
+const keepPersonUIDSQL = `CASE WHEN coalesce(paie_profile(employees.profile_json)->>'personUid', '') <> ''
+	THEN jsonb_build_object('personUid', paie_profile(employees.profile_json)->>'personUid')
+	ELSE '{}'::jsonb END`
+
+// importUpsertSQL is upsertSQL for the CSV import: the imported profile
+// columns are merged into the stored profile, so a file with a few
+// descriptive columns does not erase the rest (salary base, birth date,
+// exit, person identity).
+var importUpsertSQL = strings.Replace(upsertSQL,
+	`(excluded.profile_json::jsonb || `+keepPersonUIDSQL+`)::text`,
+	`(paie_profile(employees.profile_json) || excluded.profile_json::jsonb || `+keepPersonUIDSQL+`)::text`, 1)
+
+// profileSchemaStatements are appended to the schema statements of prepare().
+// paie_profile reads profile_json as jsonb ('{}' when damaged);
+// paie_exit_month is the AAAA-MM of the exit date ("" when none), used to
+// leave exited employees out of later months. The exception handler needs a
+// subtransaction, so neither function is PARALLEL SAFE.
+var profileSchemaStatements = []string{
+	`CREATE OR REPLACE FUNCTION paie_profile(profile text) RETURNS jsonb
+		LANGUAGE plpgsql IMMUTABLE AS $$
+		BEGIN
+			IF profile IS NULL OR btrim(profile) = '' THEN RETURN '{}'::jsonb; END IF;
+			RETURN CASE WHEN jsonb_typeof(profile::jsonb) = 'object' THEN profile::jsonb ELSE '{}'::jsonb END;
+		EXCEPTION WHEN others THEN RETURN '{}'::jsonb;
+		END $$`,
+	`CREATE OR REPLACE FUNCTION paie_exit_month(profile text) RETURNS text
+		LANGUAGE sql IMMUTABLE AS $$
+		SELECT CASE WHEN coalesce(paie_profile(profile)->>'exitDate', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+			THEN left(paie_profile(profile)->>'exitDate', 7) ELSE '' END
+		$$`,
+}
+
+// notExitedBefore is the SQL condition keeping employees (alias e) still
+// present in month ? (no exit, or an exit in that month or later).
+const notExitedBefore = `(paie_exit_month(e.profile_json) = '' OR paie_exit_month(e.profile_json) >= ?)`
 
 const upsertPeriodEntrySQL = `INSERT INTO payroll_entries (
 	period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
@@ -1158,6 +1406,20 @@ func checkUniqueIdentifiers(ctx context.Context, tx *sql.Tx, employee payroll.Em
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("contrôle d'unicité: %w", err)
+		}
+	}
+	if employee.ForeignDocument() {
+		if number := strings.ToUpper(mavalid.Compact(employee.IDDocNumber)); number != "" {
+			var owner string
+			err := tx.QueryRowContext(ctx, `SELECT id FROM employees
+				WHERE paie_profile(profile_json)->>'idDocNumber' = ? AND paie_profile(profile_json)->>'idDocType' = ? AND id <> ? LIMIT 1`,
+				number, employee.IDDocType, id).Scan(&owner)
+			if err == nil {
+				return fmt.Errorf("idDocNumber: Ce numéro de pièce d'identité est déjà utilisé par le salarié %s", owner)
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("contrôle d'unicité: %w", err)
+			}
 		}
 	}
 	return nil

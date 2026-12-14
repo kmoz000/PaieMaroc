@@ -147,24 +147,35 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
 		) SELECT ?, pe.employee_id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
 			COALESCE((pe.variables_json::jsonb - ARRAY['overtimeHours25', 'overtimeHours50', 'overtimeHours100', 'pay'])::text, '{}')
-			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, input.Period, input.CopyFrom)
+			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? AND `+notExitedBefore,
+			input.Period, input.CopyFrom, input.Period)
 		if err != nil {
 			return Period{}, fmt.Errorf("recopie de la paie: %w", err)
 		}
 		if copied, _ := result.RowsAffected(); copied == 0 {
-			return Period{}, errors.New("la période source est vide ou introuvable")
+			// Every employee of the source month may have left since.
+			var source int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM payroll_entries WHERE period = ?`, input.CopyFrom).Scan(&source); err != nil {
+				return Period{}, fmt.Errorf("recopie de la paie: %w", err)
+			}
+			if source == 0 {
+				return Period{}, errors.New("la période source est vide ou introuvable")
+			}
 		}
-		// Employees created since the source month (new hires) start from their defaults.
+		// Employees created since the source month (new hires) start from
+		// their defaults. Employees who left before this month stay out.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
-		) SELECT ?, id, days_worked, dependants, gross_centimes, exempt_centimes, 0 FROM employees
-			WHERE id NOT IN (SELECT employee_id FROM payroll_entries WHERE period = ?)`, input.Period, input.CopyFrom); err != nil {
+		) SELECT ?, e.id, e.days_worked, e.dependants, e.gross_centimes, e.exempt_centimes, 0 FROM employees e
+			WHERE e.id NOT IN (SELECT employee_id FROM payroll_entries WHERE period = ?) AND `+notExitedBefore,
+			input.Period, input.CopyFrom, input.Period); err != nil {
 			return Period{}, fmt.Errorf("ajout des nouveaux salariés: %w", err)
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
-		) SELECT ?, id, days_worked, dependants, gross_centimes, exempt_centimes, 0 FROM employees`, input.Period); err != nil {
+		) SELECT ?, e.id, e.days_worked, e.dependants, e.gross_centimes, e.exempt_centimes, 0 FROM employees e
+			WHERE `+notExitedBefore, input.Period, input.Period); err != nil {
 			return Period{}, fmt.Errorf("initialisation de la paie: %w", err)
 		}
 	}
@@ -331,11 +342,19 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if err := checkUniqueIdentifiers(ctx, tx, master); err != nil {
 		return err
 	}
+	before, existed, err := masterInTx(ctx, tx, master.ID)
+	if err != nil {
+		return err
+	}
+	master.PersonUID = resolvePersonUID(before.PersonUID, master.PersonUID)
 	if _, err := tx.ExecContext(ctx, upsertSQL, employeeArgs(master)...); err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(master), strings.TrimSpace(master.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	if err := journalEmployeeSave(ctx, tx, before, existed, master.ID); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
@@ -351,6 +370,111 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
 	}
 	return tx.Commit()
+}
+
+// AddEmployeesToPeriod puts existing collaborateurs (master records) into a
+// draft month with their default values (« Préparer la paie » picker). It never
+// creates an employee: unknown ids are ignored, and collaborateurs already in
+// the month keep their monthly values. It returns the ids actually added.
+func (store *Store) AddEmployeesToPeriod(ctx context.Context, period string, employeeIDs []string) ([]string, error) {
+	ids := make([]string, 0, len(employeeIDs))
+	seen := map[string]bool{}
+	for _, id := range employeeIDs {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("sélectionnez au moins un collaborateur")
+	}
+	if len(ids) > 5000 {
+		return nil, errors.New("5 000 collaborateurs au plus par ajout")
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("ajout à la paie: %w", err)
+	}
+	defer tx.Rollback()
+	if err := requireDraftPeriod(ctx, tx, period); err != nil {
+		return nil, err
+	}
+	args := []any{period}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, period)
+	// Employees who left before this month are not put back.
+	rows, err := tx.QueryContext(ctx, `INSERT INTO payroll_entries (
+		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes
+	) SELECT ?, e.id, e.days_worked, e.dependants, e.gross_centimes, e.exempt_centimes, 0 FROM employees e
+		WHERE e.id IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND `+notExitedBefore+`
+		ON CONFLICT (period, employee_id) DO NOTHING
+		RETURNING employee_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("ajout à la paie: %w", err)
+	}
+	added := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("ajout à la paie: %w", err)
+		}
+		added = append(added, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("ajout à la paie: %w", err)
+	}
+	if len(added) > 0 {
+		if err := refreshPeriodEntries(ctx, tx, period, true, added...); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range added {
+		if err := journalRosterChange(ctx, tx, id, period, false); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("ajout à la paie: %w", err)
+	}
+	return added, nil
+}
+
+// RemoveEmployeeFromPeriod takes an employee out of a draft month
+// (« Retirer de ce mois »). The month's entry and its values are deleted (the
+// master record is untouched); « Réintégrer » (AddEmployeesToPeriod) puts the
+// employee back with the master defaults. It reports whether an entry was
+// removed (false when the employee was not in the month: idempotent).
+func (store *Store) RemoveEmployeeFromPeriod(ctx context.Context, period, employeeID string) (bool, error) {
+	period, employeeID = strings.TrimSpace(period), strings.TrimSpace(employeeID)
+	if employeeID == "" {
+		return false, errors.New("matricule vide")
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("retrait de la paie: %w", err)
+	}
+	defer tx.Rollback()
+	if err := requireDraftPeriod(ctx, tx, period); err != nil {
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM payroll_entries WHERE period = ? AND employee_id = ?`, period, employeeID)
+	if err != nil {
+		return false, fmt.Errorf("retrait de la paie: %w", err)
+	}
+	removed, _ := result.RowsAffected()
+	if removed > 0 {
+		if err := journalRosterChange(ctx, tx, employeeID, period, true); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("retrait de la paie: %w", err)
+	}
+	return removed > 0, nil
 }
 
 func (store *Store) ClosePeriod(ctx context.Context, period string) error {

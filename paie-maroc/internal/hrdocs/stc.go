@@ -59,20 +59,32 @@ func roundDiv(value, divisor int64) int64 {
 func severanceHours(totalMonths int) float64 {
 	hours := 0.0
 	months := totalMonths
-	tiers := []struct {
-		months int
-		rate   float64
-	}{{60, 96}, {60, 144}, {60, 192}, {1 << 30, 240}}
-	for _, tier := range tiers {
+	for _, tier := range SeveranceTiers {
 		if months <= 0 {
 			break
 		}
-		used := min(months, tier.months)
-		hours += float64(used) / 12 * tier.rate
+		used := months
+		if tier.Months > 0 {
+			used = min(months, tier.Months)
+		}
+		hours += float64(used) / 12 * float64(tier.HoursPerYear)
 		months -= used
 	}
 	return hours
 }
+
+// SeveranceTier is a band of service years and its hours of salary per year
+// (Code du travail art. 53). Months == 0 marks the last, open band.
+type SeveranceTier struct {
+	Months       int `json:"months"`
+	HoursPerYear int `json:"hoursPerYear"`
+}
+
+// SeveranceTiers: 96 h (years 1-5), 144 h (6-10), 192 h (11-15), 240 h beyond.
+var SeveranceTiers = []SeveranceTier{{60, 96}, {60, 144}, {60, 192}, {0, 240}}
+
+// SeveranceMinMonths is the service required before severance is due (art. 52).
+const SeveranceMinMonths = 6
 
 func monthsBetween(from, to time.Time) int {
 	months := (to.Year()-from.Year())*12 + int(to.Month()) - int(from.Month())
@@ -114,7 +126,7 @@ func ComputeSTC(input STCInput) (STCResult, error) {
 	result.LastSalary = roundDiv(input.MonthlyGrossCentimes*int64(input.DaysWorkedLastMonth), 26)
 	result.LeaveIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(input.RemainingLeaveDays*100), 26*100)
 	result.NoticeIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(input.NoticeDaysPaid), 26)
-	if (input.Reason == ReasonDismissal || input.Reason == ReasonAgreement) && months >= 6 {
+	if (input.Reason == ReasonDismissal || input.Reason == ReasonAgreement) && months >= SeveranceMinMonths {
 		result.SeveranceHours = severanceHours(months)
 		result.SeveranceIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(result.SeveranceHours*100), 191*100)
 	}

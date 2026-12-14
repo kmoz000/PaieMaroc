@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Employee } from "./employee-validation";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
+import { t } from "./i18n";
 
 export type PayslipRow = {
   employee: Employee;
@@ -59,6 +60,8 @@ export type PayslipLine = {
   total?: boolean;
 };
 
+// i18n-ignore-start — the payslip sheet is a legal document: it stays French
+// (and LTR) whatever the interface language; see .legal-document.
 const CNSS_CAP = 600_000;
 
 /** French amount without currency: 1 532,88 */
@@ -189,7 +192,8 @@ export function PayslipSheet({
   const year = cumuls ?? month;
   const cell = (value?: number) => <td className="n">{amount(value)}</td>;
   return (
-    <article className="payslip-sheet sage-payslip" aria-label={`Bulletin de paie ${e.lastName} ${e.firstName} ${bounds.label}`}>
+    // Legal document: French and left-to-right whatever the interface language.
+    <article dir="ltr" lang="fr" className="payslip-sheet sage-payslip legal-document" aria-label={`Bulletin de paie ${e.lastName} ${e.firstName} ${bounds.label}`}>
       <header className="sp-head">
         <div className="sp-company">
           <strong>{company.name || "Raison sociale à renseigner"}</strong>
@@ -283,6 +287,7 @@ export function PayslipSheet({
   );
 }
 
+// i18n-ignore-end
 /** Loads company settings and year-to-date cumuls, then renders the sheet. */
 export function PayslipWithData({
   row,
@@ -344,11 +349,11 @@ export function PayslipExportActions({
   const loadPrinters = useCallback(async () => (await payslipBindings()).ListDocumentPrinters(), []);
 
   async function save(zip: boolean) {
-    if (!native) return notify("L’export PDF nécessite l’application de bureau.");
-    setWorking(zip ? "Préparation du ZIP…" : "Génération du PDF…");
+    if (!native) return notify(t("ef.pdfDesktopOnly"));
+    setWorking(zip ? t("slip.preparationDuZip") : t("slip.generationDuPdf"));
     try {
       const saved = await (await payslipBindings()).SavePayslipsPDF(request(zip));
-      notify(`${batch ? "Bulletins enregistrés" : "Bulletin enregistré"} : ${saved.path}`);
+      notify(`${batch ? t("slip.bulletinsEnregistres") : t("slip.bulletinEnregistre")} : ${saved.path}`);
     } catch (error) {
       if (!isCancelled(error)) notify(friendlyError(error));
     } finally {
@@ -363,7 +368,7 @@ export function PayslipExportActions({
       const api = await payslipBindings();
       const options = await printOptionsFor(printer, copies, () => api.RenderPayslipsPDF(request(false)));
       await api.PrintPayslips(request(false), options);
-      notify(`${batch ? "Bulletins envoyés" : "Bulletin envoyé"} à ${printer}.`);
+      notify(`${batch ? t("slip.bulletinsEnvoyes") : t("slip.bulletinEnvoye")} à ${printer}.`);
     } catch (error) {
       notify(friendlyError(error));
     } finally {
@@ -374,20 +379,20 @@ export function PayslipExportActions({
   const busy = disabled || Boolean(working) || !period;
   return (
     <>
-      <button type="button" className="button secondary" disabled={busy} onClick={() => save(false)} title={batch ? "Un PDF, un bulletin par page" : undefined}>
-        {working && !printing ? working : batch ? "Bulletins du mois (PDF)" : "Enregistrer en PDF"}
+      <button type="button" className="button secondary" disabled={busy} onClick={() => save(false)} title={batch ? t("slip.unPdfUnBulletinPar") : undefined}>
+        {working && !printing ? working : batch ? t("slip.bulletinsDuMoisPdf") : t("hr.enregistrerEnPdf")}
       </button>
       {batch && (
-        <button type="button" className="button secondary" disabled={busy} onClick={() => save(true)} title="Un PDF par salarié dans une archive ZIP">
+        <button type="button" className="button secondary" disabled={busy} onClick={() => save(true)} title={t("slip.unPdfParSalarieDans")}>
           Bulletins (ZIP)
         </button>
       )}
-      <button type="button" className={batch ? "button secondary" : "button primary"} disabled={busy} onClick={() => (native ? setPrinting(true) : notify("L’impression nécessite l’application de bureau."))}>
-        {batch ? "Imprimer les bulletins…" : "Imprimer…"}
+      <button type="button" className={batch ? "button secondary" : "button primary"} disabled={busy} onClick={() => (native ? setPrinting(true) : notify(t("livre.limpressionNecessiteLapplicationDeBureau")))}>
+        {batch ? t("slip.imprimerLesBulletins") : "Imprimer…"}
       </button>
       {printing && (
         <PrintDialog
-          title={batch ? `Imprimer les bulletins · ${period}` : "Imprimer le bulletin"}
+          title={batch ? t("slip.imprimerLesBulletins2", { period }) : t("slip.imprimerLeBulletin")}
           load={loadPrinters}
           close={() => setPrinting(false)}
           confirm={print}

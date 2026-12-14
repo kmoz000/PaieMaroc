@@ -1,12 +1,14 @@
 // « Centre d'aide » (Paramètres › Aide): searchable how-to articles bundled
 // with the app (guide/articles/*.md), each linked to its page tour, plus the
 // switch for first-visit tours.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Markdown, parseArticle } from "./markdown";
 import type { Article } from "./markdown";
 import { useGuide } from "./guide-context";
 import { TOURS, isGuidePage } from "./tours";
 import { autoToursEnabled, setAutoToursEnabled } from "./guide-storage";
+import { translateKnown } from "../i18n/errors";
+import { t } from "../i18n";
 
 const raw = import.meta.glob("./articles/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
@@ -32,10 +34,35 @@ export function searchArticles(articles: Article[], query: string): Article[] {
   });
 }
 
+// Article requested from outside (command palette), read when the help tab opens.
+let requestedArticle = "";
+const articleListeners = new Set<(id: string) => void>();
+
+/** Selects an article in the help center (now if it is open, else on next open). */
+export function requestHelpArticle(id: string) {
+  requestedArticle = id;
+  articleListeners.forEach((listener) => listener(id));
+}
+
 export function HelpCenter({ articles = ARTICLES }: { articles?: Article[] }) {
   const guide = useGuide();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState(articles[0]?.id ?? "");
+  const [selected, setSelected] = useState(() => {
+    const id = articles.some((item) => item.id === requestedArticle) ? requestedArticle : (articles[0]?.id ?? "");
+    requestedArticle = "";
+    return id;
+  });
+  useEffect(() => {
+    const listener = (id: string) => {
+      setQuery("");
+      setSelected(id);
+      requestedArticle = "";
+    };
+    articleListeners.add(listener);
+    return () => {
+      articleListeners.delete(listener);
+    };
+  }, []);
   const [autoTours, setAutoTours] = useState(autoToursEnabled);
   const results = useMemo(() => searchArticles(articles, query), [articles, query]);
   const article = results.find((item) => item.id === selected) ?? results[0];
@@ -45,8 +72,8 @@ export function HelpCenter({ articles = ARTICLES }: { articles?: Article[] }) {
     <section className="panel help-center" aria-labelledby="help-center-title">
       <div className="panel-head">
         <div>
-          <h2 id="help-center-title">Centre d’aide</h2>
-          <p>Fiches pratiques pour chaque écran, et visites guidées.</p>
+          <h2 id="help-center-title">{t("help.centreDaide")}</h2>
+          <p>{t("help.fichesPratiquesPourChaqueEcran")}</p>
         </div>
         <label className="pm-check help-auto-tours">
           <input
@@ -57,19 +84,19 @@ export function HelpCenter({ articles = ARTICLES }: { articles?: Article[] }) {
               setAutoTours(event.target.checked);
             }}
           />
-          Visite guidée à la première ouverture de chaque écran
+          {t("help.visiteGuideeALaPremiere")}
         </label>
       </div>
       <div className="help-center-body">
         <div className="help-center-index">
           <label className="help-search">
-            <span>Rechercher dans l’aide</span>
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ex. heures supplémentaires, SIMT, RIB" />
+            <span>{t("help.rechercherDansLaide")}</span>
+            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("help.exHeuresSupplementairesSimtRib")} />
           </label>
           <p className="help-count" aria-live="polite">
             {results.length} fiche{results.length > 1 ? "s" : ""}
           </p>
-          <ul className="help-list" aria-label="Fiches d’aide">
+          <ul className="help-list" aria-label={t("help.fichesDaide")}>
             {results.map((item) => (
               <li key={item.id}>
                 <button
@@ -84,13 +111,13 @@ export function HelpCenter({ articles = ARTICLES }: { articles?: Article[] }) {
             ))}
           </ul>
         </div>
-        <article className="help-article" aria-label={article?.title ?? "Aucune fiche"}>
+        <article className="help-article" aria-label={article?.title ?? t("help.aucuneFiche")}>
           {article ? (
             <>
               <Markdown source={article.body} />
               {tour && (
                 <button type="button" className="button secondary" onClick={() => guide.startTour(tour)}>
-                  Visite guidée : {TOURS[tour].title}
+                  {t("guide.tourOf", { title: translateKnown(TOURS[tour].title) })}
                 </button>
               )}
             </>

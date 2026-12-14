@@ -18,6 +18,9 @@ func hideWindow(command *exec.Cmd) {
 // No service is ever registered, so a normal start never shows a UAC prompt.
 var errNoWindowsService = errors.New("PostgreSQL tourne en arrière-plan pour cet utilisateur (pas de service Windows)")
 
+// stopAgent: no service supervises a Windows cluster.
+func (server *Server) stopAgent(context.Context) {}
+
 func (server *Server) startService(context.Context) (string, error) {
 	return "", errNoWindowsService
 }

@@ -10,8 +10,10 @@ import {
   checkICE,
   checkIF,
   checkMutuelle,
+  checkPassport,
   checkPhone,
   checkPostalCode,
+  checkResidenceCard,
   checkRC,
   checkRIB,
   checkTaxePro,
@@ -43,6 +45,8 @@ const validators: Record<string, (value: string) => Checked> = {
   postalCode: checkPostalCode,
   cimr: checkCIMR,
   mutuelle: checkMutuelle,
+  passport: checkPassport,
+  residenceCard: checkResidenceCard,
 };
 
 describe("shared Moroccan format vectors", () => {
@@ -98,5 +102,19 @@ describe("validateEmployee uses the Moroccan formats", () => {
     ]);
     expect(fields({ birthDate: "2012-05-01", hireDate: "2026-04-30" })).toEqual(["birthDate"]);
     expect(fields({ birthDate: "2011-05-01", hireDate: "2026-05-01" })).toEqual([]);
+  });
+  it("requires the CIN of Moroccans only; a foreign worker needs a valid passport or carte de séjour", () => {
+    expect(fields({ cin: "" })).toEqual(["cin"]);
+    expect(fields({ cin: "", nationality: "Française" })).toEqual(["idDocType"]);
+    expect(fields({ cin: "", nationality: "Française", idDocType: "passport" })).toEqual(["idDocNumber"]);
+    expect(fields({ cin: "", nationality: "Française", idDocType: "passport", idDocNumber: "18AB12345" })).toEqual([]);
+    expect(fields({ cin: "", nationality: "Sénégalaise", idDocType: "residence", idDocNumber: "ABC" })).toEqual(["idDocNumber"]);
+    expect(fields({ cin: "", nationality: "Marocaine" })).toEqual(["cin"]);
+  });
+  it("checks the exit against the hire date and asks for the reason", () => {
+    expect(fields({ hireDate: "2024-05-01", exitDate: "2024-04-30", exitReason: "demission" })).toEqual(["exitDate"]);
+    expect(fields({ hireDate: "2024-05-01", exitDate: "2024-05-01" })).toEqual(["exitReason"]);
+    expect(fields({ hireDate: "2024-05-01", exitDate: "2025-01-31", exitReason: "fin_cdd" })).toEqual([]);
+    expect(fields({ exitReason: "retraite" })).toEqual(["exitDate"]);
   });
 });

@@ -40,6 +40,7 @@ var validators = map[string]func(string) (string, error){
 	"ice": ICE, "if": IF, "rc": RC, "taxePro": TaxePro, "cnssAffiliate": CNSSAffiliate,
 	"cnssNumber": CNSSNumber, "cin": CIN, "rib": RIB, "phone": Phone, "email": Email,
 	"postalCode": PostalCode, "cimr": CIMRNumber, "mutuelle": MutuelleNumber,
+	"passport": Passport, "residenceCard": ResidenceCard,
 }
 
 func TestSharedVectors(t *testing.T) {

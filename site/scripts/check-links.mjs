@@ -46,6 +46,9 @@ for (const file of htmlFiles) {
   const refs = [];
   for (const m of html.matchAll(/\s(?:href|src|action)="([^"]+)"/g)) refs.push(m[1]);
   for (const m of html.matchAll(/\ssrcset="([^"]+)"/g)) for (const part of m[1].split(",")) refs.push(part.trim().split(/\s+/)[0]);
+  // Lightbox targets built by site.js: <data-base>-<theme>-<data-max>.{avif,webp,png}.
+  for (const m of html.matchAll(/\sdata-base="([^"]+)"[^>]*?\sdata-max="(\d+)" data-themes="([^"]+)"/g))
+    for (const theme of m[3].split(",")) for (const ext of ["avif", "webp", "png"]) refs.push(`${m[1]}-${theme}-${m[2]}.${ext}`);
   for (const raw of refs) {
     const ref = raw.replace(/&amp;/g, "&");
     if (/^(mailto:|tel:|data:)/.test(ref)) continue;

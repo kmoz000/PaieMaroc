@@ -15,7 +15,10 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
-const simtMaxRows = 99_999
+// SIMTMaxRows is the number of operations per SIMT 500 file of the bulk export.
+const SIMTMaxRows = 99_999
+
+const simtMaxRows = SIMTMaxRows
 
 // RowWalker streams calculated rows in stable employee order.
 type RowWalker func(ctx context.Context, yield func(payroll.Result) error) error

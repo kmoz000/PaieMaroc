@@ -115,7 +115,7 @@ describe("documents: PDF export", () => {
 
   it("the payslip dialog saves the payslip as PDF", withShots("payslip-dialog", async () => {
     const { page } = ui;
-    await ui.nav("Collaborateurs");
+    await ui.nav("Préparer la paie");
     await page.getByLabel("Période active").selectOption(MONTH);
     await page.getByRole("button", { name: "Bulletin" }).first().click({ timeout: 20000 });
     await page.locator("article.payslip-sheet").waitFor();

@@ -56,6 +56,13 @@ describe("screens: site and Store screenshots", () => {
   /** Screenshot of the current state; fails on a wrong title or the former name. */
   async function shot(name, size, theme) {
     const p = ui.page;
+    // First-run opt-in banner: answered once (« Non merci » is saved), so it
+    // never covers the product screens.
+    const consent = p.locator(".telemetry-banner").getByRole("button", { name: "Non merci" });
+    if (await consent.isVisible().catch(() => false)) {
+      await consent.click();
+      await p.locator(".telemetry-banner").waitFor({ state: "detached" }).catch(() => {});
+    }
     await p.waitForTimeout(700);
     assert.match(await p.title(), /^Radex Paie & RH/, `${name}: title`);
     const text = await p.evaluate(() => document.body.innerText);
@@ -174,7 +181,8 @@ describe("screens: site and Store screenshots", () => {
         await shot("01-overview", size, theme);
 
         await nav("Préparer la paie");
-        await p.locator("tbody tr .badge.success", { hasText: "Prêt" }).first().waitFor();
+        // Any row status (À contrôler / Contrôlé / À corriger / Clôturé) means the table is loaded.
+        await p.locator("tbody tr .badge").first().waitFor();
         await shot("03-payroll", size, theme);
 
         await p.locator(".search-control input").first().fill(payslipOf.lastName);

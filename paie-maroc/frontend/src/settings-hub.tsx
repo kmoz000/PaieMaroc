@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import CompanySettingsPage from "./company-settings";
+import { MatriculeSettingsPanel } from "./matricule-settings";
 import { BackupPanel, DatabaseStatusPanel, DemoDataPanel, SystemPermissionsPanel } from "./system-settings";
 import { RelaySyncPanel } from "./relay-sync";
 import TemplateEditor from "./template-editor";
@@ -10,24 +11,28 @@ import { HelpCenter } from "./guide/help-center";
 import { HelpTip } from "./guide/help-tip";
 import { SetupChecklistPanel } from "./guide/setup-checklist";
 import { DiagnosticPanel, PrivacyPanel } from "./privacy-settings";
+import { t, type MessageKey } from "./i18n";
+import { LanguageSwitcher } from "./i18n/language-switcher";
+import { focusFieldWhenReady, onNoticeTarget } from "./notifications/data-notices";
 
+// Labels are i18n keys, resolved at render (the language can change at runtime).
 const tabs = [
-  ["company", "Société & comptabilité"],
-  ["templates", "Modèles de documents"],
-  ["system", "Autorisations système"],
-  ["data", "Sauvegarde & données"],
-  ["sync", "Synchronisation"],
-  ["setup", "Configuration de l’entreprise"],
-  ["privacy", "Confidentialité"],
-  ["diagnostic", "Diagnostic"],
-  ["help", "Aide"],
-] as const;
+  ["company", "settings.tab.company"],
+  ["templates", "settings.tab.templates"],
+  ["system", "settings.tab.system"],
+  ["data", "settings.tab.data"],
+  ["sync", "settings.tab.sync"],
+  ["setup", "settings.tab.setup"],
+  ["privacy", "settings.tab.privacy"],
+  ["diagnostic", "settings.tab.diagnostic"],
+  ["help", "settings.tab.help"],
+] as const satisfies readonly (readonly [string, MessageKey])[];
 type Tab = (typeof tabs)[number][0];
 
-const themeChoices: [ThemePreference, string][] = [
-  ["system", "Système"],
-  ["light", "Clair"],
-  ["dark", "Sombre"],
+const themeChoices: [ThemePreference, MessageKey][] = [
+  ["system", "theme.system"],
+  ["light", "theme.light"],
+  ["dark", "theme.dark"],
 ];
 
 /** Light / dark / follow the system; saved on this computer only. */
@@ -36,7 +41,7 @@ export function ThemeSwitcher() {
   useEffect(() => onThemePreferenceChange(setPreference), []);
   return (
     <div className="theme-switcher">
-      <span id="theme-switcher-label">Thème</span>
+      <span id="theme-switcher-label">{t("theme.label")}</span>
       <div className="segmented" role="radiogroup" aria-labelledby="theme-switcher-label">
         {themeChoices.map(([value, label]) => (
           <button
@@ -47,7 +52,7 @@ export function ThemeSwitcher() {
             className={preference === value ? "active" : ""}
             onClick={() => setThemePreference(value)}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
@@ -62,28 +67,43 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
   useEffect(() => {
     if (requested) setTab(requested);
   }, [requested, settingsRequest]);
+  // « Compléter » on the snapshots notice: the snapshots panel (Données).
+  useEffect(
+    () =>
+      onNoticeTarget("system", () => {
+        setTab("data");
+        focusFieldWhenReady("snapshotLimit");
+      }),
+    [],
+  );
   // The checklist is admin only (GetSetupChecklist refuses other roles).
   const visibleTabs = tabs.filter(([id]) => id !== "setup" || isAdmin);
   return (
     <div className="settings-hub">
       <div className="settings-hub-bar">
-        <div className="segmented settings-tabs" role="tablist" aria-label="Paramètres" data-tour="settings-tabs">
+        <div className="segmented settings-tabs" role="tablist" aria-label={t("settings.aria")} data-tour="settings-tabs">
           {visibleTabs.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
         <ThemeSwitcher />
+        <LanguageSwitcher />
       </div>
       <div role="tabpanel">
-        {tab === "company" && <CompanySettingsPage isAdmin={isAdmin} notify={notify} />}
+        {tab === "company" && (
+          <>
+            <CompanySettingsPage isAdmin={isAdmin} notify={notify} />
+            <MatriculeSettingsPanel isAdmin={isAdmin} notify={notify} />
+          </>
+        )}
         {tab === "templates" && <TemplateEditor isAdmin={isAdmin} />}
         {tab === "system" && <SystemPermissionsPanel isAdmin={isAdmin} />}
         {tab === "sync" && (
           <>
             <p className="settings-help-line">
-              Jetons de synchronisation et relais <HelpTip topic="relayToken" />
+              {t("settings.syncHelp")} <HelpTip topic="relayToken" />
             </p>
             <RelaySyncPanel isAdmin={isAdmin} />
           </>
@@ -97,7 +117,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
             <UpdatesPanel />
             <DatabaseStatusPanel isAdmin={isAdmin} />
             <BackupPanel isAdmin={isAdmin} onRestored={() => window.location.reload()} />
-            <DemoDataPanel isAdmin={isAdmin} onLoaded={() => notify("Données de démonstration installées.")} />
+            <DemoDataPanel isAdmin={isAdmin} onLoaded={() => notify(t("toast.demoInstalled"))} />
           </div>
         )}
       </div>

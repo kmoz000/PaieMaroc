@@ -68,6 +68,10 @@ func redactEmployees(user auth.User, page store.Page) store.Page {
 			ContractType: employee.ContractType,
 			RestDay:      employee.RestDay,
 			Period:       employee.Period,
+			// Organisation fields (no identity or personal data).
+			Category:   employee.Category,
+			CostCenter: employee.CostCenter,
+			ExitDate:   employee.ExitDate,
 		}
 	}
 	page.Items = items

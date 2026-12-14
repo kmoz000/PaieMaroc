@@ -43,6 +43,28 @@ type User struct {
 	SiteIDs        []string `json:"siteIds"`
 	CreatedAt      string   `json:"createdAt"`
 	LastLoginAt    string   `json:"lastLoginAt"`
+	// ManagedByMain: the account is administered by the main instance of the
+	// sync group; local administrators cannot change it.
+	ManagedByMain bool `json:"managedByMain"`
+	// MustChangePassword: a temporary credential is set (reset by the main
+	// administrator); the user must choose a new password before anything else.
+	MustChangePassword bool `json:"mustChangePassword"`
+	// Language of the interface (fr, en, ar) chosen by the user; "" until
+	// they choose (the computer's default applies).
+	Language string `json:"language"`
+}
+
+// Languages of the interface.
+var Languages = []string{"fr", "en", "ar"}
+
+// ValidLanguage reports whether value is an interface language.
+func ValidLanguage(value string) bool {
+	for _, language := range Languages {
+		if value == language {
+			return true
+		}
+	}
+	return false
 }
 
 func (u User) HasModuleAccess(module string) bool {

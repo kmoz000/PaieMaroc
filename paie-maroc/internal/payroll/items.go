@@ -154,9 +154,9 @@ func compose(employee Employee, seniorityRateBP int) Composition {
 	days := int64(min(max(employee.DaysWorked, 0), StandardMonthlyDays))
 	c.BaseProrated = roundDiv(base*days, StandardMonthlyDays)
 	// Overtime: hourly rate = base / 191 h, majorations 25 %, 50 %, 100 % (Code du travail art. 201).
-	overtimeUnits := hundredths(employee.OvertimeHours25)*125 +
-		hundredths(employee.OvertimeHours50)*150 +
-		hundredths(employee.OvertimeHours100)*200
+	overtimeUnits := hundredths(employee.OvertimeHours25)*overtimeMultiplierPercent(OvertimeMajoration25BP) +
+		hundredths(employee.OvertimeHours50)*overtimeMultiplierPercent(OvertimeMajoration50BP) +
+		hundredths(employee.OvertimeHours100)*overtimeMultiplierPercent(OvertimeMajoration100BP)
 	c.OvertimePay = roundDiv(base*overtimeUnits, StandardMonthlyHours*100*100)
 	// Prime d'ancienneté (art. 350): rate applied to base salary and overtime.
 	c.SeniorityBonus = percentage(c.BaseProrated+c.OvertimePay, int64(seniorityRateBP))
@@ -196,7 +196,7 @@ func validateItems(employee Employee, add func(field, message string)) {
 		"overtimeHours50":  employee.OvertimeHours50,
 		"overtimeHours100": employee.OvertimeHours100,
 	} {
-		if hours < 0 || hours > 200 {
+		if hours < 0 || hours > MaxOvertimeHours {
 			add(field, "Les heures supplémentaires doivent être comprises entre 0 et 200.")
 		}
 	}

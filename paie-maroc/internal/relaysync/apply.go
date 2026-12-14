@@ -42,6 +42,88 @@ type ExtendedTarget interface {
 	ApplyRemotePunchCorrection(ctx context.Context, punch store.PunchSync, change store.PunchChangeSync, author string) error
 }
 
+// IdentityTarget is the part of *store.Store that refuses an incoming
+// employee whose matricule belongs to a different person here (recorded as a
+// conflict, notifications centre). A Target without it upserts as before.
+type IdentityTarget interface {
+	ApplyRemoteEmployee(ctx context.Context, employee payroll.Employee, author string) error
+	CheckRemoteIdentity(ctx context.Context, employee payroll.Employee, author string) error
+}
+
+// RosterTarget handles period_employee.remove.
+type RosterTarget interface {
+	RemoveEmployeeFromPeriod(ctx context.Context, period, employeeID string) (bool, error)
+}
+
+// MatriculeTarget handles matricule_scheme.save and installation.code.
+type MatriculeTarget interface {
+	SaveSharedMatriculeScheme(ctx context.Context, scheme store.MatriculeScheme) error
+	ApplyInstallationCodeClaim(ctx context.Context, kid, label, code string) error
+}
+
+// PeriodEmployeeRemove is the data of period_employee.remove.
+type PeriodEmployeeRemove struct {
+	Period     string `json:"period"`
+	EmployeeID string `json:"employeeId"`
+}
+
+// InstallationCode is the data of installation.code (the author is the
+// verified event author, not a field).
+type InstallationCode struct {
+	Code string `json:"code"`
+}
+
+var errNotMainSite = errors.New("seul le site principal (propriétaire du groupe) fixe la numérotation des matricules")
+
+// applyNumberingAndRoster handles matricule_scheme.save, installation.code
+// and period_employee.remove.
+func (applier StoreApplier) applyNumberingAndRoster(ctx context.Context, author Member, change Change) error {
+	switch change.Kind {
+	case KindMatriculeScheme:
+		target, ok := applier.Target.(MatriculeTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		if author.Role != RoleOwner {
+			return errNotMainSite
+		}
+		var scheme store.MatriculeScheme
+		if err := json.Unmarshal(change.Data, &scheme); err != nil {
+			return err
+		}
+		return target.SaveSharedMatriculeScheme(ctx, scheme)
+	case KindInstallationCode:
+		target, ok := applier.Target.(MatriculeTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		var data InstallationCode
+		if err := json.Unmarshal(change.Data, &data); err != nil {
+			return err
+		}
+		return target.ApplyInstallationCodeClaim(ctx, author.Kid, author.Label, data.Code)
+	case KindPeriodEmployeeRemove:
+		target, ok := applier.Target.(RosterTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		var data PeriodEmployeeRemove
+		if err := json.Unmarshal(change.Data, &data); err != nil {
+			return err
+		}
+		employee, err := applier.Target.GetEmployee(ctx, data.EmployeeID)
+		if err != nil {
+			return nil // unknown here: nothing to remove (idempotent)
+		}
+		if !SitesCover(author.Sites, normalizeSite(employee.SiteID)) {
+			return fmt.Errorf("%w (%s)", errOutsideSites, employee.SiteID)
+		}
+		_, err = target.RemoveEmployeeFromPeriod(ctx, data.Period, data.EmployeeID)
+		return err
+	}
+	return fmt.Errorf("type de modification inconnu: %s", change.Kind)
+}
+
 // SiteDelete is the data of site.delete.
 type SiteDelete struct {
 	ID string `json:"id"`
@@ -140,6 +222,74 @@ func normalizeSite(site string) string {
 // and refuses changes outside the author's sites.
 type StoreApplier struct {
 	Target Target
+	// Self returns this instance's member kid (user.command targets one kid).
+	Self func() string
+	// UserCommandApplied is called after a user.command for this instance was
+	// applied or refused (the app republishes its directory with the ack).
+	UserCommandApplied func()
+}
+
+// UserAdminTarget is the part of *store.Store used by user.* changes.
+type UserAdminTarget interface {
+	ApplyUserCommand(ctx context.Context, cmd store.UserCommand, authorKid, authorLabel string) (store.UserCommandResult, error)
+	SaveRemoteUserDirectory(ctx context.Context, memberKid, label, sites, publishedAt string, users []store.DirectoryUser, acks []store.UserCommandAck) error
+}
+
+// UserDirectory is the data of user.directory: the publishing instance's
+// accounts (never a password hash) and its latest command outcomes. The
+// instance is the verified author of the event, not a field of the data.
+type UserDirectory struct {
+	PublishedAt string                 `json:"publishedAt"`
+	Users       []store.DirectoryUser  `json:"users"`
+	Acks        []store.UserCommandAck `json:"acks,omitempty"`
+}
+
+var errNotOwner = errors.New("seul l'administrateur du site principal (propriétaire du groupe) peut gérer les comptes des autres sites")
+
+// applyUser handles user.directory and user.command.
+func (applier StoreApplier) applyUser(ctx context.Context, author Member, change Change) error {
+	target, ok := applier.Target.(UserAdminTarget)
+	if !ok {
+		return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+	}
+	switch change.Kind {
+	case KindUserDirectory:
+		var data UserDirectory
+		if err := json.Unmarshal(change.Data, &data); err != nil {
+			return err
+		}
+		return target.SaveRemoteUserDirectory(ctx, author.Kid, author.Label, author.Sites, data.PublishedAt, data.Users, data.Acks)
+	case KindUserCommand:
+		var cmd store.UserCommand
+		if err := json.Unmarshal(change.Data, &cmd); err != nil {
+			return err
+		}
+		if applier.Self == nil || cmd.TargetKid != applier.Self() {
+			return nil // addressed to another instance
+		}
+		if author.Role != RoleOwner {
+			// Audited as refused, so the issuer (if any) sees why.
+			cmd.RefuseReason = errNotOwner.Error()
+			_, err := target.ApplyUserCommand(ctx, cmd, author.Kid, author.Label)
+			if err != nil {
+				return err
+			}
+			applier.notifyUserCommand()
+			return errNotOwner
+		}
+		if _, err := target.ApplyUserCommand(ctx, cmd, author.Kid, author.Label); err != nil {
+			return err
+		}
+		applier.notifyUserCommand()
+		return nil
+	}
+	return fmt.Errorf("type de modification inconnu: %s", change.Kind)
+}
+
+func (applier StoreApplier) notifyUserCommand() {
+	if applier.UserCommandApplied != nil {
+		applier.UserCommandApplied()
+	}
 }
 
 var errOutsideSites = errors.New("site hors du périmètre de l'auteur")
@@ -201,6 +351,9 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		if err := existing(employee.ID); err != nil {
 			return err
 		}
+		if identity, ok := target.(IdentityTarget); ok {
+			return identity.ApplyRemoteEmployee(ctx, employee, author.Label)
+		}
 		return target.Upsert(ctx, employee)
 	case KindEmployeeDelete:
 		var data EmployeeDelete
@@ -239,6 +392,11 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		if err := existing(data.Employee.ID); err != nil {
 			return err
 		}
+		if identity, ok := target.(IdentityTarget); ok {
+			if err := identity.CheckRemoteIdentity(ctx, data.Employee, author.Label); err != nil {
+				return err
+			}
+		}
 		return target.SavePeriodEmployee(ctx, data.Period, data.Employee)
 	case KindNavetteSave:
 		var data NavetteData
@@ -257,6 +415,12 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		}
 		_, err := target.SaveNavetteBulk(ctx, data.SiteID, data.Month, data.Entries)
 		return err
+	}
+	if change.Kind == KindUserDirectory || change.Kind == KindUserCommand {
+		return applier.applyUser(ctx, author, change)
+	}
+	if change.Kind == KindMatriculeScheme || change.Kind == KindInstallationCode || change.Kind == KindPeriodEmployeeRemove {
+		return applier.applyNumberingAndRoster(ctx, author, change)
 	}
 	if ScopeOf(change.Kind) != "" {
 		extended, ok := target.(ExtendedTarget)

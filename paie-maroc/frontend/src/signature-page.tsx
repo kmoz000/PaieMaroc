@@ -23,6 +23,8 @@ import {
   type InkMode,
   type RawImage,
 } from "./signature-image";
+import { t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 
@@ -92,9 +94,7 @@ async function nativePlatform(): Promise<string> {
 }
 
 function friendly(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  return translateError(error);
 }
 
 const DEFAULT_PLACEMENT = { x: 0.6, y: 0.78, width: 0.26 };
@@ -148,7 +148,7 @@ export default function SignaturePage({
       setPageIndex(0);
       setPlacements([]);
       if (loaded.warning) notify(loaded.warning);
-      else notify(`Document chargé : ${loaded.fileName} (${loaded.pages.length} page${loaded.pages.length > 1 ? "s" : ""})`);
+      else notify(t("sig.loaded", { fileName: loaded.fileName, count: loaded.pages.length }));
     } catch (error) {
       notify(friendly(error));
     } finally {
@@ -158,7 +158,7 @@ export default function SignaturePage({
 
   function useSignature(next: ActiveSignature) {
     setSignature(next);
-    notify("Signature prête. Apposez-la sur la page voulue.");
+    notify(t("sig.signaturePreteApposezLaSur"));
   }
 
   function placeOnCurrentPage(position = DEFAULT_PLACEMENT) {
@@ -186,7 +186,7 @@ export default function SignaturePage({
             { pageIndex, x: template.x, y: template.y, width: template.width },
           ]);
         }
-        notify(`Modèle « ${template.name} » appliqué.`);
+        notify(t("sig.modeleApplique", { name: template.name }));
       },
     );
   }
@@ -195,11 +195,11 @@ export default function SignaturePage({
     if (!signature) return;
     const name = templateName.trim();
     if (!name) {
-      notify("Donnez un nom au modèle avant de l'enregistrer.");
+      notify(t("sig.donnezUnNomAuModele"));
       return;
     }
     if (!isNative) {
-      notify("Les modèles sont disponibles dans l'application bureau.");
+      notify(t("sig.lesModelesSontDisponiblesDans"));
       return;
     }
     try {
@@ -217,7 +217,7 @@ export default function SignaturePage({
       setTemplateName("");
       await refreshTemplates();
       setTemplateChoice(saved.id);
-      notify(`Modèle « ${saved.name} » enregistré; il restera disponible.`);
+      notify(t("sig.modeleEnregistreIlResteraDisponible", { name: saved.name }));
     } catch (error) {
       notify(friendly(error));
     }
@@ -227,13 +227,13 @@ export default function SignaturePage({
     if (!templateChoice || !isNative) return;
     const template = templates.find((item) => item.id === templateChoice);
     if (!template) return;
-    if (!confirm(`Supprimer le modèle « ${template.name} » ?`)) return;
+    if (!confirm(t("sig.supprimerLeModele", { name: template.name }))) return;
     try {
       const api = await backend();
       await api.DeleteSignatureTemplate(templateChoice);
       setTemplateChoice("");
       await refreshTemplates();
-      notify(`Modèle « ${template.name} » supprimé.`);
+      notify(t("sig.modeleSupprime", { name: template.name }));
     } catch (error) {
       notify(friendly(error));
     }
@@ -272,12 +272,12 @@ export default function SignaturePage({
         anchor.download = signedName;
         anchor.click();
         URL.revokeObjectURL(url);
-        notify("PDF signé téléchargé (mode démonstration).");
+        notify(t("sig.pdfSigneTelechargeModeDemonstration"));
         return;
       }
       const api = await backend();
       const result = await api.SaveSignedDocument(signedName, bytesToBase64(bytes));
-      notify(`Document signé enregistré : ${result.path}`);
+      notify(t("sig.documentSigneEnregistre", { path: result.path }));
     } catch (error) {
       notify(friendly(error));
     } finally {
@@ -287,7 +287,7 @@ export default function SignaturePage({
 
   async function printSigned() {
     if (!isNative) {
-      notify("L'impression est disponible dans l'application bureau.");
+      notify(t("sig.lImpressionEstDisponibleDans"));
       return;
     }
     if (!printerState?.defaultPrinter) {
@@ -301,7 +301,7 @@ export default function SignaturePage({
       const platform = await nativePlatform();
       const pageImages =
         platform === "windows" ? await rasterizeForPrint(bytes) : [];
-      setWorking(`Envoi vers ${printerState.defaultPrinter}…`);
+      setWorking(t("sig.envoiVers", { defaultPrinter: printerState.defaultPrinter }));
       const api = await backend();
       await api.PrintSignedDocument({
         documentName: signedName,
@@ -311,7 +311,7 @@ export default function SignaturePage({
         pageImages,
       });
       notify(
-        `Document envoyé à l'imprimante ${printerState.defaultPrinter} (${copies} exemplaire${copies > 1 ? "s" : ""}).`,
+        t("sig.sentToPrinter", { printer: printerState.defaultPrinter, count: copies }),
       );
     } catch (error) {
       notify(friendly(error));
@@ -326,7 +326,7 @@ export default function SignaturePage({
       const state = await api.SetDefaultPrinter(name);
       setPrinterState(state);
       setPrinterDialog(false);
-      notify(`Imprimante par défaut : ${name}`);
+      notify(t("sig.imprimanteParDefaut", { name }));
     } catch (error) {
       notify(friendly(error));
     }
@@ -339,9 +339,9 @@ export default function SignaturePage({
     <>
     <div className="page-title pm-solo-title">
       <div>
-        <span className="eyebrow">DOCUMENTS · SIGNATURE</span>
-        <h1>Signer un document</h1>
-        <p>Ouvrez un PDF, un DOCX ou une image, placez la signature puis enregistrez ou imprimez au format A4.</p>
+        <span className="eyebrow">{t("sig.documentsSignature")}</span>
+        <h1>{t("nav.signature")}</h1>
+        <p>{t("sig.ouvrezUnPdfUnDocx")}</p>
       </div>
     </div>
     <div className="signature-layout">
@@ -356,25 +356,25 @@ export default function SignaturePage({
                 event.target.value = "";
               }}
             />
-            Ouvrir un document
+            {t("sig.ouvrirUnDocument")}
           </label>
           <span className="signature-file-name">
-            {document_ ? document_.fileName : "PDF, DOCX ou image (A4)"}
+            {document_ ? document_.fileName : t("sig.pdfDocxOuImageA4")}
           </span>
           <span className="signature-toolbar-space" />
           {isNative && (
             <button
               className="button"
               onClick={() => setPrinterDialog(true)}
-              title="Changer d'imprimante par défaut"
+              title={t("sig.changerDImprimanteParDefaut")}
             >
               {printerState?.defaultPrinter
                 ? `Imprimante : ${printerState.defaultPrinter}`
-                : "Choisir une imprimante"}
+                : t("sig.choisirUneImprimante")}
             </button>
           )}
           <label className="signature-copies">
-            Exemplaires
+            {t("docout.exemplaires")}
             <input
               type="number"
               min={1}
@@ -390,21 +390,21 @@ export default function SignaturePage({
             disabled={Boolean(working) || !document_}
             onClick={() => void printSigned()}
           >
-            Imprimer
+            {t("docout.imprimer")}
           </button>
           <button
             className="button primary"
             disabled={Boolean(working) || !document_}
             onClick={() => void saveSigned()}
           >
-            Enregistrer le PDF signé
+            {t("sig.enregistrerLePdfSigne")}
           </button>
         </div>
         {working && <p className="signature-working">{working}</p>}
         {documentBusy ? (
           <div className="signature-empty">
             <span className="spinner" />
-            Lecture du document…
+            {t("sig.lectureDuDocument")}
           </div>
         ) : document_ ? (
           <>
@@ -435,7 +435,7 @@ export default function SignaturePage({
               <span>
                 Page {pageIndex + 1} / {document_.pages.length}
                 {placements.length > 0 &&
-                  ` · ${placements.length} signature${placements.length > 1 ? "s" : ""} apposée${placements.length > 1 ? "s" : ""}`}
+                  t("sig.placed", { count: placements.length })}
               </span>
               <button
                 className="button"
@@ -450,16 +450,16 @@ export default function SignaturePage({
                 disabled={!signature}
                 onClick={() => placeOnCurrentPage()}
               >
-                Apposer la signature ici
+                {t("sig.apposerLaSignatureIci")}
               </button>
             </div>
           </>
         ) : (
           <div className="signature-empty">
-            Choisissez un document à signer : contrat, attestation, bulletin…
+            {t("sig.choisissezUnDocumentASigner")}
             <br />
             <small>
-              Il sera présenté au format A4, prêt à enregistrer ou imprimer.
+              {t("sig.ilSeraPresenteAuFormat")}
             </small>
           </div>
         )}
@@ -467,17 +467,17 @@ export default function SignaturePage({
 
       <aside className="signature-side">
         <section className="panel signature-templates-panel">
-          <h3>Modèles de signature</h3>
+          <h3>{t("sig.modelesDeSignature")}</h3>
           <div className="signature-template-row">
             <select
               value={templateChoice}
               onChange={(event) => applyTemplate(event.target.value)}
-              aria-label="Choisir un modèle de signature enregistré"
+              aria-label={t("sig.choisirUnModeleDeSignature")}
             >
               <option value="">
                 {templates.length
-                  ? "Choisir un modèle enregistré…"
-                  : "Aucun modèle enregistré pour l'instant"}
+                  ? t("sig.choisirUnModeleEnregistre")
+                  : t("sig.aucunModeleEnregistrePourL")}
               </option>
               {templates.map((template) => (
                 <option key={template.id} value={template.id}>
@@ -489,15 +489,15 @@ export default function SignaturePage({
               className="button"
               disabled={!templateChoice}
               onClick={() => void deleteTemplate()}
-              title="Supprimer le modèle sélectionné"
+              title={t("sig.supprimerLeModeleSelectionne")}
             >
-              Supprimer
+              {t("common.delete")}
             </button>
           </div>
           <div className="signature-template-row">
             <input
               type="text"
-              placeholder="Nom du nouveau modèle (ex. Directeur RH)"
+              placeholder={t("sig.nomDuNouveauModeleEx")}
               value={templateName}
               maxLength={80}
               onChange={(event) => setTemplateName(event.target.value)}
@@ -507,12 +507,12 @@ export default function SignaturePage({
               disabled={!signature || !templateName.trim()}
               onClick={() => void saveTemplate()}
             >
-              Enregistrer
+              {t("common.save")}
             </button>
           </div>
           {!isNative && (
             <small>
-              Les modèles réutilisables sont conservés par l'application bureau.
+              {t("sig.lesModelesReutilisablesSontConserves")}
             </small>
           )}
         </section>
@@ -521,7 +521,7 @@ export default function SignaturePage({
 
         {signature && (
           <section className="panel signature-preview-panel">
-            <h3>Signature active</h3>
+            <h3>{t("sig.signatureActive")}</h3>
             <div className="signature-checkerboard">
               <img src={signature.dataURL} alt="Signature active" />
             </div>
@@ -648,7 +648,7 @@ function PageCanvas({
           <img src={signature.dataURL} alt="Signature positionnée" draggable={false} />
           <button
             className="signature-overlay-remove"
-            title="Retirer la signature de cette page"
+            title={t("sig.retirerLaSignatureDeCette")}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={onPlacementRemove}
           >
@@ -656,7 +656,7 @@ function PageCanvas({
           </button>
           <span
             className="signature-overlay-resize"
-            title="Redimensionner"
+            title={t("sig.redimensionner")}
             onPointerDown={(event) => {
               event.stopPropagation();
               beginDrag(event, "resize");
@@ -697,7 +697,7 @@ function SignatureStudio({
           className={tab === "dessiner" ? "active" : ""}
           onClick={() => setTab("dessiner")}
         >
-          Dessiner
+          {t("sig.dessiner")}
         </button>
         <button
           role="tab"
@@ -705,7 +705,7 @@ function SignatureStudio({
           className={tab === "importer" ? "active" : ""}
           onClick={() => setTab("importer")}
         >
-          Photo / scan
+          {t("sig.photoScan")}
         </button>
       </div>
       {tab === "dessiner" ? (
@@ -894,17 +894,17 @@ function DrawPad({ onUse }: { onUse: (signature: ActiveSignature) => void }) {
       <InkPicker value={ink} set={recolor} />
       <div className="signature-studio-actions">
         <button className="button" onClick={undo} disabled={!hasInk}>
-          Annuler le trait
+          {t("sig.annulerLeTrait")}
         </button>
         <button className="button" onClick={clear} disabled={!hasInk}>
-          Effacer
+          {t("dp.effacer")}
         </button>
         <button
           className="button primary"
           onClick={exportSignature}
           disabled={!hasInk}
         >
-          Utiliser cette signature
+          {t("sig.utiliserCetteSignature")}
         </button>
       </div>
     </div>
@@ -995,8 +995,8 @@ function ImportCleaner({
       setSource(flattenToWhite(image));
       notify(
         withAI
-          ? "Détourage IA terminé; affinez le nettoyage si besoin."
-          : "Image chargée; le nettoyage automatique est appliqué.",
+          ? t("sig.detourageIaTermineAffinezLe")
+          : t("sig.imageChargeeLeNettoyageAutomatique"),
       );
     } catch (error) {
       notify(friendly(error));
@@ -1010,12 +1010,12 @@ function ImportCleaner({
     <div className="signature-import">
       <div className="signature-import-buttons">
         <FilePick
-          label="Choisir une photo / un scan"
+          label={t("sig.choisirUnePhotoUnScan")}
           onPick={(file) => void readFile(file, false)}
         />
         <FilePick
-          label="Choisir + détourage IA"
-          hint="Télécharge un modèle (~45 Mo) la première fois"
+          label={t("sig.choisirDetourageIa")}
+          hint={t("sig.telechargeUnModele45Mo")}
           onPick={(file) => void readFile(file, true)}
         />
       </div>
@@ -1029,7 +1029,7 @@ function ImportCleaner({
             set={(ink) => setOptions((current) => ({ ...current, ink }))}
           />
           <Slider
-            label="Seuil d'encre"
+            label={t("sig.seuilDEncre")}
             min={-50}
             max={50}
             value={options.thresholdBias}
@@ -1038,14 +1038,14 @@ function ImportCleaner({
             }
           />
           <Slider
-            label="Lissage"
+            label={t("sig.lissage")}
             min={0}
             max={3}
             value={options.smoothing}
             set={(smoothing) => setOptions((current) => ({ ...current, smoothing }))}
           />
           <Slider
-            label="Épaisseur"
+            label={t("sig.epaisseur")}
             min={-2}
             max={2}
             value={options.thickness}
@@ -1056,7 +1056,7 @@ function ImportCleaner({
               <img src={preview.dataURL} alt="Signature nettoyée" />
             ) : (
               <small>
-                Aucune encre détectée : ajustez le seuil ou reprenez la photo.
+                {t("sig.aucuneEncreDetecteeAjustezLe")}
               </small>
             )}
           </div>
@@ -1066,7 +1066,7 @@ function ImportCleaner({
               disabled={!preview}
               onClick={() => preview && onUse(preview)}
             >
-              Utiliser cette signature
+              {t("sig.utiliserCetteSignature")}
             </button>
           </div>
         </>
@@ -1108,7 +1108,7 @@ function InkPicker({ value, set }: { value: InkMode; set: (ink: InkMode) => void
     { mode: "original", label: "Couleur d'origine" },
   ];
   return (
-    <div className="signature-ink-picker" role="radiogroup" aria-label="Encre">
+    <div className="signature-ink-picker" role="radiogroup" aria-label={t("sig.encre")}>
       {choices.map((choice) => (
         <button
           key={choice.mode}
@@ -1194,7 +1194,7 @@ async function aiCutout(
   const { removeBackground, subscribeToProgress } = await import("rembg-webgpu");
   const unsubscribe = subscribeToProgress(({ phase, progress }) => {
     if (phase === "downloading")
-      onProgress(`Téléchargement du modèle IA… ${Math.round(progress)}%`);
+      onProgress(t("sig.telechargementDuModeleIa", { progress: Math.round(progress) }));
     else if (phase === "building") onProgress("Préparation du modèle IA…");
     else if (phase === "ready") onProgress("Détourage IA en cours…");
     else if (phase === "error") onProgress("");
@@ -1210,7 +1210,7 @@ async function aiCutout(
     }
   } catch (error) {
     throw new Error(
-      `Détourage IA indisponible (${friendly(error)}). Utilisez le nettoyage automatique sans IA.`,
+      t("sig.detourageIaIndisponibleUtilisezLe", { error: friendly(error) }),
     );
   } finally {
     URL.revokeObjectURL(url);
@@ -1242,18 +1242,17 @@ function PrinterDialog({
       <div className="panel signature-printer-dialog">
         <h3>
           {state.configured
-            ? "Changer d'imprimante par défaut"
-            : "Choisissez votre imprimante"}
+            ? t("sig.changerDImprimanteParDefaut")
+            : t("sig.choisissezVotreImprimante")}
         </h3>
         <p>
           {state.configured
-            ? "Les impressions de documents signés partiront vers cette imprimante."
-            : "Premier usage : sélectionnez l'imprimante qui recevra vos documents signés. Vous pourrez en changer à tout moment."}
+            ? t("sig.lesImpressionsDeDocumentsSignes")
+            : t("sig.premierUsageSelectionnezLImprimante")}
         </p>
         {state.printers.length === 0 ? (
           <p className="signature-working">
-            Aucune imprimante détectée sur ce poste. Installez-en une puis
-            rouvrez cette fenêtre.
+            {t("sig.noPrinter")}
           </p>
         ) : (
           <div className="signature-printer-list">
@@ -1267,8 +1266,8 @@ function PrinterDialog({
                 />
                 <span>
                   {printer.name}
-                  {printer.systemDefault && <small> · défaut système</small>}
-                  {printer.storedDefault && <small> · choix actuel</small>}
+                  {printer.systemDefault && <small> {t("sig.defautSysteme")}</small>}
+                  {printer.storedDefault && <small> {t("sig.choixActuel")}</small>}
                 </span>
               </label>
             ))}
@@ -1276,14 +1275,14 @@ function PrinterDialog({
         )}
         <div className="signature-studio-actions">
           <button className="button" onClick={close}>
-            {state.configured ? "Annuler" : "Plus tard"}
+            {state.configured ? t("common.cancel") : t("upd.plusTard")}
           </button>
           <button
             className="button primary"
             disabled={!selection}
             onClick={() => choose(selection)}
           >
-            Utiliser cette imprimante
+            {t("sig.utiliserCetteImprimante")}
           </button>
         </div>
       </div>

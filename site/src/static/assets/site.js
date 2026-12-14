@@ -106,10 +106,11 @@
       var theme = dark && themes.indexOf("dark") >= 0 ? "dark" : "light";
       var base = fig.getAttribute("data-base") + "-" + theme + "-" + fig.getAttribute("data-max");
       var sources = pic.querySelectorAll("source");
-      sources[0].srcset = base + ".avif";
-      sources[1].srcset = base + ".webp";
+      var v = fig.getAttribute("data-v") ? "?v=" + fig.getAttribute("data-v") : "";
+      sources[0].srcset = base + ".avif" + v;
+      sources[1].srcset = base + ".webp" + v;
       var img = pic.querySelector("img");
-      img.src = base + ".png";
+      img.src = base + ".png" + v;
       var inner = fig.querySelector(".shot:not([hidden]) img, img");
       img.alt = inner ? inner.alt : "";
       var cap = fig.querySelector("figcaption");

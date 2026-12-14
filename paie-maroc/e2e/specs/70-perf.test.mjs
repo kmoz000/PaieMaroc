@@ -165,7 +165,7 @@ async function measureEmployeesPage(ui, size, reps = REPS) {
     t = performance.now();
     await form.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await form.locator("input[name=cin]").waitFor({ state: "detached", timeout: 60000 });
-    await page.getByText(/enregistré·e dans/).first().waitFor({ timeout: 60000 });
+    await page.getByText(/enregistré·e dans|Fiche de .* enregistrée/).first().waitFor({ timeout: 60000 });
     save.push(performance.now() - t);
   }
   const s = (values) => {

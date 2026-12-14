@@ -73,6 +73,7 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/30-sync.test.mjs` | relay group, 3-use join token, two-way sync (employees, settings, navette, monthly variables), revocation |
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
+| `specs/55-exports-letterhead.test.mjs` | seeder `year` (3 sites, 12 closed months) + an open month: « Contrôler et exporter » in every format for all sites and one site (scope, files saved, status message, cancel); « En-tête et pied de page » editor (image, text box with a field, save) used by a generated PDF. `RADEX_SHOTS=<dir>` copies the screenshots and the PDF there |
 | `specs/60-rebrand-migration.test.mjs` | a pre-rename `<config>/PaieMaroc` (cluster left running) is moved to `<config>/RadexPaieRH` on start; login, employee count and an edited record survive |
 | `specs/70-perf.test.mjs` | performance (only `make e2e-perf`, see below) |
 | `specs/80-resilience.test.mjs` | crashes, outages, soak (only `make e2e-resilience`, see below) |

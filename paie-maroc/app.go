@@ -94,6 +94,9 @@ type LargeExportInput struct {
 	Period        string           `json:"period"`
 	ExecutionDate string           `json:"executionDate"`
 	BatchNumber   int              `json:"batchNumber"`
+	// SiteID limits the export to one site ("" or "ALL" = every site), like
+	// the site selector of the payroll pages.
+	SiteID string `json:"siteId"`
 }
 
 type CNSSResult struct {
@@ -122,6 +125,8 @@ func NewApp() *App {
 
 func (app *App) startup(ctx context.Context) {
 	app.ctx = ctx
+	// A failed safety snapshot is asked in the window (app_snapshots.go).
+	enableSnapshotPrompt(ctx)
 	// <config>/RadexPaieRH (migrated from <config>/PaieMaroc by main), or a
 	// sandbox set by RADEXPAIERH_DATA_DIR / PAIEMAROC_DATA_DIR.
 	resolved, override, err := resolveDataDir(false)
@@ -148,6 +153,8 @@ func (app *App) startup(ctx context.Context) {
 // afterDatabaseOpened starts what needs the database (once).
 func (app *App) afterDatabaseOpened(ctx context.Context) {
 	appDir := app.dbAppDir
+	// Integrity check, empty-base detection and daily snapshots (background).
+	app.startSnapshots(ctx, app.store, appDir)
 	app.pointerConfigPath = filepath.Join(appDir, "pointer-connectivity.json")
 	app.pointerManager = pointerservice.NewManager(app.beginADMSImport)
 	pointerConfig, configErr := pointerservice.LoadConfig(app.pointerConfigPath)
@@ -162,6 +169,7 @@ func (app *App) afterDatabaseOpened(ctx context.Context) {
 
 func (app *App) shutdown(context.Context) {
 	stopTelemetry()
+	stopSnapshots()
 	if app.attendanceSyncCancel != nil {
 		app.attendanceSyncCancel()
 		app.attendanceSyncWG.Wait()
@@ -242,7 +250,11 @@ func (app *App) CreateUser(input auth.CreateInput) (auth.User, error) {
 	if err != nil {
 		return auth.User{}, err
 	}
-	return app.store.CreateUser(app.ctx, user.ID, input)
+	created, err := app.store.CreateUser(app.ctx, user.ID, input)
+	if err == nil {
+		go app.relayPublishUserDirectory()
+	}
+	return created, err
 }
 
 func (app *App) SetUserEnabled(id int64, enabled bool) error {
@@ -250,7 +262,7 @@ func (app *App) SetUserEnabled(id int64, enabled bool) error {
 	if err != nil {
 		return err
 	}
-	return app.store.SetUserEnabled(app.ctx, user.ID, id, enabled)
+	return app.afterUserChange(app.store.SetUserEnabled(app.ctx, user.ID, id, enabled))
 }
 
 func (app *App) ResetUserPassword(id int64, password string) error {
@@ -287,8 +299,13 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
 		return err
 	}
-	if err := app.store.Upsert(app.ctx, employee); err != nil {
+	// The person identity is server-owned: the store keeps the stored one.
+	employee.PersonUID = ""
+	if err := app.store.Upsert(app.actorContext(user), employee); err != nil {
 		return err
+	}
+	if stored, err := app.store.GetEmployee(app.ctx, employee.ID); err == nil {
+		employee.PersonUID = stored.PersonUID
 	}
 	app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
 	return nil
@@ -337,6 +354,9 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
 	}
 	defer input.Close()
+	if err := app.snapshotBefore("import-salaries", "Avant import CSV des salariés"); err != nil {
+		return store.ImportStats{}, err
+	}
 	stats, err := app.store.ImportCSV(app.ctx, input)
 	if err == nil {
 		app.relayEmitAfter("import", app.relayEmitAllEmployees)
@@ -365,6 +385,9 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
 	}
 	defer input.Close()
+	if err := app.snapshotBefore("import-paie", "Avant import CSV dans la paie "+period); err != nil {
+		return store.ImportStats{}, err
+	}
 	stats, err := app.store.ImportCSVForPeriod(app.ctx, period, input)
 	if err == nil {
 		app.relayEmitAfter("import", func(ctx context.Context, engine *relaysync.Engine) error {
@@ -485,18 +508,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if err != nil {
 		return exporter.StreamResult{}, fmt.Errorf("création du fichier: %w", err)
 	}
-	walker := app.store.WalkPayroll
-	if period := strings.TrimSpace(input.Period); period != "" {
-		walker = func(ctx context.Context, yield func(payroll.Result) error) error {
-			return app.store.WalkPeriodEmployees(ctx, period, func(emp payroll.Employee) error {
-				res, calcErr := payroll.Calculate(emp)
-				if calcErr != nil {
-					return calcErr
-				}
-				return yield(res)
-			})
-		}
-	}
+	walker := app.exportWalker(input.Period, input.SiteID)
 	streamStart := time.Now() // after the save dialog: generation time only
 	result, streamErr := exporter.Stream(
 		app.ctx,
@@ -705,7 +717,7 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) err
 	if err := app.relayAllow(relaysync.KindPeriodEmployeeSave, employee.SiteID); err != nil {
 		return err
 	}
-	if err := app.store.SavePeriodEmployee(app.ctx, period, employee); err != nil {
+	if err := app.store.SavePeriodEmployee(app.actorContext(user), period, employee); err != nil {
 		return err
 	}
 	app.relayEmit(relaysync.KindPeriodEmployeeSave, employee.SiteID, relaysync.PeriodEmployee{Period: period, Employee: employee})
@@ -717,6 +729,9 @@ func (app *App) ClosePeriod(period string) error {
 		return err
 	}
 	if err := app.relayAllow(relaysync.KindPeriodClose, "ALL"); err != nil {
+		return err
+	}
+	if err := app.snapshotBefore("cloture", "Avant clôture de "+period); err != nil {
 		return err
 	}
 	if err := app.store.ClosePeriod(app.ctx, period); err != nil {
@@ -735,6 +750,9 @@ func (app *App) ReopenPeriod(period string) error {
 	if err := app.relayAllow(relaysync.KindPeriodReopen, "ALL"); err != nil {
 		return err
 	}
+	if err := app.snapshotBefore("reouverture", "Avant réouverture de "+period); err != nil {
+		return err
+	}
 	if err := app.store.ReopenPeriod(app.ctx, period); err != nil {
 		return err
 	}
@@ -747,6 +765,9 @@ func (app *App) DeletePeriod(period string) error {
 		return err
 	}
 	if err := app.relayAllow(relaysync.KindPeriodDelete, "ALL"); err != nil {
+		return err
+	}
+	if err := app.snapshotBefore("suppression-mois", "Avant suppression du mois "+period); err != nil {
 		return err
 	}
 	if err := app.store.DeletePeriod(app.ctx, period); err != nil {
@@ -1371,8 +1392,15 @@ func (app *App) requireAuthenticated() (auth.User, error) {
 	if err := app.ready(); err != nil {
 		return auth.User{}, err
 	}
-	return app.currentUser()
+	user, err := app.currentUser()
+	if err == nil && user.MustChangePassword {
+		// Temporary password set by the main administrator: ChangeOwnPassword first.
+		return auth.User{}, errMustChangePassword
+	}
+	return user, err
 }
+
+var errMustChangePassword = errors.New("choisissez d’abord votre nouveau mot de passe (mot de passe temporaire)")
 
 func (app *App) requireModule(module string) (auth.User, error) {
 	user, err := app.requireAuthenticated()
@@ -1561,6 +1589,9 @@ func (app *App) ImportRemoteSyncSnapshot(snap store.SyncSnapshot) (int, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return 0, err
 	}
+	if err := app.snapshotBefore("import-site", "Avant import des données d'un site"); err != nil {
+		return 0, err
+	}
 	return app.store.ApplySyncSnapshot(app.ctx, snap)
 }
 
@@ -1570,7 +1601,7 @@ func (app *App) SetUserPaused(id int64, paused bool) error {
 	if err != nil {
 		return err
 	}
-	return app.store.SetUserPaused(app.ctx, actor.ID, id, paused)
+	return app.afterUserChange(app.store.SetUserPaused(app.ctx, actor.ID, id, paused))
 }
 
 func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) error {
@@ -1578,7 +1609,7 @@ func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) e
 	if err != nil {
 		return err
 	}
-	return app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs)
+	return app.afterUserChange(app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs))
 }
 
 // checkEmployeeForSave applies the save-time checks (plausibility, Moroccan

@@ -66,6 +66,9 @@ func (app *App) ApplyNavetteToPeriod(siteID, month string) (int, error) {
 	if _, err := app.requireModule("payroll"); err != nil {
 		return 0, err
 	}
+	if err := app.snapshotBefore("navette-paie", "Avant report de la navette dans la paie "+month); err != nil {
+		return 0, err
+	}
 	applied, err := app.store.ApplyNavetteToPeriod(app.ctx, siteID, month)
 	if err == nil && applied > 0 {
 		app.relayEmitAfter("navette → paie", func(ctx context.Context, engine *relaysync.Engine) error {
@@ -94,6 +97,9 @@ func (app *App) ImportNavetteCSV(siteID, month, content string) (store.NavetteIm
 		return store.NavetteImportResult{}, err
 	}
 	if err := requireSiteScope(user, siteID); err != nil {
+		return store.NavetteImportResult{}, err
+	}
+	if err := app.snapshotBefore("import-navette", "Avant import de l'état navette "+month); err != nil {
 		return store.NavetteImportResult{}, err
 	}
 	return app.store.ImportNavetteCSV(app.ctx, siteID, month, content)
@@ -148,6 +154,9 @@ func (app *App) OpenNavetteCSVFile(siteID, month string) (store.NavetteImportRes
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return store.NavetteImportResult{}, fmt.Errorf("ouverture CSV: %w", err)
+	}
+	if err := app.snapshotBefore("import-navette", "Avant import de l'état navette "+month); err != nil {
+		return store.NavetteImportResult{}, err
 	}
 	return app.store.ImportNavetteCSV(app.ctx, siteID, month, string(content))
 }

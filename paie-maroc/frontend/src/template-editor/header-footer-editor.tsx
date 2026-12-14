@@ -1,0 +1,1018 @@
+// « En-tête et pied de page » designer (Paramètres société › En-tête des
+// documents). Word-like: text boxes edited with the template editor's TipTap
+// setup, images, lines and column blocks placed in millimetres on an A4 page,
+// with handles, numeric position/size, anchors, z-order, crop and margins.
+// « Aperçu PDF » renders the unsaved layout with the backend PDF writer used
+// by every document, so the preview is the generated PDF. Loaded lazily.
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import TextAlign from "@tiptap/extension-text-align";
+import { TextStyle } from "@tiptap/extension-text-style";
+import { GetLetterheadDesigner, NormalizeLetterheadImage, PreviewLetterheadPDF, SaveLetterhead } from "../../wailsjs/go/main/App";
+import { TemplateField, WordTextStyle, type FieldContext } from "./extensions";
+import { AlignIcon, Btn, FONT_SIZES, Group, I, Popover, Swatches } from "./ribbon";
+import { FONTS, MM, toStorageHtml } from "./helpers";
+import PdfPreview from "./pdf-preview";
+import { staticHtml } from "./frame-view";
+
+export { staticHtml };
+import {
+  FRAME_COLORS,
+  MARGIN,
+  MAX_BAND_MM,
+  MAX_IMAGES,
+  MAX_ITEMS,
+  PAGE_H,
+  PAGE_W,
+  clamp,
+  countImages,
+  emptyFrame,
+  fieldValues,
+  formatMM,
+  freeze,
+  imageRatio,
+  newId,
+  newItem,
+  normalizeFrames,
+  parseMM,
+  placed,
+  pngSize,
+  resized,
+  restack,
+  type Anchor,
+  type BandKey,
+  type Frame,
+  type FrameItem,
+  type FrameKind,
+  type Frames,
+  type ZMove,
+} from "./frames";
+import "./template-editor.css";
+import "./header-footer-editor.css";
+
+export type DesignerLetterhead = {
+  logoPng: string;
+  tagline: string;
+  legalForm: string;
+  capital: string;
+  phone: string;
+  email: string;
+  website: string;
+  layout?: Frames | null;
+  [key: string]: unknown;
+};
+export type DesignerCompany = { name: string; address: string; city: string; ice: string; if: string; rc: string; patente: string; affiliateCnss: string };
+type Field = { key: string; label: string; example: string };
+type Selection = { band: BandKey; id: string } | null;
+type Editing = { band: BandKey; id: string; col: number } | null;
+type Drag = {
+  band: BandKey;
+  id: string;
+  mode: "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+  startX: number;
+  startY: number;
+  origin: FrameItem;
+  moved: boolean;
+};
+
+const errorText = (reason: unknown) => String(reason).replace(/^Error:\s*/, "");
+const PX = MM; // px per mm at 100 %
+const SNAP = 0.5; // mm
+const snap = (v: number, free: boolean) => (free ? Math.round(v * 100) / 100 : Math.round(v / SNAP) * SNAP);
+const BAND_LABEL: Record<BandKey, string> = {
+  header: "En-tête",
+  footer: "Pied de page",
+  firstHeader: "En-tête de la 1re page",
+  firstFooter: "Pied de page de la 1re page",
+};
+
+async function fileToDataURL(file: File): Promise<string> {
+  if (file.type === "image/svg+xml") {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("SVG illisible"));
+        image.src = url;
+      });
+      const width = image.naturalWidth || 1200;
+      const height = image.naturalHeight || 600;
+      const scale = 1800 / Math.max(width, height);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas indisponible");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/png");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Millimetre input that accepts « 12,5 ». */
+function MMInput({ label, value, set, min = -50, max = 420, step = 0.5, suffix = "mm", disabled }: {
+  label: string; value: number; set: (v: number) => void; min?: number; max?: number; step?: number; suffix?: string; disabled?: boolean;
+}) {
+  const [text, setText] = useState(formatMM(value));
+  useEffect(() => setText(formatMM(value)), [value]);
+  const commit = () => {
+    const v = parseMM(text);
+    if (v === null) return setText(formatMM(value));
+    set(clamp(v, min, max));
+  };
+  return (
+    <label className="hf-num" title={label}>
+      <span>{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={`${label} (${suffix})`}
+        value={text}
+        disabled={disabled}
+        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            set(clamp(value + (e.key === "ArrowUp" ? step : -step) * (e.shiftKey ? 10 : 1), min, max));
+          }
+        }}
+      />
+      <em>{suffix}</em>
+    </label>
+  );
+}
+
+function ColorPicker({ label, value, onPick, none = "Aucune" }: { label: string; value?: string; onPick: (c: string | null) => void; none?: string }) {
+  return (
+    <Popover label={label} icon={<span className="hf-color-chip" style={{ background: value || "transparent" }} />}>
+      {(close) => (
+        <div className="hf-color-pop">
+          <Swatches colors={FRAME_COLORS} none={none} onPick={(c) => { onPick(c); close(); }} />
+          <label className="hf-custom-color">
+            Personnalisée
+            <input type="color" value={value || "#02522a"} onChange={(e) => onPick(e.target.value)} aria-label={`${label} personnalisée`} />
+          </label>
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+function TextTools({ editor, fields, insertField }: { editor: Editor | null; fields: Field[]; insertField: (key: string) => void }) {
+  const s = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e
+        ? {
+            bold: e.isActive("bold"),
+            italic: e.isActive("italic"),
+            underline: e.isActive("underline"),
+            strike: e.isActive("strike"),
+            align: (["left", "center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
+            font: (e.getAttributes("textStyle").fontFamily as string) || "",
+            size: Number(e.getAttributes("textStyle").fontSize) || 0,
+            color: (e.getAttributes("textStyle").color as string) || "",
+          }
+        : null,
+  });
+  const dis = !editor || !s;
+  const chain = () => editor!.chain().focus();
+  return (
+    <>
+      <Group label="Texte">
+        <div className="wd-row">
+          <select className="wd-select" aria-label="Police" disabled={dis} value={s?.font || ""} onChange={(e) => chain().setStyleAttr("fontFamily", e.target.value || null).run()}>
+            <option value="">Helvetica (défaut)</option>
+            {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+          </select>
+          <select className="wd-select wd-size" aria-label="Taille" disabled={dis} value={s?.size || ""} onChange={(e) => chain().setStyleAttr("fontSize", e.target.value || null).run()}>
+            <option value="">9</option>
+            {[6, 7, 7.5, 8, 8.5, ...FONT_SIZES].filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => <option key={v} value={v}>{String(v).replace(".", ",")}</option>)}
+          </select>
+        </div>
+        <div className="wd-row">
+          <Btn label="Gras (Ctrl+B)" icon={I.bold} active={s?.bold} disabled={dis} onClick={() => chain().toggleBold().run()} />
+          <Btn label="Italique (Ctrl+I)" icon={I.italic} active={s?.italic} disabled={dis} onClick={() => chain().toggleItalic().run()} />
+          <Btn label="Souligné (Ctrl+U)" icon={I.underline} active={s?.underline} disabled={dis} onClick={() => chain().toggleUnderline().run()} />
+          <Btn label="Barré" icon={I.strike} active={s?.strike} disabled={dis} onClick={() => chain().toggleStrike().run()} />
+          <ColorPicker label="Couleur du texte" value={s?.color} none="Automatique" onPick={(c) => chain().setStyleAttr("color", c).run()} />
+        </div>
+      </Group>
+      <Group label="Paragraphe">
+        <div className="wd-row">
+          {(["left", "center", "right", "justify"] as const).map((a) => (
+            <Btn key={a} label={{ left: "Aligner à gauche", center: "Centrer", right: "Aligner à droite", justify: "Justifier" }[a]} icon={<AlignIcon kind={a} />} active={s?.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()} />
+          ))}
+        </div>
+        <div className="wd-row">
+          <Btn label="Liste à puces" icon="•≡" disabled={dis} onClick={() => chain().toggleBulletList().run()} />
+          <Btn label="Titre" icon="T1" disabled={dis} onClick={() => chain().toggleHeading({ level: 3 }).run()} />
+        </div>
+      </Group>
+      <Group label="Champs dynamiques">
+        <Popover label="Insérer un champ" icon={<span className="wd-btn-text">{"{ } Champ"}</span>}>
+          {(close) => (
+            <div className="hf-field-list" role="listbox" aria-label="Champs">
+              {fields.map((f) => (
+                <button key={f.key} type="button" role="option" aria-selected={false} onMouseDown={(e) => e.preventDefault()} onClick={() => { insertField(f.key); close(); }}>
+                  <strong>{f.label}</strong>
+                  <small>{f.example || `{{${f.key}}}`}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </Popover>
+        <Btn label="N° de page" wide icon="#" onClick={() => insertField("page")} />
+        <Btn label="Page n / N" wide icon="n/N" onClick={() => { insertField("page"); insertField("pages"); }} />
+      </Group>
+    </>
+  );
+}
+
+export default function HeaderFooterEditor({
+  letterhead,
+  company,
+  legalLine,
+  close,
+  saved,
+}: {
+  letterhead: DesignerLetterhead;
+  company: DesignerCompany;
+  legalLine: string;
+  close: () => void;
+  saved: (next: DesignerLetterhead) => void;
+}) {
+  const [frames, setFrames] = useState<Frames>(
+    () =>
+      normalizeFrames(letterhead.layout) ?? {
+        enabled: true, firstPageDifferent: false,
+        header: emptyFrame(30), footer: emptyFrame(15), firstHeader: emptyFrame(30), firstFooter: emptyFrame(15),
+      },
+  );
+  const [defaults, setDefaults] = useState<Frames | null>(null);
+  const [fields, setFields] = useState<Field[]>([]);
+  const [page, setPage] = useState<"first" | "other">("other");
+  const [selection, setSelection] = useState<Selection>(null);
+  const [editing, setEditing] = useState<Editing>(null);
+  const [zoom, setZoom] = useState(1);
+  const [showPreview, setShowPreview] = useState(true);
+  const [pdf, setPdf] = useState("");
+  const [previewState, setPreviewState] = useState("");
+  const [notice, setNotice] = useState<{ kind: "info" | "error" | "success"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const replaceTarget = useRef<Selection>(null);
+  const drag = useRef<Drag | null>(null);
+  const editingRef = useRef<Editing>(null);
+  editingRef.current = editing;
+  const history = useRef<Frames[]>([]);
+  const future = useRef<Frames[]>([]);
+
+  const values = useMemo(() => fieldValues(company, letterhead, legalLine), [company, letterhead, legalLine]);
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+  const fieldsRef = useRef<Field[]>([]);
+  fieldsRef.current = fields;
+
+  useEffect(() => {
+    GetLetterheadDesigner()
+      .then((d) => {
+        setFields(d.fields as Field[]);
+        setDefaults(normalizeFrames(d.default));
+        if (!letterhead.layout) {
+          const start = normalizeFrames(d.default);
+          if (start) setFrames(start);
+        }
+      })
+      .catch((reason) => setNotice({ kind: "error", text: errorText(reason) }));
+  }, [letterhead.layout]);
+
+  const bandsOfPage: [BandKey, BandKey] = page === "first" && frames.firstPageDifferent ? ["firstHeader", "firstFooter"] : ["header", "footer"];
+
+  // ---------- state updates (with undo) ----------
+  const update = useCallback((recipe: (f: Frames) => Frames, record = true) => {
+    setFrames((current) => {
+      const next = recipe(current);
+      if (next === current) return current;
+      if (record) {
+        history.current = [...history.current.slice(-79), current];
+        future.current = [];
+      }
+      return next;
+    });
+    setDirty(true);
+  }, []);
+  const updateBand = useCallback((band: BandKey, recipe: (b: Frame) => Frame, record = true) => update((f) => ({ ...f, [band]: recipe(f[band]) }), record), [update]);
+  const updateItem = useCallback(
+    (band: BandKey, id: string, recipe: (i: FrameItem) => FrameItem, record = true) =>
+      updateBand(band, (b) => ({ ...b, items: b.items.map((i) => (i.id === id ? recipe(i) : i)) }), record),
+    [updateBand],
+  );
+  const undo = () => {
+    const previous = history.current.pop();
+    if (!previous) return;
+    setFrames((current) => {
+      future.current.push(current);
+      return previous;
+    });
+  };
+  const redo = () => {
+    const next = future.current.pop();
+    if (!next) return;
+    setFrames((current) => {
+      history.current.push(current);
+      return next;
+    });
+  };
+
+  const selected = selection ? frames[selection.band].items.find((i) => i.id === selection.id) ?? null : null;
+
+  // ---------- rich text (TipTap) ----------
+  const fieldContext = useMemo<FieldContext>(
+    () => ({
+      info: (key) => {
+        const f = fieldsRef.current.find((x) => x.key === key);
+        return { label: f?.label ?? key, example: valuesRef.current[key] || f?.example || "", block: false, known: Boolean(f) || key in valuesRef.current };
+      },
+      showExamples: () => true,
+    }),
+    [],
+  );
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({ blockquote: false, code: false, codeBlock: false, link: false, horizontalRule: false, heading: { levels: [1, 2, 3] } }),
+      TextStyle,
+      WordTextStyle,
+      TextAlign.configure({ types: ["heading", "paragraph"], alignments: ["left", "center", "right", "justify"] }),
+      TemplateField.configure({ context: fieldContext }),
+    ],
+    content: "",
+    onUpdate: ({ editor: e }) => {
+      const target = editingRef.current;
+      if (!target) return;
+      const html = toStorageHtml(e.getHTML());
+      updateItem(target.band, target.id, (item) =>
+        item.kind === "columns"
+          ? { ...item, columns: (item.columns ?? []).map((c, n) => (n === target.col ? { ...c, html } : c)) }
+          : { ...item, html },
+        false,
+      );
+    },
+  });
+
+  const startEditing = (band: BandKey, item: FrameItem, col = 0) => {
+    if (item.kind !== "text" && item.kind !== "columns") return;
+    history.current = [...history.current.slice(-79), frames];
+    future.current = [];
+    setSelection({ band, id: item.id });
+    setEditing({ band, id: item.id, col });
+    const html = item.kind === "columns" ? item.columns?.[col]?.html ?? "" : item.html ?? "";
+    editor?.commands.setContent(html || "<p></p>", { emitUpdate: false });
+    requestAnimationFrame(() => editor?.commands.focus("end"));
+  };
+  const stopEditing = () => setEditing(null);
+
+  const insertField = (key: string) => {
+    if (editing && editor) {
+      editor.chain().focus().insertField(key, false).run();
+      return;
+    }
+    // No text box being edited: a new box holding the field.
+    const band = selection?.band ?? bandsOfPage[0];
+    const item = newItem("text", frames[band], { html: `<p><span data-placeholder="${key}">{{${key}}}</span></p>`, w: 60, h: 6 });
+    addItem(band, item);
+  };
+
+  // ---------- items ----------
+  const addItem = (band: BandKey, item: FrameItem) => {
+    if (frames[band].items.length >= MAX_ITEMS) return setNotice({ kind: "error", text: `${MAX_ITEMS} éléments au plus par bande.` });
+    updateBand(band, (b) => ({ ...b, items: [...b.items, item] }));
+    setSelection({ band, id: item.id });
+    setEditing(null);
+  };
+  const insert = (kind: FrameKind, extra: Partial<FrameItem> = {}) => {
+    const band = selection?.band ?? bandsOfPage[0];
+    addItem(band, newItem(kind, frames[band], extra));
+  };
+  const removeSelected = () => {
+    if (!selection) return;
+    updateBand(selection.band, (b) => ({ ...b, items: b.items.filter((i) => i.id !== selection.id) }));
+    setSelection(null);
+    setEditing(null);
+  };
+  const duplicateSelected = () => {
+    if (!selection || !selected) return;
+    const copy = { ...freeze(selected), id: newId(selected.kind), x: placed(selected).x + 3, y: selected.y + 3 };
+    addItem(selection.band, { ...copy, z: Math.max(...frames[selection.band].items.map((i) => i.z), 0) + 1 });
+  };
+  const setSel = (patch: Partial<FrameItem>) => selection && updateItem(selection.band, selection.id, (i) => ({ ...i, ...patch }));
+  const restackSel = (move: ZMove) => selection && updateBand(selection.band, (b) => ({ ...b, items: restack(b.items, selection.id, move) }));
+  const setAnchor = (anchor: Anchor) =>
+    selection &&
+    updateItem(selection.band, selection.id, (i) => {
+      const frozen = anchor === "free" ? freeze(i) : i;
+      const w = anchor === "full" ? PAGE_W - MARGIN.left - MARGIN.right : frozen.w || 40;
+      return { ...frozen, anchor, w };
+    });
+
+  async function pickImage(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) return setNotice({ kind: "error", text: "Image trop volumineuse (6 Mo maximum)." });
+    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return setNotice({ kind: "error", text: "Formats acceptés : PNG, JPEG ou SVG." });
+    const target = replaceTarget.current;
+    replaceTarget.current = null;
+    if (!target && countImages(frames) >= MAX_IMAGES) return setNotice({ kind: "error", text: `${MAX_IMAGES} images au plus dans l’en-tête et le pied de page.` });
+    setBusy(true);
+    try {
+      const image = await NormalizeLetterheadImage(await fileToDataURL(file));
+      const size = pngSize(image);
+      const ratio = size ? size.width / size.height : 2;
+      if (target) {
+        updateItem(target.band, target.id, (i) => resized({ ...i, image, cropTop: 0, cropRight: 0, cropBottom: 0, cropLeft: 0 }, i.w, i.h, "w"));
+      } else {
+        const band = selection?.band ?? bandsOfPage[0];
+        const h = Math.min(18, Math.max(6, frames[band].heightMm - 4));
+        const w = Math.min(PAGE_W - MARGIN.left - MARGIN.right, h * ratio);
+        addItem(band, newItem("image", frames[band], { image, w: Math.round(w * 10) / 10, h: Math.round((w / ratio) * 10) / 10, y: 2 }));
+      }
+      setNotice({ kind: "info", text: "Image ajoutée. Ajustez-la avec les poignées ou les champs en millimètres." });
+    } catch (reason) {
+      setNotice({ kind: "error", text: errorText(reason) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- drag / resize ----------
+  const scale = PX * zoom;
+  const onItemPointerDown = (event: ReactPointerEvent, band: BandKey, item: FrameItem, mode: Drag["mode"]) => {
+    if (editing && editing.id === item.id && mode === "move") return; // typing inside the box
+    event.preventDefault();
+    event.stopPropagation();
+    setSelection({ band, id: item.id });
+    if (editing && editing.id !== item.id) setEditing(null);
+    drag.current = { band, id: item.id, mode, startX: event.clientX, startY: event.clientY, origin: item, moved: false };
+    (event.target as Element).setPointerCapture?.(event.pointerId);
+  };
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const d = drag.current;
+      if (!d) return;
+      const dx = (event.clientX - d.startX) / scale;
+      const dy = (event.clientY - d.startY) / scale;
+      if (!d.moved && Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3) return;
+      if (!d.moved) {
+        history.current = [...history.current.slice(-79), frames];
+        future.current = [];
+        d.moved = true;
+      }
+      const free = event.altKey;
+      // Moving sideways or resizing a side frees an anchored item at its place.
+      const horizontal = (d.mode === "move" && Math.abs(dx) >= 0.5) || /[ew]/.test(d.mode);
+      const o = horizontal && d.origin.anchor !== "free" ? freeze(d.origin) : d.origin;
+      const p = placed(o);
+      let { x, y, w, h } = { x: p.x, y: o.y, w: p.w, h: o.h };
+      if (d.mode === "move") {
+        if (horizontal) x = snap(p.x + dx, free);
+        y = snap(o.y + dy, free);
+      } else {
+        if (d.mode.includes("e")) w = snap(p.w + dx, free);
+        if (d.mode.includes("w")) {
+          w = snap(p.w - dx, free);
+          x = snap(p.x + dx, free);
+        }
+        if (d.mode.includes("s")) h = snap(o.h + dy, free);
+        if (d.mode.includes("n")) {
+          h = snap(o.h - dy, free);
+          y = snap(o.y + dy, free);
+        }
+      }
+      const minSize = o.kind === "line" ? 0 : 2;
+      const keepRatio = o.kind === "image" && (o.keepRatio || event.shiftKey) && d.mode !== "move";
+      updateItem(
+        d.band,
+        d.id,
+        () => {
+          const next: FrameItem = { ...o, y: clamp(y, -20, MAX_BAND_MM), h: Math.max(minSize, clamp(h, 0, MAX_BAND_MM)) };
+          if (horizontal) {
+            next.x = clamp(x, -50, 420);
+            next.w = Math.max(minSize, clamp(w, 0, 420));
+          }
+          if (keepRatio) {
+            const ratio = imageRatio({ ...o, keepRatio: true }) ?? p.w / Math.max(o.h, 0.1);
+            if (/^[ns]$/.test(d.mode)) next.w = clamp(next.h * ratio, 1, 420);
+            else next.h = clamp(next.w / ratio, 1, MAX_BAND_MM);
+            if (d.mode.includes("n")) next.y = clamp(o.y + o.h - next.h, -20, MAX_BAND_MM);
+            if (d.mode.includes("w")) next.x = clamp(p.x + p.w - next.w, -50, 420);
+          }
+          return next;
+        },
+        false,
+      );
+      setDirty(true);
+    };
+    const up = () => {
+      drag.current = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [scale, frames, updateItem]);
+
+  // Band height by dragging its inner edge.
+  const bandDrag = useRef<{ band: BandKey; startY: number; origin: number; sign: number } | null>(null);
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const d = bandDrag.current;
+      if (!d) return;
+      const next = clamp(snap(d.origin + (d.sign * (event.clientY - d.startY)) / scale, event.altKey), 0, MAX_BAND_MM);
+      updateBand(d.band, (b) => ({ ...b, heightMm: next }), false);
+    };
+    const up = () => (bandDrag.current = null);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [scale, updateBand]);
+
+  // ---------- keyboard ----------
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("input, select, textarea") || editingRef.current) {
+        if (event.key === "Escape" && editingRef.current) {
+          event.preventDefault();
+          setEditing(null);
+        }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+      if (!selection || !selected) return;
+      const step = event.shiftKey ? 5 : SNAP;
+      const nudge: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (nudge[event.key]) {
+        event.preventDefault();
+        const [dx, dy] = nudge[event.key];
+        updateItem(selection.band, selection.id, (i) => {
+          const base = dx !== 0 ? freeze(i) : i;
+          return { ...base, x: clamp(base.x + dx, -50, 420), y: clamp(base.y + dy, -20, MAX_BAND_MM) };
+        });
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        removeSelected();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        duplicateSelected();
+      } else if (event.key === "Enter" && (selected.kind === "text" || selected.kind === "columns")) {
+        event.preventDefault();
+        startEditing(selection.band, selected);
+      } else if (event.key === "Escape") {
+        setSelection(null);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  // ---------- live PDF preview (the backend writer) ----------
+  const previewSeq = useRef(0);
+  useEffect(() => {
+    if (!showPreview) return;
+    const seq = ++previewSeq.current;
+    setPreviewState("Mise à jour de l’aperçu…");
+    const timer = window.setTimeout(() => {
+      PreviewLetterheadPDF({ ...letterhead, layout: { ...frames, enabled: true } } as never)
+        .then((file) => {
+          if (seq !== previewSeq.current) return;
+          setPdf(file.pdfBase64);
+          setPreviewState(`Aperçu PDF · ${file.pages} page(s)`);
+        })
+        .catch((reason) => seq === previewSeq.current && setPreviewState(errorText(reason)));
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [frames, showPreview, letterhead]);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const next = await SaveLetterhead({ ...letterhead, layout: frames } as never);
+      saved(next as unknown as DesignerLetterhead);
+      setDirty(false);
+      setNotice({ kind: "success", text: frames.enabled ? "En-tête et pied de page enregistrés : ils s’appliquent à tous les documents PDF." : "Enregistré (désactivé : l’en-tête classique reste utilisé)." });
+    } catch (reason) {
+      setNotice({ kind: "error", text: errorText(reason) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const requestClose = () => {
+    if (dirty && !window.confirm("Fermer sans enregistrer les modifications de l’en-tête et du pied de page ?")) return;
+    close();
+  };
+
+  // ---------- rendering ----------
+  const renderItem = (band: BandKey, item: FrameItem, top: number) => {
+    const p = placed(item);
+    const isSelected = selection?.band === band && selection.id === item.id;
+    const isEditing = editing?.band === band && editing.id === item.id;
+    const style: CSSProperties = {
+      left: p.x * PX,
+      top: (top + item.y) * PX,
+      width: Math.max(p.w, item.kind === "line" ? 0 : 1) * PX,
+      height: Math.max(item.h, item.kind === "line" ? 0 : 1) * PX,
+      zIndex: 10 + item.z + (isSelected ? 200 : 0),
+    };
+    let body = null;
+    if (item.kind === "line") {
+      const thickness = Math.max(item.thickness || 0.3, 0.1) * PX;
+      style.height = item.orientation === "v" ? item.h * PX : 0;
+      style.width = item.orientation === "v" ? 0 : p.w * PX;
+      body = (
+        <span
+          className="hf-rule"
+          style={item.orientation === "v" ? { borderLeft: `${thickness}px solid ${item.color || "#02522a"}`, height: "100%" } : { borderTop: `${thickness}px solid ${item.color || "#02522a"}`, width: "100%" }}
+        />
+      );
+    } else if (item.kind === "image") {
+      const size = item.image ? pngSize(item.image) : null;
+      const cl = (item.cropLeft ?? 0) / 100, cr = (item.cropRight ?? 0) / 100, ct = (item.cropTop ?? 0) / 100, cb = (item.cropBottom ?? 0) / 100;
+      const visibleW = Math.max(0.01, 1 - cl - cr), visibleH = Math.max(0.01, 1 - ct - cb);
+      body = (
+        <span className="hf-image-clip">
+          <img
+            alt=""
+            draggable={false}
+            src={`data:image/png;base64,${item.image}`}
+            style={{
+              width: `${100 / visibleW}%`,
+              height: `${100 / visibleH}%`,
+              left: `${(-cl / visibleW) * 100}%`,
+              top: `${(-ct / visibleH) * 100}%`,
+            }}
+            data-natural={size ? `${size.width}x${size.height}` : undefined}
+          />
+        </span>
+      );
+    } else {
+      const boxStyle: CSSProperties = {
+        padding: (item.padding ?? 0) * PX,
+        border: item.border ? `${item.border * PX}px solid ${item.borderColor || "#c9cfdb"}` : undefined,
+        background: item.background || undefined,
+        justifyContent: item.valign === "middle" ? "center" : item.valign === "bottom" ? "flex-end" : "flex-start",
+      };
+      const cells = item.kind === "columns" ? item.columns ?? [] : [{ weight: 1, html: item.html ?? "" }];
+      body = (
+        <span className={`hf-box${item.kind === "columns" ? " hf-columns" : ""}`} style={boxStyle}>
+          {cells.map((cell, col) => {
+            const editingCell = isEditing && (item.kind !== "columns" || editing?.col === col);
+            return (
+              <span
+                key={col}
+                className={`hf-cell${editingCell ? " editing" : ""}`}
+                style={{ flex: `${cell.weight} 1 0`, justifyContent: boxStyle.justifyContent }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  startEditing(band, item, col);
+                }}
+              >
+                {editingCell ? (
+                  <EditorContent editor={editor} className="hf-rich hf-tiptap" />
+                ) : (
+                  <span className="hf-rich" dangerouslySetInnerHTML={{ __html: staticHtml(cell.html, values) }} />
+                )}
+              </span>
+            );
+          })}
+        </span>
+      );
+    }
+    return (
+      <div
+        key={item.id}
+        className={`hf-item hf-${item.kind}${isSelected ? " selected" : ""}${isEditing ? " editing" : ""}`}
+        style={style}
+        role="button"
+        tabIndex={0}
+        aria-label={`${{ text: "Zone de texte", image: "Image", line: "Ligne", columns: "Colonnes" }[item.kind]} (${BAND_LABEL[band]})`}
+        aria-pressed={isSelected}
+        onPointerDown={(e) => onItemPointerDown(e, band, item, "move")}
+        onDoubleClick={() => startEditing(band, item)}
+      >
+        {body}
+        {isSelected && !isEditing && (
+          <>
+            {(item.kind === "line"
+              ? item.orientation === "v"
+                ? (["n", "s"] as const)
+                : (["e", "w"] as const)
+              : (["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const)
+            ).map((h) => (
+              <span key={h} className={`hf-handle hf-${h}`} onPointerDown={(e) => onItemPointerDown(e, band, item, h)} aria-hidden="true" />
+            ))}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderBand = (band: BandKey, footer: boolean) => {
+    const frame = frames[band];
+    const top = footer ? PAGE_H - frame.heightMm : 0;
+    return (
+      <>
+        <div
+          className={`hf-band${footer ? " footer" : " header"}${selection?.band === band ? " active" : ""}`}
+          style={{ top: top * PX, height: frame.heightMm * PX }}
+          onPointerDown={() => {
+            setSelection(null);
+            setEditing(null);
+          }}
+        >
+          <span className="hf-band-label">{BAND_LABEL[band]} · {formatMM(frame.heightMm)} mm</span>
+          <span
+            className="hf-band-edge"
+            title="Glisser pour changer la hauteur"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              history.current = [...history.current.slice(-79), frames];
+              bandDrag.current = { band, startY: e.clientY, origin: frame.heightMm, sign: footer ? -1 : 1 };
+            }}
+          />
+        </div>
+        {frame.items.map((item) => renderItem(band, item, top))}
+      </>
+    );
+  };
+
+  const sel = selected;
+  const selPlaced = sel ? placed(sel) : null;
+  const [headerBand, footerBand] = bandsOfPage;
+
+  const content = (
+    <div className="hf-overlay" role="dialog" aria-modal="true" aria-label="En-tête et pied de page des documents">
+      <div className="hf-shell">
+        <header className="hf-top">
+          <div className="hf-title">
+            <strong>En-tête et pied de page</strong>
+            <small>Appliqués aux attestations, certificats, STC, bulletins (si l’option est cochée) et au Livre de paie.</small>
+          </div>
+          <label className="hf-switch">
+            <input type="checkbox" checked={frames.enabled} onChange={(e) => update((f) => ({ ...f, enabled: e.target.checked }))} />
+            Utiliser cet en-tête et ce pied de page
+          </label>
+          <div className="hf-top-actions">
+            <button type="button" className="wd-mini" onClick={undo} disabled={!history.current.length} title="Annuler (Ctrl+Z)">↶ Annuler</button>
+            <button type="button" className="wd-mini" onClick={redo} disabled={!future.current.length} title="Rétablir (Ctrl+Maj+Z)">↷ Rétablir</button>
+            <button
+              type="button"
+              className="wd-mini"
+              disabled={!defaults}
+              onClick={() => {
+                if (!defaults) return;
+                if (frames.header.items.length + frames.footer.items.length > 0 && !window.confirm("Remplacer la mise en page par l’en-tête classique (logo, raison sociale, coordonnées, mentions légales) ?")) return;
+                update(() => ({ ...defaults, enabled: frames.enabled, firstPageDifferent: frames.firstPageDifferent }));
+                setSelection(null);
+              }}
+            >
+              Partir de l’en-tête classique
+            </button>
+            <button type="button" className="wd-mini" onClick={() => setShowPreview((v) => !v)} aria-pressed={showPreview}>
+              {showPreview ? "Masquer l’aperçu PDF" : "Aperçu PDF"}
+            </button>
+            <button type="button" className="button primary" disabled={busy} onClick={() => void save()}>Enregistrer</button>
+            <button type="button" className="button secondary" onClick={requestClose}>Fermer</button>
+          </div>
+        </header>
+
+        <div className="wd-ribbon hf-ribbon">
+          <div className="wd-panel">
+            <Group label="Insérer">
+              <div className="wd-row">
+                <Btn label="Zone de texte" wide icon="T" onClick={() => insert("text")} />
+                <Btn label="Image…" wide icon="🖼" disabled={busy} onClick={() => { replaceTarget.current = null; imageInput.current?.click(); }} />
+              </div>
+              <div className="wd-row">
+                <Btn label="Ligne horizontale" icon="―" onClick={() => insert("line", { orientation: "h" })} />
+                <Btn label="Ligne verticale" icon="│" onClick={() => insert("line", { orientation: "v" })} />
+                <Popover label="Colonnes" icon={<span className="wd-btn-text">▥ Colonnes</span>}>
+                  {(closePop) => (
+                    <div className="hf-col-pick">
+                      {[2, 3, 4].map((n) => (
+                        <button key={n} type="button" className="wd-mini" onClick={() => {
+                          insert("columns", { columns: Array.from({ length: n }, (_, k) => ({ weight: 1, html: `<p style="text-align: ${k === 0 ? "left" : k === n - 1 ? "right" : "center"}">Colonne ${k + 1}</p>` })) });
+                          closePop();
+                        }}>{n} colonnes</button>
+                      ))}
+                    </div>
+                  )}
+                </Popover>
+              </div>
+              <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label="Fichier image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
+            </Group>
+            <TextTools editor={editing ? editor : null} fields={fields} insertField={insertField} />
+            <Group label="Bandes">
+              <div className="wd-row">
+                <MMInput label="En-tête" value={frames[headerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(headerBand, (b) => ({ ...b, heightMm: v }))} />
+                <MMInput label="Pied" value={frames[footerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(footerBand, (b) => ({ ...b, heightMm: v }))} />
+              </div>
+              <div className="wd-row">
+                <label className="hf-check">
+                  <input
+                    type="checkbox"
+                    checked={frames.firstPageDifferent}
+                    onChange={(e) =>
+                      update((f) => ({
+                        ...f,
+                        firstPageDifferent: e.target.checked,
+                        // Start the first page from the current bands.
+                        ...(e.target.checked && !f.firstHeader.items.length && !f.firstFooter.items.length ? { firstHeader: f.header, firstFooter: f.footer } : {}),
+                      }))
+                    }
+                  />
+                  Première page différente
+                </label>
+              </div>
+            </Group>
+          </div>
+          <div className="wd-panel hf-panel-2" aria-label="Élément sélectionné">
+            {!sel ? (
+              <p className="hf-hint">
+                Sélectionnez un élément pour le déplacer (glisser, flèches ; Maj = 5 mm, Alt = sans aimant), le redimensionner avec ses poignées ou
+                saisir sa position en millimètres. Double-cliquez une zone de texte pour l’écrire.
+              </p>
+            ) : (
+              <>
+                <Group label="Position et taille (mm)">
+                  <div className="wd-row">
+                    <MMInput label="X" value={selPlaced!.x} disabled={sel.anchor !== "free"} set={(v) => setSel({ x: v })} />
+                    <MMInput label="Y" value={sel.y} min={-20} max={MAX_BAND_MM} set={(v) => setSel({ y: v })} />
+                  </div>
+                  <div className="wd-row">
+                    <MMInput label="L" value={selPlaced!.w} min={0} disabled={sel.anchor === "full" || (sel.kind === "line" && sel.orientation === "v")} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized(i, v, i.h, "w"))} />
+                    <MMInput label="H" value={sel.h} min={0} max={MAX_BAND_MM} disabled={sel.kind === "line" && sel.orientation !== "v"} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized(i, i.w, v, "h"))} />
+                  </div>
+                </Group>
+                <Group label="Alignement sur la page">
+                  <div className="wd-row">
+                    {([["free", "Libre (X)"], ["left", "Marge gauche"], ["center", "Centré"], ["right", "Marge droite"], ["full", "Pleine largeur"]] as [Anchor, string][]).map(([a, label]) => (
+                      <Btn key={a} label={label} active={sel.anchor === a} icon={{ free: "✥", left: "⇤", center: "↔", right: "⇥", full: "⟷" }[a]} onClick={() => setAnchor(a)} />
+                    ))}
+                  </div>
+                </Group>
+                <Group label="Ordre">
+                  <div className="wd-row">
+                    <Btn label="Premier plan" icon="⇈" onClick={() => restackSel("front")} />
+                    <Btn label="Avancer" icon="↑" onClick={() => restackSel("forward")} />
+                    <Btn label="Reculer" icon="↓" onClick={() => restackSel("backward")} />
+                    <Btn label="Arrière-plan" icon="⇊" onClick={() => restackSel("back")} />
+                  </div>
+                  <div className="wd-row">
+                    <Btn label="Dupliquer (Ctrl+D)" icon="⧉" onClick={duplicateSelected} />
+                    <Btn label="Supprimer (Suppr)" icon="🗑" onClick={removeSelected} />
+                  </div>
+                </Group>
+                {(sel.kind === "text" || sel.kind === "columns") && (
+                  <Group label="Cadre">
+                    <div className="wd-row">
+                      <MMInput label="Marge int." value={sel.padding ?? 0} min={0} max={20} set={(v) => setSel({ padding: v })} />
+                      <MMInput label="Bordure" value={sel.border ?? 0} min={0} max={3} step={0.1} set={(v) => setSel({ border: v })} />
+                    </div>
+                    <div className="wd-row">
+                      <ColorPicker label="Couleur de bordure" value={sel.borderColor} onPick={(c) => setSel({ borderColor: c ?? "" })} />
+                      <ColorPicker label="Fond" value={sel.background} onPick={(c) => setSel({ background: c ?? "" })} />
+                      {(["top", "middle", "bottom"] as const).map((v) => (
+                        <Btn key={v} label={{ top: "Texte en haut", middle: "Texte au milieu", bottom: "Texte en bas" }[v]} icon={{ top: "⤒", middle: "↕", bottom: "⤓" }[v]} active={(sel.valign ?? "top") === v} onClick={() => setSel({ valign: v })} />
+                      ))}
+                      <Btn label="Modifier le texte (Entrée)" icon="✎" onClick={() => selection && startEditing(selection.band, sel)} />
+                    </div>
+                  </Group>
+                )}
+                {sel.kind === "columns" && (
+                  <Group label="Colonnes (largeurs relatives)">
+                    <div className="wd-row">
+                      {(sel.columns ?? []).map((c, n) => (
+                        <MMInput key={n} label={`C${n + 1}`} suffix="part" value={c.weight} min={0.1} max={100} step={0.5}
+                          set={(v) => setSel({ columns: (sel.columns ?? []).map((x, k) => (k === n ? { ...x, weight: v } : x)) })} />
+                      ))}
+                    </div>
+                    <div className="wd-row">
+                      <Btn label="Ajouter une colonne" icon="+" disabled={(sel.columns?.length ?? 0) >= 6} onClick={() => setSel({ columns: [...(sel.columns ?? []), { weight: 1, html: "<p></p>" }] })} />
+                      <Btn label="Retirer la dernière colonne" icon="−" disabled={(sel.columns?.length ?? 0) <= 1} onClick={() => setSel({ columns: (sel.columns ?? []).slice(0, -1) })} />
+                    </div>
+                  </Group>
+                )}
+                {sel.kind === "image" && (
+                  <>
+                    <Group label="Image">
+                      <div className="wd-row">
+                        <label className="hf-check">
+                          <input type="checkbox" checked={Boolean(sel.keepRatio)} onChange={(e) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: e.target.checked }, i.w, i.h, "w"))} />
+                          Conserver les proportions
+                        </label>
+                      </div>
+                      <div className="wd-row">
+                        <Btn label="Taille d’origine (proportions)" icon="1:1" onClick={() => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: true }, i.w, i.h, "w"))} />
+                        <Btn label="Remplacer l’image…" wide icon="⟳" onClick={() => { replaceTarget.current = selection; imageInput.current?.click(); }} />
+                      </div>
+                    </Group>
+                    <Group label="Rogner (%)">
+                      <div className="wd-row">
+                        <MMInput label="Haut" suffix="%" value={sel.cropTop ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropTop: v }, i.w, i.h, "w"))} />
+                        <MMInput label="Bas" suffix="%" value={sel.cropBottom ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropBottom: v }, i.w, i.h, "w"))} />
+                      </div>
+                      <div className="wd-row">
+                        <MMInput label="Gauche" suffix="%" value={sel.cropLeft ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropLeft: v }, i.w, i.h, "w"))} />
+                        <MMInput label="Droite" suffix="%" value={sel.cropRight ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropRight: v }, i.w, i.h, "w"))} />
+                      </div>
+                    </Group>
+                  </>
+                )}
+                {sel.kind === "line" && (
+                  <Group label="Ligne">
+                    <div className="wd-row">
+                      <MMInput label="Épaisseur" value={sel.thickness ?? 0.3} min={0.1} max={5} step={0.1} set={(v) => setSel({ thickness: v })} />
+                      <ColorPicker label="Couleur de la ligne" value={sel.color} onPick={(c) => setSel({ color: c ?? "#02522a" })} />
+                    </div>
+                  </Group>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {notice && (
+          <div className={`wd-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
+            <span>{notice.text}</span>
+            <button type="button" className="wd-mini" onClick={() => setNotice(null)}>OK</button>
+          </div>
+        )}
+
+        <div className="hf-body">
+          <div className="hf-canvas-col">
+            <div className="hf-canvas-bar">
+              {frames.firstPageDifferent ? (
+                <div role="tablist" aria-label="Page affichée" className="hf-page-tabs">
+                  <button type="button" role="tab" aria-selected={page === "first"} className={page === "first" ? "active" : ""} onClick={() => { setPage("first"); setSelection(null); setEditing(null); }}>Première page</button>
+                  <button type="button" role="tab" aria-selected={page === "other"} className={page === "other" ? "active" : ""} onClick={() => { setPage("other"); setSelection(null); setEditing(null); }}>Pages suivantes</button>
+                </div>
+              ) : (
+                <span className="hf-hint">Toutes les pages</span>
+              )}
+              <label className="hf-zoom">
+                Zoom
+                <input type="range" min={0.5} max={2} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
+                <span>{Math.round(zoom * 100)} %</span>
+              </label>
+            </div>
+            <div className="hf-scroll" onPointerDown={(e) => { if (e.target === e.currentTarget) { setSelection(null); setEditing(null); } }}>
+              <div className="hf-page-frame" style={{ width: PAGE_W * PX * zoom, height: PAGE_H * PX * zoom }}>
+                <div className="hf-page" style={{ width: PAGE_W * PX, height: PAGE_H * PX, transform: `scale(${zoom})` }} data-testid="hf-page">
+                  <div className="hf-margins" style={{ left: MARGIN.left * PX, right: MARGIN.right * PX, top: Math.max(20, frames[headerBand].heightMm + 2) * PX, bottom: Math.max(20, frames[footerBand].heightMm + 2) * PX }}>
+                    <span>Corps du document</span>
+                  </div>
+                  {renderBand(headerBand, false)}
+                  {renderBand(footerBand, true)}
+                </div>
+              </div>
+            </div>
+          </div>
+          {showPreview && (
+            <aside className="hf-preview" aria-label="Aperçu PDF">
+              <div className="hf-preview-head">{previewState || "Aperçu PDF"}</div>
+              <div className="hf-preview-pages">{pdf ? <PdfPreview pdfBase64={pdf} zoom={0.55} /> : null}</div>
+            </aside>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+  return createPortal(content, document.body);
+}

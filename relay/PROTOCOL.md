@@ -65,8 +65,8 @@ Roles: `owner`, `admin`, `paie` (payroll manager), `lecteur` (read only).
 
 | scope | allowed roles | change kinds |
 | --- | --- | --- |
-| `settings` | owner, admin | `settings.save`, `site.save`, `site.delete` |
-| `payroll` | owner, admin, paie | `employee.save`, `employee.delete`, `period.create`, `period_employee.save`, `period.snapshots`, `period.close`, `period.reopen`, `period.delete`, `leave.save`, `leave.delete` |
+| `settings` | owner, admin | `settings.save`, `site.save`, `site.delete`, `user.command`, `matricule_scheme.save` |
+| `payroll` | owner, admin, paie | `employee.save`, `employee.delete`, `period.create`, `period_employee.save`, `period_employee.remove`, `period.snapshots`, `period.close`, `period.reopen`, `period.delete`, `leave.save`, `leave.delete`, `user.directory`, `installation.code` |
 | `attendance` | owner, admin, paie | `navette.save`, `punch.batch`, `punch.correct` |
 
 The relay only sees the scope; kinds and sites are inside the ciphertext and
@@ -291,6 +291,10 @@ never trusted from the header):
 
 | kind | data | rule |
 | --- | --- | --- |
+| `employee.save` / `period_employee.save` (identity rule) | employee (with `personUid`, a random UUID set at creation, never edited) | if the matricule already exists locally for **another person** the change is refused and recorded once as a visible conflict (`sync_conflicts`, notifications); the local record is never overwritten. Same person = equal CIN (or foreign document type + number), else equal `personUid` when both have one; without any comparable identity the records are assumed equal (legacy data). When the same person carries two UIDs, the smaller one is kept on both sides. Older clients send no `personUid`: the identity documents decide. An `exitDate` (AAAA-MM-JJ) in the employee removes them from the local draft months after the exit month |
+| `period_employee.remove` | `{period, employeeId}` | « Retirer de ce mois »: employee within the author's sites; deletes that month's entry of a draft month (a closed month refuses it); unknown employee or entry: no-op |
+| `matricule_scheme.save` | the numbering scheme without `installationCode` (`{mode, prefix, separator, siteSegment, siteCodes, yearSegment, width, start, allowEdit}`) | accepted from the `owner` (main site) only; each instance keeps its own installation code and counters |
+| `installation.code` | `{code}` (1–6 `A–Z0–9`) | the code the author adds to its automatic matricules, stored under the verified author kid; the **first claim in chain order wins**: a code already held by another kid is refused and recorded as a conflict on every instance (the main site's included), so the group agrees on one owner per code. While sync is on, an installation cannot number automatically without a code of its own |
 | `site.delete` | `{id}` | site within the author's sites; `SITE-01` is never deleted |
 | `period.snapshots` | `{closeId, period, snapshots: {employeeId: snapshotJSON}}` | all-sites author; staged until the matching `period.close` |
 | `period.close` | `{closeId, period, closedAt, count, digest}` | all-sites author; applied atomically only if the staged snapshots of `closeId` number `count` and `digest = hex(H(Σ id 0x00 snapshot 0x0a))` over sorted ids. The month then holds exactly those employees with those frozen pays (snapshot JSON written verbatim, entry columns from the snapshot) and `closed_at = closedAt`, whatever its local state, so a closed month is identical on every instance. Snapshots are chunked (≈ 96 KiB per change) to fit events. |
@@ -298,6 +302,8 @@ never trusted from the header):
 | `leave.save` / `leave.delete` | `{syncId, employeeId, leaveType, startDate, endDate, days, status, note}` / `{syncId}` | employee (new and current) within the author's sites; the local overlap check is not applied (chain order decides) |
 | `punch.batch` | `{punches: [{syncId, employeeId, deviceUserId, externalId, occurredAt, direction, verification, source, note, edited}]}` | ≤ 400 punches per change, grouped by employee site; unlinked punches stay local; device ids are local and not carried |
 | `punch.correct` | `{punch, change: {syncId, action, reason, changedBy, beforeJson, afterJson, changedAt}}` | the audit record is kept, attributed to `changedBy (instance label)` |
+| `user.directory` | `{publishedAt, users: [{username, displayName, role, enabled, paused, allowedModules, siteIds, managedByMain, mustChangePassword, lastLoginAt}], acks: [{commandId, status, detail}]}` | the publishing instance's accounts (never a password hash), stored under the verified author kid (newest `publishedAt` wins); `acks` settle only the commands issued to that author |
+| `user.command` | `{commandId, targetKid, op: upsert\|reset\|delete\|release, username, displayName, role, enabled, paused, allowedModules, siteIds, passwordHash?}` | applied only by the instance whose kid is `targetKid` and only from the `owner` (otherwise audited as refused); `passwordHash` is the Argon2id hash of a temporary password (forced change at next login), never a plaintext; one transaction with the audit row keyed by `commandId` (replays are no-ops); refused when it would leave no active admin or delete an account with signed punch corrections. Older clients skip both kinds (unknown kind). |
 
 Volume: large outboxes (device punches, month closes) are sent as events of
 at most 160 KiB, in steps of about 1 MiB per sync round, and pace themselves

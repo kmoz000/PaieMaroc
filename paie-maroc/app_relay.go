@@ -78,6 +78,7 @@ type RelayStatusView struct {
 func (app *App) startRelay(ctx context.Context, dataDir string) {
 	app.relay = &relayRuntime{dataDir: dataDir, ctx: ctx}
 	app.startRelayBackupSchedule(ctx)
+	app.startUserDirectoryPublisher(ctx)
 	engine, err := relaysync.NewEngine(app.relayOptions())
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -88,6 +89,10 @@ func (app *App) startRelay(ctx context.Context, dataDir string) {
 	app.relay.engine = engine
 	if engine.Status(ctx).Enabled {
 		engine.Start(ctx)
+		// Accounts of this instance for the main administrator (user_admin).
+		go app.relayPublishUserDirectory()
+		// Installation code claim (idempotent; app_numbering.go).
+		go app.relayPublishInstallationCode()
 	}
 }
 
@@ -123,8 +128,18 @@ func (app *App) relayOptions() relaysync.Options {
 	return relaysync.Options{
 		ConfigPath: relaysync.ConfigPath(app.relay.dataDir),
 		State:      relaysync.StoreState{Store: app.store},
-		Applier:    relaysync.StoreApplier{Target: app.store},
-		Logf:       log.Printf,
+		Applier: relaysync.StoreApplier{
+			Target: app.store,
+			Self: func() string {
+				if engine := app.relayEngine(); engine != nil {
+					return engine.Status(app.ctx).Kid
+				}
+				return ""
+			},
+			// Publish the outcome outside the apply loop (Enqueue kicks the engine).
+			UserCommandApplied: func() { go app.relayPublishUserDirectory() },
+		},
+		Logf: log.Printf,
 	}
 }
 
@@ -595,6 +610,8 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 			return err
 		}
 	}
+	// Numbering scheme (the creator is the main site) and installation code.
+	changes = append(changes, app.relayNumberingChanges(ctx, engine.Status(ctx))...)
 	if err := app.relayEmitMany(ctx, engine, changes); err != nil {
 		return err
 	}

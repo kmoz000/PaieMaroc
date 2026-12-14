@@ -1,4 +1,17 @@
-import { checkCIMR, checkCNSSNumber, checkEmail, checkMutuelle, checkPhone, checkRIB, checkText, cnssCheckDigit, maLimits } from "./ma-validation";
+import { ENGINE_RULES } from "./rules/engine-values.generated";
+import {
+  checkCIMR,
+  checkCNSSNumber,
+  checkEmail,
+  checkMutuelle,
+  checkPassport,
+  checkPhone,
+  checkResidenceCard,
+  checkRIB,
+  checkText,
+  cnssCheckDigit,
+  maLimits,
+} from "./ma-validation";
 
 export type Employee = {
   id: string;
@@ -39,7 +52,44 @@ export type Employee = {
   items?: PayItem[];
   mutuelleEmployeeCentimes?: number;
   mutuelleEmployerCentimes?: number;
+  city?: string;
+  category?: string;
+  costCenter?: string;
+  /** Free text; empty = Moroccan (records saved before the field existed). */
+  nationality?: string;
+  /** "" or "cin" (CIN), "passport" or "residence" (carte de séjour). */
+  idDocType?: string;
+  idDocNumber?: string;
+  idDocExpiry?: string;
+  exitDate?: string;
+  exitReason?: string;
+  /** Server-owned identity of the person (never edited). */
+  personUid?: string;
 };
+
+/** Exit reasons (payroll.ExitReasons); the first five are those of the STC. */
+export const exitReasons = ["demission", "licenciement", "fin_cdd", "rupture_conventionnelle", "retraite", "deces", "autre"] as const;
+
+/**
+ * Default catégories, as i18n keys (category.<id>). The list stays editable:
+ * the field is free text with the values already used as suggestions.
+ */
+export const defaultCategories = ["cadre", "agentMaitrise", "employe", "ouvrier"] as const;
+
+const moroccanNationalities = new Set(["", "ma", "mar", "maroc", "marocaine", "marocain", "morocco", "moroccan", "مغربية", "مغربي", "المغرب"]);
+
+/** Mirrors payroll.Employee.IsMoroccan. */
+export function isMoroccan(employee: Pick<Employee, "nationality">): boolean {
+  const folded = (employee.nationality ?? "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return moroccanNationalities.has(folded);
+}
+
+export const foreignDocument = (employee: Pick<Employee, "idDocType">) =>
+  employee.idDocType === "passport" || employee.idDocType === "residence";
+
+/** AAAA-MM of a valid exit date, "" otherwise. */
+export const exitMonth = (employee: Pick<Employee, "exitDate">) =>
+  /^\d{4}-\d{2}-\d{2}$/.test((employee.exitDate ?? "").trim()) ? (employee.exitDate ?? "").trim().slice(0, 7) : "";
 
 export type PayItem = {
   code: string;
@@ -89,12 +139,33 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   if (!employee.firstName.trim())
     add("firstName", "Le prénom est obligatoire.");
   if (!employee.lastName.trim()) add("lastName", "Le nom est obligatoire.");
-  if (
-    !new RegExp(`^${employeePatterns.cin}$`).test(
-      employee.cin.replaceAll(" ", ""),
-    )
-  )
+  // The CIN is required for Moroccans only (payroll.Validate); a foreign
+  // worker is identified by a passport or a carte de séjour.
+  const cinValue = employee.cin.replaceAll(" ", "");
+  if (!new RegExp(`^${employeePatterns.cin}$`).test(cinValue) && (cinValue !== "" || isMoroccan(employee)))
     add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.");
+  if (!isMoroccan(employee) && cinValue === "") {
+    if (!foreignDocument(employee)) add("idDocType", "Salarié étranger sans CIN : choisissez le passeport ou la carte de séjour.");
+    else if (!(employee.idDocNumber ?? "").trim()) add("idDocNumber", "Saisissez le numéro de la pièce d'identité.");
+  }
+  if (foreignDocument(employee)) {
+    const error = (employee.idDocType === "residence" ? checkResidenceCard : checkPassport)(employee.idDocNumber ?? "").error;
+    if (error) add("idDocNumber", error);
+  }
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if ((employee.idDocExpiry ?? "").trim() && !iso.test((employee.idDocExpiry ?? "").trim()))
+    add("idDocExpiry", "La date d'expiration doit être au format AAAA-MM-JJ.");
+  const exit = (employee.exitDate ?? "").trim();
+  if (exit) {
+    if (!iso.test(exit)) add("exitDate", "La date de sortie doit être au format AAAA-MM-JJ.");
+    else if (employee.hireDate && iso.test(employee.hireDate.trim()) && exit < employee.hireDate.trim())
+      add("exitDate", "La date de sortie doit être postérieure ou égale à la date d'embauche.");
+    if (!(employee.exitReason ?? "").trim()) add("exitReason", "Indiquez le motif de sortie.");
+  } else if ((employee.exitReason ?? "").trim()) add("exitDate", "Indiquez la date de sortie.");
+  for (const field of ["city", "nationality", "category", "costCenter"] as const) {
+    const error = checkText(employee[field] ?? "", maLimits.name).error;
+    if (error) add(field, error);
+  }
   const cnss = checkCNSSNumber(employee.cnss);
   if (cnss.error) add("cnss", cnss.error);
   const rib = checkRIB(employee.rib);
@@ -187,18 +258,18 @@ export function seniorityYears(hireDate?: string, refDate?: string): number {
   return Math.max(0, years);
 }
 
+/** Seniority bonus rate (Code du travail art. 350), from the engine's tiers. */
 export function seniorityRatePercent(years: number): number {
-  if (years >= 25) return 25;
-  if (years >= 20) return 20;
-  if (years >= 12) return 15;
-  if (years >= 5) return 10;
-  if (years >= 2) return 5;
-  return 0;
+  let rate = 0;
+  for (const tier of ENGINE_RULES.seniority) if (years >= tier.minYears) rate = tier.rateBp / 100;
+  return rate;
 }
 
+/** Annual paid leave days (art. 231-232), from the engine's leave rule. */
 export function annualLeaveEntitlement(years: number): number {
+  const leave = ENGINE_RULES.leave;
   if (years < 0) years = 0;
-  return Math.min(30, 18 + Math.floor(years / 5) * 1.5);
+  return Math.min(leave.maxDaysPerYear, leave.baseDaysPerYear + Math.floor(years / leave.seniorityBonusYears) * leave.seniorityBonusDays);
 }
 
 export function nextEmployeeID(employees: Employee[]): string {

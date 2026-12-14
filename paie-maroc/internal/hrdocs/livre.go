@@ -51,7 +51,9 @@ func RenderLivrePDF(company Company, letterhead Letterhead, period, rulesVersion
 		return PDF{}, errors.New("aucun salarié dans cette période")
 	}
 	page := PageSetup{MarginTop: 10, MarginRight: 8, MarginBottom: 14, MarginLeft: 8, Landscape: true, FontFamily: "Arial", FontSize: 7}
-	w := newWriter(page, company, letterhead, false, true)
+	// A designed header is shown on the first page; the footer on every page.
+	w := newWriter(page, company, letterhead, letterhead.Layout.Active(), true)
+	w.headerEveryPage = false
 	columns := LivreColumns()
 	const rowH, headH, size = 5.0, 7.0, 6.8
 	idW, nameW := 16.0, 42.0

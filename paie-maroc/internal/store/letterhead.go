@@ -16,7 +16,9 @@ func (store *Store) GetLetterhead(ctx context.Context) (hrdocs.Letterhead, error
 }
 
 // SaveLetterhead validates and stores the letterhead.
+// The designed header/footer is sanitized before it is stored.
 func (store *Store) SaveLetterhead(ctx context.Context, letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error) {
+	letterhead = letterhead.Sanitized()
 	if err := letterhead.Validate(); err != nil {
 		return hrdocs.Letterhead{}, err
 	}

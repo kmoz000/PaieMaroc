@@ -60,6 +60,8 @@ const (
 	MsgCIMR           = "Le n° CIMR ne contient que des lettres et des chiffres (20 au maximum)."
 	MsgMutuelle       = "Le n° de mutuelle ne contient que des lettres, chiffres, tirets ou barres (30 au maximum)."
 	MsgControlChars   = "Caractères de contrôle interdits."
+	MsgPassport       = "Le n° de passeport contient 5 à 20 lettres ou chiffres, dont au moins un chiffre."
+	MsgResidenceCard  = "Le n° de carte de séjour contient 4 à 20 lettres ou chiffres, dont au moins un chiffre."
 	msgTooLongPattern = "%d caractères maximum."
 )
 
@@ -72,6 +74,9 @@ var (
 	phoneForeign = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
 	cimrPattern  = regexp.MustCompile(`^[A-Z0-9]{1,20}$`)
 	mutPattern   = regexp.MustCompile(`^[A-Z0-9][A-Z0-9/-]{0,29}$`)
+	passportPat  = regexp.MustCompile(`^[A-Z0-9]{5,20}$`)
+	residencePat = regexp.MustCompile(`^[A-Z0-9]{4,20}$`)
+	anyDigit     = regexp.MustCompile(`[0-9]`)
 )
 
 // Compact removes the separators people type or paste in identifiers:
@@ -196,6 +201,34 @@ func CIN(value string) (string, error) {
 	}
 	if !cinPattern.MatchString(compact) {
 		return compact, errors.New(MsgCIN)
+	}
+	return compact, nil
+}
+
+// Passport validates a foreign passport number. ICAO 9303 gives 9 characters
+// in the machine-readable zone, but national formats vary: 5–20 letters and
+// digits with at least one digit (à confirmer). Upper-cased, separators removed.
+func Passport(value string) (string, error) {
+	compact := strings.ToUpper(Compact(value))
+	if compact == "" {
+		return "", nil
+	}
+	if !passportPat.MatchString(compact) || !anyDigit.MatchString(compact) {
+		return compact, errors.New(MsgPassport)
+	}
+	return compact, nil
+}
+
+// ResidenceCard validates the number of a Moroccan carte de séjour (carte
+// d'immatriculation des étrangers, DGSN). The format is not published (à
+// confirmer): 4–20 letters and digits with at least one digit.
+func ResidenceCard(value string) (string, error) {
+	compact := strings.ToUpper(Compact(value))
+	if compact == "" {
+		return "", nil
+	}
+	if !residencePat.MatchString(compact) || !anyDigit.MatchString(compact) {
+		return compact, errors.New(MsgResidenceCard)
 	}
 	return compact, nil
 }

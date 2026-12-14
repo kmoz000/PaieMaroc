@@ -8,6 +8,8 @@ import { useGuide } from "./guide-context";
 import type { SettingsTab } from "./guide-context";
 import { checkCNSSAffiliate, checkRIB, maInputMax } from "../ma-validation";
 import type { GuidePage } from "./tours";
+import { translateKnown } from "../i18n/errors";
+import { t } from "../i18n";
 
 export type SetupSiteFacts = {
   id: string;
@@ -143,27 +145,27 @@ export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFact
       "company",
       "Société complète",
       facts.companyMissing.length === 0,
-      facts.companyMissing.length ? `À renseigner : ${facts.companyMissing.join(", ")}` : "ICE, IF, RC, CNSS et RIB renseignés",
+      facts.companyMissing.length ? t("setup.aRenseigner", { companyMissing: facts.companyMissing.join(", ") }) : t("setup.iceIfRcCnssEt"),
       "settings",
       { tab: "company" },
     ),
-    step("letterhead", "En-tête & logo", facts.hasLogo, facts.hasLogo ? "Logo enregistré" : "Ajoutez le logo imprimé sur les bulletins et documents", "settings", { tab: "company" }),
+    step("letterhead", "En-tête & logo", facts.hasLogo, facts.hasLogo ? t("setup.logoEnregistre") : t("setup.ajoutezLeLogoImprimeSur"), "settings", { tab: "company" }),
     step(
       "sites",
       "Sites",
       facts.sites.length > 0 && sitesDone === facts.sites.length,
-      `${sitesDone}/${facts.sites.length} site(s) avec couleur, affiliation CNSS et RIB`,
+      t("setup.siteSAvecCouleurAffiliation", { sitesDone, sitesCount: facts.sites.length }),
       "sites",
     ),
     step(
       "users",
       "Utilisateurs & droits",
       facts.nonAdminUsers > 0,
-      facts.nonAdminUsers > 0 ? plural(facts.nonAdminUsers, "compte gestionnaire") : "Créez les comptes des gestionnaires, ou confirmez que vous travaillez seul",
+      facts.nonAdminUsers > 0 ? plural(facts.nonAdminUsers, "compte gestionnaire") : t("setup.creezLesComptesDesGestionnaires"),
       "access",
       { manual: true },
     ),
-    step("employees", "Salariés", facts.employees > 0, facts.employees > 0 ? plural(facts.employees, "salarié") : "Ajoutez ou importez vos salariés", "employees"),
+    step("employees", "Salariés", facts.employees > 0, facts.employees > 0 ? plural(facts.employees, "salarié") : t("setup.ajoutezOuImportezVosSalaries"), "employees"),
     step(
       "payroll",
       "Paramètres de paie vérifiés",
@@ -176,12 +178,12 @@ export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFact
       "devices",
       "Pointeuses / navette",
       facts.devices > 0,
-      facts.devices > 0 ? plural(facts.devices, "pointeuse") : "Facultatif : raccordez une pointeuse ou saisissez la navette",
+      facts.devices > 0 ? plural(facts.devices, "pointeuse") : t("setup.facultatifRaccordezUnePointeuseOu"),
       "devices",
       { manual: true, optional: true },
     ),
-    step("period", "Premier mois de paie", facts.periods > 0, facts.periods > 0 ? plural(facts.periods, "mois") + " de paie" : "Créez votre premier mois de paie", "periods"),
-    step("sage", "Comptabilité Sage", facts.sageMapped, facts.sageMapped ? "Comptes Sage enregistrés" : "Vérifiez le journal et les comptes de l’OD de paie (plan CGNC par défaut)", "settings", {
+    step("period", "Premier mois de paie", facts.periods > 0, facts.periods > 0 ? plural(facts.periods, "mois") + " de paie" : t("setup.creezVotrePremierMoisDe"), "periods"),
+    step("sage", "Comptabilité Sage", facts.sageMapped, facts.sageMapped ? t("setup.comptesSageEnregistres") : t("setup.verifiezLeJournalEtLes"), "settings", {
       tab: "company",
       manual: true,
     }),
@@ -189,7 +191,7 @@ export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFact
       "backup",
       "Sauvegarde",
       facts.relayDailyBackup || facts.relayLastBackupAt !== "",
-      facts.relayDailyBackup ? "Sauvegarde quotidienne distante active" : "Faites une sauvegarde .paiebak et conservez-la hors de cet ordinateur",
+      facts.relayDailyBackup ? t("setup.sauvegardeQuotidienneDistanteActive") : t("setup.faitesUneSauvegardePaiebakEt"),
       "settings",
       { tab: "data", manual: true },
     ),
@@ -197,7 +199,7 @@ export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFact
       "sync",
       "Synchronisation",
       facts.relayConfigured || syncedSite,
-      facts.relayConfigured || syncedSite ? "Synchronisation configurée" : "Facultatif : reliez vos sites ou installations",
+      facts.relayConfigured || syncedSite ? t("setup.synchronisationConfiguree") : t("setup.facultatifReliezVosSitesOu"),
       "settings",
       { tab: "sync", manual: true, optional: true },
     ),
@@ -205,7 +207,7 @@ export function computeSetupSteps(checklist: SetupChecklist, updates: UpdateFact
       "updates",
       "Mises à jour",
       Boolean(updates.silentUpdates || updates.lastCheck),
-      updates.silentUpdates ? "Installation automatique activée" : updates.lastCheck ? "Recherche de mises à jour effectuée" : "Choisissez le mode de mise à jour",
+      updates.silentUpdates ? t("setup.installationAutomatiqueActivee") : updates.lastCheck ? t("setup.rechercheDeMisesAJour") : t("setup.choisissezLeModeDeMise"),
       "settings",
       { tab: "data", manual: true },
     ),
@@ -272,9 +274,9 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
     <section className="panel setup-checklist" data-tour="setup-checklist" aria-labelledby={`setup-title-${placement}`}>
       <div className="panel-head">
         <div>
-          <span className="eyebrow">PREMIERS PAS</span>
-          <h2 id={`setup-title-${placement}`}>Configuration de l’entreprise</h2>
-          <p>Les étapes se cochent seules dès que les données sont saisies.</p>
+          <span className="eyebrow">{t("setup.premiersPas")}</span>
+          <h2 id={`setup-title-${placement}`}>{t("settings.tab.setup")}</h2>
+          <p>{t("setup.lesEtapesSeCochentSeules")}</p>
         </div>
         <div className="setup-progress-box">
           <span className="setup-progress-label" aria-live="polite">
@@ -283,12 +285,12 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
           <progress className="setup-progress" max={steps.length} value={done} aria-label={`Progression : ${done} sur ${steps.length}`} />
           {placement === "overview" ? (
             <button type="button" className="button secondary small" onClick={() => save({ confirmed, dismissed: true })}>
-              Masquer la liste
+              {t("setup.masquerLaListe")}
             </button>
           ) : (
             checklist.dismissed && (
               <button type="button" className="button secondary small" onClick={() => save({ confirmed, dismissed: false })}>
-                Afficher sur la vue d’ensemble
+                {t("setup.afficherSurLaVueDensemble")}
               </button>
             )
           )}
@@ -301,11 +303,11 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
             <span className="setup-mark" aria-hidden="true">{step.done ? "✓" : ""}</span>
             <span className="setup-text">
               <strong>
-                {step.title}
-                {step.optional && <em> (facultatif)</em>}
-                <span className="visually-hidden">{step.done ? " : fait" : " : à faire"}</span>
+                {translateKnown(step.title)}
+                {step.optional && <em> {t("common.optional")}</em>}
+                <span className="visually-hidden">{step.done ? " : fait" : t("setup.aFaire")}</span>
               </strong>
-              <small>{step.detail}</small>
+              <small>{translateKnown(step.detail)}</small>
               {step.id === "sites" && checklist.facts.sites.length > 0 && (
                 <span className="setup-sites">
                   {checklist.facts.sites.map((site) => (
@@ -314,7 +316,7 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
                       type="button"
                       className={`setup-site${siteComplete(site) ? " done" : ""}`}
                       onClick={() => setSiteId(site.id)}
-                      aria-label={`Terminer la configuration du site ${site.name}`}
+                      aria-label={t("setup.terminerLaConfigurationDuSite2", { name: site.name })}
                     >
                       <i style={{ background: site.color || undefined }} aria-hidden="true" />
                       {site.name}
@@ -325,17 +327,17 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
               )}
             </span>
             <span className="setup-actions">
-              <button type="button" className="button secondary small" aria-label={`Ouvrir l’étape ${step.title}`} onClick={() => guide.open(step.page, step.tab)}>
-                Ouvrir
+              <button type="button" className="button secondary small" aria-label={t("setup.ouvrirLetape", { title: translateKnown(step.title) })} onClick={() => guide.open(step.page, step.tab)}>
+                {t("ef.open")}
               </button>
               {step.manual && !step.auto && !step.done && (
-                <button type="button" className="button secondary small" onClick={() => toggle(step.id, true)} aria-label={`Marquer comme fait : ${step.title}`}>
-                  Marquer comme fait
+                <button type="button" className="button secondary small" onClick={() => toggle(step.id, true)} aria-label={t("setup.marquerCommeFait2", { title: translateKnown(step.title) })}>
+                  {t("setup.marquerCommeFait")}
                 </button>
               )}
               {step.manual && !step.auto && step.done && (
-                <button type="button" className="link-button" onClick={() => toggle(step.id, false)} aria-label={`Rouvrir l’étape ${step.title}`}>
-                  Rouvrir
+                <button type="button" className="link-button" onClick={() => toggle(step.id, false)} aria-label={t("setup.rouvrirLetape", { title: translateKnown(step.title) })}>
+                  {t("setup.rouvrir")}
                 </button>
               )}
             </span>
@@ -395,7 +397,7 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
     try {
       // An empty syncToken keeps the stored one (store.SaveSite).
       await SaveSite({ ...record, cnssAffiliate: affiliate.value, rib: cleanRib.value, syncToken: "" } as never);
-      setMessage("Site enregistré.");
+      setMessage(t("setup.siteEnregistre"));
       await load();
       await onSaved?.();
     } catch (err) {
@@ -407,13 +409,13 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
   const done = items.filter((item) => item.done).length;
   return (
     <div className="backdrop">
-      <form className="dialog compact site-setup-dialog" onSubmit={save} aria-label={`Configuration du site ${facts?.name ?? siteId}`}>
+      <form className="dialog compact site-setup-dialog" onSubmit={save} aria-label={t("setup.configurationDuSite", { siteId: facts?.name ?? siteId })}>
         <div className="dialog-head">
           <div>
             <span className="eyebrow">SITE {siteId}</span>
-            <h2>Terminer la configuration du site</h2>
+            <h2>{t("setup.terminerLaConfigurationDuSite")}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Fermer la fenêtre" data-dialog-close>
+          <button type="button" onClick={onClose} aria-label={t("common.closeWindow")} data-dialog-close>
             ×
           </button>
         </div>
@@ -427,8 +429,8 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
               <span className="setup-text">
                 <strong>
                   {item.label}
-                  {item.optional && <em> (facultatif)</em>}
-                  <span className="visually-hidden">{item.done ? " : fait" : " : à faire"}</span>
+                  {item.optional && <em> {t("common.optional")}</em>}
+                  <span className="visually-hidden">{item.done ? " : fait" : t("setup.aFaire")}</span>
                 </strong>
               </span>
             </li>
@@ -437,11 +439,11 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
         {record && (
           <div className="site-setup-fields">
             <label className="field">
-              <span>N° d’affiliation CNSS du site</span>
+              <span>{t("setup.nDaffiliationCnssDuSite")}</span>
               <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" placeholder="6389408" maxLength={maInputMax.cnssAffiliate} />
             </label>
             <label className="field">
-              <span>RIB du site (24 chiffres)</span>
+              <span>{t("setup.ribDuSite24Chiffres")}</span>
               <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" placeholder="011780000012345678901296" maxLength={maInputMax.rib} />
             </label>
           </div>
@@ -456,9 +458,9 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
               guide.open("sites");
             }}
           >
-            Couleur, synchro : page Sites
+            {t("setup.couleurSynchroPageSites")}
           </button>
-          {record && <button className="button primary">Enregistrer CNSS et RIB</button>}
+          {record && <button className="button primary">{t("setup.enregistrerCnssEtRib")}</button>}
         </div>
       </form>
     </div>
@@ -470,8 +472,8 @@ export function SiteSetupButton({ siteId, siteName, onSaved }: { siteId: string;
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className="button secondary small" onClick={() => setOpen(true)} aria-label={`Terminer la configuration du site ${siteName}`}>
-        Terminer la configuration
+      <button type="button" className="button secondary small" onClick={() => setOpen(true)} aria-label={t("setup.terminerLaConfigurationDuSite3", { siteName })}>
+        {t("setup.terminerLaConfiguration")}
       </button>
       {open && <SiteSetupDialog siteId={siteId} onClose={() => setOpen(false)} onSaved={onSaved} />}
     </>

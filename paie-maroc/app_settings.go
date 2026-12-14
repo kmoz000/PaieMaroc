@@ -116,6 +116,9 @@ func (app *App) LoadDemoData(employeeCount int) (store.DemoSeedResult, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.DemoSeedResult{}, err
 	}
+	if err := app.snapshotBefore("demo", "Avant chargement des données de démonstration"); err != nil {
+		return store.DemoSeedResult{}, err
+	}
 	return app.store.LoadDemoData(app.ctx, employeeCount, nil)
 }
 

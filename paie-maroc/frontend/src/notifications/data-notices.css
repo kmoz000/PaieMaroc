@@ -1,0 +1,136 @@
+/* Notifications centre (bell in the header) — Radex tokens only. */
+.notice-bell {
+  position: relative;
+}
+.notice-bell-button {
+  position: relative;
+  padding-inline: var(--space-2);
+}
+.notice-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--warning-fg);
+  color: var(--on-accent);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.notice-bell-button.has-blocking .notice-count {
+  background: var(--danger-fg);
+}
+.notice-panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 60;
+  display: grid;
+  gap: var(--space-2);
+  width: min(460px, 92vw);
+  max-height: min(70vh, 640px);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+}
+.notice-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-strong);
+}
+.notice-summary {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.notice-summary .blocking,
+.notice-section.blocking h4 {
+  color: var(--danger-fg);
+}
+.notice-summary .todo,
+.notice-section.todo h4 {
+  color: var(--warning-fg);
+}
+.notice-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--fs-xs);
+}
+.notice-site-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.notice-site-filter select {
+  max-width: 300px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: var(--fs-xs);
+}
+.notice-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.notice-scroll {
+  display: grid;
+  gap: var(--space-3);
+  overflow-y: auto;
+}
+.notice-section h4 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.notice-section > ul,
+.notice-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notice-item {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+.notice-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-strong);
+}
+.notice-fields li {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+.notice-fields li.blocking .link-button {
+  color: var(--danger-fg);
+}
+.notice-empty {
+  margin: 0;
+  color: var(--success-fg);
+}
+.notice-banner ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.notice-flash {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}

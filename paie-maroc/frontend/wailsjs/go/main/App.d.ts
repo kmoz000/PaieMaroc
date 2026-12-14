@@ -9,11 +9,15 @@ import {auth} from '../models';
 import {store} from '../models';
 import {exporter} from '../models';
 import {pointerservice} from '../models';
+import {pgserver} from '../models';
 import {osperm} from '../models';
+import {telemetry} from '../models';
 import {signing} from '../models';
 import {printing} from '../models';
-import {telemetry} from '../models';
-import {pgserver} from '../models';
+
+export function AddEmployeesToPeriod(arg1:string,arg2:Array<string>):Promise<number>;
+
+export function AnswerSnapshotWarning(arg1:string,arg2:boolean):Promise<void>;
 
 export function ApplyNavetteToPeriod(arg1:string,arg2:string):Promise<number>;
 
@@ -22,6 +26,8 @@ export function AttendanceProfiles():Promise<Array<attendance.Profile>>;
 export function BackupDatabase():Promise<string>;
 
 export function CalculatePayroll(arg1:Array<payroll.Employee>):Promise<payroll.BatchResult>;
+
+export function ChangeOwnPassword(arg1:string,arg2:string):Promise<main.AuthState>;
 
 export function CheckDocumentTemplate(arg1:hrdocs.Template):Promise<Array<hrdocs.TemplateIssue>>;
 
@@ -36,6 +42,8 @@ export function ClosePeriod(arg1:string):Promise<void>;
 export function ComputeSTC(arg1:hrdocs.STCInput):Promise<hrdocs.STCResult>;
 
 export function CreateInitialAdmin(arg1:auth.CreateInput):Promise<main.AuthState>;
+
+export function CreateEmployee(arg1:payroll.Employee):Promise<payroll.Employee>;
 
 export function CreatePeriod(arg1:store.CreatePeriodInput):Promise<store.Period>;
 
@@ -65,6 +73,8 @@ export function DismissUpdateNotice():Promise<void>;
 
 export function DismissUpgradeBackupNotice():Promise<void>;
 
+export function ExportEmployeesCSV():Promise<number>;
+
 export function ExportLocalSyncSnapshot():Promise<store.SyncSnapshot>;
 
 export function ExportNavetteCSV(arg1:string,arg2:string):Promise<string>;
@@ -89,21 +99,39 @@ export function GetCompanySettings():Promise<store.CompanySettings>;
 
 export function GetDashboard(arg1:number):Promise<store.Dashboard>;
 
+export function GetDataNotices(arg1:string,arg2:string,arg3:number,arg4:boolean):Promise<store.DataNotices>;
+
 export function GetDatabaseNotice():Promise<pgserver.Notice>;
 
 export function GetDatabaseStatus():Promise<main.DatabaseStatus>;
 
 export function GetEmployeeCumuls(arg1:string,arg2:string):Promise<store.Cumuls>;
 
+export function GetEmployeeTimeline(arg1:main.EmployeeTimelineQuery):Promise<main.EmployeeTimeline>;
+
 export function GetLeaveBalance(arg1:string,arg2:string):Promise<store.LeaveBalance>;
 
 export function GetLetterhead():Promise<hrdocs.Letterhead>;
+
+export function GetLetterheadDesigner():Promise<main.LetterheadDesigner>;
+
+export function GetMatriculeNumbering():Promise<main.MatriculeNumbering>;
+
+export function GetMatriculeScheme():Promise<store.MatriculeScheme>;
 
 export function GetPointerConnectivity():Promise<pointerservice.Status>;
 
 export function GetPrinterState():Promise<main.PrinterState>;
 
+export function GetRestorableSnapshot():Promise<main.RestorableSnapshot>;
+
 export function GetSetupChecklist():Promise<store.SetupChecklist>;
+
+export function GetSnapshotStatus():Promise<main.SnapshotStatusView>;
+
+export function GetStartupDiagnostic():Promise<string>;
+
+export function GetStartupStatus():Promise<main.StartupStatus>;
 
 export function GetSystemPermissions():Promise<Array<osperm.Check>>;
 
@@ -163,17 +191,23 @@ export function Login(arg1:string,arg2:string):Promise<main.AuthState>;
 
 export function Logout():Promise<void>;
 
+export function NormalizeLetterheadImage(arg1:string):Promise<string>;
+
 export function NormalizeLogo(arg1:string):Promise<string>;
 
 export function OpenNavetteCSVFile(arg1:string,arg2:string):Promise<store.NavetteImportResult>;
 
 export function PreviewCrashReport(arg1:string):Promise<string>;
 
+export function PeekMatricule(arg1:string,arg2:string):Promise<store.MatriculePreview>;
+
 export function PreviewExport(arg1:main.ExportInput):Promise<main.ExportPreview>;
 
 export function PreviewHRDocument(arg1:main.HRDocumentInput,arg2:hrdocs.Template):Promise<hrdocs.Document>;
 
 export function PreviewHRDocumentPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Template):Promise<main.PDFFile>;
+
+export function PreviewLetterheadPDF(arg1:hrdocs.Letterhead):Promise<main.PDFFile>;
 
 export function PrintHRDocument(arg1:main.HRDocumentInput,arg2:main.PrintOptions):Promise<void>;
 
@@ -211,6 +245,12 @@ export function RelaySetOwnerOnlyAdmit(arg1:boolean):Promise<main.RelayStatusVie
 
 export function RelayStatus():Promise<main.RelayStatusView>;
 
+export function RelayUserCommand(arg1:any):Promise<any>;
+
+export function RelayUserDirectory():Promise<any>;
+
+export function RemoveEmployeeFromPeriod(arg1:string,arg2:string):Promise<void>;
+
 export function RemoveLegacyDatabaseServices():Promise<main.DatabaseStatus>;
 
 export function RenderHRDocumentPDF(arg1:main.HRDocumentInput):Promise<main.PDFFile>;
@@ -221,17 +261,27 @@ export function RenderPayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.P
 
 export function ReopenPeriod(arg1:string):Promise<void>;
 
+export function RepairDatabase():Promise<main.StartupStatus>;
+
+export function RescueDatabaseFromSnapshot(arg1:string,arg2:boolean):Promise<main.StartupStatus>;
+
 export function ReportFrontendError(arg1:main.FrontendError):Promise<void>;
 
 export function RequestSystemPermission(arg1:string):Promise<osperm.Check>;
 
 export function ResetTelemetryID():Promise<main.TelemetrySettings>;
 
+export function ResolveSyncConflict(arg1:number):Promise<void>;
+
 export function ResetUserPassword(arg1:number,arg2:string):Promise<void>;
 
 export function RestartToUpdate():Promise<void>;
 
 export function RestoreDatabase(arg1:string):Promise<string>;
+
+export function RestoreSnapshot(arg1:string):Promise<store.Snapshot>;
+
+export function RetryStartup():Promise<main.StartupStatus>;
 
 export function SaveAllEmployeesExport(arg1:main.LargeExportInput):Promise<exporter.StreamResult>;
 
@@ -261,6 +311,8 @@ export function SaveHRDocumentPDF(arg1:main.HRDocumentInput):Promise<main.SavedF
 
 export function SaveLetterhead(arg1:hrdocs.Letterhead):Promise<hrdocs.Letterhead>;
 
+export function SaveMatriculeScheme(arg1:store.MatriculeScheme):Promise<store.MatriculeScheme>;
+
 export function SaveLivrePDF(arg1:string):Promise<main.SavedFile>;
 
 export function SaveNavetteBulk(arg1:string,arg2:string,arg3:Array<store.NavetteEntry>):Promise<number>;
@@ -287,9 +339,15 @@ export function SaveTelemetrySettings(arg1:main.TelemetryChoice):Promise<main.Te
 
 export function SaveTemplatePreviewPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Template):Promise<main.SavedFile>;
 
+export function SearchEmployees(arg1:string,arg2:string,arg3:string,arg4:number):Promise<store.SearchPage>;
+
 export function SendCrashReport(arg1:string):Promise<string>;
 
 export function SetDefaultPrinter(arg1:string):Promise<main.PrinterState>;
+
+export function SetMyLanguage(arg1:string):Promise<auth.User>;
+
+export function SetSnapshotLimit(arg1:number):Promise<main.SnapshotStatusView>;
 
 export function SetSilentUpdates(arg1:boolean):Promise<updater.Status>;
 
@@ -299,11 +357,15 @@ export function SetUserPaused(arg1:number,arg2:boolean):Promise<void>;
 
 export function SetUserPermissions(arg1:number,arg2:Array<string>,arg3:Array<string>):Promise<void>;
 
+export function SuggestValues(arg1:string,arg2:string,arg3:number):Promise<Array<string>>;
+
 export function SummarizeAttendancePeriod(arg1:string):Promise<Array<attendance.PeriodSummaryRow>>;
 
 export function SyncAttendanceDevice(arg1:number):Promise<attendance.SyncResult>;
 
 export function SyncWithRemoteSite(arg1:string):Promise<string>;
+
+export function TakeSnapshotNow():Promise<store.Snapshot>;
 
 export function TestAttendanceDevice(arg1:attendance.Device):Promise<attendance.ProbeResult>;
 
@@ -316,11 +378,3 @@ export function TrackTiming(arg1:string,arg2:number):Promise<void>;
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
 
 export function VerifySiteSyncToken(arg1:string,arg2:string):Promise<main.SiteTokenCheck>;
-
-export function GetStartupDiagnostic():Promise<string>;
-
-export function GetStartupStatus():Promise<main.StartupStatus>;
-
-export function RepairDatabase():Promise<main.StartupStatus>;
-
-export function RetryStartup():Promise<main.StartupStatus>;

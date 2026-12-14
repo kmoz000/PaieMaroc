@@ -218,30 +218,35 @@ func (app *App) DismissDatabaseNotice() error {
 }
 
 // ensureServer starts (or reuses, or repairs) this account's PostgreSQL.
-func (app *App) ensureServer(ctx context.Context) (*pgserver.Server, error) {
-	appDir, dataDirOverride := app.dbAppDir, app.dbOverride
+// clusterConfig is how this app runs the cluster of place.
+func clusterConfig(place clusterPlace) pgserver.Config {
 	// Windows: always the user's own process (no service, no UAC prompt).
 	mode := pgserver.ModeService
 	if goruntime.GOOS == "windows" || strings.EqualFold(brand.Env("PG_MODE"), "process") {
 		mode = pgserver.ModeProcess
 	}
+	return pgserver.Config{
+		Root:     place.Root,
+		Service:  place.Service,
+		KeepACL:  place.InPlace,
+		BinDir:   brand.Env("PG_BIN"),
+		Mode:     mode,
+		Port:     postgresPort(),
+		Alive:    processAlive,
+		Log:      func(line string) { log.Println("postgres:", line) },
+		Progress: startup.progress,
+		Journal:  startup.recordRecovery,
+	}
+}
+
+func (app *App) ensureServer(ctx context.Context) (*pgserver.Server, error) {
+	appDir, dataDirOverride := app.dbAppDir, app.dbOverride
 	place := postgresPlace(ctx, appDir, dataDirOverride)
 	ensure := func(place clusterPlace) (*pgserver.Server, error) {
 		startup.mu.Lock()
 		startup.root = place.Root
 		startup.mu.Unlock()
-		return pgserver.Ensure(ctx, pgserver.Config{
-			Root:     place.Root,
-			Service:  place.Service,
-			KeepACL:  place.InPlace,
-			BinDir:   brand.Env("PG_BIN"),
-			Mode:     mode,
-			Port:     postgresPort(),
-			Alive:    processAlive,
-			Log:      func(line string) { log.Println("postgres:", line) },
-			Progress: startup.progress,
-			Journal:  startup.recordRecovery,
-		})
+		return pgserver.Ensure(ctx, clusterConfig(place))
 	}
 	server, err := ensure(place)
 	if err != nil && !errors.Is(err, pgserver.ErrNoBinaries) && place.Fallback != nil {
@@ -282,13 +287,14 @@ func (app *App) openDatabaseOnce(ctx context.Context) (*store.Store, error) {
 		noteUpdateStartFailed(err.Error())
 		return nil, err
 	}
-	if err := backupBeforeUpgrade(ctx, appDir, server.DSN(pgserver.Database)); err != nil {
+	if err := app.backupBeforeUpgrade(ctx, appDir, server.DSN(pgserver.Database)); err != nil {
 		return failed(err)
 	}
 	database, err := store.Open(server.DSN(pgserver.Database))
 	if err != nil {
 		return failed(fmt.Errorf("ouverture de la base PostgreSQL: %w", err))
 	}
+	app.attachConfigFiles(database) // backups carry the configuration files
 	if err := app.migrateLegacyDatabase(ctx, database, appDir); err != nil {
 		_ = database.Close()
 		return failed(err)

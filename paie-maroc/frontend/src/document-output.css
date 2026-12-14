@@ -49,3 +49,40 @@
 .hrdocs .hrdocs-preview header h2 small { font-weight: 400; color: var(--text-muted); font-size: var(--fs-xs); }
 .hrdocs .hrdocs-preview { max-height: calc(100vh - 96px); overflow: auto; background: var(--surface-muted, var(--surface)); }
 .hrdocs .hrdocs-preview header { position: sticky; top: calc(-1 * var(--space-4, 16px)); z-index: 1; background: inherit; padding: 4px 0; flex-wrap: wrap; }
+
+/* Entry point in Paramètres société. */
+.letterhead-designer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-muted);
+}
+.letterhead-designer p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm, 12px);
+}
+.letterhead-designer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.letterhead-designer .status {
+  font-size: var(--fs-2xs, 11px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+.letterhead-designer .status.on {
+  color: var(--success-fg);
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}

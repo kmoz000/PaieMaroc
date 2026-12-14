@@ -13,10 +13,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
-const (
-	RulesVersion = "MA-2026.2"
-	cnssCap      = int64(600_000)
-)
+const RulesVersion = "MA-2026.2"
 
 var (
 	digitsOnly      = regexp.MustCompile(`^[0-9]+$`)
@@ -55,6 +52,28 @@ type Employee struct {
 	CIMRNumber      string `json:"cimrNumber,omitempty"`
 	CIMRRateBP      int    `json:"cimrRateBp,omitempty"`
 	RestDay         string `json:"restDay,omitempty"`
+
+	// City (ville), Category (catégorie/qualification) and CostCenter
+	// (centre de coût / agence) are free text with suggestions.
+	City       string `json:"city,omitempty"`
+	Category   string `json:"category,omitempty"`
+	CostCenter string `json:"costCenter,omitempty"`
+	// Nationality is free text; empty means Moroccan (records saved before
+	// the field existed). IDDocType is "" or "cin" for the CIN, "passport" or
+	// "residence" (carte de séjour) for a foreign worker, with IDDocNumber
+	// and IDDocExpiry (AAAA-MM-JJ). The CIN is required for Moroccans only.
+	Nationality string `json:"nationality,omitempty"`
+	IDDocType   string `json:"idDocType,omitempty"`
+	IDDocNumber string `json:"idDocNumber,omitempty"`
+	IDDocExpiry string `json:"idDocExpiry,omitempty"`
+	// ExitDate (AAAA-MM-JJ) and ExitReason (one of ExitReasons): the
+	// employee is paid in the exit month and left out of later months.
+	ExitDate   string `json:"exitDate,omitempty"`
+	ExitReason string `json:"exitReason,omitempty"`
+	// PersonUID is a stable identity of the person (random, set by the
+	// server at creation, never edited): the relay refuses an incoming record
+	// whose matricule belongs to a different person here.
+	PersonUID string `json:"personUid,omitempty"`
 
 	// Period (AAAA-MM) anchors seniority and year-dependent tax rules.
 	Period string `json:"period,omitempty"`
@@ -145,8 +164,15 @@ func Validate(employee Employee) []ValidationIssue {
 	}
 
 	cin := strings.ToUpper(strings.ReplaceAll(employee.CIN, " ", ""))
-	if !validCIN.MatchString(cin) {
+	// The CIN is mandatory for Moroccans only: a foreign worker is identified
+	// by a passport or a carte de séjour (checked at save, ValidateForSave).
+	if !validCIN.MatchString(cin) && (cin != "" || employee.IsMoroccan()) {
 		add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.")
+	}
+	if exit := strings.TrimSpace(employee.ExitDate); exit != "" {
+		if _, err := time.Parse("2006-01-02", exit); err != nil {
+			add("exitDate", "La date de sortie doit être au format AAAA-MM-JJ.")
+		}
 	}
 
 	cnss := compactDigits(employee.CNSS)
@@ -158,11 +184,11 @@ func Validate(employee Employee) []ValidationIssue {
 	if len(rib) != 24 || !digitsOnly.MatchString(rib) {
 		add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.")
 	}
-	if employee.DaysWorked < 0 || employee.DaysWorked > 30 {
+	if employee.DaysWorked < 0 || employee.DaysWorked > MaxDaysWorked {
 		add("daysWorked", "Le nombre de jours doit être compris entre 0 et 30.")
 	}
 	// The IR relief is capped at 6 dependants (CGI art. 74) but a household may have more.
-	if employee.Dependants < 0 || employee.Dependants > 20 {
+	if employee.Dependants < 0 || employee.Dependants > MaxDependants {
 		add("dependants", "Le nombre de personnes à charge doit être compris entre 0 et 20 (réduction d'IR plafonnée à 6).")
 	}
 	if employee.Itemized() {
@@ -191,7 +217,7 @@ func Validate(employee Employee) []ValidationIssue {
 			add("birthDate", "La date de naissance doit être au format AAAA-MM-JJ.")
 		}
 	}
-	if employee.CIMRRateBP < 0 || employee.CIMRRateBP > 1200 {
+	if employee.CIMRRateBP < 0 || employee.CIMRRateBP > MaxCIMRRateBP {
 		add("cimrRateBp", "Le taux CIMR doit être compris entre 0% et 12%.")
 	}
 
@@ -223,7 +249,7 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	if birthErr == nil && birth.Year() < 1900 {
 		add("birthDate", "Date de naissance invraisemblable.")
 	}
-	if hireErr == nil && birthErr == nil && hire.Before(birth.AddDate(15, 0, 0)) {
+	if hireErr == nil && birthErr == nil && hire.Before(birth.AddDate(mavalid.MinWorkingAge, 0, 0)) {
 		add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).")
 	}
 	if hireErr == nil && len(employee.Period) == 7 {
@@ -271,6 +297,7 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	if employee.ChildrenCount < 0 || employee.ChildrenCount > 20 {
 		add("childrenCount", "Le nombre d'enfants doit être compris entre 0 et 20.")
 	}
+	validateIdentityForSave(employee, add)
 	return issues
 }
 
@@ -333,16 +360,16 @@ func calculate(employee Employee) (Result, error) {
 		return Result{}, errors.New("le salaire brut calculé doit être supérieur à zéro")
 	}
 	taxableGross := gross - comp.Exempt
-	cnssBase := min(taxableGross, cnssCap)
-	employeeCNSS := percentage(cnssBase, 448)
-	employeeAMO := percentage(taxableGross, 226)
+	cnssBase := min(taxableGross, CNSSMonthlyCeilingCentimes)
+	employeeCNSS := percentage(cnssBase, EmployeeCNSSRateBP)
+	employeeAMO := percentage(taxableGross, EmployeeAMORateBP)
 	employeeCIMR := int64(0)
 	employerCIMR := int64(0)
 	if employee.CIMRRateBP > 0 {
 		employeeCIMR = percentage(taxableGross, int64(employee.CIMRRateBP))
 		// Standard Moroccan CIMR employer share is 1.3x employee share (e.g., 3% / 3.9% or 6% / 7.8%).
 		// Employer share = 1.3 × employee rate, without truncating the rate (3.75% → 4.875%).
-		employerCIMR = roundDiv(taxableGross*int64(employee.CIMRRateBP)*13, 100_000)
+		employerCIMR = roundDiv(taxableGross*int64(employee.CIMRRateBP)*CIMREmployerFactorTenths, 100_000)
 	}
 	mutuelleEmployee := employee.MutuelleEmployeeCentimes
 	mutuelleEmployer := employee.MutuelleEmployerCentimes
@@ -350,15 +377,15 @@ func calculate(employee Employee) (Result, error) {
 	netTaxable := max(int64(0), taxableGross-employeeCNSS-employeeAMO-employeeCIMR-mutuelleEmployee-professionalExpense)
 	incomeTaxAnnual := annualIncomeTax(netTaxable*12, refDate.Year())
 	// CGI art. 74: per-dependant reduction (year-dependent), capped at 6 dependants.
-	familyReliefAnnual := int64(min(employee.Dependants, 6)) * familyReliefPerDependantAnnual(refDate.Year())
+	familyReliefAnnual := int64(min(employee.Dependants, MaxFamilyReliefDependants)) * familyReliefPerDependantAnnual(refDate.Year())
 	incomeTax := max(int64(0), roundDiv(incomeTaxAnnual-familyReliefAnnual, 12))
 	familyRelief := roundDiv(incomeTaxAnnual, 12) - incomeTax
 
-	employerCNSS := percentage(cnssBase, 898)
+	employerCNSS := percentage(cnssBase, EmployerCNSSRateBP)
 	// Employer AMO combines the 2.26% share and 1.85% employer-only increase.
-	employerAMO := percentage(taxableGross, 411)
-	familyAllowance := percentage(taxableGross, 640)
-	trainingTax := percentage(taxableGross, 160)
+	employerAMO := percentage(taxableGross, EmployerAMORateBP)
+	familyAllowance := percentage(taxableGross, FamilyAllowanceRateBP)
+	trainingTax := percentage(taxableGross, TrainingTaxRateBP)
 	employerCharges := employerCNSS + employerAMO + employerCIMR + mutuelleEmployer + familyAllowance + trainingTax
 	netPay := gross - employeeCNSS - employeeAMO - employeeCIMR - mutuelleEmployee - incomeTax -
 		employee.AdvanceCentimes - comp.OtherDeductions
@@ -461,50 +488,24 @@ func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 }
 
 func annualIncomeTax(taxableAnnual int64, year int) int64 {
-	if year <= 2024 {
-		// Barème in force from 2010 to 2024 (before LF 2025).
-		switch {
-		case taxableAnnual <= 3_000_000:
-			return 0
-		case taxableAnnual <= 5_000_000:
-			return percentage(taxableAnnual, 1_000) - 300_000
-		case taxableAnnual <= 6_000_000:
-			return percentage(taxableAnnual, 2_000) - 800_000
-		case taxableAnnual <= 8_000_000:
-			return percentage(taxableAnnual, 3_000) - 1_400_000
-		case taxableAnnual <= 18_000_000:
-			return percentage(taxableAnnual, 3_400) - 1_720_000
-		default:
-			return percentage(taxableAnnual, 3_800) - 2_440_000
+	brackets := IncomeTaxBrackets(year)
+	for _, bracket := range brackets {
+		if bracket.UpToAnnualCentimes == 0 || taxableAnnual <= bracket.UpToAnnualCentimes {
+			return percentage(taxableAnnual, bracket.RateBP) - bracket.DeductionAnnualCentimes
 		}
 	}
-	switch {
-	case taxableAnnual <= 4_000_000:
-		return 0
-	case taxableAnnual <= 6_000_000:
-		return percentage(taxableAnnual, 1_000) - 400_000
-	case taxableAnnual <= 8_000_000:
-		return percentage(taxableAnnual, 2_000) - 1_000_000
-	case taxableAnnual <= 10_000_000:
-		return percentage(taxableAnnual, 3_000) - 1_800_000
-	case taxableAnnual <= 18_000_000:
-		return percentage(taxableAnnual, 3_400) - 2_200_000
-	default:
-		return percentage(taxableAnnual, 3_700) - 2_740_000
-	}
+	last := brackets[len(brackets)-1]
+	return percentage(taxableAnnual, last.RateBP) - last.DeductionAnnualCentimes
 }
 
 func monthlyProfessionalExpense(taxableGross int64, year int) int64 {
 	annualGross := taxableGross * 12
-	if year <= 2022 {
-		// Before LF 2023: 20 % capped at 30 000 MAD a year.
-		return roundDiv(min(percentage(annualGross, 2_000), 3_000_000), 12)
+	rule := ProfessionalExpense(year)
+	rateBasisPoints := rule.RateBP
+	if rule.HasHighIncomeThreshold && annualGross > rule.HighIncomeThresholdAnnual {
+		rateBasisPoints = rule.HighIncomeRateBP
 	}
-	rateBasisPoints := int64(3_500)
-	if annualGross > 7_800_000 {
-		rateBasisPoints = 2_500
-	}
-	annualExpense := min(percentage(annualGross, rateBasisPoints), 3_500_000)
+	annualExpense := min(percentage(annualGross, rateBasisPoints), rule.CapAnnualCentimes)
 	return roundDiv(annualExpense, 12)
 }
 
@@ -563,20 +564,13 @@ func isLeapYear(year int) bool {
 
 // SeniorityRateBasisPoints returns the Moroccan Code du travail Art. 350 seniority bonus rate in basis points.
 func SeniorityRateBasisPoints(years int) int {
-	switch {
-	case years >= 25:
-		return 2500
-	case years >= 20:
-		return 2000
-	case years >= 12:
-		return 1500
-	case years >= 5:
-		return 1000
-	case years >= 2:
-		return 500
-	default:
-		return 0
+	rate := 0
+	for _, tier := range SeniorityTiers {
+		if years >= tier.MinYears {
+			rate = tier.RateBP
+		}
 	}
+	return rate
 }
 
 // AnnualLeaveEntitlementDays returns the Moroccan Code du travail Art. 231-232 annual paid leave days
@@ -585,12 +579,8 @@ func AnnualLeaveEntitlementDays(years int) float64 {
 	if years < 0 {
 		years = 0
 	}
-	bonus := float64(years/5) * 1.5
-	total := 18.0 + bonus
-	if total > 30.0 {
-		return 30.0
-	}
-	return total
+	bonus := float64(years/LeaveSeniorityBonusYears) * LeaveSeniorityBonusDays
+	return min(LeaveBaseDaysPerYear+bonus, LeaveMaxDaysPerYear)
 }
 
 func compactDigits(value string) string {

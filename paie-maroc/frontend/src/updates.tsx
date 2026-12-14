@@ -4,6 +4,8 @@ import {
   SetSilentUpdates,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
+import { t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 export const THIRD_PARTY_LICENSES_URL = "https://paie.radex.ma/licences-tiers";
 
@@ -45,8 +47,7 @@ export const isManagedByWindows = (status: UpdateStatus) => status.mode === "man
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
-const errorText = (reason: unknown) =>
-  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+const errorText = (reason: unknown) => (reason ? translateError(reason) : t("common.operationFailed"));
 
 const megabytes = (bytes?: number) =>
   bytes ? `${(bytes / 1_000_000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : "";
@@ -60,24 +61,24 @@ export function describeUpdate(status: UpdateStatus): string {
       return "Recherche d’une nouvelle version en cours…";
     case "downloading": {
       const size = status.total ? ` (${megabytes(status.downloaded)} sur ${megabytes(status.total)})` : "";
-      return `Téléchargement de la version ${status.availableVersion} : ${status.progress ?? 0} %${size}…`;
+      return t("upd.telechargementDeLaVersion", { availableVersion: status.availableVersion, progress: status.progress ?? 0, size });
     }
     case "ready": {
       const base = status.silentUpdates
-        ? `Version ${status.availableVersion} prête : elle sera installée automatiquement au prochain démarrage.`
-        : `Version ${status.availableVersion} prête au redémarrage : elle sera installée au prochain redémarrage.`;
+        ? t("upd.versionPreteElleSeraInstallee", { availableVersion: status.availableVersion })
+        : t("upd.versionPreteAuRedemarrageElle", { availableVersion: status.availableVersion });
       return status.applyError
-        ? `${base} Le dernier essai d’installation a échoué (${status.applyError}) ; nouvel essai au prochain démarrage.`
+        ? t("upd.leDernierEssaiDinstallationA", { base, applyError: status.applyError })
         : base;
     }
     case "available":
-      return `Nouvelle version ${status.availableVersion} disponible. ${status.reason || "Installez-la depuis la page de téléchargement."}`;
+      return t("upd.nouvelleVersionDisponible", { availableVersion: status.availableVersion, reason: status.reason || t("upd.installezLaDepuisLaPage") });
     case "uptodate":
       return "Radex Paie & RH est à jour.";
     case "stale":
       return "Mises à jour non vérifiables : les informations du serveur de mises à jour sont périmées. Réessayez plus tard.";
     case "error":
-      return `Échec de la recherche : ${status.error || "erreur inconnue"}.`;
+      return t("upd.echecDeLaRecherche", { error: status.error || t("upd.erreurInconnue") });
     default:
       return "Aucune recherche effectuée depuis le démarrage : la première a lieu quelques secondes après l’ouverture.";
   }
@@ -90,7 +91,7 @@ const journalDate = (value: string) => {
 
 /** « Journal des mises à jour »: the last 20 events, for support. */
 export function UpdateJournalView({ entries }: { entries: UpdateJournalEntry[] }) {
-  if (entries.length === 0) return <p className="muted">Aucun événement enregistré.</p>;
+  if (entries.length === 0) return <p className="muted">{t("upd.aucunEvenementEnregistre")}</p>;
   return (
     <ol className="update-journal">
       {entries.map((entry, index) => (
@@ -118,7 +119,7 @@ function UpdateJournal({ refreshKey }: { refreshKey: string }) {
   }, [open, refreshKey]);
   return (
     <details className="update-journal-box" onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
-      <summary>Journal des mises à jour</summary>
+      <summary>{t("upd.journalDesMisesAJour")}</summary>
       <UpdateJournalView entries={entries} />
     </details>
   );
@@ -170,12 +171,12 @@ export function UpdateBannerView({
           {status.rollbackReason && <small>Cause : {status.rollbackReason}.</small>}
           <small>
             {status.backupPath
-              ? `Sauvegarde des données d’avant la mise à jour : ${status.backupPath}`
-              : "Vos données n’ont pas été modifiées par la mise à jour."}
+              ? t("upd.sauvegardeDesDonneesDavantLa", { backupPath: status.backupPath })
+              : t("upd.vosDonneesNontPasEte")}
           </small>
         </div>
         <div className="update-banner-actions">
-          <button type="button" className="button secondary" onClick={onLater}>Fermer</button>
+          <button type="button" className="button secondary" onClick={onLater}>{t("common.close")}</button>
         </div>
       </div>
     );
@@ -185,12 +186,12 @@ export function UpdateBannerView({
   return (
     <div className="banner update-banner" role="status">
       <div>
-        <strong>Mise à jour prête — redémarrer</strong>
-        <small>{error || `Radex Paie & RH ${status.availableVersion} est téléchargée et vérifiée. Enregistrez votre travail avant de redémarrer.`}</small>
+        <strong>{t("upd.miseAJourPreteRedemarrer")}</strong>
+        <small>{error || t("upd.radexPaieRhEstTelechargee", { availableVersion: status.availableVersion })}</small>
       </div>
       <div className="update-banner-actions">
-        <button type="button" className="button secondary" onClick={onLater} disabled={busy}>Plus tard</button>
-        <button type="button" className="button primary" onClick={onRestart} disabled={busy}>Redémarrer maintenant</button>
+        <button type="button" className="button secondary" onClick={onLater} disabled={busy}>{t("upd.plusTard")}</button>
+        <button type="button" className="button primary" onClick={onRestart} disabled={busy}>{t("upd.redemarrerMaintenant")}</button>
       </div>
     </div>
   );
@@ -204,12 +205,12 @@ export function UpgradeBackupNoticeView({ notice, onClose }: { notice: UpgradeBa
       <div>
         <strong>
           Radex Paie & RH {notice.version} : les données ont été sauvegardées avant leur première ouverture
-          {notice.fromVersion ? ` (version précédente ${notice.fromVersion})` : ""}.
+          {notice.fromVersion ? t("upd.versionPrecedente", { fromVersion: notice.fromVersion }) : ""}.
         </strong>
         <small>Sauvegarde : {notice.path}</small>
       </div>
       <div className="update-banner-actions">
-        <button type="button" className="button secondary" onClick={onClose}>Fermer</button>
+        <button type="button" className="button secondary" onClick={onClose}>{t("common.close")}</button>
       </div>
     </div>
   );
@@ -322,7 +323,7 @@ export function UpdatesPanelView({
     <section className="panel settings-section" aria-labelledby="updates-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="updates-title">Mises à jour</h3>
+          <h3 id="updates-title">{t("upd.misesAJour")}</h3>
           <p>
             Version installée : <strong>{status?.currentVersion ?? "—"}</strong>
             {!managed && <> · Dernière recherche : {formatCheckDate(status?.lastCheck)}</>}
@@ -331,44 +332,44 @@ export function UpdatesPanelView({
             <small>
               © 2026 Radex. Tous droits réservés. ·{" "}
               <a href={THIRD_PARTY_LICENSES_URL} onClick={(event) => { event.preventDefault(); BrowserOpenURL(THIRD_PARTY_LICENSES_URL); }}>
-                Licences tierces
+                {t("upd.licencesTierces")}
               </a>
             </small>
           </p>
         </div>
       </header>
-      <p className="settings-message" role="status">{status ? describeUpdate(status) : "Disponible dans l’application bureau."}</p>
+      <p className="settings-message" role="status">{status ? describeUpdate(status) : t("upd.disponibleDansLapplicationBureau")}</p>
       {status?.notes && (status.state === "ready" || status.state === "available" || status.state === "downloading") && (
         <p className="update-notes">{status.notes}</p>
       )}
       <div className="settings-actions">
         {status?.state === "ready" && (
           <button type="button" className="button primary" disabled={busy} onClick={onRestart}>
-            Redémarrer maintenant
+            {t("upd.redemarrerMaintenant")}
           </button>
         )}
         {!managed && (
           // Only the local call disables the button: a background state
           // (checking, downloading) never leaves it stuck.
           <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
-            Rechercher maintenant
+            {t("upd.rechercherMaintenant")}
           </button>
         )}
       </div>
       {status?.state === "downloading" && (
-        <progress className="update-progress" max={100} value={status.progress ?? 0} aria-label="Téléchargement de la mise à jour" />
+        <progress className="update-progress" max={100} value={status.progress ?? 0} aria-label={t("upd.telechargementDeLaMiseA")} />
       )}
       {status && !managed && (
         <>
           <label className="pm-check">
             <input type="checkbox" checked={Boolean(status.silentUpdates)} disabled={busy || Boolean(status.silentUpdatesPolicy)}
               onChange={(event) => onSilent(event.target.checked)} />
-            Installer les mises à jour automatiquement
+            {t("upd.installerLesMisesAJour")}
           </label>
           <p className="settings-message">
             {status.silentUpdatesPolicy
-              ? `Réglage imposé par votre service informatique (${status.silentUpdatesPolicy}).`
-              : "Une mise à jour téléchargée et vérifiée est installée au prochain démarrage, sans demande ; la version précédente reste restaurable automatiquement."}
+              ? t("upd.reglageImposeParVotreService", { silentUpdatesPolicy: status.silentUpdatesPolicy })
+              : t("upd.uneMiseAJourTelechargee")}
           </p>
         </>
       )}

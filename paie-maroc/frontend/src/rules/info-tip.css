@@ -1,0 +1,88 @@
+/* « ? » info tooltips (legal rules and help). Logical properties only (RTL). */
+.info-tip {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-start: var(--space-1, 4px);
+}
+.info-tip-button {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: var(--fs-xs, 11px);
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  padding: 0;
+  flex: none;
+}
+.info-tip-button:hover,
+.info-tip-button[aria-expanded="true"] {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+.info-tip-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.info-tip-bubble {
+  position: fixed;
+  z-index: 1000;
+  inline-size: min(360px, calc(100vw - 16px));
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  background: var(--surface);
+  color: var(--text-body);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-sm, 13px);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  line-height: var(--lh-base, 1.45);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.info-tip-title { color: var(--text-strong); }
+.info-tip-line { display: block; color: var(--text-secondary); }
+.info-tip-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px);
+  align-items: baseline;
+  padding-block-start: var(--space-2, 8px);
+  border-block-start: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--fs-xs, 11px);
+}
+.info-tip-badge {
+  padding-inline: 6px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.info-tip-badge.app {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+.info-tip-footer { color: var(--text-muted); font-size: var(--fs-xs, 11px); }
+@media print {
+  .info-tip,
+  .info-tip-bubble { display: none !important; }
+}
+.control-label-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.control-label-main > label { cursor: pointer; }
+/* First-run wizard fields: the tip sits at the end of the label row. */
+.rx-field { position: relative; }
+.rx-field > .legal-tip { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; }

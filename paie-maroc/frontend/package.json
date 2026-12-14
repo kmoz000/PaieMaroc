@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint:i18n": "node scripts/check-i18n.mjs --max=360",
+    "check:i18n-screens": "node scripts/i18n-screenshots.mjs"
   },
   "dependencies": {
     "@tiptap/core": "^3.35.2",

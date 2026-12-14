@@ -175,6 +175,14 @@ func backupBeforeUpgrade(ctx context.Context, appDir, dsn string) error {
 	return versionUpgradeBackup(ctx, appDir, version, dsn, store.BackupBeforeUpgrade, time.Now)
 }
 
+// backupBeforeUpgrade also saves the configuration files (app_config_files.go).
+func (app *App) backupBeforeUpgrade(ctx context.Context, appDir, dsn string) error {
+	withConfig := func(ctx context.Context, dsn, path string) (bool, error) {
+		return store.BackupBeforeUpgradeWithConfig(ctx, dsn, path, app.collectConfigFiles)
+	}
+	return versionUpgradeBackup(ctx, appDir, version, dsn, withConfig, time.Now)
+}
+
 // upgradeMarkerName records the last application version that opened the
 // database, in <data dir>/updates.
 const (

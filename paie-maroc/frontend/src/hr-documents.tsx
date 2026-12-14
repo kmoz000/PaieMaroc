@@ -13,8 +13,10 @@ import type { PDFFile, PrinterState } from "./document-output";
 import type { Employee } from "./employee-validation";
 import { DateField } from "./date-picker";
 import { Input, Select } from "./form-controls";
+import { Combobox } from "./combobox";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
-import { HelpTip } from "./guide/help-tip";
+import { LegalTip } from "./rules/legal-tip";
+import { t } from "./i18n";
 
 // ---------- Pure helpers ----------
 
@@ -152,9 +154,12 @@ type STCResult = {
 export default function HRDocumentsPage({
   employees,
   notify,
+  stcPrefill,
 }: {
   employees: Employee[];
   notify: (message: string) => void;
+  /** « Préparer le STC » of a leaver (Préparer la paie): opens the solde de tout compte for them. */
+  stcPrefill?: { employeeId: string; nonce: number } | null;
 }) {
   const [form, setForm] = useState<HRForm>({
     kind: "attestation_travail",
@@ -202,6 +207,19 @@ export default function HRDocumentsPage({
   const kind = documentKinds.find((k) => k.value === form.kind)!;
   const isSTC = form.kind === "solde_tout_compte";
 
+  // A leaver opened from « Préparer la paie »: solde de tout compte for them.
+  useEffect(() => {
+    if (stcPrefill?.employeeId) setForm((f) => ({ ...f, kind: "solde_tout_compte", employeeId: stcPrefill.employeeId }));
+  }, [stcPrefill?.employeeId, stcPrefill?.nonce]);
+  // The exit date and reason of the fiche prefill the STC (still editable).
+  useEffect(() => {
+    if (!isSTC || !employee?.exitDate) return;
+    setForm((f) => {
+      if (f.employeeId !== employee.id || f.exitDate) return f;
+      const reason = stcReasons.some((r) => r.value === employee.exitReason) ? (employee.exitReason as STCReason) : f.stc.reason;
+      return { ...f, exitDate: employee.exitDate ?? "", stc: { ...f.stc, reason } };
+    });
+  }, [isSTC, employee?.id, employee?.exitDate, employee?.exitReason]);
   const update = <K extends keyof HRForm>(key: K, value: HRForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const updateSTC = (key: keyof STCForm, value: string) => setForm((f) => ({ ...f, stc: { ...f.stc, [key]: value } }));
 
@@ -245,18 +263,18 @@ export default function HRDocumentsPage({
 
   async function generate() {
     if (Object.keys(errors).length) {
-      notify(Object.values(errors)[0] ?? "Formulaire incomplet");
+      notify(Object.values(errors)[0] ?? t("hr.formulaireIncomplet"));
       return;
     }
     if (!isNative()) {
-      notify("La génération des documents RH nécessite l’application de bureau.");
+      notify(t("hr.laGenerationDesDocumentsRh"));
       return;
     }
     setBusy(true);
     try {
       const result = (await RenderHRDocumentPDF(toHRDocumentInput(form) as never)) as PDFFile;
       setDoc(result);
-      notify(`${result.title} généré`);
+      notify(t("hr.genere", { title: result.title }));
     } catch (error) {
       notify(friendly(error));
     } finally {
@@ -268,7 +286,7 @@ export default function HRDocumentsPage({
     setWorking("Enregistrement…");
     try {
       const saved = await SaveHRDocumentPDF(toHRDocumentInput(form) as never);
-      notify(`PDF enregistré : ${saved.path}`);
+      notify(t("ef.pdfSaved", { path: saved.path }));
     } catch (error) {
       if (!isCancelled(error)) notify(friendly(error));
     } finally {
@@ -283,7 +301,7 @@ export default function HRDocumentsPage({
       const input = toHRDocumentInput(form);
       const options = await printOptionsFor(printer, copies, async () => doc ?? ((await RenderHRDocumentPDF(input as never)) as PDFFile));
       await PrintHRDocument(input as never, options as never);
-      notify(`Document envoyé à ${printer} (${copies} exemplaire${copies > 1 ? "s" : ""}).`);
+      notify(t("doc.sentToPrinter", { printer, count: copies }));
     } catch (error) {
       notify(friendly(error));
     } finally {
@@ -297,16 +315,16 @@ export default function HRDocumentsPage({
     <div className="hrdocs">
       <div className="page-title pm-solo-title">
         <div>
-          <span className="eyebrow">DOCUMENTS · RESSOURCES HUMAINES</span>
-          <h1>Documents RH</h1>
-          <p>Attestations, certificat de travail et solde de tout compte prêts à imprimer au format A4.</p>
+          <span className="eyebrow">{t("hr.documentsRessourcesHumaines")}</span>
+          <h1>{t("nav.hrdocs")}</h1>
+          <p>{t("hr.attestationsCertificatDeTravailEt")}</p>
         </div>
       </div>
 
       <div className="hrdocs-layout">
         <section className="panel hrdocs-form">
-          <h2>Document</h2>
-          <div className="hrdocs-kinds" role="radiogroup" aria-label="Type de document">
+          <h2>{t("hr.document")}</h2>
+          <div className="hrdocs-kinds" role="radiogroup" aria-label={t("hr.typeDeDocument")}>
             {documentKinds.map((k) => (
               <button
                 key={k.value}
@@ -324,9 +342,9 @@ export default function HRDocumentsPage({
             ))}
           </div>
 
-          <Input label="Rechercher un collaborateur" hint="nom, matricule, CIN, CNSS" value={query} set={setQuery} />
+          <Input label={t("hr.rechercherUnCollaborateur")} hint={t("hr.nomMatriculeCinCnss")} value={query} set={setQuery} />
           <Select label={`Collaborateur (${matches.length})`} value={form.employeeId} set={(v) => { update("employeeId", v); setDoc(null); }}>
-            <option value="">Choisir…</option>
+            <option value="">{t("hr.choisir")}</option>
             {matches.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.lastName} {e.firstName} · {e.id}
@@ -336,7 +354,7 @@ export default function HRDocumentsPage({
           {errors.employeeId && form.employeeId === "" && <small className="field-hint">{errors.employeeId}</small>}
           {employee && (
             <p className="hrdocs-employee">
-              Embauche : <b>{employee.hireDate || "non renseignée"}</b> · Brut : <b>{formatMAD(employee.grossCentimes)}</b>
+              Embauche : <b>{employee.hireDate || t("hr.nonRenseignee")}</b> {t("hr.brut")} <b>{formatMAD(employee.grossCentimes)}</b>
               {employee.contractType ? ` · ${employee.contractType}` : ""}
             </p>
           )}
@@ -344,26 +362,26 @@ export default function HRDocumentsPage({
           <div className="hrdocs-row">
             {/* The app's JJ/MM/AAAA picker, as on every other page (not the OS date control). */}
             <div>
-              <DateField label="Date d’émission" value={form.issueDate} set={(v) => update("issueDate", v)} />
+              <DateField label={t("hr.dateDemission")} value={form.issueDate} set={(v) => update("issueDate", v)} />
               {errors.issueDate && <small className="field-error">{errors.issueDate}</small>}
             </div>
             {kind.needsExit && (
               <div>
-                <DateField label="Date de sortie" value={form.exitDate} set={(v) => update("exitDate", v)} required={false} />
+                <DateField label={t("hr.dateDeSortie")} value={form.exitDate} set={(v) => update("exitDate", v)} required={false} />
                 {form.exitDate && errors.exitDate && <small className="field-error">{errors.exitDate}</small>}
               </div>
             )}
           </div>
           <div className="hrdocs-row">
-            <Input label="Signataire" value={form.signatoryName} set={(v) => update("signatoryName", v)} placeholder="Nom et prénom" />
-            <Input label="Qualité" value={form.signatoryTitle} set={(v) => update("signatoryTitle", v)} />
+            <Combobox kind="signatoryName" label={t("hr.signataire")} value={form.signatoryName} set={(v) => update("signatoryName", v)} placeholder={t("hr.nomEtPrenom")} />
+            <Combobox kind="signatoryTitle" label={t("hr.qualite")} value={form.signatoryTitle} set={(v) => update("signatoryTitle", v)} />
           </div>
 
           {isSTC && (
             <fieldset className="hrdocs-stc">
-              <legend>Solde de tout compte</legend>
-              <HelpTip topic="stc" />
-              <Select label="Motif de départ" value={form.stc.reason} set={(v) => updateSTC("reason", v)}>
+              <legend>{t("doc.solde_tout_compte")}</legend>
+              <LegalTip rule="severance" />
+              <Select label={t("hr.motifDeDepart")} value={form.stc.reason} set={(v) => updateSTC("reason", v)}>
                 {stcReasons.map((r) => (
                   <option key={r.value} value={r.value}>
                     {r.label}
@@ -372,29 +390,29 @@ export default function HRDocumentsPage({
               </Select>
               <div className="hrdocs-row">
                 <Input
-                  label="Salaire mensuel de référence"
-                  hint={employee ? `vide ou 0 = salaire calculé (≈ ${formatMAD(employee.grossCentimes)})` : "vide ou 0 = salaire calculé"}
+                  label={t("hr.salaireMensuelDeReference")}
+                  hint={employee ? t("hr.videOu0SalaireCalcule", { grossCentimes: formatMAD(employee.grossCentimes) }) : t("hr.videOu0SalaireCalcule2")}
                   value={form.stc.monthlyGross}
                   set={(v) => updateSTC("monthlyGross", v)}
                   inputMode="decimal"
                   error={errors.monthlyGross}
                 />
-                <Input label="Jours travaillés le dernier mois" value={form.stc.daysWorkedLastMonth} set={(v) => updateSTC("daysWorkedLastMonth", v)} inputMode="decimal" error={errors.daysWorkedLastMonth} />
+                <Input label={t("hr.joursTravaillesLeDernierMois")} value={form.stc.daysWorkedLastMonth} set={(v) => updateSTC("daysWorkedLastMonth", v)} inputMode="decimal" error={errors.daysWorkedLastMonth} />
               </div>
               <div className="hrdocs-row">
                 <Input
-                  label="Jours de congé restants"
-                  hint={leaveAuto !== null ? `vide ou 0 = solde ${leaveAuto} j` : "vide ou 0 = solde calculé"}
+                  label={t("hr.joursDeCongeRestants")}
+                  hint={leaveAuto !== null ? t("hr.videOu0SoldeJ", { leaveAuto }) : t("hr.videOu0SoldeCalcule")}
                   value={form.stc.remainingLeaveDays}
                   set={(v) => updateSTC("remainingLeaveDays", v)}
                   inputMode="decimal"
                   error={errors.remainingLeaveDays}
                 />
-                <Input label="Jours de préavis payés" value={form.stc.noticeDaysPaid} set={(v) => updateSTC("noticeDaysPaid", v)} inputMode="decimal" error={errors.noticeDaysPaid} />
+                <Input label={t("hr.joursDePreavisPayes")} value={form.stc.noticeDaysPaid} set={(v) => updateSTC("noticeDaysPaid", v)} inputMode="decimal" error={errors.noticeDaysPaid} />
               </div>
               <div className="hrdocs-row">
-                <Input label="Autres sommes dues (MAD)" value={form.stc.other} set={(v) => updateSTC("other", v)} inputMode="decimal" error={errors.other} />
-                <Input label="Avances à déduire (MAD)" value={form.stc.advances} set={(v) => updateSTC("advances", v)} inputMode="decimal" error={errors.advances} />
+                <Input label={t("hr.autresSommesDuesMad")} value={form.stc.other} set={(v) => updateSTC("other", v)} inputMode="decimal" error={errors.other} />
+                <Input label={t("hr.avancesADeduireMad")} value={form.stc.advances} set={(v) => updateSTC("advances", v)} inputMode="decimal" error={errors.advances} />
               </div>
               <STCPreview result={preview} error={previewError} waiting={!form.exitDate || !employee} />
             </fieldset>
@@ -402,12 +420,12 @@ export default function HRDocumentsPage({
 
           <div className="hrdocs-actions">
             <button type="button" className="button primary" onClick={generate} disabled={busy || Object.keys(errors).length > 0}>
-              {busy ? "Génération…" : "Générer"}
+              {busy ? t("hr.generation") : t("hr.generer")}
             </button>
           </div>
         </section>
 
-        <section className="panel hrdocs-preview" aria-label="Aperçu du document">
+        <section className="panel hrdocs-preview" aria-label={t("hr.apercuDuDocument")}>
           {doc ? (
             <>
               <header>
@@ -419,7 +437,7 @@ export default function HRDocumentsPage({
                 </h2>
                 <div className="docout-actions">
                   <button type="button" className="button secondary" onClick={savePDF} disabled={Boolean(working)}>
-                    Enregistrer en PDF
+                    {t("hr.enregistrerEnPdf")}
                   </button>
                   <button type="button" className="button primary" onClick={() => setPrinting(true)} disabled={Boolean(working)}>
                     Imprimer…
@@ -430,7 +448,7 @@ export default function HRDocumentsPage({
               <PDFPages file={doc} label={doc.title} />
             </>
           ) : (
-            <p className="hrdocs-placeholder">Renseignez le formulaire puis cliquez sur « Générer » pour afficher l’aperçu A4.</p>
+            <p className="hrdocs-placeholder">{t("hr.renseignezLeFormulairePuisCliquez")}</p>
           )}
         </section>
       </div>
@@ -450,13 +468,13 @@ function STCPreview({ result, error, waiting }: { result: STCResult | null; erro
     ["Salaire du dernier mois", formatMAD(result.lastSalary)],
     ["Indemnité compensatrice de congés", formatMAD(result.leaveIndemnity)],
     ["Indemnité de préavis", formatMAD(result.noticeIndemnity)],
-    [`Indemnité de licenciement (${result.severanceHours} h)`, formatMAD(result.severanceIndemnity)],
+    [t("hr.indemniteDeLicenciementH", { severanceHours: result.severanceHours }), formatMAD(result.severanceIndemnity)],
     ["Autres sommes", formatMAD(result.other)],
     ["Avances déduites", `− ${formatMAD(result.advances)}`],
   ];
   return (
     <table className="hrdocs-stc-table" aria-live="polite">
-      <caption>Aperçu du solde de tout compte (brut)</caption>
+      <caption>{t("hr.apercuDuSoldeDeTout")}</caption>
       <tbody>
         {rows.map(([label, value]) => (
           <tr key={label}>
@@ -467,7 +485,7 @@ function STCPreview({ result, error, waiting }: { result: STCResult | null; erro
       </tbody>
       <tfoot>
         <tr>
-          <th scope="row">Total</th>
+          <th scope="row">{t("app.total")}</th>
           <td>{formatMAD(result.total)}</td>
         </tr>
       </tfoot>

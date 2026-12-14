@@ -73,6 +73,12 @@ func (app *App) RestoreDatabase(path string) (string, error) {
 	}
 	// The relay engine pauses so it reloads the restored sync cursor and
 	// re-applies the group's later changes.
+	if _, err := store.InspectBackup(app.ctx, path); err != nil {
+		return "", err
+	}
+	if err := app.snapshotBefore("restauration", "Avant restauration d'une sauvegarde"); err != nil {
+		return "", err
+	}
 	resume := app.pauseRelay()
 	safety, err := app.store.Restore(app.ctx, path)
 	resume()
@@ -80,5 +86,14 @@ func (app *App) RestoreDatabase(path string) (string, error) {
 		return safety, err
 	}
 	app.setSession(0) // the restored base has its own users
+	// Configuration files (signature templates, printer, time-clock network)
+	// come back with the database; a backup without them leaves them as is.
+	files, err := store.BackupConfigFiles(path)
+	if err == nil {
+		err = app.restoreConfigFiles(files)
+	}
+	if err != nil {
+		return safety, fmt.Errorf("base restaurée ; %w", err)
+	}
 	return safety, nil
 }

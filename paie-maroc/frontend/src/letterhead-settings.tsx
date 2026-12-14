@@ -1,11 +1,13 @@
 // En-tête des documents (logo, coordonnées, pied de page légal) — section of
 // Paramètres société. Stored apart from the company settings (GetLetterhead /
 // SaveLetterhead), included in backups.
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import type { ChangeEvent } from "react";
+import type { Frames } from "./template-editor/frames";
 import { Input, Select, Toggle } from "./form-controls";
 import { checkEmail, maLimits } from "./ma-validation";
 import "./document-output.css";
+import { t } from "./i18n";
 
 export type Letterhead = {
   logoPng: string;
@@ -19,7 +21,11 @@ export type Letterhead = {
   footerLine: string;
   hideFooter: boolean;
   onPayslips: boolean;
+  /** Designed header/footer (« En-tête et pied de page » editor); replaces the classic one when enabled. */
+  layout?: Frames | null;
 };
+
+const HeaderFooterEditor = lazy(() => import("./template-editor/header-footer-editor"));
 
 export const blankLetterhead: Letterhead = {
   logoPng: "",
@@ -55,7 +61,7 @@ export function footerLine(company: CompanyIdentity, letterhead: Letterhead): st
   return [
     company.name,
     letterhead.legalForm,
-    formattedCapital && `au capital de ${formattedCapital}`,
+    formattedCapital && t("lh.auCapitalDe", { formattedCapital }),
     company.rc && `RC ${company.rc}`,
     company.if && `IF ${company.if}`,
     company.ice && `ICE ${company.ice}`,
@@ -118,19 +124,20 @@ export function LetterheadSection({
   notify: (message: string) => void;
 }) {
   const [loadingLogo, setLoadingLogo] = useState(false);
+  const [designing, setDesigning] = useState(false);
   const field = <K extends keyof Letterhead>(key: K) => (next: Letterhead[K]) => set({ ...value, [key]: next });
 
   async function pickLogo(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    if (file.size > MAX_LOGO_BYTES) return notify("Logo trop volumineux (2 Mo maximum).");
-    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return notify("Format accepté : PNG, JPEG ou SVG.");
+    if (file.size > MAX_LOGO_BYTES) return notify(t("lh.logoTropVolumineux2Mo"));
+    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return notify(t("lh.formatAcceptePngJpegOu"));
     setLoadingLogo(true);
     try {
       const dataURL = file.type === "image/svg+xml" ? await svgToPNG(file) : await readDataURL(file);
       set({ ...value, logoPng: await normalizeLogo(dataURL) });
-      notify("Logo prêt · pensez à enregistrer");
+      notify(t("lh.logoPretPensezAEnregistrer"));
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
     } finally {
@@ -143,59 +150,87 @@ export function LetterheadSection({
   return (
     <section className="panel settings-section">
       <header>
-        <h2>En-tête des documents</h2>
-        <p>Logo, coordonnées et pied de page légal imprimés sur les attestations, certificats et reçus (et, en option, sur les bulletins).</p>
+        <h2>{t("lh.enTeteDesDocuments")}</h2>
+        <p>{t("lh.logoCoordonneesEtPiedDe")}</p>
       </header>
       <div className="settings-body letterhead-settings">
         <fieldset disabled={readOnly} className="settings-grid">
           <div className="letterhead-logo-field">
-            <span className="letterhead-label">Logo</span>
+            <span className="letterhead-label">{t("lh.logo")}</span>
             <div className="letterhead-logo-row">
               {value.logoPng ? (
                 <img className="letterhead-logo-thumb" alt="Logo de la société" src={`data:image/png;base64,${value.logoPng}`} />
               ) : (
-                <span className="letterhead-logo-empty">Aucun logo</span>
+                <span className="letterhead-logo-empty">{t("lh.aucunLogo")}</span>
               )}
               <label className="button secondary letterhead-upload">
-                {loadingLogo ? "Traitement…" : value.logoPng ? "Remplacer…" : "Choisir un logo…"}
-                <input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={pickLogo} hidden aria-label="Fichier du logo" />
+                {loadingLogo ? t("lh.traitement") : value.logoPng ? t("lh.remplacer") : t("lh.choisirUnLogo")}
+                <input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={pickLogo} hidden aria-label={t("lh.fichierDuLogo")} />
               </label>
               {value.logoPng && (
                 <button type="button" className="button secondary" onClick={() => set({ ...value, logoPng: "" })}>
-                  Retirer
+                  {t("lh.retirer")}
                 </button>
               )}
             </div>
-            <small className="field-hint">PNG, JPEG ou SVG · 2 Mo maximum · redimensionné à 600 px.</small>
+            <small className="field-hint">{t("lh.pngJpegOuSvg2")}</small>
           </div>
-          <Select label="Position du logo" value={value.logoPosition} set={field("logoPosition")}>
-            <option value="left">À gauche du nom</option>
-            <option value="center">Centré au-dessus du nom</option>
+          <Select label={t("lh.positionDuLogo")} value={value.logoPosition} set={field("logoPosition")}>
+            <option value="left">{t("lh.aGaucheDuNom")}</option>
+            <option value="center">{t("lh.centreAuDessusDuNom")}</option>
           </Select>
-          <Input label="Slogan / activité" value={value.tagline} set={field("tagline")} placeholder="ex. Hôtellerie & restauration" />
-          <Input label="Forme juridique" value={value.legalForm} set={field("legalForm")} placeholder="SARL, SA, SARL AU…" />
-          <Input label="Capital social" hint="en dirhams" value={value.capital} set={field("capital")} inputMode="numeric" />
-          <Input label="Téléphone" value={value.phone} set={field("phone")} maxLength={120} />
-          <Input label="E-mail" type="email" inputMode="email" value={value.email} set={field("email")} maxLength={maLimits.email} error={checkEmail(value.email).error || undefined} />
-          <Input label="Site web" value={value.website} set={field("website")} />
-          <Input label="Pied de page personnalisé" hint="vide = ligne légale automatique" value={value.footerLine} set={field("footerLine")} />
-          <Toggle label="Afficher le pied de page légal" checked={!value.hideFooter} set={(on) => set({ ...value, hideFooter: !on })} />
-          <Toggle label="En-tête sur les bulletins de paie" checked={value.onPayslips} set={field("onPayslips")} />
+          <Input label={t("lh.sloganActivite")} value={value.tagline} set={field("tagline")} placeholder={t("lh.exHotellerieRestauration")} />
+          <Input label={t("lh.formeJuridique")} value={value.legalForm} set={field("legalForm")} placeholder={t("lh.sarlSaSarlAu")} />
+          <Input label={t("lh.capitalSocial")} hint={t("lh.enDirhams")} value={value.capital} set={field("capital")} inputMode="numeric" />
+          <Input label={t("field.phone")} value={value.phone} set={field("phone")} maxLength={120} />
+          <Input label={t("field.email")} type="email" inputMode="email" value={value.email} set={field("email")} maxLength={maLimits.email} error={checkEmail(value.email).error || undefined} />
+          <Input label={t("lh.siteWeb")} value={value.website} set={field("website")} />
+          <Input label={t("lh.piedDePagePersonnalise")} hint="vide = ligne légale automatique" value={value.footerLine} set={field("footerLine")} />
+          <Toggle label={t("lh.afficherLePiedDePage")} checked={!value.hideFooter} set={(on) => set({ ...value, hideFooter: !on })} />
+          <Toggle label={t("lh.enTeteSurLesBulletins")} checked={value.onPayslips} set={field("onPayslips")} />
         </fieldset>
-        <figure className="letterhead-preview" aria-label="Aperçu de l’en-tête">
+        <figure className="letterhead-preview" aria-label={t("lh.apercuDeLenTete")}>
           <div className={`letterhead-sheet ${value.logoPosition === "center" ? "is-center" : ""}`}>
             {value.logoPng && <img alt="" src={`data:image/png;base64,${value.logoPng}`} />}
             <div>
-              <strong>{company.name || "Raison sociale"}</strong>
+              <strong>{company.name || t("wizard.companyName")}</strong>
               {value.tagline && <em>{value.tagline}</em>}
               <span>{[company.address, company.city].filter(Boolean).join(" — ")}</span>
               {contacts && <span>{contacts}</span>}
             </div>
           </div>
           {!value.hideFooter && <footer className="letterhead-sheet-foot">{footer}</footer>}
-          <figcaption>Aperçu (le PDF utilise Helvetica, 14 pt pour la raison sociale, 7,5 pt pour le pied de page).</figcaption>
+          <figcaption>{t("lh.apercuLePdfUtiliseHelvetica")}</figcaption>
         </figure>
       </div>
+      <div className="letterhead-designer">
+        <div>
+          <strong>{t("lh.enTeteEtPiedDe")}</strong>
+          <p>
+            {t("lh.editorNote")}
+          </p>
+        </div>
+        <div className="letterhead-designer-actions">
+          <span className={`status${value.layout?.enabled ? " on" : ""}`}>{value.layout?.enabled ? "Activé" : value.layout ? "Désactivé" : "Non configuré"}</span>
+          <button type="button" className="button secondary" disabled={readOnly} onClick={() => setDesigning(true)}>
+            {t("lh.ouvrirLediteur")}
+          </button>
+        </div>
+      </div>
+      {designing && (
+        <Suspense fallback={null}>
+          <HeaderFooterEditor
+            letterhead={value}
+            company={company}
+            legalLine={footerLine(company, value)}
+            close={() => setDesigning(false)}
+            saved={(next) => {
+              set(normalizeLetterhead(next));
+              notify(t("lh.enTeteEtPiedDe2"));
+            }}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

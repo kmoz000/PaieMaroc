@@ -32,6 +32,15 @@ type Letterhead struct {
 	FooterLine   string `json:"footerLine"` // empty = built from the company identifiers
 	HideFooter   bool   `json:"hideFooter"`
 	OnPayslips   bool   `json:"onPayslips"`
+	// Layout is the designed header/footer (frames.go). When enabled it
+	// replaces the classic header and footer on every generated PDF.
+	Layout *Frames `json:"layout,omitempty"`
+}
+
+// Sanitized returns the letterhead with its designed layout sanitized.
+func (l Letterhead) Sanitized() Letterhead {
+	l.Layout = SanitizeFrames(l.Layout)
+	return l
 }
 
 const (
@@ -56,6 +65,9 @@ func (l Letterhead) Validate() error {
 	if _, err := mavalid.Email(l.Email); err != nil {
 		return errors.New("adresse e-mail invalide")
 	}
+	if err := l.Layout.Validate(); err != nil {
+		return err
+	}
 	if l.LogoPNG != "" {
 		data, err := base64.StdEncoding.DecodeString(l.LogoPNG)
 		if err != nil {
@@ -75,11 +87,17 @@ func (l Letterhead) Validate() error {
 // scales it down to 600 px and re-encodes it as an 8-bit RGBA PNG, a form
 // every PDF reader and the PDF writer accept.
 func NormalizeLogo(data []byte) ([]byte, error) {
+	return normalizeImage(data, maxLogoPixels, maxImageBytes, maxLogoUploadBytes)
+}
+
+// normalizeImage scales an upload down to maxPixels (longest side) and
+// re-encodes it as an 8-bit RGBA PNG of at most maxOut bytes.
+func normalizeImage(data []byte, maxPixels, maxOut, maxUpload int) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, errors.New("fichier vide")
 	}
-	if len(data) > maxLogoUploadBytes {
-		return nil, errors.New("logo trop volumineux (2 Mo maximum)")
+	if len(data) > maxUpload {
+		return nil, fmt.Errorf("image trop volumineuse (%d Mo maximum)", maxUpload>>20)
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -98,8 +116,8 @@ func NormalizeLogo(data []byte) ([]byte, error) {
 		return nil, errors.New("logo vide")
 	}
 	scale := 1.0
-	if longest := max(width, height); longest > maxLogoPixels {
-		scale = float64(maxLogoPixels) / float64(longest)
+	if longest := max(width, height); longest > maxPixels {
+		scale = float64(maxPixels) / float64(longest)
 	}
 	target := image.NewNRGBA(image.Rect(0, 0, max(1, int(float64(width)*scale)), max(1, int(float64(height)*scale))))
 	if scale == 1 {
@@ -112,8 +130,8 @@ func NormalizeLogo(data []byte) ([]byte, error) {
 	if err := encoder.Encode(&out, target); err != nil {
 		return nil, err
 	}
-	if out.Len() > maxImageBytes {
-		return nil, errors.New("logo trop détaillé : utilisez une image plus simple")
+	if out.Len() > maxOut {
+		return nil, errors.New("image trop détaillée : utilisez une image plus simple ou plus petite")
 	}
 	return out.Bytes(), nil
 }

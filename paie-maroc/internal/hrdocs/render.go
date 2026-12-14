@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"strings"
 	"time"
 )
@@ -178,7 +179,7 @@ func prepare(request Request) (*prepared, error) {
 	l := request.Letterhead
 	for key, value := range map[string]string{
 		"civilite": civility(e.Gender), "salarie.nom": strings.ToUpper(e.LastName), "salarie.prenom": e.FirstName,
-		"salarie.matricule": orDots(e.ID), "salarie.cin": orDots(e.CIN), "salarie.cnss": orDots(e.CNSS), "salarie.poste": poste,
+		"salarie.matricule": orDots(e.ID), "salarie.cin": orDots(e.IdentityDocument()), "salarie.cnss": orDots(e.CNSS), "salarie.poste": poste,
 		"salarie.departement": orDots(e.Department), "salarie.contrat": orDots(e.ContractType), "salarie.adresse": orDots(e.Address),
 		"salarie.date_naissance": orDots(frDate(e.BirthDate)), "date_embauche": orDots(frDate(e.HireDate)),
 		"date_sortie": orDots(frDate(request.ExitDate)), "salaire_brut": mad(request.MonthlyGross), "salaire_net": mad(request.MonthlyNet),
@@ -277,12 +278,27 @@ func Render(request Request) (Document, error) {
 		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}.letterhead{border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:3mm}` +
 		`.letterhead strong{font-size:14pt}.letterhead small,.foot{display:block;font-size:8pt;color:#55607a}.foot{margin-top:10mm;text-align:center;border-top:.2mm solid #c9cfdb;padding-top:2mm}` +
 		`</style></head><body>`)
+	letterhead := p.request.Letterhead.Sanitized()
+	if frames := letterhead.Layout; frames.Active() {
+		if !p.page.HideHeader {
+			band := frames.headerFor(1)
+			spacer := math.Max(p.page.MarginTop, band.HeightMM+2) - band.HeightMM
+			page.WriteString(fmt.Sprintf(`<div style="margin-top:-%smm;margin-bottom:%smm">`, mmText(p.page.MarginTop), mmText(spacer)) +
+				framesHTML(band, p.request.Company, letterhead, p.page, false) + `</div>`)
+		}
+		page.Write(body.Bytes())
+		if !p.page.HideFooter && !letterhead.HideFooter {
+			page.WriteString(`<div style="margin-top:8mm">` + framesHTML(frames.footerFor(1), p.request.Company, letterhead, p.page, true) + `</div>`)
+		}
+		page.WriteString(`</body></html>`)
+		return Document{Title: p.title, HTML: page.String()}, nil
+	}
 	if !p.page.HideHeader {
-		page.WriteString(letterheadHTML(p.request.Company, p.request.Letterhead))
+		page.WriteString(letterheadHTML(p.request.Company, letterhead))
 	}
 	page.Write(body.Bytes())
-	if !p.page.HideFooter && !p.request.Letterhead.HideFooter {
-		page.WriteString(`<div class="foot">` + html.EscapeString(FooterLine(p.request.Company, p.request.Letterhead)) + `</div>`)
+	if !p.page.HideFooter && !letterhead.HideFooter {
+		page.WriteString(`<div class="foot">` + html.EscapeString(FooterLine(p.request.Company, letterhead)) + `</div>`)
 	}
 	page.WriteString(`</body></html>`)
 	return Document{Title: p.title, HTML: page.String()}, nil

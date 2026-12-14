@@ -1,5 +1,8 @@
 import { useId } from "react";
 import type { ReactNode } from "react";
+import { translateKnown } from "./i18n/errors";
+import type { RuleId } from "./rules/legal-catalog";
+import { FieldLabel, FieldRoot } from "./rules/rule-field";
 
 // Lightweight field wrappers sharing App.tsx's `.field.pm-control` markup.
 
@@ -17,6 +20,8 @@ export function Input({
   required = false,
   list,
   onBlur,
+  name,
+  rule,
 }: {
   label: string;
   value: string;
@@ -32,17 +37,22 @@ export function Input({
   list?: string;
   /** Normalisation when the field loses focus (ma-validation.ts). */
   onBlur?: () => void;
+  /** Form field name (deep links from the notifications centre focus it). */
+  name?: string;
+  /** Legal tooltip (« ? ») of the rule behind this field. */
+  rule?: RuleId;
 }) {
   const id = useId();
   return (
-    <label className={`field pm-control ${error ? "invalid" : ""}`} htmlFor={id}>
+    <FieldRoot rule={rule} className={`field pm-control ${error ? "invalid" : ""}`} htmlFor={id}>
       <span className="control-label">
-        {label}
+        <FieldLabel id={id} label={label} rule={rule} />
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
         <input
           id={id}
+          name={name}
           type={type}
           value={value}
           onChange={(event) => set(event.target.value)}
@@ -59,10 +69,10 @@ export function Input({
       </span>
       {error && (
         <small className="field-error" id={`${id}-error`}>
-          {error}
+          {translateKnown(error)}
         </small>
       )}
-    </label>
+    </FieldRoot>
   );
 }
 

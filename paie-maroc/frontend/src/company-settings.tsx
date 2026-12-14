@@ -9,6 +9,7 @@ import {
   SaveLetterhead,
 } from "../wailsjs/go/main/App";
 import { Input, Select, Toggle } from "./form-controls";
+import { Combobox } from "./combobox";
 import {
   checkCNSSAffiliate,
   checkEmail,
@@ -23,7 +24,8 @@ import {
 } from "./ma-validation";
 import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./letterhead-settings";
 import type { Letterhead } from "./letterhead-settings";
-import { HelpTip } from "./guide/help-tip";
+import { LegalTip } from "./rules/legal-tip";
+import { t } from "./i18n";
 
 export type SageAccount = { account: string; tiers: string };
 export type SageConfig = {
@@ -33,6 +35,8 @@ export type SageConfig = {
   includeHeader: boolean;
   utf8: boolean;
   netPerEmployee: boolean;
+  /** Analytic section = the employee's centre de coût (else the site). */
+  sectionByCostCenter?: boolean;
   gross: SageAccount;
   employerSocial: SageAccount;
   netPay: SageAccount;
@@ -161,7 +165,7 @@ export function validateCompanySettings(settings: CompanySettings): Partial<Reco
   for (const row of sageAccountRows) {
     const account = settings.sage[row.key]?.account?.trim() ?? "";
     if (account && !/^[0-9A-Za-z]+$/.test(account)) errors[`acc-${row.key}`] = "Lettres et chiffres uniquement.";
-    else if (account && Number.isInteger(len) && len > 0 && account.length > len) errors[`acc-${row.key}`] = `Plus long que ${len} caractères.`;
+    else if (account && Number.isInteger(len) && len > 0 && account.length > len) errors[`acc-${row.key}`] = t("cs.plusLongQueCaracteres", { len });
   }
   return errors;
 }
@@ -203,7 +207,7 @@ export default function CompanySettingsPage({
         setLetterhead(normalizeLetterhead(value));
         setLetterheadLoaded(true);
       })
-      .catch((error) => notify(`En-tête des documents : ${String(error).replace(/^Error:\s*/, "")}`));
+      .catch((error) => notify(t("cs.enTeteDesDocuments", { s: String(error).replace(/^Error:\s*/, "") })));
   }, [notify]);
 
   const set = <K extends keyof CompanySettings>(key: K) => (value: CompanySettings[K]) =>
@@ -231,7 +235,7 @@ export default function CompanySettingsPage({
         for (const row of sageAccountRows) sage[row.key] = defaults[row.key];
         return { ...current, sage };
       });
-      notify("Comptes CGNC par défaut rétablis · pensez à enregistrer");
+      notify(t("cs.comptesCgncParDefautRetablis"));
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
     }
@@ -250,7 +254,7 @@ export default function CompanySettingsPage({
         setSettings(normalize(await SaveCompanySettings(payload as never)));
         if (letterheadLoaded) setLetterhead(normalizeLetterhead(await SaveLetterhead(letterhead as never)));
       }
-      notify("Paramètres société enregistrés");
+      notify(t("cs.parametresSocieteEnregistres"));
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
     } finally {
@@ -262,7 +266,7 @@ export default function CompanySettingsPage({
     return (
       <div className="panel loading">
         <span className="spinner" />
-        Chargement des paramètres…
+        {t("cs.chargementDesParametres")}
       </div>
     );
 
@@ -271,43 +275,43 @@ export default function CompanySettingsPage({
     <form className="settings-page" onSubmit={save} noValidate>
       <div className="page-title">
         <div>
-          <span className="eyebrow">CONFIGURATION</span>
-          <h1>Paramètres société</h1>
-          <p>Identité légale reprise sur les bulletins, attestations, déclarations et exports comptables.</p>
+          <span className="eyebrow">{t("app.configuration")}</span>
+          <h1>{t("nav.settings")}</h1>
+          <p>{t("cs.identiteLegaleRepriseSurLes")}</p>
         </div>
         <div>
           <button className="button primary" type="submit" disabled={ro || saving || hasErrors}>
-            {saving ? "Enregistrement…" : "Enregistrer"}
+            {saving ? t("common.saving") : t("common.save")}
           </button>
         </div>
       </div>
       {ro && (
         <div className="banner" role="note">
           <div>
-            <strong>Lecture seule</strong>
-            <small>Seul un administrateur peut modifier les paramètres société.</small>
+            <strong>{t("cs.lectureSeule")}</strong>
+            <small>{t("cs.seulUnAdministrateurPeutModifier")}</small>
           </div>
         </div>
       )}
 
       <section className="panel settings-section">
         <header>
-          <h2>Identité de l’entreprise</h2>
-          <p>Raison sociale, identifiants fiscaux et coordonnées bancaires.</p>
+          <h2>{t("cs.identiteDeLentreprise")}</h2>
+          <p>{t("cs.raisonSocialeIdentifiantsFiscauxEt")}</p>
         </header>
         <div className="settings-body">
           <fieldset disabled={ro} className="settings-grid">
-            <Input label="Raison sociale" value={settings.name} set={set("name")} maxLength={120} error={errors.name} />
-            <Input label="Adresse" value={settings.address} set={set("address")} maxLength={maLimits.address} error={errors.address} />
-            <Input label="Ville" value={settings.city} set={set("city")} maxLength={maLimits.name} error={errors.city} />
-            <Input label="ICE" hint="15 chiffres" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={maInputMax.ice} error={errors.ice} onBlur={normalizeOnBlur("ice")} />
-            <Input label="Identifiant fiscal (IF)" hint="chiffres" value={settings.if} set={set("if")} inputMode="numeric" maxLength={maInputMax.if} error={errors.if} onBlur={normalizeOnBlur("if")} />
-            <Input label="Registre de commerce (RC)" hint="n° + tribunal" value={settings.rc} set={set("rc")} maxLength={maLimits.rc} error={errors.rc} onBlur={normalizeOnBlur("rc")} />
-            <Input label="Patente / Taxe professionnelle" hint="chiffres" value={settings.patente} set={set("patente")} inputMode="numeric" maxLength={maInputMax.taxePro} error={errors.patente} onBlur={normalizeOnBlur("patente")} />
-            <Input label="N° affiliation CNSS" hint="7 chiffres" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} error={errors.affiliateCnss} onBlur={normalizeOnBlur("affiliateCnss")} />
-            <Input label="RIB émetteur" hint="24 chiffres" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={maInputMax.rib} error={errors.rib} onBlur={normalizeOnBlur("rib")} />
-            <Input label="Banque" value={settings.bankName} set={set("bankName")} maxLength={maLimits.name} error={errors.bankName} />
-            <Input label="Code participant (SIMT)" value={settings.participant} set={set("participant")} />
+            <Input label={t("wizard.companyName")} name="name" value={settings.name} set={set("name")} maxLength={120} error={errors.name} />
+            <Input label={t("wizard.address")} name="address" value={settings.address} set={set("address")} maxLength={maLimits.address} error={errors.address} />
+            <Input label={t("wizard.city")} name="city" value={settings.city} set={set("city")} maxLength={maLimits.name} error={errors.city} />
+            <Input label="ICE" hint={t("wizard.iceHint")} name="ice" rule="ice" value={settings.ice} set={set("ice")} inputMode="numeric" maxLength={maInputMax.ice} error={errors.ice} onBlur={normalizeOnBlur("ice")} />
+            <Input label={t("wizard.if")} hint="chiffres" name="if" rule="if" value={settings.if} set={set("if")} inputMode="numeric" maxLength={maInputMax.if} error={errors.if} onBlur={normalizeOnBlur("if")} />
+            <Input label={t("wizard.rc")} hint={t("cs.nTribunal")} name="rc" rule="rc" value={settings.rc} set={set("rc")} maxLength={maLimits.rc} error={errors.rc} onBlur={normalizeOnBlur("rc")} />
+            <Input label={t("cs.patenteTaxeProfessionnelle")} hint="chiffres" name="patente" rule="taxePro" value={settings.patente} set={set("patente")} inputMode="numeric" maxLength={maInputMax.taxePro} error={errors.patente} onBlur={normalizeOnBlur("patente")} />
+            <Input label={t("cs.nAffiliationCnss")} hint={t("wizard.cnssHint")} name="affiliateCnss" rule="cnssAffiliate" value={settings.affiliateCnss} set={set("affiliateCnss")} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} error={errors.affiliateCnss} onBlur={normalizeOnBlur("affiliateCnss")} />
+            <Input label={t("wizard.rib")} hint={t("app.24Chiffres")} name="rib" rule="rib" value={settings.rib} set={set("rib")} inputMode="numeric" maxLength={maInputMax.rib} error={errors.rib} onBlur={normalizeOnBlur("rib")} />
+            <Combobox kind="bankName" label={t("wizard.bank")} value={settings.bankName} set={set("bankName")} maxLength={maLimits.name} error={errors.bankName} />
+            <Input label={t("cs.codeParticipantSimt")} value={settings.participant} set={set("participant")} />
           </fieldset>
         </div>
       </section>
@@ -323,44 +327,45 @@ export default function CompanySettingsPage({
 
       <section className="panel settings-section">
         <header>
-          <h2>Comptabilité Sage 100 i7</h2>
-          <p>Paramètres de l’écriture de paie exportée (journal OD de salaires).</p>
-          <HelpTip topic="sage" />
+          <h2>{t("cs.comptabiliteSage100I7")}</h2>
+          <p>{t("cs.parametresDeLecritureDePaie")}</p>
+          <LegalTip rule="exportSage" />
         </header>
         <div className="settings-body">
           <fieldset disabled={ro} className="settings-grid">
             <Input
-              label="Code journal"
+              label={t("cs.codeJournal")}
               value={settings.sage.journalCode}
               set={(v) => setSage("journalCode", v)}
               maxLength={6}
               error={errors.journalCode}
             />
             <Input
-              label="Longueur des comptes"
+              label={t("cs.longueurDesComptes")}
               hint="caractères · 0 = tels que saisis"
               type="number"
               value={String(settings.sage.accountLength)}
               set={(v) => setSage("accountLength", Number(v))}
               error={errors.accountLength}
             />
-            <Select label="Encodage" value={settings.sage.utf8 ? "utf8" : "ansi"} set={(v) => setSage("utf8", v === "utf8")}>
-              <option value="ansi">ANSI / Windows-1252 (recommandé)</option>
+            <Select label={t("cs.encodage")} value={settings.sage.utf8 ? "utf8" : "ansi"} set={(v) => setSage("utf8", v === "utf8")}>
+              <option value="ansi">{t("cs.ansiWindows1252Recommande")}</option>
               <option value="utf8">UTF-8</option>
             </Select>
-            <Toggle label="Virgule décimale" hint="1234,56 au lieu de 1234.56" checked={settings.sage.decimalComma} set={(v) => setSage("decimalComma", v)} />
-            <Toggle label="Ligne d’en-tête" hint="Noms de colonnes en 1ʳᵉ ligne" checked={settings.sage.includeHeader} set={(v) => setSage("includeHeader", v)} />
-            <Toggle label="Net à payer par salarié" hint="Une ligne de crédit par collaborateur" checked={settings.sage.netPerEmployee} set={(v) => setSage("netPerEmployee", v)} />
+            <Toggle label={t("cs.virguleDecimale")} hint={t("cs.123456AuLieuDe")} checked={settings.sage.decimalComma} set={(v) => setSage("decimalComma", v)} />
+            <Toggle label={t("cs.ligneDenTete")} hint={t("cs.nomsDeColonnesEn1re")} checked={settings.sage.includeHeader} set={(v) => setSage("includeHeader", v)} />
+            <Toggle label={t("cs.netAPayerParSalarie")} hint={t("cs.uneLigneDeCreditPar")} checked={settings.sage.netPerEmployee} set={(v) => setSage("netPerEmployee", v)} />
+            <Toggle label={t("cs.sectionByCostCenter")} hint={t("cs.sectionByCostCenterHint")} checked={Boolean(settings.sage.sectionByCostCenter)} set={(v) => setSage("sectionByCostCenter", v)} />
           </fieldset>
 
           <div className="table-scroll">
             <table className="settings-accounts">
               <thead>
                 <tr>
-                  <th scope="col">Rubrique</th>
-                  <th scope="col">Sens</th>
-                  <th scope="col">Compte général</th>
-                  <th scope="col">Compte tiers</th>
+                  <th scope="col">{t("cs.rubrique")}</th>
+                  <th scope="col">{t("app.sens")}</th>
+                  <th scope="col">{t("cs.compteGeneral")}</th>
+                  <th scope="col">{t("cs.compteTiers")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -370,7 +375,7 @@ export default function CompanySettingsPage({
                     <td>{row.side}</td>
                     <td>
                       <input
-                        aria-label={`Compte général · ${row.label}`}
+                        aria-label={t("cs.compteGeneral2", { rowLabel: row.label })}
                         value={settings.sage[row.key].account}
                         onChange={(e) => setAccount(row.key, "account", e.target.value)}
                         disabled={ro}
@@ -381,7 +386,7 @@ export default function CompanySettingsPage({
                     </td>
                     <td>
                       <input
-                        aria-label={`Compte tiers · ${row.label}`}
+                        aria-label={t("cs.compteTiers2", { rowLabel: row.label })}
                         value={settings.sage[row.key].tiers}
                         onChange={(e) => setAccount(row.key, "tiers", e.target.value)}
                         disabled={ro}
@@ -394,26 +399,26 @@ export default function CompanySettingsPage({
           </div>
           <div className="settings-actions">
             <button type="button" className="button secondary" onClick={resetAccounts} disabled={ro}>
-              Rétablir les comptes CGNC par défaut
+              {t("cs.retablirLesComptesCgncPar")}
             </button>
           </div>
 
-          <aside className="settings-help" aria-label="Importer dans Sage 100 Comptabilité i7">
-            <h3>Importer l’écriture dans Sage 100 Comptabilité i7</h3>
+          <aside className="settings-help" aria-label={t("cs.importerDansSage100Comptabilite")}>
+            <h3>{t("cs.importerLecritureDansSage100")}</h3>
             <ol>
               <li>
-                Dans Sage : <b>Fichier ▸ Import ▸ Format paramétrable</b>.
+                Dans Sage : <b>{t("cs.fichierImportFormatParametrable")}</b>.
               </li>
               <li>
-                Créez une fois un format <code>.ema</code> : type <i>Délimité</i>, délimiteur de champ <code>;</code>, jeu de caractères <b>ANSI</b>
-                {settings.sage.includeHeader ? ", en ignorant la 1ʳᵉ ligne (en-tête)" : ""}.
+                Créez une fois un format <code>{t("cs.ema")}</code> {t("cs.type")} <i>{t("cs.delimite")}</i>{t("cs.delimiteurDeChamp")} <code>;</code>{t("cs.jeuDeCaracteres")} <b>ANSI</b>
+                {settings.sage.includeHeader ? t("cs.enIgnorantLa1reLigne") : ""}.
               </li>
               <li>
                 Colonnes dans cet ordre :{" "}
                 <code>Journal;Date(JJMMAA);Pièce;Compte;Tiers;Section;Libellé;Sens;Montant;Débit;Crédit</code>
               </li>
               <li>
-                Exportez la paie depuis <b>Exports bancaires ▸ Sage 100 Compta i7</b>, puis sélectionnez ce format et le fichier produit.
+                Exportez la paie depuis <b>{t("cs.exportsBancairesSage100Compta")}</b>, puis sélectionnez ce format et le fichier produit.
               </li>
               <li>Contrôlez l’équilibre du journal {settings.sage.journalCode || "OD"} avant validation.</li>
             </ol>

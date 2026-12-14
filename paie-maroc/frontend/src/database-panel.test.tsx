@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({
@@ -21,6 +21,23 @@ const base = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  (window as unknown as { go?: unknown }).go = {};
+});
+
+afterEach(() => {
+  delete (window as unknown as { go?: unknown }).go;
+});
+
+describe("Paramètres › Base de données outside the desktop app", () => {
+  it("renders in the browser demo without calling the (missing) Wails binding", () => {
+    delete (window as unknown as { go?: unknown }).go;
+    api.GetDatabaseStatus.mockImplementation(() => {
+      throw new TypeError("Cannot read properties of undefined (reading 'main')");
+    });
+    render(<DatabaseStatusPanel isAdmin />);
+    expect(screen.getByText("Base de données")).toBeVisible();
+    expect(api.GetDatabaseStatus).not.toHaveBeenCalled();
+  });
 });
 
 describe("Paramètres › Base de données", () => {

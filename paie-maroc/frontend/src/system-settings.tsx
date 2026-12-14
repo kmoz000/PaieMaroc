@@ -5,6 +5,7 @@ import {
   GetDatabaseStatus,
   GetStartupDiagnostic,
   GetSystemPermissions,
+  ListEmployees,
   LoadDemoData,
   RemoveLegacyDatabaseServices,
   RepairDatabase,
@@ -13,6 +14,9 @@ import {
 } from "../wailsjs/go/main/App";
 import { ClipboardSetText } from "../wailsjs/runtime/runtime";
 import { DatabaseNoticeView, type DatabaseNotice } from "./database-notice";
+import { SnapshotsPanel } from "./snapshots-panel";
+import { intlLocale, t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 export type PermissionCheck = {
   id: string;
@@ -27,8 +31,7 @@ type BackupCandidate = { path: string; info: { employees: number; periods: numbe
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
-const errorText = (reason: unknown) =>
-  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+const errorText = (reason: unknown) => (reason ? translateError(reason) : t("common.operationFailed"));
 
 export const statusLabel: Record<string, string> = {
   ok: "Autorisé",
@@ -71,7 +74,7 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
     try {
       const updated = (await RequestSystemPermission(check.id)) as PermissionCheck;
       setChecks((current) => sortChecks(current.map((c) => (c.id === updated.id ? updated : c))));
-      setMessage(updated.status === "ok" ? `${updated.label} : autorisé.` : "Terminez l'opération dans la fenêtre du système, puis cliquez sur « Vérifier à nouveau ».");
+      setMessage(updated.status === "ok" ? t("sys.autorise", { updatedLabel: updated.label }) : t("sys.terminezLOperationDansLa"));
     } catch (reason) {
       setMessage(errorText(reason));
     } finally {
@@ -84,11 +87,11 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
     <section className="panel settings-section" aria-labelledby="perm-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="perm-title">Autorisations système</h3>
-          <p>Pare-feu, réseau local, imprimantes et dossier de données utilisés par Radex Paie & RH sur cet ordinateur.</p>
+          <h3 id="perm-title">{t("settings.tab.system")}</h3>
+          <p>{t("sys.pareFeuReseauLocalImprimantes")}</p>
         </div>
         <button type="button" className="button secondary" onClick={() => void refresh()} disabled={busy !== ""}>
-          {busy === "refresh" ? "Vérification…" : "Vérifier à nouveau"}
+          {busy === "refresh" ? t("sst.verification") : t("sys.verifierANouveau")}
         </button>
       </header>
       {blocking > 0 && <p className="settings-alert" role="status">{blocking} autorisation(s) requise(s) pour les pointeuses ou l'impression.</p>}
@@ -105,15 +108,15 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
                 type="button"
                 className={`button ${check.status === "missing" ? "primary" : "secondary"}`}
                 disabled={!isAdmin || busy !== ""}
-                title={isAdmin ? undefined : "Réservé aux administrateurs"}
+                title={isAdmin ? undefined : t("sys.reserveAuxAdministrateurs")}
                 onClick={() => void request(check)}
               >
-                {busy === check.id ? "En attente…" : check.actionLabel}
+                {busy === check.id ? t("sys.enAttente") : check.actionLabel}
               </button>
             )}
           </li>
         ))}
-        {checks.length === 0 && <li className="perm-item">{isNative() ? "Chargement…" : "Disponible dans l'application de bureau."}</li>}
+        {checks.length === 0 && <li className="perm-item">{isNative() ? t("common.loading") : t("relay.disponibleDansLApplicationDe")}</li>}
       </ul>
       {message && <p className="settings-message" role="status">{message}</p>}
     </section>
@@ -132,7 +135,7 @@ export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onResto
       await action();
     } catch (reason) {
       const text = errorText(reason);
-      if (!/annul/i.test(text)) setMessage(text);
+      if (!/annul/i.test(String(reason))) setMessage(text);
     } finally {
       setBusy(false);
     }
@@ -142,42 +145,48 @@ export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onResto
     <section className="panel settings-section" aria-labelledby="backup-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="backup-title">Sauvegarde et restauration</h3>
-          <p>Copie complète de la base de paie (salariés, mois, pointages, paramètres). Conservez une sauvegarde après chaque clôture.</p>
+          <h3 id="backup-title">{t("sys.sauvegardeEtRestauration")}</h3>
+          <p>
+            Copie complète de la base de paie (salariés, mois, pointages) et de toute la configuration : société et Sage,
+            en-tête et pied de page avec leurs images, modèles de documents, sites et couleurs, utilisateurs et droits,
+            modèles de signature, imprimante et réseau des pointeuses (sans les clés WireGuard, qui restent sur ce poste).
+            Conservez une sauvegarde après chaque clôture.
+          </p>
         </div>
       </header>
       <div className="settings-actions">
         <button type="button" className="button primary" disabled={!isAdmin || busy}
-          onClick={() => void run(async () => setMessage(`Sauvegarde enregistrée : ${await BackupDatabase()}`))}>
-          Sauvegarder maintenant
+          onClick={() => void run(async () => setMessage(t("sys.sauvegardeEnregistree", { BackupDatabase: await BackupDatabase() })))}>
+          {t("sys.sauvegarderMaintenant")}
         </button>
         <button type="button" className="button secondary" disabled={!isAdmin || busy}
           onClick={() => void run(async () => setCandidate((await ChooseBackupToRestore()) as BackupCandidate))}>
-          Restaurer une sauvegarde…
+          {t("sys.restaurerUneSauvegarde")}
         </button>
       </div>
       {candidate && (
-        <div className="settings-confirm" role="alertdialog" aria-label="Confirmer la restauration">
+        <div className="settings-confirm" role="alertdialog" aria-label={t("wizard.restoreConfirmAria")}>
           <p>
-            <strong>Remplacer la base actuelle ?</strong> La sauvegarde contient {candidate.info.employees} salarié(s) et{" "}
+            <strong>{t("sys.remplacerLaBaseActuelle")}</strong> La sauvegarde contient {candidate.info.employees} salarié(s) et{" "}
             {candidate.info.periods} mois (dernier : {candidate.info.lastMonth || "—"}). Une copie de sécurité de la base actuelle
             est conservée ; vous devrez vous reconnecter.
           </p>
           <div className="settings-actions">
-            <button type="button" className="button secondary" onClick={() => setCandidate(null)} disabled={busy}>Annuler</button>
+            <button type="button" className="button secondary" onClick={() => setCandidate(null)} disabled={busy}>{t("common.cancel")}</button>
             <button type="button" className="button danger" disabled={busy}
               onClick={() => void run(async () => {
                 const safety = await RestoreDatabase(candidate.path);
                 setCandidate(null);
-                setMessage(`Base restaurée. Copie de sécurité : ${safety}`);
+                setMessage(t("sys.baseRestaureeCopieDeSecurite", { safety }));
                 onRestored?.();
               })}>
-              Restaurer
+              {t("wizard.restore")}
             </button>
           </div>
         </div>
       )}
       {message && <p className="settings-message" role="status">{message}</p>}
+      <SnapshotsPanel isAdmin={isAdmin} onRestored={onRestored} />
     </section>
   );
 }
@@ -186,28 +195,41 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
   const [count, setCount] = useState(60);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Demo data only installs on an empty base: once a collaborateur exists the
+  // action is disabled (the backend refuses it too). null = not known yet.
+  const [hasEmployees, setHasEmployees] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    ListEmployees("", "", 1)
+      .then((page) => { if (live) setHasEmployees(((page as { items?: unknown[] })?.items?.length ?? 0) > 0); })
+      .catch(() => { if (live) setHasEmployees(null); });
+    return () => { live = false; };
+  }, []);
+  const blocked = hasEmployees === true;
   return (
     <section className="panel settings-section" aria-labelledby="demo-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="demo-title">Données de démonstration</h3>
-          <p>Installe une société fictive complète (3 sites, 3 mois de paie, congés) sur une base vide, pour découvrir ou former.</p>
+          <h3 id="demo-title">{t("wizard.task.demo")}</h3>
+          <p>{t("sys.installeUneSocieteFictiveComplete")}</p>
         </div>
       </header>
       <div className="settings-actions">
         <label className="field pm-control compact-control">
-          <span className="control-label">Nombre de salariés</span>
+          <span className="control-label">{t("sys.nombreDeSalaries")}</span>
           <span className="control-shell">
-            <input type="number" min={5} max={5000} value={count} onChange={(e) => setCount(Math.max(5, Math.min(5000, Number(e.target.value) || 5)))} />
+            <input type="number" min={5} max={5000} value={count} disabled={blocked} onChange={(e) => setCount(Math.max(5, Math.min(5000, Number(e.target.value) || 5)))} />
           </span>
         </label>
-        <button type="button" className="button secondary" disabled={!isAdmin || busy}
+        <button type="button" className="button secondary" disabled={!isAdmin || busy || blocked}
+          title={blocked ? t("sys.indisponibleLaBaseContientDeja") : undefined}
           onClick={async () => {
             setBusy(true);
             setMessage("");
             try {
               const result = (await LoadDemoData(count)) as { employees: number; periods: string[] };
-              setMessage(`${result.employees} salariés et ${result.periods.length} mois installés.`);
+              setMessage(t("sys.salariesEtMoisInstalles", { employees: result.employees, periodsCount: result.periods.length }));
+              setHasEmployees(true);
               onLoaded?.();
             } catch (reason) {
               setMessage(errorText(reason));
@@ -215,9 +237,14 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
               setBusy(false);
             }
           }}>
-          {busy ? "Installation…" : "Installer les données"}
+          {busy ? t("sys.installation") : t("sys.installerLesDonnees")}
         </button>
       </div>
+      {blocked && !message && (
+        <p className="settings-message" role="status">
+          {t("sys.desactiveDesCollaborateursExistentDeja")}
+        </p>
+      )}
       {message && <p className="settings-message" role="status">{message}</p>}
     </section>
   );
@@ -239,7 +266,10 @@ type DatabaseStatusView = {
 export function databaseHealthText(health: DatabaseStatusView["health"]): string {
   if (!health) return "—";
   const restarts = health.restarts > 0
-    ? ` · ${health.restarts} redémarrage(s) automatique(s)${health.lastRestart ? `, dernier le ${new Date(health.lastRestart).toLocaleString("fr-FR")}` : ""}`
+    ? t("sys.redemarrageSAutomatiqueS", {
+        restarts: health.restarts,
+        lastRestart: health.lastRestart ? t("sys.lastRestart", { date: new Date(health.lastRestart).toLocaleString(intlLocale()) }) : "",
+      })
     : "";
   const detail = (health.state === "down" || health.state === "failed") && health.lastError ? ` (${health.lastError})` : "";
   return `${health.message}${detail}${restarts}`;
@@ -282,11 +312,13 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
   }
   async function copyDiagnostic() {
     const ok = await ClipboardSetText(await GetStartupDiagnostic());
-    setRepairMessage(ok ? "Diagnostic copié." : "Copie impossible.");
+    setRepairMessage(ok ? t("sys.diagnosticCopie") : t("start.copieImpossible"));
   }
 
   useEffect(() => {
-    if (!isAdmin) return;
+    // Outside the desktop app (browser demo) the Wails binding throws
+    // synchronously: calling it here took the whole page to the error screen.
+    if (!isAdmin || !isNative()) return;
     let alive = true;
     const load = () =>
       GetDatabaseStatus()
@@ -313,32 +345,32 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
     <section className="panel settings-section" aria-labelledby="database-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="database-title">Base de données</h3>
-          <p>PostgreSQL tourne en arrière-plan pour votre compte, accessible uniquement en local. Sous Windows, chaque compte a sa propre base privée.</p>
+          <h3 id="database-title">{t("sys.baseDeDonnees")}</h3>
+          <p>{t("sys.postgresqlTourneEnArrierePlan")}</p>
         </div>
       </header>
-      {!isAdmin && <p className="muted">Réservé aux administrateurs.</p>}
+      {!isAdmin && <p className="muted">{t("priv.reserveAuxAdministrateurs")}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {status && (
         <dl className="settings-facts">
-          <dt>Moteur</dt><dd>{status.engine}</dd>
-          <dt>Service</dt><dd>{status.supervisor || "—"}</dd>
-          <dt>État</dt>
+          <dt>{t("sys.moteur")}</dt><dd>{status.engine}</dd>
+          <dt>{t("field.department")}</dt><dd>{status.supervisor || "—"}</dd>
+          <dt>{t("app.etat2")}</dt>
           <dd className={`database-health database-health-${status.health?.state ?? "unknown"}`} role="status">
             {databaseHealthText(status.health)}
             {(status.health?.state === "failed" || status.health?.state === "down") && (
               <span className="startup-actions">
-                <button type="button" className="button secondary" disabled={repairing} onClick={repairDatabase}>Réparer la base</button>
-                <button type="button" className="button secondary" onClick={copyDiagnostic}>Copier le diagnostic</button>
+                <button type="button" className="button secondary" disabled={repairing} onClick={repairDatabase}>{t("start.reparerLaBase")}</button>
+                <button type="button" className="button secondary" onClick={copyDiagnostic}>{t("start.copierLeDiagnostic")}</button>
                 {repairMessage && <span className="muted">{repairMessage}</span>}
               </span>
             )}
           </dd>
-          <dt>Port local</dt><dd>{status.port}</dd>
-          <dt>Dossier des données</dt><dd><code>{status.dataDir}</code></dd>
+          <dt>{t("sys.portLocal")}</dt><dd>{status.port}</dd>
+          <dt>{t("sys.dossierDesDonnees")}</dt><dd><code>{status.dataDir}</code></dd>
           {status.legacyServices && status.legacyServices.length > 0 && (
             <>
-              <dt>Ancien service Windows</dt>
+              <dt>{t("sys.ancienServiceWindows")}</dt>
               <dd>
                 <p className="muted">
                   Le service {status.legacyServices.join(", ")} d’une version précédente est encore enregistré. Il n’est plus utilisé :
@@ -352,7 +384,7 @@ export function DatabaseStatusPanel({ isAdmin }: { isAdmin: boolean }) {
           )}
           {status.migration && (
             <>
-              <dt>Migration SQLite</dt>
+              <dt>{t("sys.migrationSqlite")}</dt>
               <dd>{status.migration.rows} lignes importées le {status.migration.migratedAt}. Copie conservée : <code>{status.migration.backup}</code></dd>
             </>
           )}

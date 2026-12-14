@@ -12,6 +12,8 @@ import {
   SaveTelemetrySettings,
   SendCrashReport,
 } from "../wailsjs/go/main/App";
+import { t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 export type TelemetrySettings = {
   crashReports: boolean;
@@ -31,8 +33,7 @@ export type LocalCrash = {
 };
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
-const errorText = (reason: unknown) =>
-  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+const errorText = (reason: unknown) => (reason ? translateError(reason) : t("common.operationFailed"));
 
 export const CRASH_LABEL = "Envoyer les rapports de plantage";
 export const USAGE_LABEL = "Statistiques d’utilisation anonymes";
@@ -64,7 +65,7 @@ export function PrivacyChoices({
 }) {
   return (
     <fieldset className="privacy-choices">
-      <legend>Aidez-nous à améliorer Radex Paie & RH (facultatif)</legend>
+      <legend>{t("priv.aidezNousAAmeliorerRadex")}</legend>
       <label className="pm-toggle">
         <input type="checkbox" checked={value.crashReports} disabled={disabled}
           onChange={(event) => onChange({ ...value, crashReports: event.target.checked })} />
@@ -82,8 +83,7 @@ export function PrivacyChoices({
         </span>
       </label>
       <small className="rx-hint">
-        Aucune donnée de paie ni donnée personnelle n’est envoyée. Choix valable pour tous les utilisateurs de ce poste, modifiable à
-        tout moment dans Paramètres › Confidentialité.
+        {t("priv.lead")}
       </small>
     </fieldset>
   );
@@ -132,7 +132,7 @@ export function PrivacyPanel() {
     <section className="panel settings-section" aria-labelledby="privacy-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="privacy-title">Confidentialité</h3>
+          <h3 id="privacy-title">{t("settings.tab.privacy")}</h3>
           <p>
             Rapports de plantage et statistiques anonymes, envoyés à Radex (service hébergé par Cloudflare) uniquement si un
             administrateur l’accepte. Vos données de paie ne quittent jamais ce poste.
@@ -144,31 +144,31 @@ export function PrivacyPanel() {
           Désactivé par votre service informatique ({settings.policy}) : rien n’est envoyé.
         </p>
       )}
-      {settings && !settings.canEdit && <p className="settings-message">Seul un administrateur peut modifier ce choix.</p>}
+      {settings && !settings.canEdit && <p className="settings-message">{t("priv.seulUnAdministrateurPeutModifier")}</p>}
       <PrivacyChoices
         value={{ crashReports: Boolean(settings?.crashReports), usageStats: Boolean(settings?.usageStats) }}
         disabled={locked || !settings}
         onChange={(next) =>
           void run(
             () => SaveTelemetrySettings(next as never),
-            next.crashReports || next.usageStats ? "Choix enregistré. Merci !" : "Choix enregistré : rien n’est envoyé et la file d’attente a été vidée.",
+            next.crashReports || next.usageStats ? t("priv.choixEnregistreMerci") : t("priv.choixEnregistreRienNestEnvoye"),
           )
         }
       />
       <dl className="privacy-details">
-        <dt>Conservation</dt>
-        <dd>Rapports de plantage : 90 jours. Statistiques agrégées : 12 mois. Aucune adresse IP n’est conservée.</dd>
-        <dt>Identifiant d’installation</dt>
+        <dt>{t("priv.conservation")}</dt>
+        <dd>{t("priv.rapportsDePlantage90Jours")}</dd>
+        <dt>{t("priv.identifiantDinstallation")}</dt>
         <dd>
           <code>{settings?.installId || "—"}</code>{" "}
           <button type="button" className="button secondary" disabled={!settings?.canEdit || busy}
             onClick={() => void run(() => ResetTelemetryID(), "Nouvel identifiant aléatoire généré.")}>
-            Réinitialiser l’identifiant
+            {t("priv.reinitialiserLidentifiant")}
           </button>
         </dd>
-        <dt>Pour le service informatique</dt>
+        <dt>{t("priv.pourLeServiceInformatique")}</dt>
         <dd>
-          Stratégie <code>HKLM\Software\Policies\RadexPaieRH</code> <code>TelemetryDisabled</code> = 1 (DWORD), ou variable
+          Stratégie <code>{t("priv.hklmSoftwarePoliciesRadexpaierh")}</code> <code>{t("priv.telemetrydisabled")}</code> = 1 (DWORD), ou variable
           d’environnement <code>RADEXPAIERH_TELEMETRY=0</code>.
         </dd>
       </dl>
@@ -210,7 +210,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
     setError("");
     try {
       await navigator.clipboard.writeText(await PreviewCrashReport(crash.id));
-      setMessage("Rapport copié dans le presse-papiers.");
+      setMessage(t("priv.rapportCopieDansLePresse"));
     } catch (reason) {
       setError(errorText(reason));
     }
@@ -232,7 +232,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
     try {
       await SendCrashReport(preview.id);
       setPreview(null);
-      setMessage("Rapport envoyé au support. Merci !");
+      setMessage(t("priv.rapportEnvoyeAuSupportMerci"));
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -244,7 +244,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
     <section className="panel settings-section" aria-labelledby="diagnostic-title">
       <header className="settings-section-head">
         <div>
-          <h3 id="diagnostic-title">Diagnostic</h3>
+          <h3 id="diagnostic-title">{t("settings.tab.diagnostic")}</h3>
           <p>
             Les {20} derniers incidents sont conservés sur ce poste, déjà nettoyés (aucun nom, CIN, CNSS, RIB, montant ni chemin
             personnel). Rien n’est envoyé sans votre accord.
@@ -252,12 +252,12 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </header>
       {!isAdmin ? (
-        <p className="settings-message">Réservé aux administrateurs.</p>
+        <p className="settings-message">{t("priv.reserveAuxAdministrateurs")}</p>
       ) : crashes.length === 0 ? (
-        <p className="settings-message">Aucun incident enregistré.</p>
+        <p className="settings-message">{t("priv.aucunIncidentEnregistre")}</p>
       ) : (
         <div className="diagnostic-log">
-          <ul className="diagnostic-list" aria-label="Incidents">
+          <ul className="diagnostic-list" aria-label={t("priv.incidents")}>
             {crashes.map((crash) => (
               <li key={crash.id}>
                 <button type="button" className={crash === current ? "active" : ""} aria-pressed={crash === current} onClick={() => setSelected(crash.id)}>
@@ -279,13 +279,13 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
               )}
               {current.report.stack && <pre>{current.report.stack}</pre>}
               <div className="settings-actions">
-                <button type="button" className="button secondary" onClick={() => void copy(current)}>Copier</button>
+                <button type="button" className="button secondary" onClick={() => void copy(current)}>{t("priv.copier")}</button>
                 <button type="button" className="button primary" disabled={busy} onClick={() => void askSend(current)}>
-                  Envoyer au support…
+                  {t("priv.envoyerAuSupport")}
                 </button>
                 <button type="button" className="button secondary" disabled={busy}
-                  onClick={() => void ClearCrashReports().then(() => { setCrashes([]); setMessage("Journal vidé."); }).catch((r) => setError(errorText(r)))}>
-                  Vider le journal
+                  onClick={() => void ClearCrashReports().then(() => { setCrashes([]); setMessage(t("priv.journalVide")); }).catch((r) => setError(errorText(r)))}>
+                  {t("priv.viderLeJournal")}
                 </button>
               </div>
             </div>
@@ -293,18 +293,18 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
         </div>
       )}
       {preview && (
-        <div className="settings-confirm" role="alertdialog" aria-label="Confirmer l’envoi au support">
+        <div className="settings-confirm" role="alertdialog" aria-label={t("priv.confirmerLenvoiAuSupport")}>
           <p>
-            <strong>Envoyer ce rapport au support Radex ?</strong> Voici exactement ce qui sera transmis à paie-telemetry.radex.ma
+            <strong>{t("priv.envoyerCeRapportAuSupport")}</strong> Voici exactement ce qui sera transmis à paie-telemetry.radex.ma
             (service hébergé par Cloudflare), conservé 90 jours. Aucun texte libre n’est transmis : seuls le type d’erreur,
             les emplacements dans le code et des codes techniques générés par l’application le sont ; tout autre texte
             apparaît comme « [texte retiré] ».
           </p>
           <pre className="diagnostic-payload" tabIndex={0}>{preview.body}</pre>
           <div className="settings-actions">
-            <button type="button" className="button secondary" disabled={busy} onClick={() => setPreview(null)}>Annuler</button>
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setPreview(null)}>{t("common.cancel")}</button>
             <button type="button" className="button primary" disabled={busy} onClick={() => void send()}>
-              {busy ? "Envoi…" : "Envoyer"}
+              {busy ? t("priv.envoi") : t("priv.envoyer")}
             </button>
           </div>
         </div>
@@ -343,18 +343,18 @@ export function TelemetryConsentBanner({ isAdmin }: { isAdmin: boolean }) {
   }
 
   return (
-    <div className="banner update-banner telemetry-banner" role="region" aria-label="Diagnostics facultatifs">
+    <div className="banner update-banner telemetry-banner" role="region" aria-label={t("priv.diagnosticsFacultatifs")}>
       <div>
-        <strong>Nouveau : aidez-nous à corriger les erreurs plus vite (facultatif)</strong>
+        {/* The choices' own legend is the banner title (one heading, not two). */}
         <PrivacyChoices value={choice} onChange={setChoice} />
         {error && <small role="alert">{error}</small>}
       </div>
       <div className="update-banner-actions">
         <button type="button" className="button secondary" onClick={() => void save({ crashReports: false, usageStats: false })}>
-          Non merci
+          {t("priv.nonMerci")}
         </button>
         <button type="button" className="button primary" onClick={() => void save(choice)}>
-          Enregistrer mon choix
+          {t("priv.enregistrerMonChoix")}
         </button>
       </div>
     </div>

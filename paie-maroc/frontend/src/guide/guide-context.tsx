@@ -7,6 +7,7 @@ import type { TourEnd } from "./tour-engine";
 import { TOURS, isGuidePage } from "./tours";
 import type { GuidePage } from "./tours";
 import { autoToursEnabled, markTourSeen, tourSeen } from "./guide-storage";
+import { t } from "../i18n";
 
 /** Settings hub tabs a deep link can open. */
 export type SettingsTab = "company" | "templates" | "system" | "data" | "sync" | "setup" | "privacy" | "diagnostic" | "help";
@@ -119,11 +120,11 @@ export function GuideButton() {
       type="button"
       className="button secondary guide-button"
       data-tour="guide-button"
-      aria-label="Guide de cet écran"
-      title="Visite guidée de cet écran"
+      aria-label={t("guide.guideDeCetEcran")}
+      title={t("guide.visiteGuideeDeCetEcran")}
       onClick={() => startTour(page)}
     >
-      <span aria-hidden="true">?</span> Guide
+      <span aria-hidden="true">?</span> {t("guide.button")}
     </button>
   );
 }

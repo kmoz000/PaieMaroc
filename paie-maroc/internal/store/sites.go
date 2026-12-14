@@ -186,26 +186,29 @@ func (store *Store) DeleteSite(ctx context.Context, id string) error {
 	if id == "" || id == "SITE-01" {
 		return errors.New("le site principal ne peut pas être supprimé")
 	}
-	// The employee check is part of the DELETE itself (no separate count
-	// first). There is no foreign key, so an employee inserted concurrently
-	// in another transaction can still slip in; this is not a hard guarantee.
-	result, err := store.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?
-		AND NOT EXISTS (SELECT 1 FROM employees WHERE upper(trim(site_id)) = ?)`, id, id)
+	// There is no foreign key from employees to sites: the employee table is
+	// locked against writes (SHARE) for this short transaction, so no
+	// employee can be added to the site between the check and the delete.
+	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("suppression site: %w", err)
 	}
-	if deleted, err := result.RowsAffected(); err == nil && deleted > 0 {
-		return nil
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE employees IN SHARE MODE`); err != nil {
+		return fmt.Errorf("suppression site: %w", err)
 	}
 	var remaining int
-	if err := store.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT count(*) FROM employees WHERE upper(trim(site_id)) = ?`, id).Scan(&remaining); err != nil {
 		return fmt.Errorf("suppression site: %w", err)
 	}
 	if remaining > 0 {
 		return &SiteHasEmployeesError{SiteID: id, Count: remaining}
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("suppression site: %w", err)
+	}
+	return tx.Commit()
 }
 
 // SiteHasEmployeesError refuses deleting a site that employees still belong to.

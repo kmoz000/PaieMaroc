@@ -12,6 +12,7 @@ import {
   SaveNavetteCSVFile,
 } from "../wailsjs/go/main/App";
 import { HelpTip } from "./guide/help-tip";
+import { t } from "./i18n";
 
 /* ---------- Pure helpers (unit-tested in navette-grid.test.tsx) ---------- */
 
@@ -255,6 +256,7 @@ export function NavetteGrid({
   siteLabel,
   notify,
   sites,
+  onApplied,
 }: {
   rows: NavetteGridRow[];
   onRowsChange: (rows: NavetteGridRow[]) => void;
@@ -264,6 +266,8 @@ export function NavetteGrid({
   notify: (message: string) => void;
   /** Sites with their frame colours (optional: rows fall back to the brand green). */
   sites?: { id: string; color?: string }[];
+  /** Called once the paid days were written to the month (payroll reload). */
+  onApplied?: () => void;
 }) {
   const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
   const weekdays = useMemo(() => {
@@ -311,7 +315,7 @@ export function NavetteGrid({
         setSaveState(pending.current.size ? "pending" : "saved");
       } catch (error) {
         setSaveState("error");
-        notifyRef.current(`Navette non enregistrée : ${friendly(error)}`);
+        notifyRef.current(t("ng.navetteNonEnregistree", { error: friendly(error) }));
       }
     });
     return flushing.current;
@@ -452,7 +456,7 @@ export function NavetteGrid({
       entry.changes.map((ch) => ({ r: rowIndex(ch.employeeId), c: ch.day, code: ch.code })).filter((x) => x.r >= 0),
       null,
     );
-    notify(`Annulé : ${entry.label}`);
+    notify(t("ng.annule", { entryLabel: entry.label }));
   }
 
   function fillSelection(code: string, label: string) {
@@ -483,7 +487,7 @@ export function NavetteGrid({
   function pasteText(text: string) {
     const { codes, invalid } = parseNavettePaste(text);
     if (invalid.length) {
-      notify(`Codes inconnus ignorés : ${[...new Set(invalid)].slice(0, 5).join(", ")}`);
+      notify(t("ng.codesInconnusIgnores", { slice: [...new Set(invalid)].slice(0, 5).join(", ") }));
       return;
     }
     if (!codes.length) return;
@@ -593,7 +597,7 @@ export function NavetteGrid({
   /** Runs a server-side bulk action, reloads and records the difference for undo. */
   async function serverAction(label: string, run: () => Promise<string>) {
     if (!isNative) {
-      notify("Disponible dans l'application de bureau.");
+      notify(t("relay.disponibleDansLApplicationDe"));
       return;
     }
     setBusy(true);
@@ -621,14 +625,15 @@ export function NavetteGrid({
 
   async function applyToPayroll() {
     if (!isNative) {
-      notify("Disponible dans l'application de bureau.");
+      notify(t("relay.disponibleDansLApplicationDe"));
       return;
     }
     setBusy(true);
     try {
       await flush();
       const updated = await ApplyNavetteToPeriod(siteId, month);
-      notify(`Jours payés appliqués à la paie ${month} : ${updated} salarié(s) mis à jour.`);
+      notify(t("ng.joursPayesAppliquesALa", { month, updated }));
+      onApplied?.();
     } catch (error) {
       notify(friendly(error));
     } finally {
@@ -638,13 +643,13 @@ export function NavetteGrid({
 
   async function exportCsv() {
     if (!isNative) {
-      notify("Disponible dans l'application de bureau.");
+      notify(t("relay.disponibleDansLApplicationDe"));
       return;
     }
     try {
       await flush();
       const path = await SaveNavetteCSVFile(siteId, month);
-      notify(`État Navette exporté : ${path}`);
+      notify(t("ng.etatNavetteExporte", { path }));
     } catch (error) {
       if (!/annul/i.test(String(error))) notify(friendly(error));
     }
@@ -694,23 +699,23 @@ export function NavetteGrid({
           Remplir présence (P + repos)
         </button>
         <button type="button" className="button primary" disabled={busy} onClick={applyToPayroll}>
-          Appliquer à la paie
+          {t("ng.appliquerALaPaie")}
         </button>
         <button type="button" className="button secondary" disabled={busy} onClick={exportCsv}>
-          Exporter CSV
+          {t("ng.exporterCsv")}
         </button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => serverAction("Importer CSV", async () => {
           const result = await OpenNavetteCSVFile(siteId, month);
-          const unmatched = result.unmatched?.length ? ` · Non reconnus : ${result.unmatched.slice(0, 5).join(", ")}` : "";
-          return `${result.rows} salarié(s), ${result.cells} case(s) importés${unmatched}`;
+          const unmatched = result.unmatched?.length ? t("ng.nonReconnus", { slice: result.unmatched.slice(0, 5).join(", ") }) : "";
+          return t("ng.salarieSCaseSImportes", { rows: result.rows, cells: result.cells, unmatched });
         })}>
-          Importer CSV
+          {t("ng.importerCsv")}
         </button>
-        <button type="button" className="button secondary" disabled={busy || !lastUndo} onClick={undoLast} title="Ctrl/⌘+Z">
+        <button type="button" className="button secondary" disabled={busy || !lastUndo} onClick={undoLast} title={t("ng.ctrlZ")}>
           Annuler{lastUndo ? ` « ${lastUndo.label} »` : ""}
         </button>
       </div>
-      <div className="ng-legend" aria-label="Légende des codes">
+      <div className="ng-legend" aria-label={t("ng.legendeDesCodes")}>
         {NAVETTE_CODES.map(({ code, key, label }) => (
           <button key={code} type="button" className={`ng-chip ng-code-${code}`} title={`Touche ${key}`} onClick={() => fillSelection(code, `Remplir ${code}`)}>
             <strong>{code}</strong> {label} <kbd>{key}</kbd>
@@ -718,7 +723,7 @@ export function NavetteGrid({
         ))}
         <HelpTip topic="navette" />
         <button type="button" className="ng-chip" onClick={() => fillSelection("", "Effacer")}>
-          Effacer <kbd>Suppr</kbd>
+          Effacer <kbd>{t("ng.suppr")}</kbd>
         </button>
       </div>
       <div
@@ -726,7 +731,7 @@ export function NavetteGrid({
         className="ng-scroll"
         tabIndex={0}
         role="grid"
-        aria-label="Grille navette"
+        aria-label={t("ng.grilleNavette")}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onMouseOver={onMouseOver}
@@ -739,28 +744,28 @@ export function NavetteGrid({
           <thead ref={theadRef}>
             <tr className="ng-weekdays">
               <th className="ng-sticky ng-name" rowSpan={2}>NOM &amp; PRÉNOM</th>
-              <th className="ng-sticky ng-restday" rowSpan={2}>JR Repos</th>
+              <th className="ng-sticky ng-restday" rowSpan={2}>{t("ng.jrRepos")}</th>
               {days.map((d) => (
                 <th key={d} className={weekdays[d] === "DIM" ? "ng-weekend" : holidays.has(d) ? "ng-holiday" : ""}>{weekdays[d]}.</th>
               ))}
-              <th colSpan={12} className="ng-sum-head">ETAT SYNTHÈSE</th>
+              <th colSpan={12} className="ng-sum-head">{t("ng.etatSynthese")}</th>
             </tr>
             <tr className="ng-days">
               {days.map((d) => (
                 <th key={d} className={holidays.has(d) ? "ng-holiday" : weekdays[d] === "DIM" ? "ng-weekend" : ""}>{d}</th>
               ))}
-              <th title="Nombre de jours présents (P)">NB J</th>
+              <th title={t("ng.nombreDeJoursPresentsP")}>NB J</th>
               <th>RCP</th>
               <th>CGE</th>
               <th>JF</th>
-              <th>Repos</th>
+              <th>{t("ng.repos")}</th>
               <th>CGS</th>
               <th>MAL</th>
               <th>ABS</th>
               <th>MAT</th>
               <th>CN</th>
-              <th title="P + CGE + JF + RCP + CN, plafonné à 26">Payés</th>
-              <th>Total</th>
+              <th title={t("ng.pCgeJfRcpCn")}>{t("ng.payes")}</th>
+              <th>{t("app.total")}</th>
             </tr>
           </thead>
           <tbody>
@@ -794,7 +799,7 @@ export function NavetteGrid({
             )}
             {!rows.length && (
               <tr>
-                <td colSpan={lastDay + 14} className="ng-empty">Aucun salarié pour ce site.</td>
+                <td colSpan={lastDay + 14} className="ng-empty">{t("ng.aucunSalariePourCeSite")}</td>
               </tr>
             )}
           </tbody>
@@ -804,7 +809,7 @@ export function NavetteGrid({
                 <th className="ng-sticky ng-name">TOTAL ({rows.length})</th>
                 <td className="ng-sticky ng-restday" />
                 {days.map((d) => (
-                  <td key={d} className="ng-total-day" title="Présents (P)">{totals.perDay[d] || ""}</td>
+                  <td key={d} className="ng-total-day" title={t("ng.presentsP")}>{totals.perDay[d] || ""}</td>
                 ))}
                 <td className="ng-sum ng-sum-strong">{totals.present}</td>
                 <td className="ng-sum">{totals.rcp}</td>

@@ -37,6 +37,8 @@ import { buildExtensions, paintChip, selectField, type FieldContext } from "./ex
 import Ribbon from "./ribbon";
 import PdfPreview from "./pdf-preview";
 import { importDocx } from "./docx-import";
+import { FrameBandView } from "./frame-view";
+import { fieldValues, normalizeFrames, type Frames } from "./frames";
 import "./template-editor.css";
 
 type Company = { name: string; address: string; city: string; ice: string; if: string; rc: string; patente: string; affiliateCnss: string };
@@ -51,6 +53,8 @@ type Letterhead = {
   website: string;
   footerLine: string;
   hideFooter: boolean;
+  /** Designed header/footer: when enabled it replaces the classic letterhead on every page. */
+  layout?: Frames | null;
 };
 type EmployeeOption = { id: string; firstName: string; lastName: string };
 type Draft = { savedAt: string; title: string; body: string; page: PageSetup };
@@ -718,8 +722,20 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const showHeader = !page.hideHeader;
   const showFooter = !page.hideFooter && !letterhead?.hideFooter;
   const lhTop = Math.max(8, marginMM(page.marginTop) - 8) * MM;
-  const contentTop0 = showHeader ? Math.max(lhTop + lhHeight + 8 * MM, mt) : mt;
-  const geometry: PageGeometry = { contentHeight: pageH - mt - mb, firstContentHeight: pageH - contentTop0 - mb, gap: mb + PAGE_GAP + mt };
+  // A designed header/footer (same rules as the PDF writer): the header is on
+  // every page and the body starts below it; the body stops above the footer.
+  const frames = letterhead?.layout?.enabled ? normalizeFrames(letterhead.layout) : null;
+  const firstDifferent = Boolean(frames?.firstPageDifferent);
+  const bandTop = (band: "header" | "firstHeader") => (frames && showHeader ? Math.max(mt, (frames[band].heightMm + 2) * MM) : mt);
+  const bandBottom = (band: "footer" | "firstFooter") => (frames && showFooter ? Math.max(mb, (frames[band].heightMm + 2) * MM) : mb);
+  const topOther = bandTop("header");
+  const bottomOther = bandBottom("footer");
+  const topFirst = firstDifferent ? bandTop("firstHeader") : topOther;
+  const bottomFirst = firstDifferent ? bandBottom("firstFooter") : bottomOther;
+  const contentTop0 = frames ? topFirst : showHeader ? Math.max(lhTop + lhHeight + 8 * MM, mt) : mt;
+  const geometry: PageGeometry = frames
+    ? { contentHeight: pageH - topOther - bottomOther, firstContentHeight: pageH - topFirst - bottomFirst, gap: bottomOther + PAGE_GAP + topOther }
+    : { contentHeight: pageH - mt - mb, firstContentHeight: pageH - contentTop0 - mb, gap: mb + PAGE_GAP + mt };
   geometryRef.current = geometry;
   const totalH = pages * pageH + (pages - 1) * PAGE_GAP;
 
@@ -768,6 +784,15 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   suggestItemsRef.current = suggestItems;
 
   const lh = letterhead;
+  const frameValues = useMemo(
+    () =>
+      fieldValues(
+        company ?? { name: "", address: "", city: "", ice: "", if: "", rc: "", patente: "", affiliateCnss: "" },
+        lh ?? { legalForm: "", capital: "", tagline: "", phone: "", email: "", website: "" },
+        footerLine(company, letterhead),
+      ),
+    [company, lh, letterhead],
+  );
   const logoSrc = lh?.logoPng ? `data:image/png;base64,${lh.logoPng}` : "";
   const centered = lh?.logoPosition === "center";
   const contacts = [lh?.phone ? `Tél. ${lh.phone}` : "", lh?.email ?? "", lh?.website ?? ""].filter(Boolean).join(" · ");
@@ -960,7 +985,15 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
               >
                 {Array.from({ length: pages }, (_, k) => (
                   <div key={k} className="wd-page" style={{ top: k * (pageH + PAGE_GAP), width: pageW, height: pageH }} aria-label={`Page ${k + 1}`}>
-                    {k === 0 && showHeader && (
+                    {frames && showHeader && (
+                      <FrameBandView frame={frames[k === 0 && firstDifferent ? "firstHeader" : "header"]} top={0} values={{ ...frameValues, page: String(k + 1), pages: String(pages) }}
+                        pageW={pageW / MM} left={ml / MM} right={mr / MM} />
+                    )}
+                    {frames && showFooter && (
+                      <FrameBandView frame={frames[k === 0 && firstDifferent ? "firstFooter" : "footer"]} top={pageH / MM - frames[k === 0 && firstDifferent ? "firstFooter" : "footer"].heightMm}
+                        values={{ ...frameValues, page: String(k + 1), pages: String(pages) }} pageW={pageW / MM} left={ml / MM} right={mr / MM} />
+                    )}
+                    {!frames && k === 0 && showHeader && (
                       <div ref={lhRef} className={`wd-letterhead${centered ? " centered" : ""}`} style={{ top: lhTop, left: ml, width: pageW - ml - mr }}>
                         {logoSrc && <img src={logoSrc} alt="" className="wd-lh-logo" onLoad={() => setLhHeight(lhRef.current?.offsetHeight ?? 0)} />}
                         <div className="wd-lh-text">
@@ -971,7 +1004,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
                         </div>
                       </div>
                     )}
-                    {(showFooter || pages > 1) && (
+                    {!frames && (showFooter || pages > 1) && (
                       <div className={`wd-footer${showFooter ? " ruled" : ""}`} style={{ top: pageH - mb + 5 * MM, left: ml, width: pageW - ml - mr }}>
                         {showFooter && (
                           <div className="wd-footer-line" style={{ padding: pages > 1 ? `0 ${22 * MM}px` : 0 }}>

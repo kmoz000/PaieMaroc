@@ -1,4 +1,7 @@
 import {useEffect, useId, useMemo, useRef, useState} from "react";
+import { t } from "./i18n";
+import type { RuleId } from "./rules/legal-catalog";
+import { FieldLabel } from "./rules/rule-field";
 
 type PickerProps = {
   label: string;
@@ -8,6 +11,8 @@ type PickerProps = {
   required?: boolean;
   min?: string;
   max?: string;
+  /** Form field name (deep links from the notifications centre focus it). */
+  name?: string;
 };
 
 const monthNames = [
@@ -86,7 +91,7 @@ function CalendarIcon() {
   );
 }
 
-export function DateField({label, value, set, compact = false, required = true, min, max}: PickerProps) {
+export function DateField({label, value, set, compact = false, required = true, min, max, name, rule}: PickerProps & { /** Legal tooltip (« ? ») of the rule behind this date. */ rule?: RuleId }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -128,7 +133,7 @@ export function DateField({label, value, set, compact = false, required = true, 
     }
     const parsed = parseDateInput(nextDraft);
     const valid = Boolean(parsed && inRange(parsed, min, max));
-    input.current?.setCustomValidity(valid ? "" : "Saisissez une date valide.");
+    input.current?.setCustomValidity(valid ? "" : t("dp.saisissezUneDateValide"));
     setInvalid(!valid);
     if (parsed && valid) set(parsed);
     return valid;
@@ -145,11 +150,19 @@ export function DateField({label, value, set, compact = false, required = true, 
 
   return (
     <div ref={root} className={`field pm-control date-field ${compact ? "compact-control" : ""} ${invalid ? "invalid" : ""} ${open ? "is-open" : ""}`}>
-      <label className="control-label" htmlFor={id}>{label}<small>JJ/MM/AAAA</small></label>
+      {rule ? (
+        <span className="control-label">
+          <FieldLabel id={id} label={label} rule={rule} />
+          <small>{t("dp.jjMmAaaa")}</small>
+        </span>
+      ) : (
+        <label className="control-label" htmlFor={id}>{label}<small>{t("dp.jjMmAaaa")}</small></label>
+      )}
       <span className="control-shell date-control-shell">
         <input
           ref={input}
           id={id}
+          name={name}
           value={draft}
           onChange={(event) => {
             const raw = event.target.value;
@@ -173,23 +186,23 @@ export function DateField({label, value, set, compact = false, required = true, 
           }}
           inputMode="numeric"
           autoComplete="off"
-          placeholder="JJ/MM/AAAA"
+          placeholder={t("dp.jjMmAaaa")}
           maxLength={10}
           required={required}
           aria-invalid={invalid}
           aria-describedby={invalid ? `${id}-error` : undefined}
         />
-        <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={`Ouvrir le calendrier — ${label}`} aria-expanded={open}>
+        <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={t("dp.ouvrirLeCalendrier", { label })} aria-expanded={open}>
           <CalendarIcon />
         </button>
       </span>
-      {invalid && <small className="field-error" id={`${id}-error`}>Date invalide ou hors période autorisée.</small>}
+      {invalid && <small className="field-error" id={`${id}-error`}>{t("dp.dateInvalideOuHorsPeriode")}</small>}
       {open && (
         <div className="pm-calendar" role="dialog" aria-label={`Calendrier — ${label}`}>
           <header>
-            <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1, 12))} aria-label="Mois précédent">‹</button>
+            <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1, 12))} aria-label={t("dp.moisPrecedent")}>‹</button>
             <strong>{monthNames[view.getMonth()]} <b>{view.getFullYear()}</b></strong>
-            <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() + 1, 1, 12))} aria-label="Mois suivant">›</button>
+            <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() + 1, 1, 12))} aria-label={t("dp.moisSuivant")}>›</button>
           </header>
           <div className="pm-calendar-weekdays" aria-hidden="true">{weekDays.map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div>
           <div className="pm-calendar-days">
@@ -210,8 +223,8 @@ export function DateField({label, value, set, compact = false, required = true, 
             })}
           </div>
           <footer>
-            {!required && <button type="button" onClick={() => choose("")}>Effacer</button>}
-            <button type="button" onClick={() => choose(localISO(new Date()))}>Aujourd’hui</button>
+            {!required && <button type="button" onClick={() => choose("")}>{t("dp.effacer")}</button>}
+            <button type="button" onClick={() => choose(localISO(new Date()))}>{t("dp.aujourdhui")}</button>
           </footer>
         </div>
       )}
@@ -242,7 +255,7 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
   }, [open]);
   return (
     <div ref={root} className={`field pm-control date-field month-field ${invalid ? "invalid" : ""} ${open ? "is-open" : ""}`}>
-      <label className="control-label" htmlFor={id}>{label}<small>MM/AAAA</small></label>
+      <label className="control-label" htmlFor={id}>{label}<small>{t("dp.mmAaaa")}</small></label>
       <span className="control-shell date-control-shell">
         <input
           ref={input}
@@ -251,7 +264,7 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
           required={required}
           inputMode="numeric"
           autoComplete="off"
-          placeholder="MM/AAAA"
+          placeholder={t("dp.mmAaaa")}
           maxLength={7}
           aria-invalid={invalid}
           onChange={(event) => {
@@ -268,20 +281,20 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
           onBlur={() => {
             const parsed = parseMonthInput(draft);
             const valid = Boolean(parsed) || (!required && !draft);
-            input.current?.setCustomValidity(valid ? "" : "Saisissez un mois valide.");
+            input.current?.setCustomValidity(valid ? "" : t("dp.saisissezUnMoisValide"));
             setInvalid(!valid);
             if (parsed) set(parsed);
           }}
         />
-        <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={`Choisir le mois — ${label}`} aria-expanded={open}><CalendarIcon /></button>
+        <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={t("dp.choisirLeMois", { label })} aria-expanded={open}><CalendarIcon /></button>
       </span>
-      {invalid && <small className="field-error">Mois invalide.</small>}
+      {invalid && <small className="field-error">{t("dp.moisInvalide")}</small>}
       {open && (
         <div className="pm-calendar pm-month-picker" role="dialog" aria-label={`Mois — ${label}`}>
           <header>
-            <button type="button" onClick={() => setYear((current) => current - 1)} aria-label="Année précédente">‹</button>
+            <button type="button" onClick={() => setYear((current) => current - 1)} aria-label={t("dp.anneePrecedente")}>‹</button>
             <strong><b>{year}</b></strong>
-            <button type="button" onClick={() => setYear((current) => current + 1)} aria-label="Année suivante">›</button>
+            <button type="button" onClick={() => setYear((current) => current + 1)} aria-label={t("dp.anneeSuivante")}>›</button>
           </header>
           <div className="pm-month-grid">
             {monthNames.map((month, index) => {
@@ -289,7 +302,7 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
               return <button type="button" key={month} className={next === value ? "selected" : ""} onClick={() => { set(next); setInvalid(false); setOpen(false); }}>{monthShort[index]}</button>;
             })}
           </div>
-          <footer><button type="button" onClick={() => { const today = new Date(); set(`${today.getFullYear()}-${pad(today.getMonth() + 1)}`); setOpen(false); }}>Mois actuel</button></footer>
+          <footer><button type="button" onClick={() => { const today = new Date(); set(`${today.getFullYear()}-${pad(today.getMonth() + 1)}`); setOpen(false); }}>{t("dp.moisActuel")}</button></footer>
         </div>
       )}
     </div>

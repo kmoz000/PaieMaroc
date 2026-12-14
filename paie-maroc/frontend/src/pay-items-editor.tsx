@@ -1,6 +1,8 @@
 import { useId } from "react";
 import type { Employee, PayItem } from "./employee-validation";
-import { HelpTip } from "./guide/help-tip";
+import { LegalTip } from "./rules/legal-tip";
+import { Combobox } from "./combobox";
+import { t } from "./i18n";
 
 export type PayMode = "gross" | "base" | "net";
 
@@ -105,8 +107,8 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
 
   return (
     <fieldset className="pay-items-editor" disabled={disabled}>
-      <legend>Composition de la paie</legend>
-      <div className="pay-mode" role="radiogroup" aria-label="Mode de calcul du salaire">
+      <legend>{t("pie.compositionDeLaPaie")}</legend>
+      <div className="pay-mode" role="radiogroup" aria-label={t("pie.modeDeCalculDuSalaire")}>
         {([
           ["gross", "Brut saisi"],
           ["base", "Salaire de base"],
@@ -118,20 +120,22 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
         ))}
       </div>
       <div className="pay-help">
-        <HelpTip topic="ir" />
-        {mode === "base" && <HelpTip topic="seniority" />}
-        {mode === "net" && <HelpTip topic="netToGross" />}
+        <LegalTip rule="irScale" />
+        <LegalTip rule="professionalExpense" />
+        {mode === "base" && <LegalTip rule="seniority" />}
+        {mode === "base" && <LegalTip rule="minimumWage" />}
+        {mode === "net" && <LegalTip rule="netToGross" />}
       </div>
       {mode === "base" && (
-        <Amount label="Salaire de base mensuel (MAD)" hint="Proratisé sur 26 jours · ancienneté ajoutée automatiquement" value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
+        <Amount label={t("pie.salaireDeBaseMensuelMad")} hint={t("pie.proratiseSur26JoursAnciennete")} value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
       )}
       {mode === "net" && (
-        <Amount label="Net à payer cible (MAD)" hint="Avant avances et retenues · le salaire de base est recalculé" value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
+        <Amount label={t("pie.netAPayerCibleMad")} hint={t("pie.avantAvancesEtRetenuesLe")} value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
       )}
       {mode !== "gross" && (
         <div className="pay-overtime">
-          <span className="control-label">Heures supplémentaires du mois</span>
-          <HelpTip topic="overtime" />
+          <span className="control-label">{t("pie.heuresSupplementairesDuMois")}</span>
+          <LegalTip rule="overtime" />
           <Hours label="+25 %" value={employee.overtimeHours25} onChange={(h) => onChange({ ...employee, overtimeHours25: h })} />
           <Hours label="+50 %" value={employee.overtimeHours50} onChange={(h) => onChange({ ...employee, overtimeHours50: h })} />
           <Hours label="+100 %" value={employee.overtimeHours100} onChange={(h) => onChange({ ...employee, overtimeHours100: h })} />
@@ -139,53 +143,53 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
       )}
       <div className="pay-items">
         <div className="pay-items-head">
-          <span className="control-label">Rubriques variables</span>
+          <span className="control-label">{t("pie.rubriquesVariables")}</span>
           <select
-            aria-label="Ajouter une rubrique"
+            aria-label={t("pie.ajouterUneRubrique")}
             value=""
             onChange={(e) => {
               const preset = PAY_ITEM_PRESETS.find((p) => p.code === e.target.value);
               if (preset) setItems([...items, { ...preset }]);
             }}
           >
-            <option value="">+ Ajouter une rubrique…</option>
+            <option value="">{t("pie.ajouterUneRubrique2")}</option>
             {PAY_ITEM_PRESETS.map((p) => (
               <option key={p.code} value={p.code}>
-                {p.code} · {p.label} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : "(exonérée)"}
+                {p.code} · {p.label} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : t("pie.exoneree")}
               </option>
             ))}
           </select>
           <button type="button" className="button secondary" onClick={() => setItems([...items, { code: "", label: "", kind: "gain", amountCentimes: 0, taxable: true }])}>
-            Rubrique libre
+            {t("pie.rubriqueLibre")}
           </button>
         </div>
         {items.length > 0 && (
           <table className="pay-items-table">
             <thead>
               <tr>
-                <th>Code</th>
-                <th>Libellé</th>
-                <th>Type</th>
-                <th>Imposable</th>
-                <th>Montant (MAD)</th>
-                <th aria-label="Actions" />
+                <th>{t("app.code")}</th>
+                <th>{t("app.libelle")}</th>
+                <th>{t("app.type")}</th>
+                <th>{t("pie.imposable")}</th>
+                <th>{t("pie.montantMad")}</th>
+                <th aria-label={t("app.actions")} />
               </tr>
             </thead>
             <tbody>
               {items.map((item, index) => (
                 <tr key={index}>
-                  <td><input aria-label="Code" value={item.code} maxLength={8} onChange={(e) => patchItem(index, { code: e.target.value })} /></td>
-                  <td><input aria-label="Libellé" value={item.label} maxLength={60} onChange={(e) => patchItem(index, { label: e.target.value })} /></td>
+                  <td><input aria-label={t("app.code")} value={item.code} maxLength={8} onChange={(e) => patchItem(index, { code: e.target.value })} /></td>
+                  <td><Combobox bare kind="payItemLabel" label={t("app.libelle")} value={item.label} maxLength={60} set={(label) => patchItem(index, { label })} /></td>
                   <td>
-                    <select aria-label="Type" value={item.kind} onChange={(e) => patchItem(index, { kind: e.target.value as PayItem["kind"], taxable: e.target.value === "gain" ? item.taxable : false })}>
-                      <option value="gain">Gain</option>
-                      <option value="deduction">Retenue</option>
+                    <select aria-label={t("app.type")} value={item.kind} onChange={(e) => patchItem(index, { kind: e.target.value as PayItem["kind"], taxable: e.target.value === "gain" ? item.taxable : false })}>
+                      <option value="gain">{t("pie.gain")}</option>
+                      <option value="deduction">{t("ef.deduction")}</option>
                     </select>
                   </td>
                   <td>
-                    <input type="checkbox" aria-label="Imposable (CNSS + IR)" checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />
+                    <input type="checkbox" aria-label={t("pie.imposableCnssIr")} checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />
                   </td>
-                  <td><input aria-label="Montant" type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => ifReadable(toCentimes(e.target.value), (amountCentimes) => patchItem(index, { amountCentimes }))} /></td>
+                  <td><input aria-label={t("pie.montant")} type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => ifReadable(toCentimes(e.target.value), (amountCentimes) => patchItem(index, { amountCentimes }))} /></td>
                   <td><button type="button" className="button secondary" aria-label={`Supprimer ${item.label || "la rubrique"}`} onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</button></td>
                 </tr>
               ))}
@@ -194,8 +198,8 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
         )}
       </div>
       <div className="pay-mutuelle">
-        <Amount label="Mutuelle salarié (MAD/mois)" hint="Déductible de l'IR" value={employee.mutuelleEmployeeCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployeeCentimes: c })} />
-        <Amount label="Mutuelle patronale (MAD/mois)" value={employee.mutuelleEmployerCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployerCentimes: c })} />
+        <Amount label={t("pie.mutuelleSalarieMadMois")} hint={t("pie.deductibleDeLIr")} value={employee.mutuelleEmployeeCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployeeCentimes: c })} />
+        <Amount label={t("pie.mutuellePatronaleMadMois")} value={employee.mutuelleEmployerCentimes} onChange={(c) => onChange({ ...employee, mutuelleEmployerCentimes: c })} />
       </div>
     </fieldset>
   );

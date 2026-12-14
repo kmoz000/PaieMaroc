@@ -190,7 +190,8 @@ func RenderPayslipsPDF(company Company, letterhead Letterhead, slips []Payslip) 
 		return PDF{}, errors.New("aucun bulletin à imprimer")
 	}
 	page := PageSetup{MarginTop: 10, MarginRight: 10, MarginBottom: 12, MarginLeft: 10, FontFamily: "Arial", FontSize: 8}
-	w := newWriter(page, company, letterhead, letterhead.OnPayslips, false)
+	// A designed footer is drawn by the writer; the classic one by payslip().
+	w := newWriter(page, company, letterhead, letterhead.OnPayslips, letterhead.OnPayslips && letterhead.Layout.Active())
 	w.headerEveryPage = true
 	for _, slip := range slips {
 		if _, err := time.Parse("2006-01", slip.Period); err != nil {
@@ -325,7 +326,7 @@ func (w *writer) payslip(slip Payslip) {
 		cells = append(cells, gridCell{text: h, align: "C", bold: true, fill: true})
 	}
 	w.gridRow(x, gridW, cells, 4.6, 5.8)
-	values := []string{orText(e.CNSS, "Entrant"), shortDate(e.BirthDate), shortDate(e.HireDate), e.CIN, orText(e.PaymentMethod, "Virement"), e.RIB,
+	values := []string{orText(e.CNSS, "Entrant"), shortDate(e.BirthDate), shortDate(e.HireDate), e.IdentityDocument(), orText(e.PaymentMethod, "Virement"), e.RIB,
 		e.BankName, orText(e.ContractType, "CDI"), orText(e.MutuelleNumber, "0"), orText(e.CIMRNumber, "0"), gender, e.MaritalStatus,
 		strconv.Itoa(e.ChildrenCount), strconv.Itoa(e.Dependants)}
 	cells = cells[:0]
@@ -417,7 +418,7 @@ func (w *writer) payslip(slip Payslip) {
 	w.setTextColor(colorMuted)
 	w.f.SetXY(x, w.y)
 	w.f.MultiCell(width, 3.4, w.text(mention), "", "C", false)
-	if w.showHeader && !w.letterhead.HideFooter {
+	if w.showHeader && !w.letterhead.HideFooter && w.frames == nil {
 		w.f.SetXY(x, w.f.GetY()+1)
 		w.f.MultiCell(width, 3.4, w.text(FooterLine(w.company, w.letterhead)), "", "C", false)
 	}

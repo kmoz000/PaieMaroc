@@ -106,6 +106,9 @@ type writer struct {
 	logoW, logoH           float64
 	images                 int
 	multiPage              bool
+	frames                 *Frames // designed header/footer (nil = classic)
+	frameValues            map[string]string
+	frameImages            map[string]bool
 }
 
 func newWriter(page PageSetup, company Company, letterhead Letterhead, showHeader, showFooter bool) *writer {
@@ -124,8 +127,13 @@ func newWriter(page PageSetup, company Company, letterhead Letterhead, showHeade
 	f.SetCreationDate(fixedTime())
 	f.SetModificationDate(fixedTime())
 	f.AliasNbPages("{nb}")
+	letterhead = letterhead.Sanitized()
 	w := &writer{f: f, page: page, company: company, letterhead: letterhead, showHeader: showHeader,
 		showFooter: showFooter && !letterhead.HideFooter, trCache: map[rune]string{}}
+	if letterhead.Layout.Active() {
+		w.frames = letterhead.Layout
+		w.headerEveryPage = true // a designed header repeats like a word-processor header
+	}
 	w.tr = f.UnicodeTranslatorFromDescriptor("cp1252")
 	w.pageW, w.pageH = f.GetPageSize()
 	w.left, w.right = page.MarginLeft, w.pageW-page.MarginRight
@@ -216,6 +224,11 @@ func (w *writer) newPage() {
 	}
 	w.f.AddPage()
 	w.y = w.page.MarginTop
+	w.bottom = w.pageH - w.page.MarginBottom
+	if w.frames != nil && w.showFooter {
+		// The body stops above this page's footer band.
+		w.bottom = math.Min(w.bottom, w.pageH-w.frames.footerFor(w.f.PageNo()).HeightMM-2)
+	}
 	if w.showHeader && (w.f.PageNo() == 1 || w.headerEveryPage) {
 		w.y = w.header()
 	}
@@ -230,6 +243,11 @@ func (w *writer) ensure(height float64) {
 
 // header draws the company letterhead and returns the y where content starts.
 func (w *writer) header() float64 {
+	if w.frames != nil {
+		band := w.frames.headerFor(w.f.PageNo())
+		w.drawFrame(band, 0)
+		return math.Max(w.page.MarginTop, band.HeightMM+2)
+	}
 	c, l := w.company, w.letterhead
 	y := math.Max(8, w.page.MarginTop-8)
 	center := l.LogoPosition == "center"
@@ -280,6 +298,11 @@ func (w *writer) header() float64 {
 }
 
 func (w *writer) footer() {
+	if w.frames != nil && w.showFooter {
+		band := w.frames.footerFor(w.f.PageNo())
+		w.drawFrame(band, w.pageH-band.HeightMM)
+		return
+	}
 	multi := w.multiPage
 	if !w.showFooter && !multi {
 		return

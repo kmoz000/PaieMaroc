@@ -1,0 +1,238 @@
+/* Fiche collaborateur (employee-file.tsx). Sizes are reserved up front so the
+   page does not reflow when the history loads or a filter changes. */
+.employee-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.ef-title h1 {
+  overflow-wrap: anywhere;
+}
+/* The title block is also the last child of .page-title (a flex row there). */
+.page-title.ef-title > div:first-child {
+  display: block;
+}
+.ef-title .eyebrow {
+  display: block;
+}
+.ef-back {
+  width: fit-content;
+  margin: 0 0 var(--space-2);
+  padding: 2px var(--space-2) 2px 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.ef-back:hover {
+  text-decoration: underline;
+}
+.ef-summary {
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.avatar.ef-avatar {
+  width: 44px;
+  height: 44px;
+  font-size: var(--fs-base);
+}
+.ef-summary dl {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--space-3) var(--space-5);
+}
+.ef-summary dt {
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ef-summary dd {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ef-history {
+  padding: var(--space-4) var(--space-5);
+  /* Room for the skeleton: the panel keeps its height while a page loads. */
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.ef-filters {
+  margin-bottom: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ef-filters button {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  /* Colour only: the chip never changes size when selected. */
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.ef-filters button:hover {
+  border-color: var(--border-strong);
+}
+.ef-filters button.active {
+  border-color: var(--accent);
+  color: var(--surface);
+  background: var(--accent);
+}
+.ef-timeline {
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  list-style: none;
+  transition: opacity 0.12s;
+}
+.ef-timeline.is-refreshing {
+  opacity: 0.55;
+}
+.ef-item {
+  position: relative;
+  min-height: 56px;
+  padding: var(--space-3) 0 var(--space-3) var(--space-6);
+  border-top: 1px solid var(--surface-sunken);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.ef-item:first-child {
+  border-top: 0;
+}
+.ef-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 7px;
+  width: 2px;
+  background: var(--surface-sunken);
+}
+.ef-dot {
+  position: absolute;
+  top: calc(var(--space-3) + 5px);
+  inset-inline-start: 3px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--gray-400);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.ef-item.kind-payslip .ef-dot { background: var(--accent); }
+.ef-item.kind-document .ef-dot { background: var(--info-fg); }
+.ef-item.kind-leave .ef-dot,
+.ef-item.kind-attendance .ef-dot { background: var(--warning-fg); }
+.ef-item.kind-advance .ef-dot { background: var(--danger-fg, var(--warning-fg)); }
+.ef-item.kind-hire .ef-dot,
+.ef-item.kind-transfer .ef-dot { background: var(--success-fg); }
+.ef-body {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.ef-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.ef-line strong {
+  color: var(--text-strong);
+}
+.ef-line time {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.ef-body small {
+  color: var(--text-secondary);
+}
+.ef-body .ef-actor {
+  color: var(--text-muted);
+}
+.ef-changes {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  font-size: var(--fs-sm);
+}
+.ef-changes span {
+  display: inline-block;
+  min-width: 160px;
+  color: var(--text-muted);
+}
+.ef-changes s {
+  color: var(--text-muted);
+}
+.ef-changes em {
+  color: var(--text-muted);
+}
+.ef-actions {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+}
+.ef-skeleton i {
+  display: block;
+  height: 12px;
+  width: 46%;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.ef-skeleton i + i {
+  width: 28%;
+  margin-top: 8px;
+}
+.ef-skeleton > div {
+  flex: 1;
+  padding-top: 4px;
+}
+.ef-empty {
+  padding: var(--space-6) 0;
+  color: var(--text-muted);
+  text-align: center;
+}
+.ef-foot {
+  min-height: var(--control-h);
+  margin-top: var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ef-filters button,
+  .ef-timeline {
+    transition: none;
+  }
+}

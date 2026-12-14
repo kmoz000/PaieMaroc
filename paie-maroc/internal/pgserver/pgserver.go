@@ -567,13 +567,24 @@ func (server *Server) credentialsPath() string {
 // folder left by an interrupted initdb is set aside and initdb runs again.
 func (server *Server) initCluster(ctx context.Context) error {
 	creds, present, credErr := readCredentialsFile(server.credentialsPath())
+	// A PG_VERSION that cannot be checked (antivirus lock, permissions, I/O
+	// error) is not a missing one: nothing is set aside or initialised.
+	if _, err := os.Stat(filepath.Join(server.data, "PG_VERSION")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return telemetry.WithCode(telemetry.CodePGInitdbFailed, fmt.Errorf("pgserver: dossier de la base illisible, aucune réinitialisation: %w", err))
+	}
 	hasVersion := fileExists(filepath.Join(server.data, "PG_VERSION"))
+	if !hasVersion && clusterHoldsUserData(server.data) {
+		// A user database is there: never treated as an interrupted initdb.
+		return telemetry.WithCode(telemetry.CodePGInitdbFailed, errors.New("pgserver: la base existante est incomplète (PG_VERSION absent) ; elle est conservée telle quelle, aucune réinitialisation. Copiez le diagnostic pour le support : vos snapshots restent dans le dossier de données"))
+	}
 	if credErr == nil && hasVersion {
 		server.creds = creds
 		return nil
 	}
 	stamp := time.Now().Format("20060102-150405")
-	if hasVersion && (initdbCompleted(server.data) || present) {
+	// A cluster holding a user database keeps its data even without the
+	// initdb marker: only its credentials are rebuilt.
+	if hasVersion && (initdbCompleted(server.data) || present || clusterHoldsUserData(server.data)) {
 		if present {
 			aside := uniquePath(server.credentialsPath() + ".illisible-" + stamp)
 			if err := os.Rename(server.credentialsPath(), aside); err != nil {
@@ -593,19 +604,35 @@ func (server *Server) initCluster(ctx context.Context) error {
 		server.journal("Identifiants de la base %s : la base existante est conservée, de nouveaux identifiants vont être créés.", state)
 		return nil
 	}
-	if entries, err := os.ReadDir(server.data); err == nil && len(entries) > 0 {
+	entries, readErr := os.ReadDir(server.data)
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return telemetry.WithCode(telemetry.CodePGInitdbFailed, fmt.Errorf("pgserver: dossier de la base illisible, aucune réinitialisation: %w", readErr))
+	}
+	if readErr == nil && len(entries) > 0 {
 		// initdb interrupted (no PG_VERSION, or never completed): no user
-		// data can be in it. Kept aside once, older leftovers removed.
+		// data can be in it. Kept aside once; older leftovers are removed
+		// only when they hold no user database either.
 		old, _ := filepath.Glob(server.data + ".incomplet-*")
 		for _, dir := range old {
-			_ = os.RemoveAll(dir)
+			if !clusterHoldsUserData(dir) {
+				_ = os.RemoveAll(dir)
+			}
 		}
 		if err := os.Rename(server.data, uniquePath(server.data+".incomplet-"+stamp)); err != nil {
 			return telemetry.WithCode(telemetry.CodePGInitdbFailed, fmt.Errorf("pgserver: dossier pgdata incomplet non déplacé: %w", err))
 		}
 		server.journal("Initialisation interrompue de la base détectée : dossier mis de côté, nouvelle initialisation.")
-	} else if err == nil {
-		_ = os.Remove(server.data)
+	} else if readErr == nil {
+		_ = os.Remove(server.data) // empty folder only (os.Remove refuses others)
+	}
+	// initdb only ever runs into a missing or empty folder, so a failed
+	// initdb can remove what it created and nothing else.
+	// initdb accepts an empty folder (one that could not be removed, e.g.
+	// locked on Windows); anything else is refused.
+	if _, err := os.Lstat(server.data); !errors.Is(err, fs.ErrNotExist) {
+		if left, readErr := os.ReadDir(server.data); readErr != nil || len(left) > 0 {
+			return telemetry.WithCode(telemetry.CodePGInitdbFailed, errors.New("pgserver: le dossier de la base existe encore, aucune réinitialisation"))
+		}
 	}
 	if err := server.checkSpace(server.cfg.Root, initdbSpace); err != nil {
 		return err

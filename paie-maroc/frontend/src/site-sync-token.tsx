@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { GenerateSiteSyncToken, VerifySiteSyncToken } from "../wailsjs/go/main/App";
 import { copyText, mailtoHref, openExternal, validateSiteTokenFormat, validEmail } from "./sync-tokens";
+import { t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 export type SiteTokenInfo = {
   id: string;
@@ -32,8 +34,7 @@ export function siteTokenStatusLabel(status: string | undefined): [string, Tone]
 }
 
 function errorText(reason: unknown): string {
-  if (reason instanceof Error) return reason.message;
-  return String(reason || "Opération impossible.");
+  return reason ? translateError(reason) : t("common.operationFailed");
 }
 
 function displayTime(value: string | undefined): string {
@@ -44,13 +45,13 @@ function displayTime(value: string | undefined): string {
 
 export function siteTokenEmail(site: SiteTokenInfo, token: string) {
   return {
-    subject: `Jeton de synchronisation – site ${site.name}`,
+    subject: t("sst.jetonDeSynchronisationSite", { name: site.name }),
     body: [
       "Bonjour,",
       "",
-      `Voici le jeton de synchronisation du site « ${site.name} » (${site.id}) pour Radex Paie & RH.`,
+      t("sst.voiciLeJetonDeSynchronisation", { name: site.name, id: site.id }),
       "",
-      `Adresse de synchronisation : ${site.syncEndpoint || "non renseignée"}`,
+      t("sst.adresseDeSynchronisation", { syncEndpoint: site.syncEndpoint || t("hr.nonRenseignee") }),
       `Jeton : ${token}`,
       "",
       "Saisissez-le dans la configuration de synchronisation du site distant.",
@@ -109,10 +110,10 @@ export function SiteSyncToken({ site, isAdmin, onChanged }: {
   }
 
   return (
-    <div className="site-sync-token" aria-label={`Jeton de synchronisation de ${site.name}`}>
+    <div className="site-sync-token" aria-label={t("sst.jetonDeSynchronisationDe", { name: site.name })}>
       <div className="site-sync-token-line">
         <small>
-          Jeton : {site.hasSyncToken ? "enregistré" : "aucun"}
+          Jeton : {site.hasSyncToken ? t("sst.enregistre") : "aucun"}
           {shown && (
             <>
               {" · "}
@@ -124,11 +125,11 @@ export function SiteSyncToken({ site, isAdmin, onChanged }: {
         </small>
         <button type="button" className="button secondary small" disabled={busy !== ""}
           onClick={() => (site.hasSyncToken ? setConfirmReplace(true) : void generate())}>
-          {busy === "generate" ? "Génération…" : "Générer un jeton"}
+          {busy === "generate" ? t("hr.generation") : t("relay.genererUnJeton")}
         </button>
         <button type="button" className="button secondary small" disabled={busy !== "" || !site.hasSyncToken}
           onClick={() => void verify("")}>
-          {busy === "verify" ? "Vérification…" : "Vérifier le jeton"}
+          {busy === "verify" ? t("sst.verification") : t("sst.verifierLeJeton")}
         </button>
       </div>
       {result?.message && (
@@ -136,19 +137,19 @@ export function SiteSyncToken({ site, isAdmin, onChanged }: {
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       {confirmReplace && (
-        <div className="settings-confirm" role="alertdialog" aria-label="Remplacer le jeton">
+        <div className="settings-confirm" role="alertdialog" aria-label={t("sst.remplacerLeJeton")}>
           <p>Un jeton existe déjà pour {site.name}. Le remplacer coupera la synchronisation jusqu'à ce que le nouveau jeton soit saisi sur le site distant.</p>
           <div className="settings-actions">
-            <button type="button" className="button danger" onClick={() => void generate()}>Remplacer le jeton</button>
-            <button type="button" className="button secondary" onClick={() => setConfirmReplace(false)}>Annuler</button>
+            <button type="button" className="button danger" onClick={() => void generate()}>{t("sst.remplacerLeJeton")}</button>
+            <button type="button" className="button secondary" onClick={() => setConfirmReplace(false)}>{t("common.cancel")}</button>
           </div>
         </div>
       )}
       <details className="site-sync-token-typed">
-        <summary>Vérifier un jeton reçu avant de l'enregistrer</summary>
+        <summary>{t("sst.verifierUnJetonRecuAvant")}</summary>
         <div className="site-sync-token-line">
           <label className="field pm-control">
-            <span className="control-label">Jeton à vérifier (non enregistré)</span>
+            <span className="control-label">{t("sst.jetonAVerifierNonEnregistre")}</span>
             <span className="control-shell">
               <input type="password" value={typed} autoComplete="off" spellCheck={false}
                 onChange={(e) => { setTyped(e.target.value); setTypedError(""); }} />
@@ -163,7 +164,7 @@ export function SiteSyncToken({ site, isAdmin, onChanged }: {
               }
               void verify(typed);
             }}>
-            {busy === "verify-typed" ? "Vérification…" : "Vérifier ce jeton"}
+            {busy === "verify-typed" ? t("sst.verification") : t("sst.verifierCeJeton")}
           </button>
         </div>
         {typedError && <p className="form-error" role="alert">{typedError}</p>}
@@ -178,28 +179,28 @@ function RevealedTokenDialog({ site, token, close }: { site: SiteTokenInfo; toke
   const [recipient, setRecipient] = useState("");
   const [mailError, setMailError] = useState("");
   return (
-    <div className="backdrop" role="dialog" aria-modal="true" aria-label={`Nouveau jeton pour ${site.name}`} onMouseDown={close}>
+    <div className="backdrop" role="dialog" aria-modal="true" aria-label={t("sst.nouveauJetonPour", { name: site.name })} onMouseDown={close}>
       <div className="dialog compact site-token-dialog" onMouseDown={(event) => event.stopPropagation()}>
         <div className="dialog-head">
           <div>
             <span className="eyebrow">Synchronisation · {site.name}</span>
-            <h2>Nouveau jeton de synchronisation</h2>
+            <h2>{t("sst.nouveauJetonDeSynchronisation")}</h2>
           </div>
-          <button type="button" onClick={close} aria-label="Fermer la fenêtre" data-dialog-close>×</button>
+          <button type="button" onClick={close} aria-label={t("common.closeWindow")} data-dialog-close>×</button>
         </div>
-        <p className="site-token-warning">Ce jeton n'est affiché qu'une seule fois. Copiez-le ou envoyez-le maintenant au responsable du site distant.</p>
+        <p className="site-token-warning">{t("sst.ceJetonNEstAffiche")}</p>
         <code className="relay-token" data-testid="site-token-value">{token}</code>
         <div className="dialog-actions split">
           <button type="button" className="button secondary" onClick={async () => setCopied((await copyText(token)) ? "ok" : "fail")}>
-            Copier
+            {t("priv.copier")}
           </button>
-          {copied === "ok" && <span className="site-token-copied" role="status">Jeton copié dans le presse-papiers.</span>}
-          {copied === "fail" && <span className="form-error" role="alert">Copie impossible : sélectionnez le jeton et copiez-le manuellement.</span>}
+          {copied === "ok" && <span className="site-token-copied" role="status">{t("relay.jetonCopieDansLePresse")}</span>}
+          {copied === "fail" && <span className="form-error" role="alert">{t("relay.copieImpossibleSelectionnezLeJeton")}</span>}
         </div>
         <label className="field pm-control">
-          <span className="control-label">E-mail du destinataire</span>
+          <span className="control-label">{t("relay.eMailDuDestinataire")}</span>
           <span className="control-shell">
-            <input type="email" value={recipient} placeholder="responsable@site.ma"
+            <input type="email" value={recipient} placeholder={t("relay.responsableSiteMa")}
               onChange={(e) => { setRecipient(e.target.value); setMailError(""); }} />
           </span>
         </label>
@@ -212,9 +213,9 @@ function RevealedTokenDialog({ site, token, close }: { site: SiteTokenInfo; toke
             }
             openExternal(mailtoHref({ to: recipient.trim(), ...siteTokenEmail(site, token) }));
           }}>
-            Envoyer par e-mail
+            {t("relay.envoyerParEMail")}
           </button>
-          <button type="button" className="button primary" onClick={close}>Terminé</button>
+          <button type="button" className="button primary" onClick={close}>{t("sst.termine")}</button>
         </div>
       </div>
     </div>

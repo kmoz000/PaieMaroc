@@ -15,6 +15,22 @@ import (
 
 func hideWindow(*exec.Cmd) {}
 
+// stopAgent boots out this cluster's launchd agent (it would restart a
+// stopped server) when its definition points at this data folder. The plist
+// stays: the next start bootstraps it again.
+func (server *Server) stopAgent(ctx context.Context) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	label := server.serviceName()
+	raw, err := os.ReadFile(filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
+	if err != nil || !strings.Contains(string(raw), "<string>"+xmlEscape(server.data)+"</string>") {
+		return
+	}
+	_, _ = server.run(ctx, "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label)
+}
+
 // startService installs a launchd agent (no admin rights needed) that starts
 // PostgreSQL at login and restarts it if it stops.
 func (server *Server) startService(ctx context.Context) (string, error) {

@@ -9,6 +9,7 @@ import {
   formatPeriodShort,
 } from "./format";
 import { siteColorOf, siteStyle } from "./site-colors";
+import { t } from "./i18n";
 
 // ---------- Types (mirror store.Dashboard; Go nil slices may arrive as null) ----------
 
@@ -160,15 +161,15 @@ export function DashboardView({
     <div className="dash">
       <div className="page-title">
         <div>
-          <span className="eyebrow">TABLEAU DE BORD · RH & PAIE</span>
-          <h1>Vue d’ensemble</h1>
+          <span className="eyebrow">{t("dash.tableauDeBordRhPaie")}</span>
+          <h1>{t("nav.overview")}</h1>
           <p>
             {latest
-              ? `Dernière paie : ${latest.period} · ${latest.status === "closed" ? "clôturée" : "en brouillon"}`
-              : "Indicateurs de l’effectif et de la masse salariale."}
+              ? t("dash.dernierePaie", { period: latest.period, status: latest.status === "closed" ? t("dash.cloturee") : t("dash.enBrouillon") })
+              : t("dash.indicateursDeLeffectifEtDe")}
           </p>
         </div>
-        <div className="dash-range" role="group" aria-label="Période d’analyse">
+        <div className="dash-range" role="group" aria-label={t("dash.periodeDanalyse")}>
           {[6, 12, 24].map((value) => (
             <button
               key={value}
@@ -186,7 +187,7 @@ export function DashboardView({
       {error && (
         <div className="banner" role="alert">
           <div>
-            <strong>Tableau de bord indisponible</strong>
+            <strong>{t("dash.tableauDeBordIndisponible")}</strong>
             <small>{error}</small>
           </div>
         </div>
@@ -195,29 +196,29 @@ export function DashboardView({
       {loading && !data ? (
         <div className="panel loading" aria-busy="true">
           <span className="spinner" />
-          Calcul des indicateurs…
+          {t("dash.calculDesIndicateurs")}
         </div>
       ) : !data ? (
         <section className="panel dash-empty">
-          <h2>Aucune donnée à afficher</h2>
-          <p>Le tableau de bord se remplit à partir des fiches salariés et des mois de paie enregistrés.</p>
+          <h2>{t("dash.aucuneDonneeAAfficher")}</h2>
+          <p>{t("dash.leTableauDeBordSe")}</p>
         </section>
       ) : (
         <>
           <KpiRow data={data} latest={latest} previous={previous} />
 
           <div className="dash-grid">
-            <Card className="span-2" title="Évolution du coût employeur" subtitle={`${trend.length} mois · net, IR, cotisations, charges patronales et brut`}>
+            <Card className="span-2" title={t("dash.evolutionDuCoutEmployeur")} subtitle={t("dash.moisNetIrCotisationsCharges", { trendCount: trend.length })}>
               {trend.length ? (
                 <TrendChart trend={trend} />
               ) : (
                 <EmptyChart text="Aucun mois de paie pour l’instant. Créez un mois pour voir la tendance." />
               )}
             </Card>
-            <Card title="Répartition du coût" subtitle={latest ? `Mois ${latest.period}` : "Dernier mois"}>
+            <Card title={t("dash.repartitionDuCout")} subtitle={latest ? `Mois ${latest.period}` : t("dash.dernierMois")}>
               {latest && latest.employerCost > 0 ? (
                 <Donut
-                  label={`Répartition du coût employeur ${latest.period}`}
+                  label={t("dash.repartitionDuCoutEmployeur", { period: latest.period })}
                   centerValue={formatMADShort(latest.employerCost)}
                   centerLabel="coût total"
                   items={costSegments(latest).map((s, i) => ({ label: s.label, value: s.value, series: i + 1 }))}
@@ -228,46 +229,46 @@ export function DashboardView({
               )}
             </Card>
 
-            <Card title="Effectif par site">
-              <HBarChart label="Effectif par site" buckets={list(data.bySite)} sites={sites} />
+            <Card title={t("dash.effectifParSite")}>
+              <HBarChart label={t("dash.effectifParSite")} buckets={list(data.bySite)} sites={sites} />
             </Card>
-            <Card title="Effectif par département">
-              <HBarChart label="Effectif par département" buckets={list(data.byDepartment)} />
+            <Card title={t("dash.effectifParDepartement")}>
+              <HBarChart label={t("dash.effectifParDepartement")} buckets={list(data.byDepartment)} />
             </Card>
-            <Card title="Répartition par genre">
+            <Card title={t("dash.repartitionParGenre")}>
               <Donut
-                label="Répartition de l’effectif par genre"
+                label={t("dash.repartitionDeLeffectifParGenre")}
                 centerValue={formatInt(data.headcount)}
                 centerLabel="salariés"
                 items={list(data.byGender).map((b, i) => ({ label: b.label, value: b.count, series: i + 1 }))}
-                format={(v) => `${formatInt(v)} salarié(s)`}
+                format={(v) => t("dash.salarieS", { v: formatInt(v) })}
               />
             </Card>
 
-            <Card title="Pyramide des âges">
-              <Histogram label="Effectif par tranche d’âge" buckets={list(data.byAge)} />
+            <Card title={t("dash.pyramideDesAges")}>
+              <Histogram label={t("dash.effectifParTrancheDage")} buckets={list(data.byAge)} />
             </Card>
-            <Card title="Ancienneté">
-              <Histogram label="Effectif par ancienneté" buckets={list(data.bySeniority)} />
+            <Card title={t("dash.anciennete")}>
+              <Histogram label={t("dash.effectifParAnciennete")} buckets={list(data.bySeniority)} />
             </Card>
-            <Card title="Tranches de salaire brut (MAD)">
-              <Histogram label="Effectif par tranche de salaire brut" buckets={list(data.bySalaryBand)} />
+            <Card title={t("dash.tranchesDeSalaireBrutMad")}>
+              <Histogram label={t("dash.effectifParTrancheDeSalaire")} buckets={list(data.bySalaryBand)} />
             </Card>
 
-            <Card title="Types de contrat">
-              <HBarChart label="Effectif par type de contrat" buckets={list(data.byContract)} showGross />
+            <Card title={t("dash.typesDeContrat")}>
+              <HBarChart label={t("dash.effectifParTypeDeContrat")} buckets={list(data.byContract)} showGross />
             </Card>
-            <Card title="Qualité des données">
+            <Card title={t("dash.qualiteDesDonnees")}>
               <DataQuality data={data} trend={trend} navigate={navigate} />
             </Card>
-            <Card title="Congés pris cette année">
+            <Card title={t("dash.congesPrisCetteAnnee")}>
               <div className="dash-stat">
                 <strong>{formatInt(data.leaveDaysYear)}</strong>
-                <span>jour(s) de congé payé enregistrés</span>
+                <span>{t("dash.jourSDeCongePaye")}</span>
                 <small>
                   {data.headcount > 0
-                    ? `Soit ${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(data.leaveDaysYear / data.headcount)} jour(s) par salarié`
-                    : "Aucun salarié"}
+                    ? t("dash.soitJourSParSalarie", { headcount: new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(data.leaveDaysYear / data.headcount) })
+                    : t("dash.aucunSalarie")}
                 </small>
                 {navigate && (
                   <button type="button" className="dash-link" onClick={() => navigate("attendance")}>
@@ -342,14 +343,14 @@ function KpiRow({ data, latest, previous }: { data: DashboardData; latest?: Peri
     {
       label: "Effectif",
       value: formatInt(data.headcount),
-      detail: latest ? `${formatInt(latest.headcount)} payé(s) en ${latest.period}` : "Fiches salariés",
+      detail: latest ? t("dash.payeSEn", { headcount: formatInt(latest.headcount), period: latest.period }) : t("dash.fichesSalaries"),
     },
     {
       label: "Masse salariale brute",
       value: latest ? formatMAD(latest.gross) : "—",
       detail:
         delta === undefined ? (
-          latest ? `Mois ${latest.period}` : "Aucun mois"
+          latest ? `Mois ${latest.period}` : t("dash.aucunMois")
         ) : (
           <span className={`dash-delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}`}>
             <span aria-hidden="true">{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"}</span>{" "}
@@ -361,22 +362,22 @@ function KpiRow({ data, latest, previous }: { data: DashboardData; latest?: Peri
     {
       label: "Coût employeur",
       value: latest ? formatMAD(latest.employerCost) : "—",
-      detail: latest ? `dont ${formatMAD(latest.employerCharges)} de charges` : "—",
+      detail: latest ? t("dash.dontDeCharges", { employerCharges: formatMAD(latest.employerCharges) }) : "—",
     },
     {
       label: "Net versé",
       value: latest ? formatMAD(latest.net) : "—",
-      detail: latest && latest.advances ? `après ${formatMAD(latest.advances)} d’avances` : "Virements du mois",
+      detail: latest && latest.advances ? t("dash.apresDavances", { advances: formatMAD(latest.advances) }) : t("app.virementsDuMois"),
     },
     {
       label: "IR du mois",
       value: latest ? formatMAD(latest.incomeTax) : "—",
-      detail: latest && latest.gross ? `${formatPercent((latest.incomeTax / latest.gross) * 100)} du brut` : "—",
+      detail: latest && latest.gross ? t("dash.duBrut", { gross: formatPercent((latest.incomeTax / latest.gross) * 100) }) : "—",
     },
     {
       label: "Salaire brut moyen",
       value: formatMAD(data.averageGross),
-      detail: `Médian : ${formatMAD(data.medianGross)}`,
+      detail: t("dash.median", { medianGross: formatMAD(data.medianGross) }),
     },
   ];
   return (
@@ -430,7 +431,7 @@ function TrendChart({ trend }: { trend: PeriodTrend[] }) {
         ))}
         <li>
           <i className="dash-swatch line" />
-          Brut
+          {t("dash.brut")}
         </li>
       </ul>
       <div className="dash-plot">
@@ -501,7 +502,7 @@ function TrendChart({ trend }: { trend: PeriodTrend[] }) {
             style={{ left: `${((padL + slot * hover + slot / 2) / width) * 100}%` }}
           >
             <strong>
-              {hovered.period} · {hovered.status === "closed" ? "clôturée" : "brouillon"}
+              {hovered.period} · {hovered.status === "closed" ? t("dash.cloturee") : "brouillon"}
             </strong>
             <dl>
               {costSegments(hovered).map((s, i) => (
@@ -513,7 +514,7 @@ function TrendChart({ trend }: { trend: PeriodTrend[] }) {
                 </div>
               ))}
               <div className="total">
-                <dt>Coût employeur</dt>
+                <dt>{t("dash.coutEmployeur")}</dt>
                 <dd>{formatMAD(hovered.employerCost)}</dd>
               </div>
               <div>
@@ -523,12 +524,12 @@ function TrendChart({ trend }: { trend: PeriodTrend[] }) {
                 <dd>{formatMAD(hovered.gross)}</dd>
               </div>
               <div>
-                <dt>Effectif payé</dt>
+                <dt>{t("dash.effectifPaye")}</dt>
                 <dd>{formatInt(hovered.headcount)}</dd>
               </div>
               {hovered.errors > 0 && (
                 <div className="warn">
-                  <dt>Erreurs de calcul</dt>
+                  <dt>{t("dash.erreursDeCalcul")}</dt>
                   <dd>{hovered.errors}</dd>
                 </div>
               )}
@@ -658,7 +659,7 @@ function HBarChart({
             key={row.label}
             className={`dash-hbar${sites && row.label !== "Autres" ? " site-bar" : ""}`}
             style={sites && row.label !== "Autres" ? siteStyle(siteColorOf(sites, row.label)) : undefined}
-            title={`${row.label} · ${row.count} salarié(s) · brut ${formatMAD(row.gross)}`}
+            title={t("dash.salarieSBrut", { rowLabel: row.label, count: row.count, gross: formatMAD(row.gross) })}
           >
             <span className="name">
               {sites && row.label !== "Autres" && <i className="site-dot" aria-hidden="true" />}
@@ -730,7 +731,7 @@ function DataQuality({
   return (
     <div className="dash-quality">
       <p className={`dash-quality-status ${issues ? "warn" : "ok"}`}>
-        <span aria-hidden="true">{issues ? "⚠" : "✓"}</span> {issues ? `${issues} point(s) à corriger` : "Données complètes"}
+        <span aria-hidden="true">{issues ? "⚠" : "✓"}</span> {issues ? t("dash.pointSACorriger", { issues }) : t("dash.donneesCompletes")}
       </p>
       <ul>
         {items.map((item) => (

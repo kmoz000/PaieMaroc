@@ -1,0 +1,202 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { GetMatriculeNumbering, ListSites, SaveMatriculeScheme } from "../wailsjs/go/main/App";
+import { Input, Select, Toggle } from "./form-controls";
+import {
+  defaultMatriculeScheme,
+  matriculeSeparators,
+  normalizeMatriculeScheme,
+  renderMatricule,
+  validateMatriculeScheme,
+  type MatriculeScheme,
+} from "./matricule-scheme";
+import { t } from "./i18n";
+
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+const message = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+
+type SiteRef = { id: string; name: string };
+
+/** Synchronisation state of the numbering (GetMatriculeNumbering). */
+export type NumberingSync = { syncActive: boolean; sharedLocked: boolean; proposedCode: string; codeConflict: boolean };
+const noSync: NumberingSync = { syncActive: false, sharedLocked: false, proposedCode: "", codeConflict: false };
+
+/**
+ * Paramètres › Numérotation des matricules (admin only). In a sync group the
+ * scheme is set by the main site; each installation only sets its code.
+ */
+export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; notify: (message: string) => void }) {
+  const [scheme, setScheme] = useState<MatriculeScheme>(defaultMatriculeScheme);
+  const [sites, setSites] = useState<SiteRef[]>([]);
+  const [loaded, setLoaded] = useState(!isNative());
+  const [saving, setSaving] = useState(false);
+  const [sync, setSync] = useState<NumberingSync>(noSync);
+
+  useEffect(() => {
+    if (!isNative()) return;
+    GetMatriculeNumbering()
+      .then((value) => {
+        setScheme(normalizeMatriculeScheme(value.scheme));
+        setSync({ syncActive: value.syncActive, sharedLocked: value.sharedLocked, proposedCode: value.proposedCode, codeConflict: value.codeConflict });
+        setLoaded(true);
+      })
+      .catch((error) => notify(t("mat.numerotationDesMatricules2", { error: message(error) })));
+    ListSites()
+      .then((list) => setSites((list ?? []).map((site) => ({ id: site.id, name: site.name }))))
+      .catch(() => undefined);
+  }, [notify]);
+
+  const siteIds = sites.map((site) => site.id);
+  const errors = validateMatriculeScheme(scheme, siteIds);
+  if (sync.syncActive && scheme.mode === "auto" && !scheme.installationCode.trim() && !errors.installationCode)
+    errors.installationCode = t("mat.codeRequired");
+  const hasErrors = Object.keys(errors).length > 0;
+  const ro = !isAdmin || !loaded;
+  // Shared part of the scheme: set by the main site while sync is on.
+  const sharedRo = ro || sync.sharedLocked;
+  const auto = scheme.mode === "auto";
+  const set = <K extends keyof MatriculeScheme>(key: K) => (value: MatriculeScheme[K]) =>
+    setScheme((current) => ({ ...current, [key]: value }));
+  const year = new Date().getFullYear();
+  const exampleSites = scheme.siteSegment && sites.length ? sites.slice(0, 3) : [{ id: siteIds[0] ?? "SITE-01", name: "" }];
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (ro || hasErrors) return;
+    setSaving(true);
+    try {
+      const payload = {
+        ...scheme,
+        prefix: scheme.prefix.trim().toUpperCase(),
+        installationCode: scheme.installationCode.trim().toUpperCase(),
+      };
+      if (isNative()) setScheme(normalizeMatriculeScheme(await SaveMatriculeScheme(payload as never)));
+      notify(t("mat.numerotationDesMatriculesEnregistree"));
+    } catch (error) {
+      notify(message(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="panel settings-section matricule-settings" onSubmit={save} noValidate aria-label={t("mat.numerotationDesMatricules")}>
+      <header>
+        <h2>{t("mat.numerotationDesMatricules")}</h2>
+        <p>
+          {t("mat.uniqueNote")}
+        </p>
+      </header>
+      <div className="settings-body">
+        {sync.sharedLocked && (
+          <div className="banner" role="note" data-testid="matricule-locked">
+            <div>
+              <strong>{t("mat.lockedByMain")}</strong>
+            </div>
+          </div>
+        )}
+        {auto && (
+          <fieldset disabled={ro} className="settings-grid">
+            <Input
+              label={t("mat.codeDeCetteInstallation")}
+              hint={sync.syncActive ? t("mat.codeRequired") : t("mat.optionnel6CarPropreA")}
+              value={scheme.installationCode}
+              set={(v) => set("installationCode")(v.toUpperCase())}
+              maxLength={6}
+              error={errors.installationCode ?? (sync.codeConflict ? t("mat.codeConflict") : undefined)}
+            />
+            {sync.syncActive && sync.proposedCode && sync.proposedCode !== scheme.installationCode && (
+              <button type="button" className="button secondary" onClick={() => set("installationCode")(sync.proposedCode)}>
+                {t("mat.useProposed", { code: sync.proposedCode })}
+              </button>
+            )}
+          </fieldset>
+        )}
+        <fieldset disabled={sharedRo} className="settings-grid">
+          <Select label={t("mat.mode")} value={scheme.mode} set={set("mode")}>
+            <option value="auto">{t("mat.automatique")}</option>
+            <option value="manual">{t("mat.manuelSaisiAChaqueCreation")}</option>
+          </Select>
+          {auto && (
+            <>
+              <Input label={t("mat.prefixe")} hint={t("mat.exEmpVidePossible")} value={scheme.prefix} set={(v) => set("prefix")(v.toUpperCase())} maxLength={12} error={errors.prefix} />
+              <Select label={t("mat.separateur")} value={scheme.separator} set={set("separator")}>
+                {matriculeSeparators.map(([value, label]) => (
+                  <option key={label} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                label={t("mat.nombreDeChiffres")}
+                hint={t("mat.completeParDesZeros")}
+                type="number"
+                value={String(scheme.width)}
+                set={(v) => set("width")(Number(v))}
+                inputMode="numeric"
+                error={errors.width}
+              />
+              <Input
+                label={t("mat.premierNumero")}
+                hint={t("mat.numeroDeDepartDeChaque")}
+                type="number"
+                value={String(scheme.start)}
+                set={(v) => set("start")(Number(v))}
+                inputMode="numeric"
+                error={errors.start}
+              />
+              <Toggle label={t("mat.inclureLeCodeDuSite")} hint={t("mat.uneSerieDeNumerosPar")} checked={scheme.siteSegment} set={set("siteSegment")} />
+              <Toggle label={t("mat.inclureLanneeDembauche")} hint={t("mat.laSerieRepartChaqueAnnee")} checked={scheme.yearSegment} set={set("yearSegment")} />
+              <Toggle label={t("mat.matriculeModifiableALaCreation")} hint={t("mat.sinonToujoursAttribueAutomatiquement")} checked={scheme.allowEdit} set={set("allowEdit")} />
+            </>
+          )}
+        </fieldset>
+        {auto && scheme.siteSegment && sites.length > 0 && (
+          <fieldset disabled={sharedRo} className="settings-grid matricule-site-codes">
+            <legend>Code par site (vide = identifiant du site)</legend>
+            {sites.map((site) => (
+              <Input
+                key={site.id}
+                label={`${site.name || site.id} (${site.id})`}
+                value={scheme.siteCodes[site.id] ?? ""}
+                placeholder={site.id}
+                maxLength={12}
+                error={errors[`site:${site.id}`]}
+                set={(v) => setScheme((current) => ({ ...current, siteCodes: { ...current.siteCodes, [site.id]: v.toUpperCase() } }))}
+              />
+            ))}
+          </fieldset>
+        )}
+        <div className={`banner ${errors.preview ? "" : "brand"}`} role="status" aria-live="polite" data-testid="matricule-example">
+          <div>
+            {auto ? (
+              <>
+                <strong>
+                  Exemple :{" "}
+                  {exampleSites
+                    .map((site) => renderMatricule(scheme, site.id, year, scheme.start))
+                    .join(" · ")}
+                  {" "}puis {renderMatricule(scheme, exampleSites[0].id, year, scheme.start + 1)}
+                </strong>
+                <small>
+                  {errors.preview ??
+                    "Les numéros déjà utilisés (import, synchronisation, saisie manuelle) sont sautés. Attention : sans code d’installation, deux installations synchronisées qui créent hors ligne des salariés pour un même site peuvent produire le même matricule. Donnez à chacune un code différent : leurs matricules ne peuvent alors plus se recouper."}
+                </small>
+              </>
+            ) : (
+              <>
+                <strong>{t("app.saisieManuelle")}</strong>
+                <small>Le matricule est saisi à chaque création ; un matricule déjà attribué est refusé.</small>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="dialog-actions">
+          <button className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+            {saving ? t("common.saving") : t("mat.enregistrerLaNumerotation")}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}

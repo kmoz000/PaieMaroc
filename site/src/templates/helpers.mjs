@@ -1,6 +1,9 @@
 // HTML helpers shared by the templates. Everything returns trusted HTML
 // strings; user-facing text from config is escaped with h().
 
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { SITE } from "../../config/site.mjs";
 import { SCREENS, TABS, largestWidth, screenThemes, screenWidths } from "../../config/screens.mjs";
 
@@ -17,17 +20,33 @@ export const join = (parts) => parts.filter((p) => p !== false && p != null).joi
 
 export const screenBase = (id, theme) => `/assets/img/shots/${id}-${theme}`;
 
+// Cache-busting token per screen: hash of its files. /assets/ is cached for a
+// week under stable names, so new captures get new URLs (?v=…) and visitors
+// never keep an old design in their browser or the edge cache.
+const SHOTS_DIR = fileURLToPath(new URL("../static/assets/img/shots/", import.meta.url));
+const shotFiles = existsSync(SHOTS_DIR) ? readdirSync(SHOTS_DIR).sort() : [];
+const versions = new Map();
+export function screenVersion(id) {
+  if (!versions.has(id)) {
+    const hash = createHash("sha256");
+    for (const f of shotFiles) if (f.startsWith(`${id}-`)) hash.update(f).update(readFileSync(SHOTS_DIR + f));
+    versions.set(id, hash.digest("hex").slice(0, 10));
+  }
+  return versions.get(id);
+}
+
 /** <picture> for one theme of a screen (AVIF/WebP sources, PNG fallback). */
 export function picture(id, theme, { eager = false, sizes = "(min-width: 1100px) 760px, 94vw", cls = "" } = {}) {
   const s = SCREENS[id];
   if (!s) throw new Error(`Unknown screen: ${id}`);
   const base = screenBase(id, theme);
-  const set = (ext) => screenWidths(s).map((w) => `${base}-${w}.${ext} ${w}w`).join(", ");
+  const v = `?v=${screenVersion(id)}`;
+  const set = (ext) => screenWidths(s).map((w) => `${base}-${w}.${ext}${v} ${w}w`).join(", ");
   const load = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
   return `<picture class="${cls}">
   <source type="image/avif" srcset="${set("avif")}" sizes="${sizes}">
   <source type="image/webp" srcset="${set("webp")}" sizes="${sizes}">
-  <img src="${base}-1366.png" width="1366" height="768" alt="${h(s.alt)}" ${load} decoding="async">
+  <img src="${base}-1366.png${v}" width="1366" height="768" alt="${h(s.alt)}" ${load} decoding="async">
 </picture>`;
 }
 
@@ -66,7 +85,7 @@ export function screenFigure(id, { prefix = "", eager = false, sizes } = {}) {
     )
     .join("");
   const legend = (s.hotspots ?? []).map((p) => `<li><strong>${h(p.title)}</strong> — ${h(p.text)}</li>`).join("");
-  return `<figure class="screen" data-screen="${id}" data-base="/assets/img/shots/${id}" data-max="${largestWidth(s)}" data-themes="${screenThemes(s).join(",")}">
+  return `<figure class="screen" data-screen="${id}" data-base="/assets/img/shots/${id}" data-v="${screenVersion(id)}" data-max="${largestWidth(s)}" data-themes="${screenThemes(s).join(",")}">
   <div class="screen__frame">
     <div class="screen__stage">
       ${themedPicture(id, { eager, sizes })}

@@ -42,6 +42,22 @@ const (
 	KindLeaveDelete     = "leave.delete"
 	KindPunchBatch      = "punch.batch"
 	KindPunchCorrect    = "punch.correct"
+	// Cross-site user administration (existing scopes: no relay change).
+	// user.directory: every instance publishes its accounts (payroll scope so
+	// that « paie » instances can publish too); user.command: an order of
+	// the group owner's administrator to one instance (settings scope,
+	// accepted from the owner only, see StoreApplier).
+	KindUserDirectory = "user.directory"
+	KindUserCommand   = "user.command"
+	// Matricules across sites and payroll exits (older clients skip them):
+	// period_employee.remove: « Retirer de ce mois » (draft month only);
+	// matricule_scheme.save: the numbering scheme, set by the main site
+	// (owner) only, without any installation code;
+	// installation.code: the code an installation adds to its matricules
+	// (first claim in chain order wins).
+	KindPeriodEmployeeRemove = "period_employee.remove"
+	KindMatriculeScheme      = "matricule_scheme.save"
+	KindInstallationCode     = "installation.code"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -64,6 +80,12 @@ var kindScope = map[string]string{
 	KindLeaveDelete:        ScopePayroll,
 	KindPunchBatch:         ScopeAttendance,
 	KindPunchCorrect:       ScopeAttendance,
+	KindUserDirectory:      ScopePayroll,
+	KindUserCommand:        ScopeSettings,
+
+	KindPeriodEmployeeRemove: ScopePayroll,
+	KindMatriculeScheme:      ScopeSettings,
+	KindInstallationCode:     ScopePayroll,
 }
 
 // ScopeOf returns the scope of a change kind ("" when unknown).

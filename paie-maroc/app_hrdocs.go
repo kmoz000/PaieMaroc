@@ -76,7 +76,11 @@ func (app *App) RenderHRDocumentPDF(input HRDocumentInput) (PDFFile, error) {
 	if err != nil {
 		return PDFFile{}, err
 	}
-	return renderHRPDF(request, input)
+	file, err := renderHRPDF(request, input)
+	if err == nil {
+		app.recordHRDocument(input, file.Title, "generate")
+	}
+	return file, err
 }
 
 // PreviewHRDocumentPDF renders an unsaved template as a PDF with real data.
@@ -98,7 +102,11 @@ func (app *App) SaveHRDocumentPDF(input HRDocumentInput) (SavedFile, error) {
 	if err != nil {
 		return SavedFile{}, err
 	}
-	return app.savePDF("Enregistrer le document RH", file)
+	saved, err := app.savePDF("Enregistrer le document RH", file)
+	if err == nil {
+		app.recordHRDocument(input, file.Title, "save")
+	}
+	return saved, err
 }
 
 // SaveTemplatePreviewPDF exports an unsaved template filled with an employee's data.
@@ -120,7 +128,11 @@ func (app *App) PrintHRDocument(input HRDocumentInput, options PrintOptions) err
 	if err != nil {
 		return err
 	}
-	return app.printPDF(file, options)
+	if err := app.printPDF(file, options); err != nil {
+		return err
+	}
+	app.recordHRDocument(input, file.Title, "print")
+	return nil
 }
 
 func renderHRPDF(request hrdocs.Request, input HRDocumentInput) (PDFFile, error) {

@@ -378,6 +378,23 @@ func initdbCompleted(data string) bool {
 	return err == nil && strings.Contains(string(raw), "listen_addresses = 'localhost'")
 }
 
+// clusterHoldsUserData reports whether a pgdata folder holds a database
+// created after initdb (base/<oid> with oid ≥ 16384, the first user oid):
+// such a folder is never set aside as "interrupted", re-initialised or
+// deleted. An unreadable base folder counts as holding data.
+func clusterHoldsUserData(data string) bool {
+	entries, err := os.ReadDir(filepath.Join(data, "base"))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	for _, entry := range entries {
+		if oid, err := strconv.Atoi(entry.Name()); err == nil && oid >= 16384 {
+			return true
+		}
+	}
+	return false
+}
+
 const hbaBackupName = "pg_hba.conf.radexpaierh-sauvegarde"
 
 // restoreHBA puts back pg_hba.conf after a password reset interrupted

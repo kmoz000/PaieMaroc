@@ -6,6 +6,7 @@
   "description": "Public website of Radex Paie & RH (https://paie.radex.ma), served by a Cloudflare Worker with static assets.",
   "scripts": {
     "images": "node scripts/images.mjs",
+    "capture": "node scripts/capture-screens.mjs",
     "build": "node scripts/build.mjs",
     "check-links": "node scripts/check-links.mjs",
     "typecheck": "tsc --noEmit",
