@@ -60,7 +60,7 @@
   accent-color: var(--primary);
 }
 .hf-top-actions {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -91,7 +91,7 @@
   font: inherit;
   font-size: var(--fs-sm, 12px);
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: end;
 }
 .hf-num input:focus {
   outline: 2px solid var(--accent);
@@ -155,7 +155,7 @@
   border: 0;
   border-radius: var(--radius-xs, 3px);
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .hf-field-list button:hover,
@@ -274,7 +274,7 @@
   background: #ffffff;
   padding: 2px 8px;
   color: #9aa69f;
-  font: 12px/1.4 Helvetica, Arial, sans-serif;
+  font: var(--fs-2xs)/1.4 var(--font-sans);
 }
 .hf-band {
   position: absolute;
@@ -290,7 +290,7 @@
 .hf-band-label {
   position: absolute;
   right: 4px;
-  font: 10px/1 Helvetica, Arial, sans-serif;
+  font: var(--fs-2xs)/1 var(--font-sans);
   color: var(--green-700);
   background: rgba(255, 255, 255, 0.9);
   padding: 2px 4px;
@@ -392,7 +392,7 @@
 /* Same metrics as the PDF writer: Helvetica 9 pt, line height 1.2. */
 .hf-rich {
   display: block;
-  font: 9pt/1.2 Helvetica, Arial, sans-serif;
+  font: 9pt/1.2 Helvetica, Arial, sans-serif; /* audit: allow (printed page typography) */
   color: #111827;
   word-wrap: break-word;
 }
@@ -405,13 +405,13 @@
   margin: 0;
 }
 .hf-rich h1 {
-  font-size: 16pt;
+  font-size: 16pt; /* audit: allow (printed page typography) */
 }
 .hf-rich h2 {
-  font-size: 13pt;
+  font-size: 13pt; /* audit: allow (printed page typography) */
 }
 .hf-rich h3 {
-  font-size: 11pt;
+  font-size: 11pt; /* audit: allow (printed page typography) */
 }
 .hf-rich ul,
 .hf-rich ol {
@@ -452,7 +452,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
   background: var(--surface-muted);
 }
 .hf-preview-head {

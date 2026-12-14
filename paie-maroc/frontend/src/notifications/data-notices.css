@@ -9,7 +9,7 @@
 .notice-count {
   position: absolute;
   top: -6px;
-  right: -6px;
+  inset-inline-end: -6px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -17,7 +17,7 @@
   background: var(--warning-fg);
   color: var(--on-accent);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   line-height: 18px;
   text-align: center;
 }
@@ -27,7 +27,7 @@
 .notice-panel {
   position: absolute;
   top: calc(100% + var(--space-2));
-  right: 0;
+  inset-inline-end: 0;
   z-index: 60;
   display: grid;
   gap: var(--space-2);
@@ -127,7 +127,7 @@
 }
 .notice-banner ul {
   margin: 4px 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 .notice-flash {
   outline: 2px solid var(--focus-ring);

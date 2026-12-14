@@ -30,7 +30,7 @@ textarea {
   font: inherit;
 }
 textarea {
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 /* Native checkboxes, radios and ranges take the brand accent (not the OS blue). */
 input[type="checkbox"],
@@ -49,7 +49,7 @@ progress {
 input::placeholder,
 textarea::placeholder {
   color: var(--text-muted);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
   opacity: 1;
 }
 /* Figures line up in every table and numeric cell. */

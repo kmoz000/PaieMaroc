@@ -71,7 +71,7 @@
   padding: var(--space-2, 8px) var(--space-2, 8px) var(--space-1, 4px);
   color: var(--text-muted);
   font-size: var(--fs-xs, 11px);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }

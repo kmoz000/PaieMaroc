@@ -515,7 +515,7 @@ func cleanPartials(root string, all bool, log func(string)) {
 // quarantine (file gone) or a block (access denied) shows here.
 func verifyBinaries(bin string) error {
 	for _, name := range []string{"postgres", "pg_ctl", "initdb"} {
-		file, err := os.Open(filepath.Join(bin, exeName(name)))
+		file, err := openProgram(filepath.Join(bin, exeName(name)))
 		if err != nil {
 			return err
 		}

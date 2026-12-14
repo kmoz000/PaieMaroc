@@ -1896,7 +1896,7 @@ export function PayrollEmployeeTable({
         <thead>
           <tr>
             <th>{t("app.collaborateur")}</th>
-            <th className="num">{t("app.col.days")}</th>
+            <th className="num col-optional">{t("app.col.days")}</th>
             <th className="num">{t("app.col.gross")}</th>
             <th className="num">
               {t("app.retenues")}
@@ -1948,7 +1948,7 @@ export function PayrollEmployeeTable({
                 </span>
               </div>
             </td>
-            <td className="num">{row.employee.daysWorked}</td>
+            <td className="num col-optional">{row.employee.daysWorked}</td>
             <td className="num">{money(row.employee.grossCentimes)}</td>
             <td className="num negative">
               −{" "}
@@ -2004,7 +2004,8 @@ export function PayrollEmployeeTable({
                     onClick={() => onRemove(row.employee)}
                     title={t("roster.removeTitle")}
                   >
-                    {t("roster.remove")}
+                    <span className="row-action-icon" aria-hidden="true"><Icon name="trash" size={15} /></span>
+                    <span className="row-action-label">{t("roster.remove")}</span>
                   </button>
                 )}
               </div>
@@ -3285,8 +3286,8 @@ function AccessPage({
               title={permUser.displayName}
               close={() => setPermUser(null)}
             />
-            <div style={{ display: "grid", gap: 10, fontSize: 13 }}>
-              <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
+            <div style={{ display: "grid", gap: 10, fontSize: "var(--fs-sm)" }}>
+              <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: "var(--fw-semibold)" }}>
                 <input
                   type="checkbox"
                   checked={permModules.includes("*")}
@@ -3988,7 +3989,7 @@ function AttendancePage({
               <VirtualTable
                 count={page.items.length}
                 colSpan={7}
-                head={<thead><tr><th>{t("app.salarie2")}</th><th>{t("app.dateHeure")}</th><th>SENS</th><th>PREUVE</th><th>{t("app.pointeuse2")}</th><th>{t("app.etat")}</th><th /></tr></thead>}
+                head={<thead><tr><th>{t("app.salarie2")}</th><th>{t("app.dateHeure")}</th><th>SENS</th><th>PREUVE</th><th>{t("app.pointeuse2")}</th><th>{t("app.etat")}</th><th><span className="visually-hidden">{t("app.actions")}</span></th></tr></thead>}
                 renderRow={(index, rowProps) => {
                   const punch = page.items[index];
                   return (
@@ -3999,7 +4000,7 @@ function AttendancePage({
                       <td>{verificationLabel(punch.verification)}</td>
                       <td>{punch.deviceName || t("app.saisieManuelle")}</td>
                       <td>{punch.edited ? <em className="badge neutral">{t("app.corrige")}</em> : punch.source === "device" ? t("dash.brut") : t("app.manuel")}</td>
-                      <td>{isAdmin && <button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> {t("app.controler")}</button>}</td>
+                      <td>{isAdmin && <div className="row-actions"><button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> {t("app.controler")}</button></div>}</td>
                     </tr>
                   );
                 }}

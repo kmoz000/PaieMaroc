@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "lint:i18n": "node scripts/check-i18n.mjs --max=360",
-    "check:i18n-screens": "node scripts/i18n-screenshots.mjs"
+    "check:i18n-screens": "node scripts/i18n-screenshots.mjs",
+    "audit:layout": "node scripts/layout-audit.mjs"
   },
   "dependencies": {
     "@tiptap/core": "^3.35.2",

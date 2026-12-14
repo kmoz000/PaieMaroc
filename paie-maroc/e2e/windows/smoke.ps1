@@ -322,15 +322,21 @@ if ($Phase -eq 'matrix') {
     PgProcs $s | Stop-Process -Force; WaitOwnGone $s 10
     $back = WaitOwn $s 120; Start-Sleep 2
     Result 'killed-during-startup' ($back -ge 0 -and -not $g.HasExited) "back=$back"
+    # Close that window first: otherwise the next start is a second instance,
+    # which exits by design (one window per account).
+    $g | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1
     Stop-Under $s
     # crash loop: pg_ctl made unusable while the app runs -> the watchdog gives up and journals it
     $g = Start-Process $app -PassThru; $t = WaitOwn $s 180; Start-Sleep 3
-    $bin = Join-Path (PgRoot) 'postgres-17.12.0\bin'; Rename-Item (Join-Path $bin 'pg_ctl.exe') 'pg_ctl.exe.off'
+    # A broken setting makes every restart fail (missing programs would just be
+    # re-extracted by the self-repair, so they no longer cause a crash loop).
+    $autoConf = Join-Path (PgRoot) 'pgdata\postgresql.auto.conf'; $autoBefore = Get-Content $autoConf -Raw
+    Add-Content $autoConf "radex_matrix_broken_setting = 'x'"
     PgProcs $s | Stop-Process -Force
     $journal = Join-Path $env:APPDATA 'RadexPaieRH\updates\journal.json'
     $sw = [Diagnostics.Stopwatch]::StartNew(); $gaveUp = $false
     while ($sw.Elapsed.TotalSeconds -lt 240 -and -not $gaveUp) { Start-Sleep 5; $gaveUp = [bool](Select-String -Path $journal -Pattern 'abandonn' -Quiet -ErrorAction SilentlyContinue) }
-    Rename-Item (Join-Path $bin 'pg_ctl.exe.off') 'pg_ctl.exe'
+    Set-Content $autoConf $autoBefore -NoNewline
     Result 'crash-loop-stops' ($t -ge 0 -and $gaveUp -and -not $g.HasExited) ("start=$t gaveUpAfter=" + [math]::Round($sw.Elapsed.TotalSeconds) + "s appAlive=" + (-not $g.HasExited))
     $g | Stop-Process -Force -ErrorAction SilentlyContinue
     $r = Selfcheck $app 'x' 'baseline'

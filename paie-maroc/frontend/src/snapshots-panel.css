@@ -28,12 +28,12 @@
 .snapshots-table td {
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--line);
-  text-align: left;
+  text-align: start;
   vertical-align: middle;
 }
 .snapshots-table th {
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .snapshots-table tr.invalid td {
   color: var(--text-muted);

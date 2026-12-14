@@ -24,7 +24,7 @@
 .letterhead-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: var(--space-4, 16px); align-items: start; }
 @media (max-width: 1100px) { .letterhead-settings { grid-template-columns: 1fr; } }
 .letterhead-logo-field { display: grid; gap: 6px; grid-column: 1 / -1; }
-.letterhead-label { font-size: var(--fs-label, 13px); font-weight: 600; color: var(--text-secondary); }
+.letterhead-label { font-size: var(--fs-label, 13px); font-weight: var(--fw-semibold); color: var(--text-secondary); }
 .letterhead-logo-row { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap; }
 .letterhead-logo-thumb { max-height: 48px; max-width: 140px; background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 4px; }
 .letterhead-logo-empty { font-size: var(--fs-sm, 12px); color: var(--text-muted); }
@@ -46,7 +46,7 @@
 .hrdocs .pm-control .control-label, .hrdocs .hrdocs-stc legend { font-size: var(--fs-label); }
 .hrdocs .pm-control input, .hrdocs .pm-control select { font-size: var(--fs-base); }
 .hrdocs .hrdocs-form h2, .hrdocs .hrdocs-preview header h2 { font-size: var(--fs-section-title); }
-.hrdocs .hrdocs-preview header h2 small { font-weight: 400; color: var(--text-muted); font-size: var(--fs-xs); }
+.hrdocs .hrdocs-preview header h2 small { font-weight: var(--fw-regular); color: var(--text-muted); font-size: var(--fs-xs); }
 .hrdocs .hrdocs-preview { max-height: calc(100vh - 96px); overflow: auto; background: var(--surface-muted, var(--surface)); }
 .hrdocs .hrdocs-preview header { position: sticky; top: calc(-1 * var(--space-4, 16px)); z-index: 1; background: inherit; padding: 4px 0; flex-wrap: wrap; }
 

@@ -97,11 +97,12 @@ fi
 started=$(date +%s)
 # The perf and resilience specs (7x/8x) only run when asked for by name
 # (make e2e-perf / make e2e-resilience), never in the default suite; nor
-# does 90-screens (screenshots for design reviews: make e2e SPEC=screens).
+# do 90-screens (screenshots for design reviews: make e2e SPEC=screens) and
+# 95-layout (layout audit of the native-only screens: make e2e SPEC=layout).
 specs=()
 for spec in "$E2E_DIR"/specs/*${1:-}*.test.mjs; do
   case "$(basename "$spec")" in
-    *-perf.test.mjs|*-resilience.test.mjs|*-screens.test.mjs) [ -n "${1:-}" ] || continue ;;
+    *-perf.test.mjs|*-resilience.test.mjs|*-screens.test.mjs|*-layout.test.mjs) [ -n "${1:-}" ] || continue ;;
   esac
   specs+=("$spec")
 done

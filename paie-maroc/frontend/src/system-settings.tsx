@@ -200,7 +200,10 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
   const [hasEmployees, setHasEmployees] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
-    ListEmployees("", "", 1)
+    // Through a promise: in the browser preview (no backend) the binding
+    // throws synchronously, which would take the whole settings page down.
+    Promise.resolve()
+      .then(() => ListEmployees("", "", 1))
       .then((page) => { if (live) setHasEmployees(((page as { items?: unknown[] })?.items?.length ?? 0) > 0); })
       .catch(() => { if (live) setHasEmployees(null); });
     return () => { live = false; };
