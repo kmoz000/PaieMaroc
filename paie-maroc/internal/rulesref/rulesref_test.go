@@ -33,6 +33,8 @@ func TestGeneratedTSUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (run RULESREF_UPDATE=1 go test ./internal/rulesref)", err)
 	}
+	// A Windows checkout may convert line endings (core.autocrlf): compare content.
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("%s is stale: run RULESREF_UPDATE=1 go test ./internal/rulesref", GeneratedPath)
 	}

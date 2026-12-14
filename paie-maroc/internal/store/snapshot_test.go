@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,13 +63,17 @@ func TestSnapshotIsVerifiedPrivateAndRestorable(t *testing.T) {
 	if snapshot.Employees != 6 || snapshot.Periods != 2 || len(snapshot.SHA256) != 64 || snapshot.Size == 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
-	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("dossier: %v %v", info.Mode(), err)
-	}
-	file, err := os.Stat(filepath.Join(dir, snapshot.Name))
-	if err != nil || file.Mode().Perm() != 0o600 {
-		t.Fatalf("fichier: %v %v", file.Mode(), err)
+	// Unix permission bits only; on Windows privacy comes from the per-user
+	// profile ACL of the data folder (Go reports 0777/0666 there).
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(dir)
+		if err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("dossier: %v %v", info.Mode(), err)
+		}
+		file, err := os.Stat(filepath.Join(dir, snapshot.Name))
+		if err != nil || file.Mode().Perm() != 0o600 {
+			t.Fatalf("fichier: %v %v", file.Mode(), err)
+		}
 	}
 	status := snapshots.Status()
 	if len(status.Snapshots) != 1 || status.Failed || status.Stale || status.LastSuccessAt == "" {
