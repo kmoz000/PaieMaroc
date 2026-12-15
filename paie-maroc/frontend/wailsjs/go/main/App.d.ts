@@ -131,6 +131,8 @@ export function GetRestorableSnapshot():Promise<main.RestorableSnapshot>;
 
 export function GetSetupChecklist():Promise<store.SetupChecklist>;
 
+export function GetSiteIdentities():Promise<Record<string, store.SiteIdentity>>;
+
 export function GetSnapshotStatus():Promise<main.SnapshotStatusView>;
 
 export function GetStartupDiagnostic():Promise<string>;
@@ -344,6 +346,8 @@ export function SaveSignatureTemplate(arg1:signing.Template):Promise<signing.Tem
 export function SaveSignedDocument(arg1:string,arg2:string):Promise<main.SignedDocumentResult>;
 
 export function SaveSite(arg1:store.Site):Promise<store.Site>;
+
+export function SaveSiteIdentity(arg1:string,arg2:store.SiteIdentity):Promise<store.SiteIdentity>;
 
 export function SaveTelemetrySettings(arg1:main.TelemetryChoice):Promise<main.TelemetrySettings>;
 

@@ -234,6 +234,10 @@ export function GetSetupChecklist() {
   return window['go']['main']['App']['GetSetupChecklist']();
 }
 
+export function GetSiteIdentities() {
+  return window['go']['main']['App']['GetSiteIdentities']();
+}
+
 export function GetSnapshotStatus() {
   return window['go']['main']['App']['GetSnapshotStatus']();
 }
@@ -660,6 +664,10 @@ export function SaveSignedDocument(arg1, arg2) {
 
 export function SaveSite(arg1) {
   return window['go']['main']['App']['SaveSite'](arg1);
+}
+
+export function SaveSiteIdentity(arg1, arg2) {
+  return window['go']['main']['App']['SaveSiteIdentity'](arg1, arg2);
 }
 
 export function SaveTelemetrySettings(arg1) {

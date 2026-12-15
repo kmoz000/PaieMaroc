@@ -2,6 +2,7 @@ package hrdocs
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -503,7 +504,9 @@ func (w *writer) frameBox(item FrameItem, sanitized string, x, y, width, height 
 
 // frameImage registers the (cropped) image of an item once per document.
 func (w *writer) frameImage(item FrameItem) (string, bool) {
-	key := fmt.Sprintf("frame-%s-%.1f-%.1f-%.1f-%.1f-%d", item.ID, item.CropTop, item.CropRight, item.CropBottom, item.CropLeft, len(item.Image))
+	// The image hash keeps two letterheads (sites) with the same frame item apart.
+	sum := sha256.Sum256([]byte(item.Image))
+	key := fmt.Sprintf("frame-%s-%.1f-%.1f-%.1f-%.1f-%x", item.ID, item.CropTop, item.CropRight, item.CropBottom, item.CropLeft, sum[:8])
 	if w.frameImages == nil {
 		w.frameImages = map[string]bool{}
 	}

@@ -1,0 +1,63 @@
+/* Sites page › legal identity per site (site-identity.tsx). */
+.site-identity {
+  margin-top: var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+}
+.site-identity .settings-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.site-identity .settings-section-head p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+.site-identity-site {
+  display: grid;
+  gap: 6px;
+  min-width: 240px;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.site-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.site-identity-field {
+  display: grid;
+  gap: 6px;
+}
+.site-identity-field span {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.site-identity-field input {
+  height: var(--control-h);
+  padding: 0 var(--control-pad-x);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--gray-0);
+  color: var(--ink);
+  font: inherit;
+  box-shadow: var(--shadow-xs);
+}
+.site-identity-field input:focus {
+  outline: 0;
+  border-color: var(--green-500);
+  box-shadow: var(--focus-ring);
+}
+.site-identity-field input::placeholder {
+  color: var(--text-muted);
+}
+.site-identity-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}

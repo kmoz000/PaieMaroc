@@ -223,7 +223,7 @@ func (app *App) hrDocumentRequest(input HRDocumentInput, template *hrdocs.Templa
 	if err != nil {
 		return hrdocs.Request{}, err
 	}
-	company, letterhead, err := app.documentIdentity()
+	company, letterhead, err := app.siteDocumentIdentity(employee.SiteID)
 	if err != nil {
 		return hrdocs.Request{}, err
 	}
@@ -262,18 +262,13 @@ func (app *App) hrDocumentRequest(input HRDocumentInput, template *hrdocs.Templa
 }
 
 func (app *App) documentIdentity() (hrdocs.Company, hrdocs.Letterhead, error) {
-	settings, err := app.store.GetCompanySettings(app.ctx)
-	if err != nil {
-		return hrdocs.Company{}, hrdocs.Letterhead{}, err
-	}
-	letterhead, err := app.store.GetLetterhead(app.ctx)
-	if err != nil {
-		return hrdocs.Company{}, hrdocs.Letterhead{}, err
-	}
-	return hrdocs.Company{
-		Name: settings.Name, Address: settings.Address, City: settings.City, ICE: settings.ICE, IF: settings.IF,
-		RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS,
-	}, letterhead, nil
+	return app.store.DocumentIdentity(app.ctx, "")
+}
+
+// siteDocumentIdentity: the identity printed for an employee of siteID
+// (the site's legal identity and letterhead when it has one).
+func (app *App) siteDocumentIdentity(siteID string) (hrdocs.Company, hrdocs.Letterhead, error) {
+	return app.store.DocumentIdentity(app.ctx, siteID)
 }
 
 // ---------- Templates ----------
@@ -437,6 +432,9 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 	slips := make([]hrdocs.Payslip, 0, len(batch.Rows))
 	for _, row := range batch.Rows {
 		slip := hrdocs.Payslip{Period: request.Period, Row: row}
+		if siteCompany, siteLetterhead, err := app.siteDocumentIdentity(row.Employee.SiteID); err == nil {
+			slip.Company, slip.Letterhead = &siteCompany, &siteLetterhead
+		}
 		if cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID); err == nil && cumuls.Months > 0 {
 			slip.Cumuls = &hrdocs.PayslipCumuls{Gross: cumuls.Gross, NetTaxable: cumuls.NetTaxable, EmployeeSocial: cumuls.EmployeeSocial,
 				CNSSBase: cumuls.CNSSBase, IncomeTax: cumuls.IncomeTax, FamilyRelief: cumuls.FamilyRelief, DaysWorked: cumuls.DaysWorked, NetPay: cumuls.NetPay}

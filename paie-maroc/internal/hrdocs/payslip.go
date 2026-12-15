@@ -32,6 +32,10 @@ type Payslip struct {
 	Period string         `json:"period"`
 	Row    payroll.Result `json:"row"`
 	Cumuls *PayslipCumuls `json:"cumuls,omitempty"`
+	// Company / Letterhead: the employee's site identity when the site is a
+	// separate company (nil = the document's company and letterhead).
+	Company    *Company    `json:"company,omitempty"`
+	Letterhead *Letterhead `json:"letterhead,omitempty"`
 }
 
 // PayslipLine is one rubric of the bulletin.
@@ -197,6 +201,16 @@ func RenderPayslipsPDF(company Company, letterhead Letterhead, slips []Payslip) 
 		if _, err := time.Parse("2006-01", slip.Period); err != nil {
 			return PDF{}, fmt.Errorf("période invalide: %q", slip.Period)
 		}
+		// Sites that are separate companies print their own identity.
+		slipCompany, slipLetterhead := company, letterhead
+		if slip.Company != nil {
+			slipCompany = *slip.Company
+		}
+		if slip.Letterhead != nil {
+			slipLetterhead = *slip.Letterhead
+		}
+		w.setIdentity(slipCompany, slipLetterhead, slipLetterhead.OnPayslips, slipLetterhead.OnPayslips && slipLetterhead.Layout.Active())
+		w.headerEveryPage = true
 		w.newPage()
 		w.payslip(slip)
 	}

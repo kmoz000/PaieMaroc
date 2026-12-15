@@ -1981,6 +1981,21 @@ export const fr = {
   "mcp.ok": "OK",
   "mcp.failed": "Échec",
   "mcp.more": "Plus anciens",
+  "sid.title": "Identité légale par site",
+  "sid.intro": "Quand un site est une société distincte (ICE, RC, CNSS, en-tête propres), ses bulletins et documents RH portent son identité.",
+  "sid.site": "Site",
+  "sid.legalName": "Raison sociale",
+  "sid.address": "Adresse du siège social",
+  "sid.city": "Ville",
+  "sid.ice": "ICE",
+  "sid.if": "Identifiant fiscal (IF)",
+  "sid.rc": "Registre de commerce (RC)",
+  "sid.patente": "Patente / Taxe professionnelle",
+  "sid.affiliateCnss": "N° affiliation CNSS",
+  "sid.fallback": "Un champ vide reprend la valeur de la société (affichée en grisé).",
+  "sid.ownLetterhead": "En-tête et pied de page propres à ce site",
+  "sid.save": "Enregistrer l’identité du site",
+  "sid.saved": "Identité du site enregistrée.",
 } as const satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof fr;

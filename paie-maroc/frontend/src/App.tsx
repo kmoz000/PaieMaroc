@@ -132,6 +132,7 @@ import { DatabaseNoticeBanner } from "./database-notice";
 import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
 import { SiteSyncToken } from "./site-sync-token";
+import { SiteIdentityPanel } from "./site-identity";
 import { LoginScreen } from "./login-screen";
 import { FirstRunWizard } from "./first-run-wizard";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
@@ -3002,6 +3003,7 @@ export function SitesPage({
           <button className="button primary wide">{t("app.enregistrerLeSite")}</button>
         </form>
       </div>
+      <SiteIdentityPanel sites={sites} notify={notify} />
     </>
   );
 }

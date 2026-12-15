@@ -224,3 +224,35 @@ func TestDocumentFileName(t *testing.T) {
 		t.Errorf("payslip name = %q", got)
 	}
 }
+
+// Sites that are separate companies: each payslip prints its own company.
+func TestPayslipsPDFPerSlipIdentity(t *testing.T) {
+	rows := []Payslip{}
+	for i, name := range []string{"Bennani", "Haddad"} {
+		e := testEmployee()
+		e.LastName, e.ID, e.RIB = name, "0000"+strconv.Itoa(i), "011780000012345678901234"
+		e.Period = "2026-11"
+		result, err := payroll.Calculate(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, Payslip{Period: "2026-11", Row: result})
+	}
+	other := testCompany()
+	other.Name, other.ICE = "SEVEN WAVES SARL", "003359195000033"
+	rows[1].Company = &other
+	rows[1].Letterhead = &Letterhead{OnPayslips: true, LogoPNG: testLogo(t), Tagline: "Transport touristique"}
+	out, err := RenderPayslipsPDF(testCompany(), Letterhead{OnPayslips: true, LogoPNG: testLogo(t)}, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPDF(t, out.Data, 2)
+	text := uncompressed(t, func() (PDF, error) {
+		return RenderPayslipsPDF(testCompany(), Letterhead{OnPayslips: true}, rows)
+	})
+	for _, want := range []string{testCompany().Name, "SEVEN WAVES SARL", "003359195000033"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("payslips miss %q", want)
+		}
+	}
+}

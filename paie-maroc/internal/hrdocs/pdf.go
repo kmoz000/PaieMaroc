@@ -2,7 +2,9 @@ package hrdocs
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -106,7 +108,9 @@ type writer struct {
 	logoW, logoH           float64
 	images                 int
 	multiPage              bool
-	frames                 *Frames // designed header/footer (nil = classic)
+	frames                 *Frames         // designed header/footer (nil = classic)
+	logos                  map[string]bool // registered logo images (registerLogo)
+	pendingIdentity        *pdfIdentity    // applied by the next newPage (setIdentity)
 	frameValues            map[string]string
 	frameImages            map[string]bool
 }
@@ -138,26 +142,75 @@ func newWriter(page PageSetup, company Company, letterhead Letterhead, showHeade
 	w.pageW, w.pageH = f.GetPageSize()
 	w.left, w.right = page.MarginLeft, w.pageW-page.MarginRight
 	w.bottom = w.pageH - page.MarginBottom
-	if letterhead.LogoPNG != "" {
-		if data, err := base64.StdEncoding.DecodeString(letterhead.LogoPNG); err == nil {
-			if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
-				info := f.RegisterImageOptionsReader("logo", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(data))
-				if info != nil && f.Ok() {
-					w.logoName = "logo"
-					w.logoH = 18
-					w.logoW = w.logoH * float64(cfg.Width) / float64(cfg.Height)
-					if w.logoW > 48 {
-						w.logoW = 48
-						w.logoH = w.logoW * float64(cfg.Height) / float64(cfg.Width)
-					}
-				} else {
-					f.ClearError()
-				}
-			}
-		}
-	}
+	w.registerLogo(letterhead.LogoPNG)
 	f.SetFooterFunc(w.footer)
 	return w
+}
+
+// registerLogo registers the classic-header logo (once per distinct image).
+func (w *writer) registerLogo(logoPNG string) {
+	w.logoName, w.logoW, w.logoH = "", 0, 0
+	if logoPNG == "" {
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(logoPNG)
+	if err != nil {
+		return
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return
+	}
+	sum := sha256.Sum256(data)
+	name := "logo-" + hex.EncodeToString(sum[:8])
+	if w.logos == nil {
+		w.logos = map[string]bool{}
+	}
+	ok, seen := w.logos[name]
+	if !seen {
+		info := w.f.RegisterImageOptionsReader(name, fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(data))
+		ok = info != nil && w.f.Ok()
+		if !ok {
+			w.f.ClearError()
+		}
+		w.logos[name] = ok
+	}
+	if !ok {
+		return
+	}
+	w.logoName = name
+	w.logoH = 18
+	w.logoW = w.logoH * float64(cfg.Width) / float64(cfg.Height)
+	if w.logoW > 48 {
+		w.logoW = 48
+		w.logoH = w.logoW * float64(cfg.Height) / float64(cfg.Width)
+	}
+}
+
+type pdfIdentity struct {
+	company                Company
+	letterhead             Letterhead
+	showHeader, showFooter bool
+}
+
+// setIdentity changes the company and letterhead from the next page on. The
+// footer of the current page is drawn when the next page is added, so the
+// change is applied in newPage, after that footer.
+func (w *writer) setIdentity(company Company, letterhead Letterhead, showHeader, showFooter bool) {
+	w.pendingIdentity = &pdfIdentity{company: company, letterhead: letterhead, showHeader: showHeader, showFooter: showFooter}
+}
+
+func (w *writer) applyIdentity(identity pdfIdentity) {
+	letterhead := identity.letterhead.Sanitized()
+	w.company, w.letterhead = identity.company, letterhead
+	w.showHeader = identity.showHeader
+	w.showFooter = identity.showFooter && !letterhead.HideFooter
+	w.frames = nil
+	if letterhead.Layout.Active() {
+		w.frames = letterhead.Layout
+		w.headerEveryPage = true
+	}
+	w.registerLogo(letterhead.LogoPNG)
 }
 
 // text converts UTF-8 to Windows-1252 for the base-14 fonts.
@@ -223,6 +276,10 @@ func (w *writer) newPage() {
 		w.multiPage = true
 	}
 	w.f.AddPage()
+	if w.pendingIdentity != nil {
+		w.applyIdentity(*w.pendingIdentity)
+		w.pendingIdentity = nil
+	}
 	w.y = w.page.MarginTop
 	w.bottom = w.pageH - w.page.MarginBottom
 	if w.frames != nil && w.showFooter {
