@@ -1,0 +1,95 @@
+/* e-BDS options (cnss-export-options.tsx). */
+.cnss-options {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-muted);
+  display: grid;
+  gap: var(--space-2);
+}
+.cnss-options h3 {
+  margin: 0 0 var(--space-1);
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.cnss-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.cnss-option input {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.cnss-option span {
+  display: grid;
+  gap: 2px;
+}
+.cnss-option strong {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+.cnss-option small,
+.cnss-smig-legal {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+.cnss-smig {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+.cnss-smig label {
+  display: grid;
+  gap: 4px;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.cnss-smig-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cnss-smig-input input {
+  width: 140px;
+  height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--gray-0);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.cnss-smig-input input:focus {
+  outline: 0;
+  border-color: var(--green-500);
+  box-shadow: var(--focus-ring);
+}
+.cnss-smig-input input[aria-invalid="true"] {
+  border-color: var(--brand-red);
+}
+.cnss-smig-input em {
+  color: var(--text-muted);
+  font-style: normal;
+  font-size: var(--fs-xs);
+}
+.cnss-options-error {
+  margin: 0;
+  color: var(--brand-red);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+.cnss-options-saved {
+  margin: 0;
+  color: var(--green-700);
+  font-size: var(--fs-xs);
+}

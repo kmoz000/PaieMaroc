@@ -180,8 +180,11 @@ func Validate(employee Employee) []ValidationIssue {
 		add("cnss", "Le numéro CNSS doit contenir exactement 9 chiffres, ou rester vide pour un nouvel entrant.")
 	}
 
+	// The RIB is optional: employees paid in cash or by cheque have none, and
+	// a transfer employee's RIB may still be collected. A bank-transfer export
+	// requires it (exporter.Generate); when given, it must be 24 digits.
 	rib := compactDigits(employee.RIB)
-	if len(rib) != 24 || !digitsOnly.MatchString(rib) {
+	if rib != "" && (len(rib) != 24 || !digitsOnly.MatchString(rib)) {
 		add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.")
 	}
 	if employee.DaysWorked < 0 || employee.DaysWorked > MaxDaysWorked {
@@ -257,11 +260,6 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 			add("hireDate", "La date d'embauche est postérieure au mois de paie.")
 		}
 	}
-	// The CNSS key is checked at save only: an employee saved before this check
-	// with a wrong key must still load and calculate, and be correctable.
-	if HasInvalidCNSSKey(employee.CNSS) {
-		add("cnss", CNSSKeyMessage)
-	}
 	if HasInvalidRIBKey(employee.RIB) {
 		add("rib", mavalid.MsgRIBKey)
 	}
@@ -310,18 +308,6 @@ func HasInvalidRIBKey(value string) bool {
 	}
 	_, err := mavalid.RIB(rib)
 	return err != nil
-}
-
-// CNSSKeyMessage is the error reported for a CNSS number with a wrong key, at
-// manual save and at CSV import alike.
-const CNSSKeyMessage = "La clé du numéro CNSS est invalide (dernier chiffre) : vérifiez le numéro sur la carte d'immatriculation."
-
-// HasInvalidCNSSKey reports whether value is a well-formed 9-digit CNSS number
-// whose key (last digit) is wrong. Empty or malformed values are left to
-// Validate; 999999999 is accepted.
-func HasInvalidCNSSKey(value string) bool {
-	cnss := compactDigits(value)
-	return len(cnss) == 9 && digitsOnly.MatchString(cnss) && !ValidCNSSNumber(cnss)
 }
 
 // ValidCNSSNumber reports whether a 9-digit CNSS immatriculation number carries
@@ -586,4 +572,12 @@ func AnnualLeaveEntitlementDays(years int) float64 {
 func compactDigits(value string) string {
 	replacer := strings.NewReplacer(" ", "", "-", "", ".", "")
 	return replacer.Replace(strings.TrimSpace(value))
+}
+
+// PaidByTransfer reports whether the employee is paid by bank transfer (the
+// default when no payment method is set). Cash (Espèces) and cheque (Chèque)
+// employees are left out of bank-transfer files.
+func (employee Employee) PaidByTransfer() bool {
+	method := strings.ToLower(strings.TrimSpace(employee.PaymentMethod))
+	return method == "" || strings.HasPrefix(method, "vir") || method == "transfer"
 }

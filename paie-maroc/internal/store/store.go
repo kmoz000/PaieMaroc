@@ -1053,9 +1053,6 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	}
 	// Same key check as a manual save (payroll.ValidateForSave): an import
 	// must not let in a number the employee form would refuse.
-	if payroll.HasInvalidCNSSKey(employee.CNSS) {
-		return payroll.Employee{}, fmt.Errorf("cnss: %s", payroll.CNSSKeyMessage)
-	}
 	if payroll.HasInvalidRIBKey(employee.RIB) {
 		return payroll.Employee{}, fmt.Errorf("rib: %s", mavalid.MsgRIBKey)
 	}

@@ -39,12 +39,16 @@ func TestCSVSourceSupportsMultipleUnregisteredEntrants(t *testing.T) {
 	}
 }
 
-func TestCNSSCheckDigit(t *testing.T) {
+func TestCNSSNumberNineDigits(t *testing.T) {
 	t.Parallel()
-	if !validCNSS("123456784") {
-		t.Fatal("known valid number rejected")
+	for _, ok := range []string{"123456784", "123456789"} {
+		if !validCNSS(ok) {
+			t.Fatalf("%s rejected", ok)
+		}
 	}
-	if validCNSS("123456789") {
-		t.Fatal("invalid check digit accepted")
+	for _, bad := range []string{"12345678", "12345678A", "1234567890"} {
+		if validCNSS(bad) {
+			t.Fatalf("%s accepted", bad)
+		}
 	}
 }

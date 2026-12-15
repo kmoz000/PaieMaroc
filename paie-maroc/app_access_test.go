@@ -204,20 +204,16 @@ func TestSaveEmployeeRejectsBadRIBKey(t *testing.T) {
 	}
 }
 
-func TestSaveEmployeeRejectsBadCNSSKeyOnCNSSField(t *testing.T) {
+func TestSaveEmployeeAcceptsAnyNineDigitCNSS(t *testing.T) {
 	t.Parallel()
 	employee := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
-		CNSS: "123456789", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000}
-	if err := checkEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "cnss:") {
-		t.Fatalf("bad CNSS key error = %v, want a cnss: field error", err)
-	}
-	// An employee saved before the check keeps calculating until corrected.
-	if _, err := payroll.Calculate(employee); err != nil {
-		t.Fatalf("legacy CNSS key blocks the payroll: %v", err)
-	}
-	employee.CNSS = "123456784"
+		CNSS: "123456789", DaysWorked: 26, GrossCentimes: 800_000, PaymentMethod: "Espèces"}
 	if err := checkEmployeeForSave("", employee); err != nil {
-		t.Fatalf("valid CNSS rejected: %v", err)
+		t.Fatalf("9-digit CNSS or missing RIB (cash) refused: %v", err)
+	}
+	employee.CNSS = "1234"
+	if err := checkEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "cnss:") {
+		t.Fatalf("short CNSS error = %v, want a cnss: field error", err)
 	}
 }
 

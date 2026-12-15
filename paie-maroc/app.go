@@ -598,9 +598,20 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 	if err := os.Remove(temporaryPath); err != nil {
 		return CNSSResult{}, err
 	}
-	source, stats, err := cnss.OpenPayrollSource(app.ctx, temporaryPath, func(yield func(payroll.Employee) error) error {
+	exportSettings, err := app.store.GetCNSSExportSettings(app.ctx)
+	if err != nil {
+		return CNSSResult{}, err
+	}
+	options := cnss.DeclarationOptions{}
+	if exportSettings.ForceFullMonth {
+		options.ForceDays = 26
+	}
+	if exportSettings.SMIGFloor {
+		options.MinimumMonthlyCentimes = exportSettings.EffectiveSMIG()
+	}
+	source, stats, err := cnss.OpenPayrollSourceWith(app.ctx, temporaryPath, func(yield func(payroll.Employee) error) error {
 		return app.store.WalkPeriodEmployees(app.ctx, period, yield)
-	})
+	}, options)
 	if err != nil {
 		return CNSSResult{}, err
 	}

@@ -273,13 +273,13 @@ func employeeNoticeFor(employee payroll.Employee) (DataNotice, bool) {
 			builder.add(NoticeBlocking, issue.Field, employeeFieldLabel(issue.Field), issue.Message)
 		}
 	}
-	if !seen["cnss"] && payroll.HasInvalidCNSSKey(employee.CNSS) {
-		seen["cnss"] = true
-		builder.add(NoticeBlocking, "cnss", employeeFieldLabel("cnss"), payroll.CNSSKeyMessage)
-	}
 	if !seen["rib"] && payroll.HasInvalidRIBKey(employee.RIB) {
 		seen["rib"] = true
 		builder.add(NoticeBlocking, "rib", employeeFieldLabel("rib"), mavalid.MsgRIBKey)
+	}
+	if !seen["rib"] && strings.TrimSpace(employee.RIB) == "" && employee.PaidByTransfer() {
+		seen["rib"] = true
+		builder.add(NoticeTodo, "rib", employeeFieldLabel("rib"), "RIB manquant : virement impossible. Saisissez le RIB, ou choisissez Espèces / Chèque comme mode de règlement.")
 	}
 	// To complete: the payroll runs, but declarations and documents need them.
 	todo := []struct{ field, value, message string }{

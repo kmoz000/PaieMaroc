@@ -133,6 +133,7 @@ import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
 import { SiteSyncToken } from "./site-sync-token";
 import { SiteIdentityPanel } from "./site-identity";
+import { CnssExportOptions } from "./cnss-export-options";
 import { LoginScreen } from "./login-screen";
 import { FirstRunWizard } from "./first-run-wizard";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
@@ -6057,6 +6058,7 @@ function CNSSWorkbench({
         </span>
       </header>
 
+      <CnssExportOptions />
       <div className="bds-layout">
         <ol className="bds-steps" aria-label={t("app.etapesDeGenerationBds")}>
           <li className={readiness.canGenerate ? "complete" : "blocked"}>

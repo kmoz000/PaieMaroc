@@ -411,14 +411,23 @@ func validateDeclaration(declaration Declaration, entrant bool) error {
 			return errors.New("la main-d'œuvre occasionnelle est déclarée sans jours")
 		}
 		if declaration.CNSS != "000000000" && declaration.CNSS != "999999999" && !validCNSS(declaration.CNSS) {
-			return errors.New("clé du numéro CNSS entrant invalide")
+			return errors.New("numéro CNSS entrant invalide (9 chiffres)")
 		}
 	}
 	return nil
 }
 
+// validCNSS: 9 digits (no check digit is enforced; see mavalid.CNSSNumber).
 func validCNSS(value string) bool {
-	return len(value) == 9 && validCheckNumber(value)
+	if len(value) != 9 {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // validCheckNumber checks the key of an affiliate or immatriculation number

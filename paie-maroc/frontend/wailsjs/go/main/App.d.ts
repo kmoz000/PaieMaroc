@@ -97,6 +97,8 @@ export function GetAttendanceWorkPolicy():Promise<attendance.WorkPolicy>;
 
 export function GetAuthState():Promise<main.AuthState>;
 
+export function GetCNSSExportSettings():Promise<store.CNSSExportSettings>;
+
 export function GetCompanySettings():Promise<store.CompanySettings>;
 
 export function GetDashboard(arg1:number):Promise<store.Dashboard>;
@@ -308,6 +310,8 @@ export function SaveAttendanceHoliday(arg1:attendance.Holiday):Promise<void>;
 export function SaveAttendancePunch(arg1:attendance.PunchInput):Promise<attendance.Punch>;
 
 export function SaveAttendanceWorkPolicy(arg1:attendance.WorkPolicy):Promise<void>;
+
+export function SaveCNSSExportSettings(arg1:store.CNSSExportSettings):Promise<store.CNSSExportSettings>;
 
 export function SaveCompanySettings(arg1:store.CompanySettings):Promise<store.CompanySettings>;
 

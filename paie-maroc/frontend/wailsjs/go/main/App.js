@@ -166,6 +166,10 @@ export function GetAuthState() {
   return window['go']['main']['App']['GetAuthState']();
 }
 
+export function GetCNSSExportSettings() {
+  return window['go']['main']['App']['GetCNSSExportSettings']();
+}
+
 export function GetCompanySettings() {
   return window['go']['main']['App']['GetCompanySettings']();
 }
@@ -588,6 +592,10 @@ export function SaveAttendancePunch(arg1) {
 
 export function SaveAttendanceWorkPolicy(arg1) {
   return window['go']['main']['App']['SaveAttendanceWorkPolicy'](arg1);
+}
+
+export function SaveCNSSExportSettings(arg1) {
+  return window['go']['main']['App']['SaveCNSSExportSettings'](arg1);
 }
 
 export function SaveCompanySettings(arg1) {

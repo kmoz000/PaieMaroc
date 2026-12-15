@@ -3179,6 +3179,24 @@ export namespace store {
 	        this.gross = source["gross"];
 	    }
 	}
+	export class CNSSExportSettings {
+	    forceFullMonth: boolean;
+	    smigFloor: boolean;
+	    smigMonthlyCentimes: number;
+	    legalSmigMonthlyCentimes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CNSSExportSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.forceFullMonth = source["forceFullMonth"];
+	        this.smigFloor = source["smigFloor"];
+	        this.smigMonthlyCentimes = source["smigMonthlyCentimes"];
+	        this.legalSmigMonthlyCentimes = source["legalSmigMonthlyCentimes"];
+	    }
+	}
 	export class CompanySettings {
 	    name: string;
 	    address: string;

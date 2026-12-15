@@ -193,7 +193,7 @@ func TestLegacyWrongCNSSKeyStillListsAndCalculates(t *testing.T) {
 	}
 }
 
-func TestImportCSVRejectsWrongCNSSKey(t *testing.T) {
+func TestImportCSVAcceptsRealCNSSNumbers(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
 	ctx := context.Background()
@@ -205,7 +205,7 @@ func TestImportCSVRejectsWrongCNSSKey(t *testing.T) {
 		"EMP-001;Amine;Alaoui;AB123456;168764720;011780000012345678901296;26;0;8000",
 		"EMP-002;Sara;Bennani;AB654321;168764721;011780000012345678901296;26;0;8000",
 		"EMP-003;Omar;Tazi;AB111111;999999999;011780000012345678901296;26;0;8000",
-		"EMP-004;Nora;Fassi;AB222222;;011780000012345678901296;26;0;8000",
+		"EMP-004;Nora;Fassi;AB222222;12345;011780000012345678901296;26;0;8000",
 	}, "\n")
 	imports := map[string]func() (store.ImportStats, error){
 		"register": func() (store.ImportStats, error) { return database.ImportCSV(ctx, strings.NewReader(body)) },
@@ -218,13 +218,13 @@ func TestImportCSVRejectsWrongCNSSKey(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if stats.Imported != 3 || stats.Rejected != 1 || len(stats.Errors) != 1 ||
-			!strings.HasPrefix(stats.Errors[0], "ligne 3: cnss: La clé du numéro CNSS est invalide") {
+		// Any 9-digit number is accepted; a malformed one is still rejected.
+		if stats.Imported != 3 || stats.Rejected != 1 || len(stats.Errors) != 1 || !strings.HasPrefix(stats.Errors[0], "ligne 5: cnss:") {
 			t.Fatalf("%s: stats = %+v", name, stats)
 		}
 	}
-	if _, err := database.GetEmployee(ctx, "EMP-002"); err == nil {
-		t.Fatal("EMP-002 with a wrong CNSS key was imported")
+	if _, err := database.GetEmployee(ctx, "EMP-002"); err != nil {
+		t.Fatal("EMP-002 (real 9-digit CNSS) not imported")
 	}
 }
 

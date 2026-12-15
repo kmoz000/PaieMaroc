@@ -24,7 +24,32 @@ type PayrollSource struct {
 	path string
 }
 
+// DeclarationOptions adjust the e-BDS lines built from the payroll.
+type DeclarationOptions struct {
+	// ForceDays: when > 0, every employee is declared with this many days
+	// (26 = a full CNSS month), whatever the days worked.
+	ForceDays int
+	// MinimumMonthlyCentimes: when > 0, the declared salary never goes under
+	// this amount prorated to the declared days (amount × days / 26): a full
+	// month declares at least the SMIG.
+	MinimumMonthlyCentimes int64
+}
+
+// floorSalary applies the minimum (prorated to the declared days).
+func (options DeclarationOptions) floorSalary(declared int64, days int) int64 {
+	if options.MinimumMonthlyCentimes <= 0 || days <= 0 {
+		return declared
+	}
+	floor := (options.MinimumMonthlyCentimes*int64(days) + 13) / 26
+	return max(declared, floor)
+}
+
 func OpenPayrollSource(ctx context.Context, path string, walk PayrollWalker) (*PayrollSource, ImportStats, error) {
+	return OpenPayrollSourceWith(ctx, path, walk, DeclarationOptions{})
+}
+
+// OpenPayrollSourceWith is OpenPayrollSource with declaration options.
+func OpenPayrollSourceWith(ctx context.Context, path string, walk PayrollWalker, options DeclarationOptions) (*PayrollSource, ImportStats, error) {
 	if path == "" {
 		return nil, ImportStats{}, errors.New("chemin temporaire vide")
 	}
@@ -42,7 +67,7 @@ func OpenPayrollSource(ctx context.Context, path string, walk PayrollWalker) (*P
 		source.Close()
 		return nil, ImportStats{}, err
 	}
-	stats, err := source.importPayroll(walk)
+	stats, err := source.importPayroll(walk, options)
 	if err != nil {
 		source.Close()
 		return nil, stats, err
@@ -144,7 +169,7 @@ func (source *PayrollSource) prepare() error {
 	return nil
 }
 
-func (source *PayrollSource) importPayroll(walk PayrollWalker) (ImportStats, error) {
+func (source *PayrollSource) importPayroll(walk PayrollWalker, options DeclarationOptions) (ImportStats, error) {
 	tx, err := source.db.BeginTx(source.ctx, nil)
 	if err != nil {
 		return ImportStats{}, err
@@ -172,13 +197,18 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker) (ImportStats, err
 		} else if employee.Itemized() {
 			return fmt.Errorf("calcul impossible pour %s: %w", employee.ID, err)
 		}
+		// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
+		days := min(max(employee.DaysWorked, 0), 26)
+		if options.ForceDays > 0 {
+			days = min(options.ForceDays, 26)
+		}
+		declared = options.floorSalary(declared, days)
 		if _, err := statement.ExecContext(
 			source.ctx,
 			cnssNumber,
 			strings.TrimSpace(employee.FirstName+" "+employee.LastName),
 			employee.CIN,
-			// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
-			min(max(employee.DaysWorked, 0), 26),
+			days,
 			declared,
 			min(declared, monthlyCap),
 		); err != nil {

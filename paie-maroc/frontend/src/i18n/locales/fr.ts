@@ -1996,6 +1996,17 @@ export const fr = {
   "sid.ownLetterhead": "En-tête et pied de page propres à ce site",
   "sid.save": "Enregistrer l’identité du site",
   "sid.saved": "Identité du site enregistrée.",
+  "cnssopt.title": "Options de la déclaration",
+  "cnssopt.force26": "Déclarer 26 jours pour tous les salariés",
+  "cnssopt.force26Hint": "Ignore les jours travaillés saisis : chaque salarié est déclaré sur un mois complet.",
+  "cnssopt.smigFloor": "Ne jamais déclarer sous le SMIG ({amount} MAD)",
+  "cnssopt.smigFloorHint": "Le salaire déclaré est porté au SMIG, au prorata des jours déclarés (26 jours = SMIG complet).",
+  "cnssopt.smigAmount": "SMIG mensuel utilisé",
+  "cnssopt.save": "Enregistrer",
+  "cnssopt.useLegal": "Revenir au SMIG légal",
+  "cnssopt.legal": "Valeur légale par défaut : {amount} MAD (17,92 MAD/h × 191 h).",
+  "cnssopt.amountInvalid": "Montant invalide : saisissez par exemple 3 422,72.",
+  "cnssopt.saved": "Options enregistrées.",
 } as const satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof fr;

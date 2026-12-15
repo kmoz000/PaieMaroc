@@ -59,7 +59,7 @@ type File struct {
 // Generate validates common data and dispatches to the selected format.
 func Generate(request Request) (File, error) {
 	if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
-		request = withoutZeroTransfers(request)
+		request = transferRowsOnly(request)
 	}
 	if err := validateRequest(request); err != nil {
 		return File{}, err
@@ -83,24 +83,32 @@ func Generate(request Request) (File, error) {
 	}
 }
 
-// withoutZeroTransfers drops employees with nothing to pay (advance = net) from a
-// bank transfer file; they add 0 to the control total, so the batch still matches.
-func withoutZeroTransfers(request Request) Request {
+// transferRowsOnly keeps, in a bank transfer file, the employees paid by
+// transfer with something to pay: cash (Espèces) and cheque employees are paid
+// outside the file, and a zero net (advance = net) has nothing to transfer.
+// The control total is the sum of the rows kept.
+func transferRowsOnly(request Request) Request {
 	rows := make([]payroll.Result, 0, len(request.Payroll.Rows))
+	var total int64
 	for _, row := range request.Payroll.Rows {
-		if row.NetPay != 0 {
+		if row.NetPay != 0 && row.Employee.PaidByTransfer() {
 			rows = append(rows, row)
+			total += row.NetPay
 		}
 	}
 	if len(rows) == len(request.Payroll.Rows) {
 		return request
 	}
 	request.Payroll.Rows = rows
+	request.Payroll.NetTotalCentimes = total
 	return request
 }
 
 func validateRequest(request Request) error {
 	if len(request.Payroll.Rows) == 0 {
+		if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
+			return errors.New("aucun salarié payé par virement dans cette sélection (espèces et chèques ne figurent pas dans un fichier de virement)")
+		}
 		return errors.New("aucun salarié à exporter")
 	}
 	if len(compactDigits(request.Company.RIB)) != 24 {
@@ -120,11 +128,19 @@ func validateRequest(request Request) error {
 	if bankTransfer && !ValidRIB(request.Company.RIB) {
 		return errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
 	}
+	// Every transfer employee needs a RIB: name them all at once.
+	missing := []string{}
+	for _, row := range request.Payroll.Rows {
+		if row.Employee.PaidByTransfer() && len(compactDigits(row.Employee.RIB)) != 24 {
+			missing = append(missing, strings.TrimSpace(row.Employee.FirstName+" "+row.Employee.LastName)+" ("+row.Employee.ID+")")
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("RIB manquant ou incomplet pour %d salarié(s) payé(s) par virement : %s. Saisissez leur RIB ou choisissez Espèces / Chèque comme mode de règlement",
+			len(missing), strings.Join(missing, ", "))
+	}
 	var total int64
 	for _, row := range request.Payroll.Rows {
-		if len(compactDigits(row.Employee.RIB)) != 24 {
-			return fmt.Errorf("RIB invalide pour %s", row.Employee.ID)
-		}
 		if bankTransfer && !ValidRIB(row.Employee.RIB) {
 			return fmt.Errorf("clé RIB incorrecte pour %s (%s) : la banque rejetterait le virement", row.Employee.ID, row.Employee.RIB)
 		}

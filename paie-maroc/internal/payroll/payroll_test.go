@@ -1,7 +1,6 @@
 package payroll_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -211,23 +210,36 @@ func validEmployee(gross int64) payroll.Employee {
 	}
 }
 
-func TestValidateForSaveRejectsWrongCNSSKeyButCalculateStillRuns(t *testing.T) {
+func TestValidateForSaveAcceptsAnyNineDigitCNSS(t *testing.T) {
 	employee := validEmployee(800_000)
-	employee.CNSS = "123456789" // key should be 4
-	if issues := payroll.Validate(employee); len(issues) != 0 {
-		t.Fatalf("Validate must not reject a legacy CNSS key: %+v", issues)
-	}
-	if _, err := payroll.Calculate(employee); err != nil {
-		t.Fatalf("Calculate must still run for a wrong CNSS key: %v", err)
-	}
-	issues := payroll.ValidateForSave(employee)
-	if len(issues) != 1 || issues[0].Field != "cnss" || !strings.Contains(issues[0].Message, "clé") {
-		t.Fatalf("ValidateForSave issues = %+v, want one cnss key issue", issues)
-	}
-	for _, ok := range []string{"123456784", "123 456 784", "", "999999999"} {
+	// No check digit is enforced: real CNSS numbers fail every known key.
+	for _, ok := range []string{"123456789", "123456784", "123 456 784", "", "999999999"} {
 		employee.CNSS = ok
 		if issues := payroll.ValidateForSave(employee); len(issues) != 0 {
 			t.Fatalf("CNSS %q refused: %+v", ok, issues)
+		}
+	}
+	employee.CNSS = "12345678"
+	if issues := payroll.ValidateForSave(employee); len(issues) != 1 || issues[0].Field != "cnss" {
+		t.Fatalf("8-digit CNSS accepted: %+v", issues)
+	}
+}
+
+// Cash and cheque employees have no RIB; a transfer employee may still lack one.
+func TestRIBOptionalAndPaymentMethod(t *testing.T) {
+	employee := validEmployee(800_000)
+	employee.RIB = ""
+	if issues := payroll.ValidateForSave(employee); len(issues) != 0 {
+		t.Fatalf("empty RIB refused: %+v", issues)
+	}
+	employee.RIB = "1234"
+	if issues := payroll.ValidateForSave(employee); len(issues) != 1 || issues[0].Field != "rib" {
+		t.Fatalf("short RIB accepted: %+v", issues)
+	}
+	for method, transfer := range map[string]bool{"": true, "Virement": true, "virement": true, "Espèces": false, "Chèque": false} {
+		employee.PaymentMethod = method
+		if employee.PaidByTransfer() != transfer {
+			t.Errorf("PaidByTransfer(%q) = %v", method, !transfer)
 		}
 	}
 }

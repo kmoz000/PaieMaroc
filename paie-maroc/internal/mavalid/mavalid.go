@@ -179,17 +179,12 @@ func CNSSAffiliate(value string) (string, error) {
 	return digitsOf(value, CNSSAffiliateLength, MsgCNSSAffiliate)
 }
 
-// CNSSNumber validates an employee immatriculation: 9 digits with a valid key;
-// 999999999 (main-d'œuvre occasionnelle) is accepted.
+// CNSSNumber validates an employee immatriculation: exactly 9 digits.
+// No check digit is enforced: the weighted key once used here rejected about
+// 90 % of genuine numbers (2026-12 import of real employer files), so the
+// CNSS number has no publicly confirmed key.
 func CNSSNumber(value string) (string, error) {
-	compact, err := digitsOf(value, CNSSNumberLength, MsgCNSSLength)
-	if err != nil || compact == "" {
-		return compact, err
-	}
-	if compact != "999999999" && !CheckDigit(compact) {
-		return compact, errors.New(MsgCNSSKey)
-	}
-	return compact, nil
+	return digitsOf(value, CNSSNumberLength, MsgCNSSLength)
 }
 
 // CIN validates a carte nationale (CNIE) number: 1–2 letters then 3–8 digits,

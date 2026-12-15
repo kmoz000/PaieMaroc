@@ -81,7 +81,6 @@ func TestKeyMessages(t *testing.T) {
 		{"ice length", ICE, "0015611910000", MsgICELength},
 		{"rib key", RIB, "007780000012345678901208", MsgRIBKey},
 		{"rib length", RIB, "0077800000123456789012", MsgRIBLength},
-		{"cnss key", CNSSNumber, "123456789", MsgCNSSKey},
 		{"cnss length", CNSSNumber, "12345678", MsgCNSSLength},
 	}
 	for _, tc := range cases {

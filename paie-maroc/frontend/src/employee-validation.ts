@@ -112,7 +112,7 @@ export const employeePatterns = {
   id: "[A-Za-z0-9][A-Za-z0-9._/-]{0,31}",
   cin: "[A-Z]{1,2}[0-9]{3,8}",
   cnss: "(?:[0-9]{9})?",
-  rib: "[0-9]{24}",
+  rib: "(?:[0-9]{24})?",
 } as const;
 
 /**
@@ -121,8 +121,7 @@ export const employeePatterns = {
  * generator applies. 999999999 (main-d'œuvre occasionnelle) is accepted.
  */
 export function validCnssKey(cnss: string): boolean {
-  if (!/^[0-9]{9}$/.test(cnss)) return false;
-  return cnss === "999999999" || cnssCheckDigit(cnss);
+  return /^[0-9]{9}$/.test(cnss);
 }
 
 export function validateEmployee(employee: Employee): EmployeeIssue[] {
@@ -168,10 +167,11 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   }
   const cnss = checkCNSSNumber(employee.cnss);
   if (cnss.error) add("cnss", cnss.error);
+  // Optional (cash / cheque pay, or still to collect); 24 digits with a valid key when given.
   const rib = checkRIB(employee.rib);
-  if (digits(employee.rib).length !== 24)
+  if (digits(employee.rib).length > 0 && digits(employee.rib).length !== 24)
     add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.");
-  else if (rib.error) add("rib", rib.error);
+  else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error);
   if (employee.daysWorked < 0 || employee.daysWorked > 30)
     add(
       "daysWorked",

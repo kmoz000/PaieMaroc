@@ -65,3 +65,19 @@ func employeeWalker(employees []payroll.Employee) PayrollWalker {
 		return nil
 	}
 }
+
+func TestDeclarationOptionsFloorAndDays(t *testing.T) {
+	options := DeclarationOptions{ForceDays: 26, MinimumMonthlyCentimes: 342_272}
+	if got := options.floorSalary(200_000, 26); got != 342_272 {
+		t.Fatalf("full month floor = %d", got)
+	}
+	if got := options.floorSalary(500_000, 26); got != 500_000 {
+		t.Fatalf("salary above SMIG changed: %d", got)
+	}
+	if got := options.floorSalary(100_000, 13); got != 171_136 {
+		t.Fatalf("half month floor = %d", got)
+	}
+	if got := (DeclarationOptions{}).floorSalary(100_000, 26); got != 100_000 {
+		t.Fatalf("no floor changed the salary: %d", got)
+	}
+}

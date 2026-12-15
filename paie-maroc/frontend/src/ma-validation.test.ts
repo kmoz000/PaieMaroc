@@ -70,7 +70,8 @@ describe("keys and messages", () => {
     expect(checkICE("0015611910000").error).toBe(maMessages.iceLength);
     expect(checkRIB("007780000012345678901208").error).toBe(maMessages.ribKey);
     expect(checkRIB("0077800000123456789012").error).toBe(maMessages.ribLength);
-    expect(checkCNSSNumber("123456789").error).toBe(maMessages.cnssKey);
+    expect(checkCNSSNumber("123456789").error).toBe("");
+    expect(checkCNSSNumber("12345678").error).toBe(maMessages.cnssLength);
   });
   it("computes RIB and CNSS keys like the Go side", () => {
     expect(ribKey("0077800000123456789012")).toBe("09");

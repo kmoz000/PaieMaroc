@@ -120,11 +120,10 @@ export function cnssCheckDigit(value: string): boolean {
 /** Employer affiliation number: 7 digits (key not enforced, unconfirmed). */
 export const checkCNSSAffiliate = (value: string) => digitsOf(value, maLimits.cnssAffiliate, maMessages.cnssAffiliate);
 
-/** Employee immatriculation: 9 digits with key; 999999999 accepted. */
+/** Employee immatriculation: exactly 9 digits (no check digit: none is confirmed,
+ *  and the weighted key rejected most genuine numbers). */
 export function checkCNSSNumber(value: string): Checked {
-  const r = digitsOf(value, maLimits.cnssNumber, maMessages.cnssLength);
-  if (r.error || r.value === "") return r;
-  return r.value === "999999999" || cnssCheckDigit(r.value) ? r : fail(r.value, maMessages.cnssKey);
+  return digitsOf(value, maLimits.cnssNumber, maMessages.cnssLength);
 }
 
 /** CIN (CNIE): 1–2 letters then 3–8 digits, upper-cased. */

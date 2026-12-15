@@ -41,13 +41,13 @@ describe("employee validation", () => {
     ]);
   });
 
-  it("refuses a CNSS number whose key (last digit) is wrong", () => {
-    const issues = validateEmployee({ ...validEmployee, cnss: "123456789" });
-    expect(issues).toHaveLength(1);
-    expect(issues[0].field).toBe("cnss");
-    expect(issues[0].message).toMatch(/clé du numéro CNSS/);
-    expect(validateEmployee({ ...validEmployee, cnss: "123 456 784" })).toEqual([]);
-    expect(validateEmployee({ ...validEmployee, cnss: "999999999" })).toEqual([]);
+  it("accepts any 9-digit CNSS number (no check digit) and an empty RIB", () => {
+    for (const cnss of ["123456789", "123 456 784", "999999999", ""]) {
+      expect(validateEmployee({ ...validEmployee, cnss })).toEqual([]);
+    }
+    expect(validateEmployee({ ...validEmployee, cnss: "12345678" })[0]?.field).toBe("cnss");
+    expect(validateEmployee({ ...validEmployee, rib: "" })).toEqual([]);
+    expect(validateEmployee({ ...validEmployee, rib: "1234" })[0]?.field).toBe("rib");
   });
 
   it("chooses the first available stable matricule", () => {

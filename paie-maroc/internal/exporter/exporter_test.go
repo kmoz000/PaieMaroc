@@ -119,3 +119,55 @@ func TestBankTransferSkipsZeroNetEmployees(t *testing.T) {
 		}
 	}
 }
+
+// Cash (Espèces) and cheque employees are paid outside the transfer file; the
+// control total is the sum of the transfers kept.
+func TestBankTransferLeavesOutCashAndCheque(t *testing.T) {
+	t.Parallel()
+	for _, format := range []exporter.Format{exporter.FormatSIMT500, exporter.FormatISO20022} {
+		for _, method := range []string{"Espèces", "Chèque"} {
+			request := validRequest(format)
+			request.Payroll.Rows[1].Employee.PaymentMethod = method
+			request.Payroll.Rows[1].Employee.RIB = "" // no RIB needed
+			file, err := exporter.Generate(request)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", format, method, err)
+			}
+			if file.TotalCentimes != 621_500 {
+				t.Fatalf("%s/%s: total %d", format, method, file.TotalCentimes)
+			}
+			if strings.Contains(string(file.Content), "BENNANI") || strings.Contains(string(file.Content), "Bennani") {
+				t.Fatalf("%s/%s: cash employee in the transfer file", format, method)
+			}
+		}
+	}
+}
+
+// Only cash employees: a clear message instead of an empty file.
+func TestBankTransferWithOnlyCashEmployees(t *testing.T) {
+	t.Parallel()
+	request := validRequest(exporter.FormatSIMT500)
+	for i := range request.Payroll.Rows {
+		request.Payroll.Rows[i].Employee.PaymentMethod = "Espèces"
+	}
+	if _, err := exporter.Generate(request); err == nil || !strings.Contains(err.Error(), "aucun salarié payé par virement") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+// Every transfer employee without a RIB is named at once.
+func TestBankTransferNamesEveryMissingRIB(t *testing.T) {
+	t.Parallel()
+	request := validRequest(exporter.FormatSIMT500)
+	request.Payroll.Rows[0].Employee.RIB = ""
+	request.Payroll.Rows[1].Employee.RIB = "1234"
+	_, err := exporter.Generate(request)
+	if err == nil {
+		t.Fatal("missing RIB accepted")
+	}
+	for _, want := range []string{"2 salarié(s)", "EMP-001", "EMP-002", "Espèces"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q misses %q", err, want)
+		}
+	}
+}
