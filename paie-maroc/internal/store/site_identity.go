@@ -145,44 +145,103 @@ func (store *Store) siteExists(ctx context.Context, siteID string) (bool, error)
 
 // DocumentIdentity is the company and letterhead printed for a site's employee.
 func (store *Store) DocumentIdentity(ctx context.Context, siteID string) (hrdocs.Company, hrdocs.Letterhead, error) {
-	settings, err := store.GetCompanySettings(ctx)
+	identities, err := store.DocumentIdentities(ctx)
 	if err != nil {
 		return hrdocs.Company{}, hrdocs.Letterhead{}, err
 	}
-	letterhead, err := store.GetLetterhead(ctx)
-	if err != nil {
-		return hrdocs.Company{}, hrdocs.Letterhead{}, err
-	}
-	company := hrdocs.Company{Name: settings.Name, Address: settings.Address, City: settings.City, ICE: settings.ICE, IF: settings.IF,
-		RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS}
 	if siteID == "" {
-		return company, letterhead, nil
+		return identities.Default()
 	}
-	identity, err := store.GetSiteIdentity(ctx, siteID)
-	if err != nil {
-		return hrdocs.Company{}, hrdocs.Letterhead{}, err
+	company, letterhead := identities.For(siteID)
+	return *company, *letterhead, nil
+}
+
+// SiteDocumentIdentities resolves the printed identity of any site from one
+// read of the settings (company, letterhead, site identities, site CNSS
+// affiliations): a batch of payslips reads them once, not once per slip, and
+// every slip of a site shares the same Company / Letterhead values.
+type SiteDocumentIdentities struct {
+	company    hrdocs.Company
+	letterhead hrdocs.Letterhead
+	identities map[string]SiteIdentity
+	affiliates map[string]string
+	resolved   map[string]resolvedIdentity
+}
+
+type resolvedIdentity struct {
+	company    *hrdocs.Company
+	letterhead *hrdocs.Letterhead
+}
+
+// Default is the company identity (no site).
+func (all *SiteDocumentIdentities) Default() (hrdocs.Company, hrdocs.Letterhead, error) {
+	return all.company, all.letterhead, nil
+}
+
+// For returns the identity of a site's employees (shared pointers per site).
+func (all *SiteDocumentIdentities) For(siteID string) (*hrdocs.Company, *hrdocs.Letterhead) {
+	key := normalizeSiteKey(siteID)
+	if hit, ok := all.resolved[key]; ok {
+		return hit.company, hit.letterhead
 	}
+	identity := all.identities[key]
 	pick := func(override, base string) string {
 		if override != "" {
 			return override
 		}
 		return base
 	}
-	company = hrdocs.Company{
-		Name: pick(identity.LegalName, company.Name), Address: pick(identity.Address, company.Address), City: pick(identity.City, company.City),
-		ICE: pick(identity.ICE, company.ICE), IF: pick(identity.IF, company.IF), RC: pick(identity.RC, company.RC),
-		Patente: pick(identity.Patente, company.Patente), AffiliateCNSS: pick(identity.AffiliateCNSS, company.AffiliateCNSS),
+	base := all.company
+	company := hrdocs.Company{
+		Name: pick(identity.LegalName, base.Name), Address: pick(identity.Address, base.Address), City: pick(identity.City, base.City),
+		ICE: pick(identity.ICE, base.ICE), IF: pick(identity.IF, base.IF), RC: pick(identity.RC, base.RC),
+		Patente: pick(identity.Patente, base.Patente), AffiliateCNSS: pick(identity.AffiliateCNSS, base.AffiliateCNSS),
 	}
-	if identity.AffiliateCNSS == "" {
+	if identity.AffiliateCNSS == "" && all.affiliates[key] != "" {
 		// The site's own CNSS affiliation (Sites page) when it has one.
-		var affiliate string
-		err := store.db.QueryRowContext(ctx, `SELECT cnss_affiliate FROM sites WHERE upper(id) = $1`, normalizeSiteKey(siteID)).Scan(&affiliate)
-		if err == nil && strings.TrimSpace(affiliate) != "" {
-			company.AffiliateCNSS = strings.TrimSpace(affiliate)
-		}
+		company.AffiliateCNSS = all.affiliates[key]
 	}
+	letterhead := &all.letterhead
 	if identity.Letterhead != nil {
-		letterhead = *identity.Letterhead
+		letterhead = identity.Letterhead
 	}
-	return company, letterhead, nil
+	all.resolved[key] = resolvedIdentity{company: &company, letterhead: letterhead}
+	return &company, letterhead
+}
+
+// DocumentIdentities reads everything needed to print any site's identity.
+func (store *Store) DocumentIdentities(ctx context.Context) (*SiteDocumentIdentities, error) {
+	settings, err := store.GetCompanySettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	letterhead, err := store.GetLetterhead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	identities, err := store.GetSiteIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	affiliates := map[string]string{}
+	rows, err := store.db.QueryContext(ctx, `SELECT upper(id), cnss_affiliate FROM sites`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, affiliate string
+		if err := rows.Scan(&id, &affiliate); err != nil {
+			return nil, err
+		}
+		affiliates[id] = strings.TrimSpace(affiliate)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &SiteDocumentIdentities{
+		company: hrdocs.Company{Name: settings.Name, Address: settings.Address, City: settings.City, ICE: settings.ICE, IF: settings.IF,
+			RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS},
+		letterhead: letterhead, identities: identities, affiliates: affiliates, resolved: map[string]resolvedIdentity{},
+	}, nil
 }

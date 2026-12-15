@@ -133,7 +133,11 @@ type AttendanceExportResult struct {
 }
 
 func NewApp() *App {
-	return &App{appCore: &appCore{}}
+	core := &appCore{}
+	// The MCP service exists from the start: the startup goroutine and the
+	// settings page never race to create it.
+	core.mcp = &mcpService{app: &App{appCore: core}}
+	return &App{appCore: core}
 }
 
 func (app *App) startup(ctx context.Context) {
@@ -252,6 +256,7 @@ func (app *App) Logout() {
 	app.setSession(0)
 }
 
+// ListUsers lists the local user accounts (never passwords).
 func (app *App) ListUsers() ([]auth.User, error) {
 	user, err := app.requireAdmin()
 	if err != nil {
@@ -260,6 +265,7 @@ func (app *App) ListUsers() ([]auth.User, error) {
 	return app.store.ListUsers(app.ctx, user.ID)
 }
 
+// CreateUser creates a local user account (administrators only): role admin or manager, modules and sites it may access.
 func (app *App) CreateUser(input auth.CreateInput) (auth.User, error) {
 	user, err := app.requireAdmin()
 	if err != nil {
@@ -272,6 +278,7 @@ func (app *App) CreateUser(input auth.CreateInput) (auth.User, error) {
 	return created, err
 }
 
+// SetUserEnabled enables or disables a user account.
 func (app *App) SetUserEnabled(id int64, enabled bool) error {
 	user, err := app.requireAdmin()
 	if err != nil {
@@ -288,6 +295,7 @@ func (app *App) ResetUserPassword(id int64, password string) error {
 	return app.store.ResetUserPassword(app.ctx, user.ID, id, password)
 }
 
+// ListEmployees lists employees in matricule order, paginated (cursor from the previous page, prefix filters the matricule, limit ≤ 500).
 func (app *App) ListEmployees(cursor, prefix string, limit int) (store.Page, error) {
 	user, err := app.requireAuthenticated()
 	if err != nil {
@@ -297,6 +305,7 @@ func (app *App) ListEmployees(cursor, prefix string, limit int) (store.Page, err
 	return redactEmployees(user, result), err
 }
 
+// SaveEmployee updates an employee's record (identity, contract, pay, bank); every Moroccan format is validated (CIN, CNSS, RIB, ICE…).
 func (app *App) SaveEmployee(employee payroll.Employee) error {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
@@ -326,6 +335,7 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 	return nil
 }
 
+// DeleteEmployee deletes an employee and their history after a safety snapshot; prefer an exit date for someone who left.
 func (app *App) DeleteEmployee(id string) error {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
@@ -348,6 +358,7 @@ func (app *App) DeleteEmployee(id string) error {
 	return nil
 }
 
+// ImportEmployeesCSV imports employees from a CSV file (openPaths): each row is validated; returns imported / rejected counts with reasons.
 func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
@@ -379,6 +390,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	return stats, err
 }
 
+// ImportEmployeesCSVToPeriod imports employees from a CSV file (openPaths) and adds them to the pay month period.
 func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
@@ -412,6 +424,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	return stats, err
 }
 
+// CalculatePayroll computes the payroll of the given employees (CNSS, AMO, IR, net) without saving anything; amounts in centimes.
 func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchResult, error) {
 	if _, err := app.requireAnyModule(modulesPayrollCalc...); err != nil {
 		return payroll.BatchResult{}, err
@@ -429,6 +442,7 @@ func (app *App) CalculatePayroll(employees []payroll.Employee) (payroll.BatchRes
 	return result, nil
 }
 
+// ValidatePayroll returns the issues (by employee and field) that would block the payroll of the given employees.
 func (app *App) ValidatePayroll(employees []payroll.Employee) ([]payroll.ValidationIssue, error) {
 	if _, err := app.requireAnyModule(modulesPayrollCalc...); err != nil {
 		return nil, err
@@ -437,6 +451,7 @@ func (app *App) ValidatePayroll(employees []payroll.Employee) ([]payroll.Validat
 	return issues, nil
 }
 
+// PreviewExport checks a bank, CNSS or accounting export (format, period, employees) and returns its totals and issues without writing a file.
 func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportPreview{}, err
@@ -455,6 +470,7 @@ func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 	}, nil
 }
 
+// SaveExport generates a bank transfer (SIMT 500, ISO 20022), CSV, CNSS control, Sage 100 or livre de paie file and writes it (savePaths). Transfer files only include employees paid by transfer.
 func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportResult{}, err
@@ -688,6 +704,7 @@ func (app *App) ready() error {
 	return errors.New("la base locale n'est pas prête")
 }
 
+// ListPeriods lists the pay months (AAAA-MM) with status (draft / closed), employee count and gross total.
 func (app *App) ListPeriods() ([]store.Period, error) {
 	user, err := app.requireAuthenticated()
 	if err != nil {
@@ -697,6 +714,7 @@ func (app *App) ListPeriods() ([]store.Period, error) {
 	return redactPeriods(user, result), err
 }
 
+// CreatePeriod opens a pay month (AAAA-MM) with every active employee; copyFrom (AAAA-MM) copies that month's variables.
 func (app *App) CreatePeriod(input store.CreatePeriodInput) (store.Period, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return store.Period{}, err
@@ -717,6 +735,7 @@ func (app *App) CreatePeriod(input store.CreatePeriodInput) (store.Period, error
 	return period, err
 }
 
+// ListPeriodEmployees lists a pay month's employees with that month's variables (days, overtime, advances, items), paginated like ListEmployees.
 func (app *App) ListPeriodEmployees(period, cursor, prefix string, limit int) (store.Page, error) {
 	user, err := app.requireAuthenticated()
 	if err != nil {
@@ -726,6 +745,7 @@ func (app *App) ListPeriodEmployees(period, cursor, prefix string, limit int) (s
 	return redactEmployees(user, result), err
 }
 
+// SavePeriodEmployee stores one employee's variables for a pay month (days worked, overtime, advanceCentimes, pay items, mutuelle).
 func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) error {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
@@ -750,6 +770,7 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) err
 	return nil
 }
 
+// ClosePeriod closes a pay month (AAAA-MM) after a safety snapshot: its payslips become final until it is reopened.
 func (app *App) ClosePeriod(period string) error {
 	if _, err := app.requireAnyModuleAllSites(modulesPeriodEdit...); err != nil {
 		return err
@@ -769,6 +790,7 @@ func (app *App) ClosePeriod(period string) error {
 	return nil
 }
 
+// ReopenPeriod reopens a closed pay month after a safety snapshot so it can be corrected.
 func (app *App) ReopenPeriod(period string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -786,6 +808,7 @@ func (app *App) ReopenPeriod(period string) error {
 	return nil
 }
 
+// DeletePeriod deletes an open pay month and its entries after a safety snapshot (a closed month must be reopened first).
 func (app *App) DeletePeriod(period string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -803,10 +826,12 @@ func (app *App) DeletePeriod(period string) error {
 	return nil
 }
 
+// AttendanceProfiles lists the supported time-clock (pointeuse) models and their connection profiles.
 func (app *App) AttendanceProfiles() []attendance.Profile {
 	return []attendance.Profile{attendance.MB10VLProfile()}
 }
 
+// GetPointerConnectivity returns the time-clock network settings and their live status.
 func (app *App) GetPointerConnectivity() (pointerservice.Status, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return pointerservice.Status{}, err
@@ -821,6 +846,7 @@ func (app *App) GetPointerConnectivity() (pointerservice.Status, error) {
 	return status, nil
 }
 
+// GeneratePointerWireGuardIdentity creates the WireGuard key pair used to reach remote time clocks.
 func (app *App) GeneratePointerWireGuardIdentity() (pointerservice.Identity, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return pointerservice.Identity{}, err
@@ -828,6 +854,7 @@ func (app *App) GeneratePointerWireGuardIdentity() (pointerservice.Identity, err
 	return pointerservice.GenerateIdentity()
 }
 
+// SavePointerConnectivity stores the time-clock network settings (LAN, ADMS port, WireGuard).
 func (app *App) SavePointerConnectivity(config pointerservice.Config) (pointerservice.Status, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return pointerservice.Status{}, err
@@ -849,6 +876,7 @@ func (app *App) SavePointerConnectivity(config pointerservice.Config) (pointerse
 	return app.pointerManager.Status(), nil
 }
 
+// TestPointerWireGuard checks that a target is reachable through the WireGuard tunnel.
 func (app *App) TestPointerWireGuard(target string) (pointerservice.ConnectivityTestResult, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return pointerservice.ConnectivityTestResult{}, err
@@ -861,6 +889,7 @@ func (app *App) TestPointerWireGuard(target string) (pointerservice.Connectivity
 	return app.pointerManager.TestWireGuard(testContext, strings.TrimSpace(target))
 }
 
+// ListAttendanceDevices lists the configured time clocks (pointeuses) and their last sync.
 func (app *App) ListAttendanceDevices() ([]attendance.Device, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return nil, err
@@ -868,6 +897,7 @@ func (app *App) ListAttendanceDevices() ([]attendance.Device, error) {
 	return app.store.ListAttendanceDevices(app.ctx)
 }
 
+// SaveAttendanceDevice creates or updates a time-clock configuration (address, protocol, site).
 func (app *App) SaveAttendanceDevice(device attendance.Device) (attendance.Device, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return attendance.Device{}, err
@@ -887,6 +917,7 @@ func (app *App) SaveAttendanceDevice(device attendance.Device) (attendance.Devic
 	return app.store.SaveAttendanceDevice(app.ctx, validated)
 }
 
+// TestAttendanceDevice checks that a time clock answers (without saving it).
 func (app *App) TestAttendanceDevice(device attendance.Device) (attendance.ProbeResult, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return attendance.ProbeResult{}, err
@@ -907,6 +938,7 @@ func (app *App) TestAttendanceDevice(device attendance.Device) (attendance.Probe
 	return result, nil
 }
 
+// LinkAttendanceEmployee links a time-clock user id (deviceUserID on deviceID) to an employee.
 func (app *App) LinkAttendanceEmployee(deviceID int64, employeeID, deviceUserID string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -923,6 +955,7 @@ func (app *App) LinkAttendanceEmployee(deviceID int64, employeeID, deviceUserID 
 	return nil
 }
 
+// ListAttendancePunches lists attendance punches matching the filter (dates, employee, device, text), paginated.
 func (app *App) ListAttendancePunches(filter attendance.PunchFilter) (attendance.PunchPage, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return attendance.PunchPage{}, err
@@ -930,6 +963,7 @@ func (app *App) ListAttendancePunches(filter attendance.PunchFilter) (attendance
 	return app.store.ListAttendancePunches(app.ctx, filter)
 }
 
+// SaveAttendancePunch creates or corrects an attendance punch; a correction needs a reason and is kept in the audit trail.
 func (app *App) SaveAttendancePunch(input attendance.PunchInput) (attendance.Punch, error) {
 	user, err := app.requireAdmin()
 	if err != nil {
@@ -966,6 +1000,7 @@ func (app *App) relayAllowPunch(input attendance.PunchInput) error {
 	return nil
 }
 
+// ListAttendancePunchChanges returns the audit trail (corrections with reason) of one punch.
 func (app *App) ListAttendancePunchChanges(punchID int64) ([]attendance.PunchChange, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return nil, err
@@ -973,6 +1008,7 @@ func (app *App) ListAttendancePunchChanges(punchID int64) ([]attendance.PunchCha
 	return app.store.ListAttendancePunchChanges(app.ctx, punchID)
 }
 
+// SyncAttendanceDevice downloads the new punches from a time clock now.
 func (app *App) SyncAttendanceDevice(deviceID int64) (attendance.SyncResult, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return attendance.SyncResult{}, err
@@ -980,6 +1016,7 @@ func (app *App) SyncAttendanceDevice(deviceID int64) (attendance.SyncResult, err
 	return app.syncAttendanceDevice(app.ctx, deviceID)
 }
 
+// ListAttendanceHolidays lists the public holidays of a month (AAAA-MM).
 func (app *App) ListAttendanceHolidays(month string) ([]attendance.Holiday, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return nil, err
@@ -987,6 +1024,7 @@ func (app *App) ListAttendanceHolidays(month string) ([]attendance.Holiday, erro
 	return app.store.ListAttendanceHolidays(app.ctx, month)
 }
 
+// SaveAttendanceHoliday adds or updates a public holiday in the attendance calendar.
 func (app *App) SaveAttendanceHoliday(holiday attendance.Holiday) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -994,6 +1032,7 @@ func (app *App) SaveAttendanceHoliday(holiday attendance.Holiday) error {
 	return app.store.SaveAttendanceHoliday(app.ctx, holiday)
 }
 
+// DeleteAttendanceHoliday removes a public holiday (AAAA-MM-JJ) from the attendance calendar.
 func (app *App) DeleteAttendanceHoliday(date string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -1001,6 +1040,7 @@ func (app *App) DeleteAttendanceHoliday(date string) error {
 	return app.store.DeleteAttendanceHoliday(app.ctx, date)
 }
 
+// GetAttendanceWorkPolicy returns the working-time rules (hours per day, rest day, tolerances) used by the attendance journal.
 func (app *App) GetAttendanceWorkPolicy() (attendance.WorkPolicy, error) {
 	if _, err := app.requireAnyModule(modulesAttendance...); err != nil {
 		return attendance.WorkPolicy{}, err
@@ -1008,6 +1048,7 @@ func (app *App) GetAttendanceWorkPolicy() (attendance.WorkPolicy, error) {
 	return app.store.GetAttendanceWorkPolicy(app.ctx)
 }
 
+// SaveAttendanceWorkPolicy stores the working-time rules used by the attendance journal.
 func (app *App) SaveAttendanceWorkPolicy(policy attendance.WorkPolicy) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -1015,6 +1056,7 @@ func (app *App) SaveAttendanceWorkPolicy(policy attendance.WorkPolicy) error {
 	return app.store.SaveAttendanceWorkPolicy(app.ctx, policy)
 }
 
+// SaveAttendanceExport writes the attendance journal of a period to a file (savePaths).
 func (app *App) SaveAttendanceExport(input AttendanceExportInput) (AttendanceExportResult, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return AttendanceExportResult{}, err
@@ -1289,6 +1331,7 @@ func (app *App) SummarizeAttendancePeriod(month string) ([]attendance.PeriodSumm
 	return attendance.SummarizePeriod(punches, holidays, policy), nil
 }
 
+// ListEmployeeLeaves lists an employee's recorded leaves.
 func (app *App) ListEmployeeLeaves(employeeID string) ([]store.LeaveRecord, error) {
 	user, err := app.requireAnyModule(modulesLeaves...)
 	if err != nil {
@@ -1316,6 +1359,7 @@ func (app *App) ListEmployeeLeaves(employeeID string) ([]store.LeaveRecord, erro
 	return visible, nil
 }
 
+// SaveEmployeeLeave records a leave (type, dates, days) for an employee.
 func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.LeaveRecord{}, err
@@ -1344,6 +1388,7 @@ func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, er
 	return record, nil
 }
 
+// DeleteEmployeeLeave deletes a recorded leave (by id).
 func (app *App) DeleteEmployeeLeave(id int64) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -1366,6 +1411,7 @@ func (app *App) DeleteEmployeeLeave(id int64) error {
 	return nil
 }
 
+// GetLeaveBalance returns an employee's leave balance (acquired, taken, remaining days) at refDate (AAAA-MM-JJ).
 func (app *App) GetLeaveBalance(employeeID, refDate string) (store.LeaveBalance, error) {
 	user, err := app.requireAnyModule(modulesLeaves...)
 	if err != nil {
@@ -1465,6 +1511,7 @@ func (app *App) ListNavette(siteID, month string) ([]store.NavetteRow, error) {
 	return app.store.ListNavette(app.ctx, siteID, month)
 }
 
+// SaveNavetteEntry stores one attendance-sheet (état navette) cell: employee, day and code.
 func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
 	user, err := app.requireModule("attendance")
 	if err != nil {
@@ -1505,6 +1552,7 @@ func (app *App) ListSites() ([]store.Site, error) {
 	return visible, nil
 }
 
+// SaveSite creates or updates a site (code SITE-xx, name, address, CNSS affiliation, RIB, colour, sync settings).
 func (app *App) SaveSite(site store.Site) (store.Site, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.Site{}, err
@@ -1519,6 +1567,7 @@ func (app *App) SaveSite(site store.Site) (store.Site, error) {
 	return saved, err
 }
 
+// DeleteSite deletes a site that has no employees left (SITE-01 cannot be deleted).
 func (app *App) DeleteSite(id string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
@@ -1533,6 +1582,7 @@ func (app *App) DeleteSite(id string) error {
 	return nil
 }
 
+// SyncWithRemoteSite runs a sync exchange with another site of the group now.
 func (app *App) SyncWithRemoteSite(siteID string) (string, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
@@ -1607,6 +1657,7 @@ func (app *App) SyncWithRemoteSite(siteID string) (string, error) {
 	return fmt.Sprintf("Synchronisation %s réussie : %d enregistrement(s) fusionné(s).", site.Name, applied), nil
 }
 
+// ExportLocalSyncSnapshot returns this installation's data as a multi-site sync snapshot.
 func (app *App) ExportLocalSyncSnapshot() (store.SyncSnapshot, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.SyncSnapshot{}, err
@@ -1614,6 +1665,7 @@ func (app *App) ExportLocalSyncSnapshot() (store.SyncSnapshot, error) {
 	return app.store.ExportSyncSnapshot(app.ctx, "SITE-01")
 }
 
+// ImportRemoteSyncSnapshot merges another site's sync snapshot into this installation.
 func (app *App) ImportRemoteSyncSnapshot(snap store.SyncSnapshot) (int, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return 0, err
@@ -1633,6 +1685,7 @@ func (app *App) SetUserPaused(id int64, paused bool) error {
 	return app.afterUserChange(app.store.SetUserPaused(app.ctx, actor.ID, id, paused))
 }
 
+// SetUserPermissions sets the modules and sites a user may access.
 func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) error {
 	actor, err := app.requireAdmin()
 	if err != nil {

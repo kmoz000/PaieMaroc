@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   RelayBackupDelete,
   RelayBackupList,
@@ -148,8 +148,11 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
 
+  // One status request at a time: a slow relay must not stack the 5 s polls.
+  const inFlight = useRef(false);
   const refresh = useCallback(async (withMembers = false) => {
-    if (!isNative() || !isAdmin) return;
+    if (!isNative() || !isAdmin || inFlight.current) return;
+    inFlight.current = true;
     try {
       const next = (await RelayStatus()) as unknown as RelayStatusInfo;
       setStatus(next);
@@ -158,6 +161,8 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
       }
     } catch (reason) {
       setMessage(errorText(reason));
+    } finally {
+      inFlight.current = false;
     }
   }, [isAdmin]);
 

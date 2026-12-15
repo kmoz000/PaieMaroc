@@ -203,6 +203,8 @@ func (w *writer) setIdentity(company Company, letterhead Letterhead, showHeader,
 func (w *writer) applyIdentity(identity pdfIdentity) {
 	letterhead := identity.letterhead.Sanitized()
 	w.company, w.letterhead = identity.company, letterhead
+	// Header/footer field values (name, ICE…) follow the new identity.
+	w.frameValues = nil
 	w.showHeader = identity.showHeader
 	w.showFooter = identity.showFooter && !letterhead.HideFooter
 	w.frames = nil

@@ -54,7 +54,7 @@ func (app *App) SetMCPServer(enabled bool, port int) (MCPStatus, error) {
 	if err != nil {
 		return MCPStatus{}, err
 	}
-	if app.mcp == nil {
+	if app.mcp == nil { // tests build App without NewApp
 		app.mcp = &mcpService{app: &App{appCore: app.appCore}}
 	}
 	app.mcp.apply(saved)

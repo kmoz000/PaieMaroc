@@ -78,7 +78,7 @@ var mcpMethodScopes = map[string]string{
 	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
 
 	// Read.
-	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
+	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
 	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "ExportNavetteCSV": mcpRead,
 	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetCNSSExportSettings": mcpRead, "GetDashboard": mcpRead,
 	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
@@ -273,6 +273,56 @@ type mcpService struct {
 	server   *http.Server
 	port     int
 	startErr string
+	// servers caches the MCP server of each key (its tool list depends only
+	// on the key's id, scopes and sites): building one costs ~19 ms and
+	// ~10 MB of allocations. The key itself is still verified on every
+	// request (revocation, expiry).
+	serversMu sync.Mutex
+	servers   map[string]*mcp.Server
+	// lastSQLSnapshot: when each key last took the sql_execute safety
+	// snapshot. A burst of statements shares one snapshot (taken before the
+	// first) instead of writing a full dump per statement.
+	sqlSnapshotMu   sync.Mutex
+	lastSQLSnapshot map[int64]time.Time
+}
+
+const mcpSQLSnapshotWindow = 10 * time.Minute
+
+// needsSQLSnapshot reports whether this key's next write needs a new snapshot.
+func (svc *mcpService) needsSQLSnapshot(keyID int64, now time.Time) bool {
+	svc.sqlSnapshotMu.Lock()
+	defer svc.sqlSnapshotMu.Unlock()
+	last, ok := svc.lastSQLSnapshot[keyID]
+	return !ok || now.Sub(last) >= mcpSQLSnapshotWindow
+}
+
+func (svc *mcpService) recordSQLSnapshot(keyID int64, now time.Time) {
+	svc.sqlSnapshotMu.Lock()
+	defer svc.sqlSnapshotMu.Unlock()
+	if svc.lastSQLSnapshot == nil {
+		svc.lastSQLSnapshot = map[int64]time.Time{}
+	}
+	svc.lastSQLSnapshot[keyID] = now
+}
+
+func mcpServerCacheKey(key store.MCPKey) string {
+	return strconv.FormatInt(key.ID, 10) + "|" + strings.Join(key.Scopes, ",") + "|" + strings.Join(key.SiteIDs, ",") + "|" + key.Name
+}
+
+// cachedServerFor returns the key's MCP server, built once.
+func (svc *mcpService) cachedServerFor(key store.MCPKey) *mcp.Server {
+	cacheKey := mcpServerCacheKey(key)
+	svc.serversMu.Lock()
+	defer svc.serversMu.Unlock()
+	if server, ok := svc.servers[cacheKey]; ok {
+		return server
+	}
+	if svc.servers == nil || len(svc.servers) > 64 {
+		svc.servers = map[string]*mcp.Server{}
+	}
+	server := svc.serverFor(key)
+	svc.servers[cacheKey] = server
+	return server
 }
 
 type mcpKeyContext struct{}
@@ -294,7 +344,7 @@ func mcpURL(port int) string { return "http://127.0.0.1:" + strconv.Itoa(port) +
 
 // startMCP applies the saved switch (after the database opened).
 func (app *App) startMCP(ctx context.Context) {
-	if app.mcp == nil {
+	if app.mcp == nil { // tests build App without NewApp
 		app.mcp = &mcpService{app: &App{appCore: app.appCore}}
 	}
 	settings, err := app.store.GetMCPServerSettings(ctx)
@@ -353,7 +403,7 @@ func (svc *mcpService) handler(port int) http.Handler {
 	hosts := map[string]bool{"127.0.0.1:" + strconv.Itoa(port): true, "localhost:" + strconv.Itoa(port): true}
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		key, _ := r.Context().Value(mcpKeyContext{}).(store.MCPKey)
-		return svc.serverFor(key)
+		return svc.cachedServerFor(key)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -462,8 +512,11 @@ func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
 				if err != nil {
 					return nil, err
 				}
-				if err := view.snapshotBefore("mcp-sql", "Écriture SQL via MCP ("+key.Name+")"); err != nil {
-					return nil, err
+				if now := time.Now(); svc.needsSQLSnapshot(key.ID, now) {
+					if err := view.snapshotBefore("mcp-sql", "Écriture SQL via MCP ("+key.Name+")"); err != nil {
+						return nil, err
+					}
+					svc.recordSQLSnapshot(key.ID, now)
 				}
 				st, err := svc.app.liveStore()
 				if err != nil {

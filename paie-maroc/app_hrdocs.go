@@ -429,19 +429,27 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 	if len(issues) > 0 {
 		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("%s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
 	}
+	// Identities are read once for the batch; slips of a site share them.
+	identities, err := app.store.DocumentIdentities(app.ctx)
+	if err != nil {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("identité de l'entreprise: %w", err)
+	}
 	slips := make([]hrdocs.Payslip, 0, len(batch.Rows))
 	for _, row := range batch.Rows {
 		slip := hrdocs.Payslip{Period: request.Period, Row: row}
-		if siteCompany, siteLetterhead, err := app.siteDocumentIdentity(row.Employee.SiteID); err == nil {
-			slip.Company, slip.Letterhead = &siteCompany, &siteLetterhead
+		slip.Company, slip.Letterhead = identities.For(row.Employee.SiteID)
+		cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID)
+		if err != nil {
+			// A wrong year-to-date block is worse than no bulletin: report it.
+			return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("cumuls de %s: %w", row.Employee.ID, err)
 		}
-		if cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID); err == nil && cumuls.Months > 0 {
+		if cumuls.Months > 0 {
 			slip.Cumuls = &hrdocs.PayslipCumuls{Gross: cumuls.Gross, NetTaxable: cumuls.NetTaxable, EmployeeSocial: cumuls.EmployeeSocial,
 				CNSSBase: cumuls.CNSSBase, IncomeTax: cumuls.IncomeTax, FamilyRelief: cumuls.FamilyRelief, DaysWorked: cumuls.DaysWorked, NetPay: cumuls.NetPay}
 		}
 		slips = append(slips, slip)
 	}
-	company, letterhead, err := app.documentIdentity()
+	company, letterhead, err := identities.Default()
 	return slips, company, letterhead, err
 }
 

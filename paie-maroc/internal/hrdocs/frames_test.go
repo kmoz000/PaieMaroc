@@ -187,3 +187,23 @@ func TestEmptyFieldLinesAreDropped(t *testing.T) {
 		t.Error("an empty paragraph keeps its line")
 	}
 }
+
+// Payslips of two companies with a designed header: each page's header fields
+// (ICE…) are those of its own company, not the first slip's.
+func TestDesignedHeaderFollowsSlipCompany(t *testing.T) {
+	l := designedLetterhead(t)
+	l.OnPayslips = true
+	l.Layout.FirstPageDifferent = false
+	other := testCompany()
+	other.Name, other.ICE = "SEVEN WAVES SARL", "003359195000033"
+	slips := []Payslip{
+		{Period: "2026-11", Row: mustCalc(t)},
+		{Period: "2026-11", Row: mustCalc(t), Company: &other, Letterhead: &l},
+	}
+	text := uncompressed(t, func() (PDF, error) { return RenderPayslipsPDF(testCompany(), l, slips) })
+	for _, want := range []string{"ICE " + testCompany().ICE, "ICE 003359195000033"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("payslip headers miss %q", want)
+		}
+	}
+}

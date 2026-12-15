@@ -197,19 +197,26 @@ func RenderPayslipsPDF(company Company, letterhead Letterhead, slips []Payslip) 
 	// A designed footer is drawn by the writer; the classic one by payslip().
 	w := newWriter(page, company, letterhead, letterhead.OnPayslips, letterhead.OnPayslips && letterhead.Layout.Active())
 	w.headerEveryPage = true
+	// The identity in use, by pointer: consecutive slips of one site share
+	// it, so the writer switches only between sites.
+	var currentCompany *Company
+	var currentLetterhead *Letterhead
 	for _, slip := range slips {
 		if _, err := time.Parse("2006-01", slip.Period); err != nil {
 			return PDF{}, fmt.Errorf("période invalide: %q", slip.Period)
 		}
 		// Sites that are separate companies print their own identity.
-		slipCompany, slipLetterhead := company, letterhead
-		if slip.Company != nil {
-			slipCompany = *slip.Company
+		if slip.Company != currentCompany || slip.Letterhead != currentLetterhead {
+			currentCompany, currentLetterhead = slip.Company, slip.Letterhead
+			slipCompany, slipLetterhead := company, letterhead
+			if slip.Company != nil {
+				slipCompany = *slip.Company
+			}
+			if slip.Letterhead != nil {
+				slipLetterhead = *slip.Letterhead
+			}
+			w.setIdentity(slipCompany, slipLetterhead, slipLetterhead.OnPayslips, slipLetterhead.OnPayslips && slipLetterhead.Layout.Active())
 		}
-		if slip.Letterhead != nil {
-			slipLetterhead = *slip.Letterhead
-		}
-		w.setIdentity(slipCompany, slipLetterhead, slipLetterhead.OnPayslips, slipLetterhead.OnPayslips && slipLetterhead.Layout.Active())
 		w.headerEveryPage = true
 		w.newPage()
 		w.payslip(slip)

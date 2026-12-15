@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -269,25 +269,38 @@ func (store *Store) VerifyMCPKey(ctx context.Context, secret string, now time.Ti
 	if err != nil {
 		return MCPKey{}, err
 	}
-	// The lookup is by hash; compare again in constant time for good measure.
-	var stored string
-	if err := store.db.QueryRowContext(ctx, `SELECT key_hash FROM mcp_keys WHERE id = $1`, key.ID).Scan(&stored); err != nil {
-		return MCPKey{}, err
-	}
-	if subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1 {
-		return MCPKey{}, ErrMCPKeyInvalid
-	}
+	// The row was found by its hash (a unique index), so the secret matches;
+	// no second read is needed.
 	if key.RevokedAt != "" {
 		return MCPKey{}, ErrMCPKeyRevoked
 	}
 	if key.expired(now) {
 		return MCPKey{}, ErrMCPKeyExpired
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE mcp_keys SET last_used_at = paie_now()
-		WHERE id = $1 AND (last_used_at = '' OR last_used_at < to_char((now() - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`, key.ID); err != nil {
+	if err := store.execNoFlush(ctx, `UPDATE mcp_keys SET last_used_at = paie_now()
+		WHERE id = $1 AND (last_used_at = '' OR last_used_at < to_char((statement_timestamp() - interval '1 minute') AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))`, key.ID); err != nil {
 		return MCPKey{}, err
 	}
 	return key, nil
+}
+
+// execNoFlush runs one statement whose commit need not wait for the disk
+// (synchronous_commit off for this transaction only). Only for bookkeeping
+// that may be lost in an OS crash: the MCP audit and the key's last use.
+// With fsync on, a flushed commit costs tens of milliseconds per MCP call.
+func (store *Store) execNoFlush(ctx context.Context, query string, args ...any) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // MCPAuditEntry is one MCP call.
@@ -308,9 +321,26 @@ func (store *Store) AppendMCPAudit(ctx context.Context, entry MCPAuditEntry) err
 	if len(detail) > 300 {
 		detail = append(detail[:299], '…')
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO mcp_audit (key_id, key_name, tool, ok, detail, duration_ms) VALUES ($1, $2, $3, $4, $5, $6)`,
-		entry.KeyID, entry.KeyName, entry.Tool, entry.OK, string(detail), entry.DurationMs)
-	return err
+	if err := store.execNoFlush(ctx, `INSERT INTO mcp_audit (key_id, key_name, tool, ok, detail, duration_ms) VALUES ($1, $2, $3, $4, $5, $6)`,
+		entry.KeyID, entry.KeyName, entry.Tool, entry.OK, string(detail), entry.DurationMs); err != nil {
+		return err
+	}
+	// Retention: 90 days, pruned now and then (every ~500 calls).
+	if mcpAuditPruneTick.Add(1)%500 == 1 {
+		return store.PruneMCPAudit(ctx, MCPAuditRetention)
+	}
+	return nil
+}
+
+// MCPAuditRetention is how long the MCP call log is kept.
+const MCPAuditRetention = 90 * 24 * time.Hour
+
+var mcpAuditPruneTick atomic.Int64
+
+// PruneMCPAudit deletes MCP calls older than retention.
+func (store *Store) PruneMCPAudit(ctx context.Context, retention time.Duration) error {
+	cutoff := time.Now().UTC().Add(-retention).Format("2006-01-02 15:04:05")
+	return store.execNoFlush(ctx, `DELETE FROM mcp_audit WHERE created_at < $1`, cutoff)
 }
 
 // ListMCPAudit returns the latest calls (newest first), at most limit, before beforeID (0 = from the newest).
