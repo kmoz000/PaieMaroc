@@ -76,6 +76,7 @@ import {
   WindowMinimise,
   WindowToggleMaximise,
 } from "../wailsjs/runtime/runtime";
+import { SitePicker } from "./site-picker";
 import brandLogo from "./assets/radex-paierh-logo.png";
 import whiteBrandLogo from "./assets/radex-paierh-logo-white.png";
 import {
@@ -147,6 +148,7 @@ import { exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, is
 import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
+import { Select } from "./ds-select";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
@@ -1514,7 +1516,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     <GuideProvider page={route} username={user.username} navigate={setRoute}>
     <div className="app-shell">
       <aside className="sidebar">
-        <Brand light />
         <nav aria-label={t("nav.aria")} data-tour="nav">
           {visibleSections.map((section) => (
             <section key={section.label}>
@@ -1538,14 +1539,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="local-pill">
-            <Icon name="lock" />
-            <span>
-              <strong>{t("shell.localVault")}</strong>
-              <small>{t("shell.localVaultDetail")}</small>
-            </span>
-            <em>{t("shell.localBadge")}</em>
-          </div>
           <button className="account" onClick={onLogout} title={t("shell.logout")}>
             <b>{initials(user.displayName)}</b>
             <span>
@@ -1563,44 +1556,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             <strong>{activeLabel}</strong>
             <small>{t("shell.tagline")}</small>
           </div>
-          <div className="top-actions">
-            <span className="save-status">
-              <Icon name="check" size={12} />
-              <span className="save-status-text">{t("shell.saved")}</span>
-            </span>
-            {sites.length > 0 && (
-              <div className={`site-select${activeSiteId === "ALL" ? " all" : ""}`} style={siteStyle(siteColorOf(sites, activeSiteId))}>
-              <SelectField
-                label={t("shell.activeSite")}
-                value={activeSiteId}
-                set={setActiveSiteId}
-                compact
-                required={false}
-              >
-                <option value="ALL">{t("shell.allSites", { count: sites.length })}</option>
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.id})</option>
-                ))}
-              </SelectField>
-              </div>
-            )}
-            <div className="tour-anchor" data-tour="period-select">
-            <SelectField
-              label={t("shell.activePeriod")}
-              value={activePeriod}
-              set={setActivePeriod}
-              compact
-              required={false}
-            >
-              <option value="">{t("shell.choosePeriod")}</option>
-              {periods.map((item) => (
-                <option key={item.period} value={item.period}>
-                  {item.period} ·{" "}
-                  {item.status === "closed" ? t("common.closed") : t("common.draft")}
-                </option>
-              ))}
-            </SelectField>
-            </div>
+          <div className="topbar-search">
             <CommandPaletteHost
               username={user.username}
               siteId={activeSiteId}
@@ -1620,6 +1576,32 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               selectSite={setActiveSiteId}
               goTo={(next) => goTo(next as Route)}
             />
+          </div>
+          <div className="top-actions">
+            <span className="save-status">
+              <Icon name="check" size={12} />
+              <span className="save-status-text">{t("shell.saved")}</span>
+            </span>
+            {sites.length > 0 && (
+              <SitePicker sites={sites} value={activeSiteId} onChange={setActiveSiteId} />
+            )}
+            <div className="tour-anchor" data-tour="period-select">
+            <SelectField
+              label={t("shell.activePeriod")}
+              value={activePeriod}
+              set={setActivePeriod}
+              compact
+              required={false}
+            >
+              <option value="">{t("shell.choosePeriod")}</option>
+              {periods.map((item) => (
+                <option key={item.period} value={item.period}>
+                  {item.period} ·{" "}
+                  {item.status === "closed" ? t("common.closed") : t("common.draft")}
+                </option>
+              ))}
+            </SelectField>
+            </div>
             <NotificationBell activeSiteId={activeSiteId} onComplete={(target) => void completeNotice(target)} />
             <GuideButton />
             <button
@@ -2355,13 +2337,16 @@ function PayrollPage({
                 <Icon name="send" />
               </span>
               <div>
-                <h2>{t("app.remiseBancaireBordereaux")}</h2>
+                <h2 className="export-title">
+                  {t("app.remiseBancaireBordereaux")}
+                  {/* Same line as the title: switching format never moves the cards below. */}
+                  {ruleForExportFormat(format) && <LegalTip rule={ruleForExportFormat(format)!} />}
+                </h2>
                 <p>{t("app.choisissezLeFormatConfirmePar")}</p>
                 <p className="export-scope" data-testid="export-scope">
                   Périmètre : <strong>{scope.label}</strong> · {scope.employees.length} salarié(s)
                   {scope.site?.rib ? t("app.ribDuSite2") : ""}
                 </p>
-                {ruleForExportFormat(format) && <LegalTip rule={ruleForExportFormat(format)!} />}
               </div>
             </div>
             <div className="format-picker" role="group" aria-label={t("app.formatDexport")}>
@@ -2395,7 +2380,7 @@ function PayrollPage({
                 <Icon name="arrow" />
               </button>
               <button
-                className="button secondary"
+                className="button secondary export-stream"
                 onClick={() => exportStream(format === "simt500" ? "simt500" : "csv")}
                 disabled={busy}
                 title={t("app.exporteTouteLaPeriodeEn")}
@@ -3793,7 +3778,7 @@ function AttendancePage({
         <span><b>04</b><strong>{t("app.paie")}</strong><small>{t("app.impactApresApprobation")}</small></span>
       </div>
 
-      <div className="attendance-tabs" role="tablist">
+      <div className="folder-tabs" role="tablist">
         <button className={view === "journal" ? "active" : ""} onClick={() => setView("journal")}>{t("app.journal")}</button>
         <button className={view === "navette" ? "active" : ""} onClick={() => { setView("navette"); loadNavette(); }}>{t("app.etatNavette")}</button>
         <button className={view === "leaves" ? "active" : ""} onClick={() => { setView("leaves"); refreshLeaveBalance(leaveDraft.employeeId); }}>{t("app.congesAbsences")}</button>
@@ -3801,6 +3786,7 @@ function AttendancePage({
         <button className={view === "rules" ? "active" : ""} onClick={() => setView("rules")}>{t("app.reglesDeTravail")}</button>
       </div>
 
+      <div className="folder-body" role="tabpanel">
       {view === "journal" && (
         <>
           {isAdmin && (
@@ -4238,6 +4224,7 @@ function AttendancePage({
           <div className="dialog-actions"><button className="button primary" disabled={!isAdmin}>{t("app.enregistrerLesRegles")}</button></div>
         </form>
       )}
+      </div>
 
       {editing && (
         <AttendancePunchDialog
@@ -5956,7 +5943,7 @@ function SelectField({
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
-        <select
+        <Select
           id={id}
           name={name}
           value={value}
@@ -5964,10 +5951,7 @@ function SelectField({
           required={required}
         >
           {children}
-        </select>
-        <span className="select-glyph" aria-hidden="true">
-          <i />
-        </span>
+        </Select>
       </span>
     </FieldRoot>
   );

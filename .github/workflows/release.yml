@@ -338,7 +338,7 @@ jobs:
 
           # resources.pri resolves the qualified assets (targetsize-44_altform-unplated).
           $priconfig = Join-Path $env:RUNNER_TEMP 'priconfig.xml'
-          & $makepri createconfig /cf $priconfig /dq fr-FR /pv 10.0.0 /o
+          & $makepri createconfig /cf $priconfig /dq fr-FR_en-US_ar-MA /pv 10.0.0 /o
           if ($LASTEXITCODE -ne 0) { throw "makepri createconfig a échoué." }
           & $makepri new /pr $layout /cf $priconfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o
           if ($LASTEXITCODE -ne 0) { throw "makepri new a échoué." }

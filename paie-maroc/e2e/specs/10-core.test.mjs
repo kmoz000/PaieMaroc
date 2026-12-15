@@ -4,7 +4,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
+import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots, nativeSelect, pickOption } from "../lib/harness.mjs";
 import { allPages, cnssWithKey, madPattern, normalizeSpaces, preEstablished, ribWithBadKey, ribWithKey } from "../lib/data.mjs";
 
 const MONTH = "2026-10"; // draft month of the demo data (2026-08 and 2026-09 are closed)
@@ -401,11 +401,11 @@ describe("core: one instance, demo company", () => {
     await ui.nav("Documents RH");
     await page.getByLabel("Rechercher un collaborateur").fill("Tazi");
     await page.waitForTimeout(300);
-    const select = page.getByLabel(/^Collaborateur/);
-    await select.selectOption({ value: "E2E-001" }).catch(async () => {
-      const option = await select.locator("option", { hasText: "Tazi" }).first().getAttribute("value");
-      await select.selectOption(option);
-    });
+    const select = nativeSelect(page, /^Collaborateur/);
+    const value = (await select.locator('option[value="E2E-001"]').count())
+      ? "E2E-001"
+      : await select.locator("option", { hasText: "Tazi" }).first().getAttribute("value");
+    await pickOption(page, /^Collaborateur/, value);
     await page.getByLabel("Signataire").fill("Admin E2E");
     await page.getByRole("button", { name: "Générer" }).click();
     await page.locator(".hrdocs-preview .docout-page").first().waitFor({ timeout: 20000 });
@@ -448,7 +448,7 @@ describe("core: one instance, demo company", () => {
     await page.waitForSelector(".sidebar nav button");
     await ui.nav("Préparer la paie");
     // 2026-11 exists now: the UI opens the latest month, pick 2026-10 again.
-    await page.getByLabel("Période active").selectOption(MONTH);
+    await pickOption(page, "Période active", MONTH);
     await page.waitForTimeout(800);
     const kpis = normalizeSpaces(await page.locator(".app-main").innerText());
     assert.match(kpis, madPattern(batch.grossTotalCentimes), "masse salariale affichée");

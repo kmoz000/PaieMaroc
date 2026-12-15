@@ -307,7 +307,7 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
             onKeyDown={onKeyDown}
           />
           <button type="button" className="palette-close" data-dialog-close onClick={onClose} aria-label={pt("palette.close")}>
-            Esc
+            <kbd>Esc</kbd>
           </button>
         </div>
         <div className="palette-results" ref={list} role="listbox" id={listboxId} aria-label={pt("palette.dialogAria")}>
@@ -331,8 +331,10 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(option)}
                 >
+                  <KindIcon kind={option.item.kind} />
                   <span className="palette-option-label">{option.item.label}</span>
                   {option.item.detail && <span className="palette-option-detail">{option.item.detail}</span>}
+                  <kbd className="palette-enter" aria-hidden="true">↵</kbd>
                 </div>
               </div>
             );
@@ -347,9 +349,36 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
           <span role="status" aria-live="polite">
             {statusText}
           </span>
-          <span className="palette-hint">{pt("palette.hint")}</span>
+          <span className="palette-hint" title={pt("palette.hint")}>
+            <span><kbd>↑</kbd><kbd>↓</kbd></span>
+            <span><kbd>↵</kbd></span>
+            <span><kbd>Esc</kbd></span>
+          </span>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Small glyph tile in front of each result (one per kind of result). */
+const KIND_PATHS: Record<PaletteKind, string> = {
+  recent: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  employee: "M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  action: "M13 3 5 14h6l-1 7 8-11h-6l1-7Z",
+  page: "M4 5h16M4 12h16M4 19h10",
+  period: "M7 3v3M17 3v3M4 9h16M5 5h14v15H5z",
+  site: "M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11ZM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  document: "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5",
+  setting: "M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4",
+  guide: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+};
+
+function KindIcon({ kind }: { kind: PaletteKind }) {
+  return (
+    <span className="palette-kind" data-kind={kind} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="15" height="15" focusable="false">
+        <path d={KIND_PATHS[kind]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
   );
 }

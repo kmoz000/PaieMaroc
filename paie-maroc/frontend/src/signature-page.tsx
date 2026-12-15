@@ -25,6 +25,7 @@ import {
 } from "./signature-image";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
+import { Select } from "./ds-select";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 
@@ -469,7 +470,7 @@ export default function SignaturePage({
         <section className="panel signature-templates-panel">
           <h3>{t("sig.modelesDeSignature")}</h3>
           <div className="signature-template-row">
-            <select
+            <Select
               value={templateChoice}
               onChange={(event) => applyTemplate(event.target.value)}
               aria-label={t("sig.choisirUnModeleDeSignature")}
@@ -484,7 +485,7 @@ export default function SignaturePage({
                   {template.name}
                 </option>
               ))}
-            </select>
+            </Select>
             <button
               className="button"
               disabled={!templateChoice}

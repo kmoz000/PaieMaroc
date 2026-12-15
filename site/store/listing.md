@@ -5,14 +5,16 @@ Windows app, MSIX). Copy each block into the matching field. Limits are the
 Partner Center limits at the time of writing; re-check them in the form.
 
 - Package identity (from `paie-maroc/build/windows/msix/AppxManifest.xml`):
-  `Name="Radex.PaieRH"`, `PublisherDisplayName="Radex"`, x64,
+  `Name="Radex.PaieRH"`, `PublisherDisplayName="Radex"` for the self-signed
+  download; the Store build uses `radex.ma.RadexPaieRH` /
+  `CN=E8B4CF44-02E1-483D-B199-AEB7D3925841` / `radex.ma` (Store ID 9NT4HCQ1C0KK), x64,
   `MinVersion 10.0.18362.0` (Windows 10 1903). **For a Store submission, the
   `Identity Name` and `Publisher` must be replaced by the values Partner Center
   assigns when you reserve the name** (Product management › Product identity);
   Microsoft re-signs Store packages, so the self-signed certificate is not used.
 - Restricted capabilities declared: `runFullTrust` (Win32 desktop app),
   `unvirtualizedResources` (needs to write the real `%APPDATA%` and
-  `%ProgramData%` so data survives uninstall and is shared with the .exe
+  `%LOCALAPPDATA%` so data survives uninstall and is shared with the .exe
   edition). Justification text is in [Certification notes](#certification-notes).
 
 ---
@@ -186,7 +188,7 @@ Partner Center limits at the time of writing; re-check them in the form.
 | Website | `https://paie.radex.ma` |
 | Support contact | `https://paie.radex.ma/support` |
 | Display mode | Desktop only |
-| Product declarations | ☐ uses Cortana · ☐ Xbox · ☐ accessibility tested (tick only after an audit) · ☑ **This app depends on non-Microsoft drivers or NT services** — it registers a local PostgreSQL Windows service (`RadexPaieRHDB`) on first run (UAC prompt). · ☐ allows users to make purchases (no in-app purchase). Leave the other declarations at their defaults. |
+| Product declarations | ☐ uses Cortana · ☐ Xbox · ☐ accessibility tested (tick only after an audit) · ☐ depends on non-Microsoft drivers or NT services (**leave unticked**: since 0.5.2 the bundled PostgreSQL runs as a per-user child process, no Windows service, no UAC). · ☐ allows users to make purchases (no in-app purchase). Leave the other declarations at their defaults. |
 | System requirements | Minimum: Windows 10 1903+, x64, 4 GB RAM, Internet optional; Recommended: 8 GB RAM |
 | Markets | Morocco at minimum (all markets possible: the UI is French) |
 | Languages | Package declares `fr-FR`; listings fr-FR (primary) and en-US |
@@ -244,13 +246,13 @@ used for featured placement.
 
 Paste into **Submission options › Notes for certification**:
 
-> Radex Paie & RH is a local desktop payroll application for Moroccan companies (UI in French). No account or server login is needed: on first launch the app asks the tester to create a local administrator account (any username / password of at least the required length). No test account is therefore provided.
+> Radex Paie & RH is a local desktop payroll application for Moroccan companies (UI in French, English and Arabic). No account or server login is needed: on first launch the app asks the tester to create a local administrator account (any username / password of at least the required length). No test account is therefore provided.
 >
-> First run: the app registers and starts a local PostgreSQL database service ("RadexPaieRHDB", listening on localhost only); Windows shows a UAC prompt once — please accept it. Without it the app cannot store data.
+> First run: the app starts its bundled PostgreSQL database as a child process of the current user (listening on localhost only, data in %LOCALAPPDATA%\RadexPaieRH). No Windows service, no UAC prompt and no administrator rights are needed; the first start takes about 10–20 seconds.
 >
 > To see data quickly: Paramètres société › fill the company name, then Collaborateurs › Ajouter to create an employee, then Préparer la paie to compute a payslip. CNSS and bank exports need a CNSS pre-filled file and bank details; they can be skipped.
 >
-> Restricted capabilities: runFullTrust — Win32 desktop application (Wails/WebView2). unvirtualizedResources — the app stores its database and settings in the real %APPDATA%\RadexPaieRH and %ProgramData%\RadexPaieRH so that data is preserved across reinstallations and shared with the standalone installer edition; it does not write elsewhere.
+> Restricted capabilities: runFullTrust — Win32 desktop application (Wails/WebView2). unvirtualizedResources — the app stores its database and settings in the real %APPDATA%\RadexPaieRH and %LOCALAPPDATA%\RadexPaieRH so that data is preserved across reinstallations and shared with the standalone installer edition; it does not write elsewhere.
 >
 > Network: internetClient for the optional end-to-end encrypted multi-site sync (the built-in updater is disabled in the MSIX/Store package; updates come from the Store); internetClientServer / privateNetworkClientServer for the optional ZKTeco time-clock collector on the local network (a firewall rule restricted to private/domain networks is declared in the manifest). Optional diagnostic data (crash reports, anonymous usage statistics) is off by default and sent only if an administrator opts in (Paramètres › Confidentialité); it never contains payroll or personal data nor any free text (crash reports carry only technical error types and code locations) and can be disabled by policy (HKLM\Software\Policies\RadexPaieRH TelemetryDisabled=1). No ads, no in-app purchases.
 >
@@ -264,15 +266,17 @@ Paste into **Submission options › Notes for certification**:
 > Radex Paie & RH is a Win32 desktop app (Go + WebView2) packaged as MSIX. Full trust is required to start and supervise the bundled local PostgreSQL database (offline payroll), print payslips and HR documents through the Windows spooler, and receive punches from ZKTeco time clocks on the local network.
 
 **unvirtualizedResources**
-> Les données de paie de l'entreprise (base PostgreSQL dans %ProgramData%\RadexPaieRH et paramètres dans %AppData%\RadexPaieRH) doivent rester dans les emplacements réels : elles sont partagées avec l'installation classique (.exe) et le service de base de données, et elles ne doivent pas être supprimées lors d'une désinstallation ou d'une réinstallation — la perte de l'historique de paie aurait des conséquences légales (Code du travail, CNSS). La virtualisation est désactivée uniquement pour ces dossiers de données.
+> Les données de paie de l'entreprise (base PostgreSQL dans %LocalAppData%\RadexPaieRH et paramètres dans %AppData%\RadexPaieRH) doivent rester dans les emplacements réels : elles sont partagées avec l'installation classique (.exe), et elles ne doivent pas être supprimées lors d'une désinstallation ou d'une réinstallation — la perte de l'historique de paie aurait des conséquences légales (Code du travail, CNSS). La virtualisation est désactivée uniquement pour ces dossiers de données.
 >
-> The company's payroll data (PostgreSQL database in %ProgramData%\RadexPaieRH, settings in %AppData%\RadexPaieRH) must stay in the real locations: it is shared with the classic installer and the database service, and must survive uninstall/reinstall — losing payroll history has legal consequences in Morocco. Virtualization is disabled for these data folders only.
+> The company's payroll data (PostgreSQL database in %LocalAppData%\RadexPaieRH, settings in %AppData%\RadexPaieRH) must stay in the real locations: it is shared with the classic installer, and must survive uninstall/reinstall — losing payroll history has legal consequences in Morocco. Virtualization is disabled for these data folders only.
 
 ### Package identity (Store build)
 The Store package is built by `release.yml` (artifact **microsoft-store-msix**, file `RadexPaieRH-vX.Y.Z-Store-x64.msix`, unsigned — the Store signs it) when these GitHub repository variables are set (Settings › Secrets and variables › Actions › Variables), copied from Partner Center › Product identity:
 - `STORE_IDENTITY_NAME` = Package/Identity/Name
 - `STORE_PUBLISHER` = Package/Identity/Publisher (CN=…)
-- `STORE_PUBLISHER_DISPLAY_NAME` = RadexLabs (already set)
+- `STORE_PUBLISHER_DISPLAY_NAME` = Package/Properties/PublisherDisplayName
+
+Set on 2026-12-15: `radex.ma.RadexPaieRH`, `CN=E8B4CF44-02E1-483D-B199-AEB7D3925841`, `radex.ma`.
 
 ## 7. Checklist before the first submission
 

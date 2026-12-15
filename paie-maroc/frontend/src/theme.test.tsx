@@ -66,10 +66,11 @@ describe("theme", () => {
   it("switches from the Paramètres control", () => {
     mockSystemDark(false);
     render(<ThemeSwitcher />);
-    expect(screen.getByRole("radio", { name: "Système" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("radio", { name: "Sombre" }));
+    const select = screen.getByLabelText("Thème");
+    expect(select).toHaveValue("system");
+    fireEvent.change(select, { target: { value: "dark" } });
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(screen.getByRole("radio", { name: "Sombre" })).toHaveAttribute("aria-checked", "true");
+    expect(select).toHaveValue("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
   });
 });

@@ -43,8 +43,8 @@ beforeEach(() => {
 
 async function generateAttestation(notify = vi.fn()) {
   render(<HRDocumentsPage employees={[employee as never]} notify={notify} />);
-  await waitFor(() => expect(screen.getByRole("option", { name: /Bennani Aïcha/ })).toBeTruthy());
-  fireEvent.change(screen.getByLabelText(/Collaborateur/), { target: { value: "E1" } });
+  await waitFor(() => expect(screen.getByRole("option", { name: /Bennani Aïcha/, hidden: true })).toBeTruthy());
+  fireEvent.change(screen.getByLabelText(/Collaborateur/, { selector: "select" }), { target: { value: "E1" } });
   fireEvent.change(screen.getByLabelText(/Signataire/), { target: { value: "Karim Benali" } });
   fireEvent.click(screen.getByRole("button", { name: "Générer" }));
   await waitFor(() => expect(api.RenderHRDocumentPDF).toHaveBeenCalled());
@@ -64,7 +64,7 @@ describe("HR document export", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Imprimer…" }));
     const copies = await screen.findByLabelText("Exemplaires");
     fireEvent.change(copies, { target: { value: "2" } });
-    await waitFor(() => expect(screen.getByRole("option", { name: /Bureau/ })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("option", { name: /Bureau/, hidden: true })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Imprimer" }));
     await waitFor(() =>
       expect(api.PrintHRDocument).toHaveBeenCalledWith(
@@ -90,7 +90,7 @@ describe("payslip export", () => {
   it("prints the month's payslips", async () => {
     render(<PayslipExportActions period="2026-11" notify={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Imprimer les bulletins…" }));
-    await waitFor(() => expect(screen.getByRole("option", { name: /Bureau/ })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("option", { name: /Bureau/, hidden: true })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Imprimer" }));
     await waitFor(() =>
       expect(api.PrintPayslips).toHaveBeenCalledWith({ period: "2026-11", employeeIds: [], zip: false }, { printer: "Bureau", copies: 1, pageImages: [] }),

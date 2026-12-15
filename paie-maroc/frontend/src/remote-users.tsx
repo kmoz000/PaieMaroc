@@ -10,6 +10,7 @@ import type { FormEvent } from "react";
 import { ChangeOwnPassword, RelayUserCommand, RelayUserDirectory } from "../wailsjs/go/main/App";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
+import { Select } from "./ds-select";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -268,10 +269,10 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
           </label>
           <label>
             {t("app.role")}
-            <select value={editing.input.role} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, role: e.target.value } })}>
+            <Select value={editing.input.role} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, role: e.target.value } })}>
               <option value="manager">{t("role.payroll")}</option>
               <option value="admin">{t("role.admin")}</option>
-            </select>
+            </Select>
           </label>
           <label>
             Modules (séparés par des virgules, * = tous)

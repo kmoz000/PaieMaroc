@@ -42,6 +42,8 @@
 
   <Resources>
     <Resource Language="fr-FR" />
+    <Resource Language="en-US" />
+    <Resource Language="ar-MA" />
   </Resources>
 
   <Dependencies>

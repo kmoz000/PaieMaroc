@@ -14,6 +14,7 @@ import { DiagnosticPanel, PrivacyPanel } from "./privacy-settings";
 import { t, type MessageKey } from "./i18n";
 import { LanguageSwitcher } from "./i18n/language-switcher";
 import { focusFieldWhenReady, onNoticeTarget } from "./notifications/data-notices";
+import { Select } from "./ds-select";
 
 // Labels are i18n keys, resolved at render (the language can change at runtime).
 const tabs = [
@@ -40,23 +41,18 @@ export function ThemeSwitcher() {
   const [preference, setPreference] = useState<ThemePreference>(getThemePreference);
   useEffect(() => onThemePreferenceChange(setPreference), []);
   return (
-    <div className="theme-switcher">
-      <span id="theme-switcher-label">{t("theme.label")}</span>
-      <div className="segmented" role="radiogroup" aria-labelledby="theme-switcher-label">
-        {themeChoices.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={preference === value}
-            className={preference === value ? "active" : ""}
-            onClick={() => setThemePreference(value)}
-          >
-            {t(label)}
-          </button>
-        ))}
-      </div>
-    </div>
+    <label className="theme-switcher">
+      <span>{t("theme.label")}</span>
+      <span className="control-shell switcher-select">
+        <Select value={preference} onChange={(event) => setThemePreference(event.target.value as ThemePreference)}>
+          {themeChoices.map(([value, label]) => (
+            <option key={value} value={value}>
+              {t(label)}
+            </option>
+          ))}
+        </Select>
+      </span>
+    </label>
   );
 }
 
@@ -80,8 +76,8 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
   const visibleTabs = tabs.filter(([id]) => id !== "setup" || isAdmin);
   return (
     <div className="settings-hub">
-      <div className="settings-hub-bar">
-        <div className="segmented settings-tabs" role="tablist" aria-label={t("settings.aria")} data-tour="settings-tabs">
+      <div className="settings-hub-bar folder-bar">
+        <div className="folder-tabs settings-tabs" role="tablist" aria-label={t("settings.aria")} data-tour="settings-tabs">
           {visibleTabs.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
               {t(label)}
@@ -91,7 +87,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         <ThemeSwitcher />
         <LanguageSwitcher />
       </div>
-      <div role="tabpanel">
+      <div className="folder-body" role="tabpanel">
         {tab === "company" && (
           <>
             <CompanySettingsPage isAdmin={isAdmin} notify={notify} />

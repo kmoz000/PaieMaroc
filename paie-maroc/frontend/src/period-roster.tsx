@@ -9,6 +9,7 @@ import { exitMonth, type Employee } from "./employee-validation";
 import { VirtualTable } from "./virtual-rows";
 import { siteColorOf, siteStyle } from "./site-colors";
 import { t } from "./i18n";
+import { Select } from "./ds-select";
 
 export type RosterSite = { id: string; name: string; color?: string };
 
@@ -157,27 +158,27 @@ export function AddToPeriodDialog({
           <label className="field pm-control compact-control">
             <span className="control-label">{t("field.siteId")}</span>
             <span className="control-shell">
-              <select value={filter.siteId} onChange={(e) => setFilter({ ...filter, siteId: e.target.value, department: "" })}>
+              <Select value={filter.siteId} onChange={(e) => setFilter({ ...filter, siteId: e.target.value, department: "" })}>
                 <option value="ALL">{t("app.tousLesSites")}</option>
                 {sites.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name} ({s.id})
                   </option>
                 ))}
-              </select>
+              </Select>
             </span>
           </label>
           <label className="field pm-control compact-control">
             <span className="control-label">{t("pr.departement")}</span>
             <span className="control-shell">
-              <select value={filter.department} onChange={(e) => setFilter({ ...filter, department: e.target.value })} disabled={!departments.length}>
+              <Select value={filter.department} onChange={(e) => setFilter({ ...filter, department: e.target.value })} disabled={!departments.length}>
                 <option value="">{t("pr.tousLesDepartements")}</option>
                 {departments.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
                 ))}
-              </select>
+              </Select>
             </span>
           </label>
         </div>

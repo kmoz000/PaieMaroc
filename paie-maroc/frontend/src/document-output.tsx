@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import "./document-output.css";
 import { t } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
+import { Select } from "./ds-select";
 
 export type PDFFile = { name: string; title: string; pdfBase64: string; pages: number };
 export type PrintOptions = { printer: string; copies: number; pageImages: string[] };
@@ -140,14 +141,14 @@ export function PrintDialog({
         {state && state.printers.length > 0 && (
           <label className="docout-field">
             <span>{t("docout.imprimante")}</span>
-            <select value={printer} onChange={(event) => setPrinter(event.target.value)}>
+            <Select value={printer} onChange={(event) => setPrinter(event.target.value)}>
               {state.printers.map((p) => (
                 <option key={p.name} value={p.name}>
                   {p.name}
                   {p.systemDefault ? t("docout.defautSysteme") : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         <label className="docout-field">

@@ -1,0 +1,150 @@
+/* Active-site picker (top bar). Same height, border and focus as the other
+   controls; the list is a card like the notifications panel. */
+.site-picker {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 170px;
+  max-width: 300px;
+}
+.site-picker-trigger {
+  inline-size: 100%;
+  min-block-size: var(--control-h-sm, 34px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px 34px 3px 4px;
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+[dir="rtl"] .site-picker-trigger {
+  padding: 3px 4px 3px 34px;
+}
+.site-picker-trigger:hover {
+  border-color: var(--border-strong);
+}
+.site-picker-trigger:focus-visible,
+.site-picker.open .site-picker-trigger {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.site-picker-trigger .select-glyph {
+  inset-inline-end: 0;
+}
+.site-picker-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-semibold);
+}
+.site-picker-code {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.site-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--site-color, var(--accent));
+  color: #fff;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+}
+.site-avatar.all {
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+.site-avatar.logo {
+  border: 1px solid var(--border);
+  background: #fff;
+}
+.site-avatar.logo img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+.site-picker-list {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  z-index: 70;
+  min-inline-size: 100%;
+  inline-size: max-content;
+  max-inline-size: min(360px, 92vw);
+  max-block-size: min(60vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.site-picker-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 42px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.site-picker-option.active {
+  background: var(--surface-hover);
+}
+.site-picker-option[aria-selected="true"] {
+  background: var(--green-50);
+}
+.site-picker-option-text {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+}
+.site-picker-option-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+.site-picker-option-text small {
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.03em;
+}
+.site-picker-check {
+  flex: none;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .site-picker-list {
+    animation: site-picker-in 120ms ease-out;
+  }
+  @keyframes site-picker-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: none; }
+  }
+}

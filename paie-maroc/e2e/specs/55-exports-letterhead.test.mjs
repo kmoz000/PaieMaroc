@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN, closeBrowser, startInstance, waitFor, withShots } from "../lib/harness.mjs";
+import { ADMIN, closeBrowser, startInstance, waitFor, withShots, pickOption, pickSite } from "../lib/harness.mjs";
 import { seeder } from "../lib/perf.mjs";
 
 const EXTRA_SHOTS = process.env.RADEX_SHOTS || "";
@@ -64,8 +64,8 @@ describe("exports and letterhead on a seeded year", () => {
       assert.ok(info, `période ${period}`);
       for (const scope of ["ALL", site.id]) {
         await ui.nav("Exports bancaires");
-        await page.getByLabel("Période active").selectOption(period);
-        await page.getByLabel("Site actif").selectOption(scope);
+        await pickOption(page, "Période active", period);
+        await pickSite(page, scope);
         await page.waitForTimeout(600);
         const scopeText = await page.getByTestId("export-scope").innerText();
         assert.match(scopeText, scope === "ALL" ? /Tous les sites/ : new RegExp(site.name), scopeText);

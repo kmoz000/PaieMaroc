@@ -110,6 +110,6 @@ it("switching language re-renders the login screen without remounting", async ()
   await act(async () => setLocale("ar"));
   // LoginScreen itself is not subscribed; App re-renders the tree. Here the
   // switcher button (subscribed) proves the store fired; re-render manually.
-  expect(screen.getByRole("radio", { name: "العربية" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByLabelText("اللغة", { exact: false })).toHaveValue("ar");
   expect(container).toBeTruthy();
 });

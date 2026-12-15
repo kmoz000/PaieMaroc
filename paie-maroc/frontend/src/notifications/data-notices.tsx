@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GetDataNotices, ResolveSyncConflict } from "../../wailsjs/go/main/App";
 import "./data-notices.css";
 import { t } from "../i18n";
+import { Select } from "../ds-select";
 
 // Notifications centre: missing or invalid data computed by the backend
 // (GetDataNotices: mavalid + payroll.Validate rules). Nothing is stored: a
@@ -327,14 +328,14 @@ export function NotificationBell({
             {data.sites.length > 1 && (
               <label className="notice-site-filter">
                 <span>{t("field.siteId")}</span>
-                <select value={siteFilter} onChange={(event) => setSiteFilter(event.target.value)}>
+                <Select value={siteFilter} onChange={(event) => setSiteFilter(event.target.value)}>
                   <option value="ALL">{t("app.tousLesSites")}</option>
                   {data.sites.map((site) => (
                     <option key={site.siteId} value={site.siteId}>
                       {site.name} — {site.blocking} bloquant(s), {site.todo} à compléter
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             <label className="notice-toggle">

@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { FONTS, MAX_IMAGE_BYTES, marginMM, type PageSetup } from "./helpers";
+import { Select } from "../ds-select";
 
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28];
 export const LINE_HEIGHTS = [1, 1.15, 1.35, 1.5, 2];
@@ -249,7 +250,7 @@ export default function Ribbon(p: RibbonProps) {
           </Group>
           <Group label="Police">
             <div className="wd-row">
-              <select
+              <Select
                 aria-label="Police"
                 className="wd-select wd-font"
                 disabled={dis}
@@ -261,8 +262,8 @@ export default function Ribbon(p: RibbonProps) {
                     {f}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 aria-label="Taille de police"
                 className="wd-select wd-size"
                 disabled={dis}
@@ -274,7 +275,7 @@ export default function Ribbon(p: RibbonProps) {
                     {String(v).replace(".", ",")}
                   </option>
                 ))}
-              </select>
+              </Select>
               <Btn label="Agrandir la police" icon={<span className="wd-aa">A+</span>} disabled={dis} onClick={() => stepSize(1)} />
               <Btn label="Réduire la police" icon={<span className="wd-aa small">A−</span>} disabled={dis} onClick={() => stepSize(-1)} />
             </div>
@@ -298,7 +299,7 @@ export default function Ribbon(p: RibbonProps) {
               <Btn label="Liste numérotée" icon="1≡" active={s.ordered} disabled={dis} onClick={() => chain().toggleOrderedList().run()} />
               <Btn label="Diminuer le retrait" icon="⇤" disabled={dis} onClick={() => chain().outdent().run()} />
               <Btn label="Augmenter le retrait" icon="⇥" disabled={dis} onClick={() => chain().indent().run()} />
-              <select
+              <Select
                 aria-label="Interligne"
                 className="wd-select wd-lh"
                 disabled={dis}
@@ -311,7 +312,7 @@ export default function Ribbon(p: RibbonProps) {
                     {String(v).replace(".", ",")}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="wd-row">
               {(["left", "center", "right", "justify"] as const).map((a) => (
@@ -430,7 +431,7 @@ export default function Ribbon(p: RibbonProps) {
       {tab === "page" && (
         <div className="wd-panel" role="tabpanel" aria-label="Mise en page">
           <Group label="Marges">
-            <select
+            <Select
               aria-label="Marges"
               className="wd-select"
               disabled={dis}
@@ -448,7 +449,7 @@ export default function Ribbon(p: RibbonProps) {
                 </option>
               ))}
               <option value="custom">Personnalisées…</option>
-            </select>
+            </Select>
             {(customMargins || !preset) && (
               <div className="wd-margins">
                 {(
@@ -482,29 +483,29 @@ export default function Ribbon(p: RibbonProps) {
           </Group>
           <Group label="Texte par défaut">
             <div className="wd-row">
-              <select aria-label="Police par défaut" className="wd-select wd-font" disabled={dis} value={p.page.fontFamily} onChange={(e) => p.setPage({ fontFamily: e.target.value })}>
+              <Select aria-label="Police par défaut" className="wd-select wd-font" disabled={dis} value={p.page.fontFamily} onChange={(e) => p.setPage({ fontFamily: e.target.value })}>
                 {p.fonts.map((f) => (
                   <option key={f} value={f}>
                     {f}
                   </option>
                 ))}
-              </select>
-              <select aria-label="Taille par défaut" className="wd-select wd-size" disabled={dis} value={String(p.page.fontSize)} onChange={(e) => p.setPage({ fontSize: Number(e.target.value) })}>
+              </Select>
+              <Select aria-label="Taille par défaut" className="wd-select wd-size" disabled={dis} value={String(p.page.fontSize)} onChange={(e) => p.setPage({ fontSize: Number(e.target.value) })}>
                 {[8, 9, 10, 10.5, 11, 11.5, 12, 13, 14, 15, 16].map((v) => (
                   <option key={v} value={String(v)}>
                     {String(v).replace(".", ",")} pt
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="wd-row">
-              <select aria-label="Interligne par défaut" className="wd-select" disabled={dis} value={String(p.page.lineHeight)} onChange={(e) => p.setPage({ lineHeight: Number(e.target.value) })}>
+              <Select aria-label="Interligne par défaut" className="wd-select" disabled={dis} value={String(p.page.lineHeight)} onChange={(e) => p.setPage({ lineHeight: Number(e.target.value) })}>
                 {[...new Set([...LINE_HEIGHTS, 1.25, 1.75, 2.5, p.page.lineHeight])].sort((a, b) => a - b).map((v) => (
                   <option key={v} value={String(v)}>
                     Interligne {String(v).replace(".", ",")}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </Group>
           <Group label="En-tête et pied de page">

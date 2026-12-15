@@ -19,6 +19,7 @@ import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
 import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
+import { Select } from "./ds-select";
 
 export type RelayStatusInfo = {
   configured: boolean;
@@ -626,11 +627,11 @@ export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
         <label className="field pm-control">
           <span className="control-label">{t("app.role")}</span>
           <span className="control-shell">
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
+            <Select value={role} onChange={(e) => setRole(e.target.value)}>
               {status.role === "owner" && <option value="admin">{relayRoleLabel.admin}</option>}
               <option value="paie">{relayRoleLabel.paie}</option>
               <option value="lecteur">{relayRoleLabel.lecteur}</option>
-            </select>
+            </Select>
           </span>
         </label>
         <label className="field pm-control">

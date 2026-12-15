@@ -29,7 +29,10 @@
   top: calc(100% + var(--space-2));
   inset-inline-end: 0;
   z-index: 60;
-  display: grid;
+  /* Column that never grows past max-height: only .notice-scroll scrolls. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   gap: var(--space-2);
   width: min(460px, 92vw);
   max-height: min(70vh, 640px);
@@ -85,10 +88,20 @@
   align-items: center;
   gap: var(--space-1);
 }
+.notice-panel > * {
+  flex-shrink: 0;
+}
+.notice-panel > .notice-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .notice-scroll {
   display: grid;
+  align-content: start;
   gap: var(--space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: var(--space-1);
 }
 .notice-section h4 {
   margin: 0 0 var(--space-1);

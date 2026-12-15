@@ -331,3 +331,34 @@ export function writeLegacySQLiteSQL(path, sql) {
 }
 
 export const MAD = (centimes) => (centimes / 100).toFixed(2);
+
+/** Native <select> behind a design-system select (frontend/src/ds-select.tsx), by label. */
+export function nativeSelect(page, label) {
+  return page.getByLabel(label).and(page.locator("select"));
+}
+
+/**
+ * Chooses an option of a design-system select the way a user does: opens the
+ * trigger and clicks the item in the list. `choice` is a value string,
+ * { value } or { index } (index into the <option> list).
+ */
+export async function pickOption(page, label, choice) {
+  const native = nativeSelect(page, label);
+  const option =
+    typeof choice === "object" && choice !== null && "index" in choice
+      ? native.locator("option").nth(choice.index)
+      : native.locator(`option[value="${String(typeof choice === "object" ? choice.value : choice).replace(/"/g, '\\"')}"]`);
+  const text = ((await option.textContent()) ?? "").trim();
+  await native.locator("xpath=..").locator(".ds-select-trigger").click();
+  await page.locator(".ds-select-list").getByRole("option", { name: text, exact: true }).click();
+}
+
+/** Active site of the top bar (frontend/src/site-picker.tsx): "ALL" or a site id. */
+export async function pickSite(page, siteId) {
+  await page.locator(".site-picker-trigger").click();
+  await page
+    .locator(".site-picker-list [role=option]")
+    .filter({ hasText: siteId === "ALL" ? /Tous les sites/ : siteId })
+    .first()
+    .click();
+}

@@ -5,7 +5,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
+import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots, nativeSelect, pickOption } from "../lib/harness.mjs";
 
 const MONTH = "2026-10";
 const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -68,9 +68,9 @@ describe("documents: PDF export", () => {
   it("the Documents RH page saves the generated PDF from the button", withShots("hr-pdf-ui", async () => {
     const { page } = ui;
     await ui.nav("Documents RH");
-    const select = page.getByLabel(/Collaborateur/);
+    const select = nativeSelect(page, /Collaborateur/);
     await waitFor("collaborateurs chargés", async () => (await select.locator("option").count()) > 1);
-    await select.selectOption({ index: 1 });
+    await pickOption(page, /Collaborateur/, { index: 1 });
     await page.getByLabel("Signataire").fill("Karim Benali");
     await page.getByRole("button", { name: "Générer" }).click();
     await page.locator(".docout-page").first().waitFor({ timeout: 20000 });
@@ -116,7 +116,7 @@ describe("documents: PDF export", () => {
   it("the payslip dialog saves the payslip as PDF", withShots("payslip-dialog", async () => {
     const { page } = ui;
     await ui.nav("Préparer la paie");
-    await page.getByLabel("Période active").selectOption(MONTH);
+    await pickOption(page, "Période active", MONTH);
     await page.getByRole("button", { name: "Bulletin" }).first().click({ timeout: 20000 });
     await page.locator("article.payslip-sheet").waitFor();
     const target = join(app.dialogs, "dialog-bulletin.pdf");

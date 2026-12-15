@@ -161,7 +161,7 @@ export const TOURS: Record<GuidePage, Tour> = {
         body: "Les pointages bruts sont collectés, contrôlés, corrigés avec un motif puis reportés sur la paie.",
       },
       {
-        target: ".attendance-tabs",
+        target: ".folder-tabs",
         title: "Journal, navette, congés",
         body: "L’onglet « État Navette » saisit la présence du mois par codes (P, REPO, CGE, MAL…) et l’applique à la paie.",
       },

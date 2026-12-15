@@ -51,6 +51,7 @@ import {
 } from "./frames";
 import "./template-editor.css";
 import "./header-footer-editor.css";
+import { Select } from "../ds-select";
 
 export type DesignerLetterhead = {
   logoPng: string;
@@ -195,14 +196,14 @@ function TextTools({ editor, fields, insertField }: { editor: Editor | null; fie
     <>
       <Group label="Texte">
         <div className="wd-row">
-          <select className="wd-select" aria-label="Police" disabled={dis} value={s?.font || ""} onChange={(e) => chain().setStyleAttr("fontFamily", e.target.value || null).run()}>
+          <Select className="wd-select" aria-label="Police" disabled={dis} value={s?.font || ""} onChange={(e) => chain().setStyleAttr("fontFamily", e.target.value || null).run()}>
             <option value="">Helvetica (défaut)</option>
             {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-          </select>
-          <select className="wd-select wd-size" aria-label="Taille" disabled={dis} value={s?.size || ""} onChange={(e) => chain().setStyleAttr("fontSize", e.target.value || null).run()}>
+          </Select>
+          <Select className="wd-select wd-size" aria-label="Taille" disabled={dis} value={s?.size || ""} onChange={(e) => chain().setStyleAttr("fontSize", e.target.value || null).run()}>
             <option value="">9</option>
             {[6, 7, 7.5, 8, 8.5, ...FONT_SIZES].filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => <option key={v} value={v}>{String(v).replace(".", ",")}</option>)}
-          </select>
+          </Select>
         </div>
         <div className="wd-row">
           <Btn label="Gras (Ctrl+B)" icon={I.bold} active={s?.bold} disabled={dis} onClick={() => chain().toggleBold().run()} />

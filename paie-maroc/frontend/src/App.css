@@ -1442,6 +1442,8 @@ button:disabled {
   font-size: var(--fs-xs);
 }
 .top-actions {
+  /* Its own content width decides when it wraps; then it fills the second row. */
+  flex: 1 0 auto;
   min-width: 0;
   margin-inline-start: auto;
   display: flex;
@@ -1451,9 +1453,23 @@ button:disabled {
   gap: var(--space-2);
 }
 .top-actions .pm-control {
+  flex: 1 1 200px;
   width: auto;
   min-width: 140px;
-  max-width: 240px;
+  max-width: 280px;
+}
+/* Search sits next to the page title and takes the free space of that row. */
+.topbar-search {
+  flex: 1 1 240px;
+  min-width: 200px;
+  display: flex;
+}
+.topbar-search .palette-trigger {
+  flex: 1;
+  min-inline-size: 0;
+}
+.switcher-select {
+  min-width: 170px;
 }
 @media (max-width: 1180px) {
   /* keep the top bar on one row: the check icon stays, "Enregistré" is for screen readers */
@@ -2249,8 +2265,14 @@ td span small {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  /* Start-aligned: the main button never moves when a label changes width. */
+  justify-content: flex-start;
   gap: var(--space-2);
+}
+/* Wide enough for every format label (SIMT500 ZIP / CSV streaming). */
+.export-actions .export-stream {
+  min-width: 17em;
+  justify-content: center;
 }
 .export-actions .button {
   white-space: nowrap;
@@ -6084,4 +6106,101 @@ select:not(.control-shell *):hover:not(:disabled) {
 select:not(.control-shell *):disabled {
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+/* Folder tabs: the active tab is the top of the card below it (same surface,
+   no line between them), the other tabs sit behind like file dividers. */
+.folder-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 2px;
+  margin-top: var(--space-4);
+  padding-inline: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.folder-tabs > button {
+  position: relative;
+  min-height: var(--control-h-sm);
+  margin-bottom: -1px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  transition: color 0.15s, background-color 0.15s;
+}
+.folder-tabs > button:hover {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+}
+.folder-tabs > button.active {
+  z-index: 1;
+  min-height: calc(var(--control-h-sm) + 4px);
+  border-color: var(--border);
+  color: var(--green-700);
+  background: var(--surface);
+  /* covers the tab bar line under the active tab */
+  box-shadow: 0 1px 0 var(--surface);
+}
+.folder-tabs > button.active::before {
+  content: "";
+  position: absolute;
+  inset: -1px -1px auto;
+  height: 3px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--accent);
+}
+.folder-tabs > button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.folder-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--surface);
+}
+.folder-body > * {
+  margin-top: 0;
+}
+/* Settings: tabs and the theme / language choices share the line. */
+.settings-hub:has(> .folder-bar) {
+  gap: 0;
+}
+.folder-bar {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border);
+}
+.folder-bar > .folder-tabs {
+  flex: 1 1 auto;
+  margin-top: 0;
+  border-bottom: 0;
+}
+.folder-bar > .theme-switcher,
+.folder-bar > .language-switcher {
+  margin-bottom: var(--space-2);
+}
+@media (max-width: 1180px) {
+  .folder-bar {
+    flex-wrap: wrap;
+  }
+  .folder-bar > .folder-tabs {
+    order: 2;
+    flex-basis: 100%;
+  }
+}
+.export-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
 }

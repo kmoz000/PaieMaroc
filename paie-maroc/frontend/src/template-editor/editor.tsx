@@ -40,6 +40,7 @@ import { importDocx } from "./docx-import";
 import { FrameBandView } from "./frame-view";
 import { fieldValues, normalizeFrames, type Frames } from "./frames";
 import "./template-editor.css";
+import { Select } from "../ds-select";
 
 type Company = { name: string; address: string; city: string; ice: string; if: string; rc: string; patente: string; affiliateCnss: string };
 type Letterhead = {
@@ -1041,14 +1042,14 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
           {previewOpen && (
             <div className="wd-preview" aria-label="Aperçu avec un salarié">
               <div className="wd-preview-bar">
-                <select aria-label="Salarié pour l'aperçu" className="wd-select" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+                <Select aria-label="Salarié pour l'aperçu" className="wd-select" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
                   {!employees.length && <option value="">Aucun salarié</option>}
                   {employees.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.lastName} {e.firstName}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button type="button" className="wd-mini" onClick={() => void runPreview()} disabled={previewBusy || !employeeId}>
                   {previewBusy ? "Génération…" : "Actualiser"}
                 </button>

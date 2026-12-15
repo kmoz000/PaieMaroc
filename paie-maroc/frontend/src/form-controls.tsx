@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { translateKnown } from "./i18n/errors";
 import type { RuleId } from "./rules/legal-catalog";
 import { FieldLabel, FieldRoot } from "./rules/rule-field";
+import { Select as DsSelect } from "./ds-select";
 
 // Lightweight field wrappers sharing App.tsx's `.field.pm-control` markup.
 
@@ -99,9 +100,9 @@ export function Select({
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
-        <select id={id} value={value} onChange={(event) => set(event.target.value)} disabled={disabled}>
+        <DsSelect id={id} value={value} onChange={(event) => set(event.target.value)} disabled={disabled}>
           {children}
-        </select>
+        </DsSelect>
       </span>
     </label>
   );

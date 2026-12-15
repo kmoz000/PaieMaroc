@@ -3,6 +3,7 @@ import type { Employee, PayItem } from "./employee-validation";
 import { LegalTip } from "./rules/legal-tip";
 import { Combobox } from "./combobox";
 import { t } from "./i18n";
+import { Select } from "./ds-select";
 
 export type PayMode = "gross" | "base" | "net";
 
@@ -144,7 +145,7 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
       <div className="pay-items">
         <div className="pay-items-head">
           <span className="control-label">{t("pie.rubriquesVariables")}</span>
-          <select
+          <Select
             aria-label={t("pie.ajouterUneRubrique")}
             value=""
             onChange={(e) => {
@@ -158,7 +159,7 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
                 {p.code} · {p.label} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : t("pie.exoneree")}
               </option>
             ))}
-          </select>
+          </Select>
           <button type="button" className="button secondary" onClick={() => setItems([...items, { code: "", label: "", kind: "gain", amountCentimes: 0, taxable: true }])}>
             {t("pie.rubriqueLibre")}
           </button>
@@ -181,10 +182,10 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
                   <td><input aria-label={t("app.code")} value={item.code} maxLength={8} onChange={(e) => patchItem(index, { code: e.target.value })} /></td>
                   <td><Combobox bare kind="payItemLabel" label={t("app.libelle")} value={item.label} maxLength={60} set={(label) => patchItem(index, { label })} /></td>
                   <td>
-                    <select aria-label={t("app.type")} value={item.kind} onChange={(e) => patchItem(index, { kind: e.target.value as PayItem["kind"], taxable: e.target.value === "gain" ? item.taxable : false })}>
+                    <Select aria-label={t("app.type")} value={item.kind} onChange={(e) => patchItem(index, { kind: e.target.value as PayItem["kind"], taxable: e.target.value === "gain" ? item.taxable : false })}>
                       <option value="gain">{t("pie.gain")}</option>
                       <option value="deduction">{t("ef.deduction")}</option>
-                    </select>
+                    </Select>
                   </td>
                   <td>
                     <input type="checkbox" aria-label={t("pie.imposableCnssIr")} checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />

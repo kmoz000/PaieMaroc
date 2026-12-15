@@ -1,0 +1,180 @@
+/* Design-system select (see ds-select.tsx). Trigger = the standard control
+   (same height, border, radius, focus ring as inputs); list = a card. */
+.ds-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  vertical-align: middle;
+}
+.control-shell > .ds-select,
+.pm-control .ds-select {
+  display: flex;
+  width: 100%;
+}
+.ds-select-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.ds-select-trigger {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
+  margin: 0;
+  padding-block: 0;
+  padding-inline: var(--control-pad-x) 34px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  outline: 0;
+  color: var(--ink);
+  background: var(--gray-0);
+  box-shadow: var(--shadow-xs);
+  font: inherit;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-regular);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
+}
+.ds-select-trigger:hover {
+  border-color: var(--border-strong);
+}
+.ds-select-trigger:focus-visible,
+.ds-select.open .ds-select-trigger {
+  border-color: var(--green-500);
+  box-shadow: var(--focus-ring);
+}
+.ds-select-trigger:disabled {
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.pm-control.invalid .ds-select-trigger,
+.ds-select-trigger[aria-invalid="true"] {
+  border-color: var(--brand-red);
+  background: var(--danger-bg);
+  box-shadow: var(--focus-ring-danger);
+}
+.ds-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-select-chevron {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.ds-select-chevron i {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-secondary); /* physical on purpose: points down in RTL too */
+  border-bottom: 1.5px solid var(--text-secondary);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.16s;
+}
+.ds-select.open .ds-select-chevron i {
+  transform: translateY(2px) rotate(225deg);
+}
+/* Compact: top bar, filters, compact fields. */
+.compact-control .ds-select-trigger,
+.ds-select.compact .ds-select-trigger {
+  height: var(--control-h-sm);
+  font-size: var(--fs-sm);
+}
+/* Ribbon of the document editor. */
+.ds-select.small .ds-select-trigger {
+  height: 26px;
+  padding-inline: 6px 24px;
+  border-color: var(--border-strong);
+  border-radius: var(--radius-xs, 3px);
+  box-shadow: none;
+  font-size: var(--fs-sm);
+}
+.ds-select.small .ds-select-chevron {
+  width: 22px;
+}
+.ds-select.small .ds-select-chevron i {
+  width: 5px;
+  height: 5px;
+}
+
+.ds-select-list {
+  z-index: 2000;
+  box-sizing: border-box;
+  max-width: min(420px, 92vw);
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text-body);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-sm);
+}
+.ds-select-group {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ds-select-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 34px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--text-strong);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ds-select-option.active {
+  background: var(--surface-hover);
+}
+.ds-select-option[aria-selected="true"] {
+  background: var(--green-50);
+  color: var(--green-700);
+  font-weight: var(--fw-semibold);
+}
+.ds-select-option[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.ds-select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-select-check {
+  flex: none;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ds-select-list {
+    animation: ds-select-in 110ms ease-out;
+  }
+  @keyframes ds-select-in {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: none; }
+  }
+}
