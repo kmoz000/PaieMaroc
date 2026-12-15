@@ -55,7 +55,7 @@ func TestStartupMigratesLegacySQLiteOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	app := &App{ctx: ctx, store: database}
+	app := &App{appCore: &appCore{ctx: ctx, store: database}}
 	if err := app.migrateLegacyDatabase(ctx, database, appDir); err != nil {
 		t.Fatalf("migration: %v", err)
 	}
@@ -78,14 +78,14 @@ func TestStartupMigratesLegacySQLiteOnce(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].GrossCentimes != 812345 {
 		t.Fatalf("migrated payroll = %+v / %v", page.Items, err)
 	}
-	status, err := (&App{ctx: ctx, store: database, migrationInfoPath: app.migrationInfoPath}).databaseStatus()
+	status, err := (&App{appCore: &appCore{ctx: ctx, store: database, migrationInfoPath: app.migrationInfoPath}}).databaseStatus()
 	if err != nil || status.Migration == nil || status.Migration.Rows != 3 {
 		t.Fatalf("status = %+v / %v", status, err)
 	}
 
 	// A SQLite file reappearing later is never imported over live data.
 	writeSmallLegacyBase(t, legacy)
-	second := &App{ctx: ctx, store: database}
+	second := &App{appCore: &appCore{ctx: ctx, store: database}}
 	if err := second.migrateLegacyDatabase(ctx, database, appDir); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestStartupMigrationFailureLeavesSQLiteUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	app := &App{ctx: ctx, store: database}
+	app := &App{appCore: &appCore{ctx: ctx, store: database}}
 	err = app.migrateLegacyDatabase(ctx, database, appDir)
 	if err == nil || !strings.Contains(err.Error(), "n'a pas été modifié") {
 		t.Fatalf("migration error = %v", err)

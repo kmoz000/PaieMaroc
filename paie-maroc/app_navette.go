@@ -111,7 +111,7 @@ func (app *App) SaveNavetteCSVFile(siteID, month string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Exporter l'état navette",
 		DefaultFilename: "ETAT_NAVETTE_POINTAGE_" + month + ".csv",
 		Filters: []runtime.FileFilter{
@@ -139,7 +139,7 @@ func (app *App) OpenNavetteCSVFile(siteID, month string) (store.NavetteImportRes
 	if err := requireSiteScope(user, siteID); err != nil {
 		return store.NavetteImportResult{}, err
 	}
-	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title: "Importer l'état navette " + month,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Fichier CSV (*.csv)", Pattern: "*.csv"},

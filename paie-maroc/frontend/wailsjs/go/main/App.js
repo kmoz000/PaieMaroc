@@ -22,12 +22,12 @@ export function BackupDatabase() {
   return window['go']['main']['App']['BackupDatabase']();
 }
 
-export function ChangeOwnPassword(arg1, arg2) {
-  return window['go']['main']['App']['ChangeOwnPassword'](arg1, arg2);
-}
-
 export function CalculatePayroll(arg1) {
   return window['go']['main']['App']['CalculatePayroll'](arg1);
+}
+
+export function ChangeOwnPassword(arg1, arg2) {
+  return window['go']['main']['App']['ChangeOwnPassword'](arg1, arg2);
 }
 
 export function CheckDocumentTemplate(arg1) {
@@ -54,12 +54,16 @@ export function ComputeSTC(arg1) {
   return window['go']['main']['App']['ComputeSTC'](arg1);
 }
 
+export function CreateEmployee(arg1) {
+  return window['go']['main']['App']['CreateEmployee'](arg1);
+}
+
 export function CreateInitialAdmin(arg1) {
   return window['go']['main']['App']['CreateInitialAdmin'](arg1);
 }
 
-export function CreateEmployee(arg1) {
-  return window['go']['main']['App']['CreateEmployee'](arg1);
+export function CreateMCPKey(arg1) {
+  return window['go']['main']['App']['CreateMCPKey'](arg1);
 }
 
 export function CreatePeriod(arg1) {
@@ -198,16 +202,20 @@ export function GetLetterhead() {
   return window['go']['main']['App']['GetLetterhead']();
 }
 
+export function GetLetterheadDesigner() {
+  return window['go']['main']['App']['GetLetterheadDesigner']();
+}
+
+export function GetMCPStatus() {
+  return window['go']['main']['App']['GetMCPStatus']();
+}
+
 export function GetMatriculeNumbering() {
   return window['go']['main']['App']['GetMatriculeNumbering']();
 }
 
 export function GetMatriculeScheme() {
   return window['go']['main']['App']['GetMatriculeScheme']();
-}
-
-export function GetLetterheadDesigner() {
-  return window['go']['main']['App']['GetLetterheadDesigner']();
 }
 
 export function GetPointerConnectivity() {
@@ -318,6 +326,14 @@ export function ListEmployees(arg1, arg2, arg3) {
   return window['go']['main']['App']['ListEmployees'](arg1, arg2, arg3);
 }
 
+export function ListMCPAudit(arg1) {
+  return window['go']['main']['App']['ListMCPAudit'](arg1);
+}
+
+export function ListMCPKeys() {
+  return window['go']['main']['App']['ListMCPKeys']();
+}
+
 export function ListNavette(arg1, arg2) {
   return window['go']['main']['App']['ListNavette'](arg1, arg2);
 }
@@ -366,12 +382,12 @@ export function OpenNavetteCSVFile(arg1, arg2) {
   return window['go']['main']['App']['OpenNavetteCSVFile'](arg1, arg2);
 }
 
-export function PreviewCrashReport(arg1) {
-  return window['go']['main']['App']['PreviewCrashReport'](arg1);
-}
-
 export function PeekMatricule(arg1, arg2) {
   return window['go']['main']['App']['PeekMatricule'](arg1, arg2);
+}
+
+export function PreviewCrashReport(arg1) {
+  return window['go']['main']['App']['PreviewCrashReport'](arg1);
 }
 
 export function PreviewExport(arg1) {
@@ -498,10 +514,6 @@ export function RepairDatabase() {
   return window['go']['main']['App']['RepairDatabase']();
 }
 
-export function RescueDatabaseFromSnapshot(arg1, arg2) {
-  return window['go']['main']['App']['RescueDatabaseFromSnapshot'](arg1, arg2);
-}
-
 export function ReportFrontendError(arg1) {
   return window['go']['main']['App']['ReportFrontendError'](arg1);
 }
@@ -510,16 +522,20 @@ export function RequestSystemPermission(arg1) {
   return window['go']['main']['App']['RequestSystemPermission'](arg1);
 }
 
+export function RescueDatabaseFromSnapshot(arg1, arg2) {
+  return window['go']['main']['App']['RescueDatabaseFromSnapshot'](arg1, arg2);
+}
+
 export function ResetTelemetryID() {
   return window['go']['main']['App']['ResetTelemetryID']();
 }
 
-export function ResolveSyncConflict(arg1) {
-  return window['go']['main']['App']['ResolveSyncConflict'](arg1);
-}
-
 export function ResetUserPassword(arg1, arg2) {
   return window['go']['main']['App']['ResetUserPassword'](arg1, arg2);
+}
+
+export function ResolveSyncConflict(arg1) {
+  return window['go']['main']['App']['ResolveSyncConflict'](arg1);
 }
 
 export function RestartToUpdate() {
@@ -536,6 +552,10 @@ export function RestoreSnapshot(arg1) {
 
 export function RetryStartup() {
   return window['go']['main']['App']['RetryStartup']();
+}
+
+export function RevokeMCPKey(arg1) {
+  return window['go']['main']['App']['RevokeMCPKey'](arg1);
 }
 
 export function SaveAllEmployeesExport(arg1) {
@@ -590,16 +610,16 @@ export function SaveHRDocumentPDF(arg1) {
   return window['go']['main']['App']['SaveHRDocumentPDF'](arg1);
 }
 
-export function SaveMatriculeScheme(arg1) {
-  return window['go']['main']['App']['SaveMatriculeScheme'](arg1);
-}
-
 export function SaveLetterhead(arg1) {
   return window['go']['main']['App']['SaveLetterhead'](arg1);
 }
 
 export function SaveLivrePDF(arg1) {
   return window['go']['main']['App']['SaveLivrePDF'](arg1);
+}
+
+export function SaveMatriculeScheme(arg1) {
+  return window['go']['main']['App']['SaveMatriculeScheme'](arg1);
 }
 
 export function SaveNavetteBulk(arg1, arg2, arg3) {
@@ -662,16 +682,20 @@ export function SetDefaultPrinter(arg1) {
   return window['go']['main']['App']['SetDefaultPrinter'](arg1);
 }
 
+export function SetMCPServer(arg1, arg2) {
+  return window['go']['main']['App']['SetMCPServer'](arg1, arg2);
+}
+
 export function SetMyLanguage(arg1) {
   return window['go']['main']['App']['SetMyLanguage'](arg1);
 }
 
-export function SetSnapshotLimit(arg1) {
-  return window['go']['main']['App']['SetSnapshotLimit'](arg1);
-}
-
 export function SetSilentUpdates(arg1) {
   return window['go']['main']['App']['SetSilentUpdates'](arg1);
+}
+
+export function SetSnapshotLimit(arg1) {
+  return window['go']['main']['App']['SetSnapshotLimit'](arg1);
 }
 
 export function SetUserEnabled(arg1, arg2) {

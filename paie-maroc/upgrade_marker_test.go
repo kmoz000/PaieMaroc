@@ -23,7 +23,7 @@ func TestVersionChangeTakesOnePreUpgradeBackup(t *testing.T) {
 	ctx := context.Background()
 	readNotice := func() *UpgradeBackupNotice {
 		t.Setenv("PAIEMAROC_DATA_DIR", dir)
-		notice, _ := (&App{}).GetUpgradeBackupNotice()
+		notice, _ := (&App{appCore: &appCore{}}).GetUpgradeBackupNotice()
 		return notice
 	}
 
@@ -40,7 +40,7 @@ func TestVersionChangeTakesOnePreUpgradeBackup(t *testing.T) {
 	if _, err := os.Stat(notice.Path); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&App{}).DismissUpgradeBackupNotice(); err != nil || readNotice() != nil {
+	if err := (&App{appCore: &appCore{}}).DismissUpgradeBackupNotice(); err != nil || readNotice() != nil {
 		t.Fatalf("notice not dismissed: %v", err)
 	}
 	// Same version again: nothing.

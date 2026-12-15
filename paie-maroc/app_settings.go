@@ -95,7 +95,7 @@ func (app *App) SaveAnnualSummary(year string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Enregistrer l'état annuel des salaires",
 		DefaultFilename: "ETAT_ANNUEL_SALAIRES_" + year + ".csv",
 	})

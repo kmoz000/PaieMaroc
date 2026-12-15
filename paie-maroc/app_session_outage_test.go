@@ -92,7 +92,7 @@ func TestSessionSurvivesDatabaseOutageWithFrenchError(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	app := &App{ctx: t.Context(), store: database}
+	app := &App{appCore: &appCore{ctx: t.Context(), store: database}}
 	state, err := app.CreateInitialAdmin(auth.CreateInput{
 		Username: "admin.paie", DisplayName: "Admin Paie", Password: "phrase secrète robuste",
 	})

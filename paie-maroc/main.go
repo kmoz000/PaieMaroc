@@ -23,6 +23,10 @@ func main() {
 	// A panic on the main goroutine is written to the local crash log (and
 	// queued only if crash reports are on) before the process dies.
 	defer telemetry.Recover("main")
+	// MCP stdio bridge for AI clients: no window, no database (mcp_stdio.go).
+	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
+		os.Exit(runMCPStdio())
+	}
 	// Move the pre-rename data folder first: the updater state lives in it.
 	prepareDataDir()
 	// Hidden headless check (test matrix, CI): no window, no update applied.

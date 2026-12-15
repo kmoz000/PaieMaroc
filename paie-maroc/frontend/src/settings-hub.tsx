@@ -15,6 +15,7 @@ import { t, type MessageKey } from "./i18n";
 import { LanguageSwitcher } from "./i18n/language-switcher";
 import { focusFieldWhenReady, onNoticeTarget } from "./notifications/data-notices";
 import { Select } from "./ds-select";
+import { McpSettingsPanel } from "./mcp-settings";
 
 // Labels are i18n keys, resolved at render (the language can change at runtime).
 const tabs = [
@@ -23,6 +24,7 @@ const tabs = [
   ["system", "settings.tab.system"],
   ["data", "settings.tab.data"],
   ["sync", "settings.tab.sync"],
+  ["mcp", "settings.tab.mcp"],
   ["setup", "settings.tab.setup"],
   ["privacy", "settings.tab.privacy"],
   ["diagnostic", "settings.tab.diagnostic"],
@@ -73,7 +75,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
     [],
   );
   // The checklist is admin only (GetSetupChecklist refuses other roles).
-  const visibleTabs = tabs.filter(([id]) => id !== "setup" || isAdmin);
+  const visibleTabs = tabs.filter(([id]) => (id !== "setup" && id !== "mcp") || isAdmin);
   return (
     <div className="settings-hub">
       <div className="settings-hub-bar folder-bar">
@@ -105,6 +107,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
           </>
         )}
         {tab === "setup" && isAdmin && <SetupChecklistPanel placement="settings" />}
+        {tab === "mcp" && isAdmin && <McpSettingsPanel isAdmin={isAdmin} />}
         {tab === "help" && <HelpCenter />}
         {tab === "privacy" && <PrivacyPanel />}
         {tab === "diagnostic" && <DiagnosticPanel isAdmin={isAdmin} />}

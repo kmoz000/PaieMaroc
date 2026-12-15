@@ -1,0 +1,645 @@
+package main
+
+//go:generate go run ./scripts/mcpgen
+
+// Local MCP server (Paramètres › MCP).
+//
+// Off until an administrator switches it on. It listens on 127.0.0.1 only
+// (Streamable HTTP, stateless, path /mcp) and every request carries an MCP
+// key (Authorization: Bearer rxp_…) created by an administrator: scopes,
+// site scope and expiry are checked on every call, and every call is written
+// to mcp_audit (tool, outcome, short error; never arguments or data).
+//
+// Every exported *App function is a tool (snake_case name), classified in
+// mcpMethodScopes below: read, write, manage, or excluded (login and
+// passwords, MCP key management, updates, database rescue, window-only
+// helpers). A call runs on an App view whose principal is the key, so the
+// app's own checks (requireAdmin, module and site checks, safety snapshots)
+// apply exactly as in the window, and the signed-in window session is never
+// touched. File dialogs are replaced by the savePaths / openPaths arguments.
+//
+// Two SQL tools complete it: sql_query (db.read, READ ONLY transaction) and
+// sql_execute (db.write, one statement, snapshot first, no DDL, never the
+// MCP or user tables). Keys limited to some sites cannot get SQL scopes.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+type (
+	saveDialogOptions = runtime.SaveDialogOptions
+	openDialogOptions = runtime.OpenDialogOptions
+)
+
+type mcpMethodMeta struct {
+	Params []string
+	Doc    string
+}
+
+const (
+	mcpExcluded = ""
+	mcpRead     = store.MCPScopeRead
+	mcpWrite    = store.MCPScopeWrite
+	mcpManage   = store.MCPScopeManage
+)
+
+// mcpMethodScopes classifies EVERY exported *App method (TestMCPEveryMethodClassified).
+// A new method must be added here; "" keeps it out of MCP.
+var mcpMethodScopes = map[string]string{
+	// Excluded: session, passwords, MCP keys, updates, rescue, window helpers.
+	"AnswerSnapshotWarning": mcpExcluded, "ChangeOwnPassword": mcpExcluded, "CreateInitialAdmin": mcpExcluded,
+	"GetAuthState": mcpExcluded, "Login": mcpExcluded, "Logout": mcpExcluded, "ResetUserPassword": mcpExcluded,
+	"SetMyLanguage": mcpExcluded, "CheckForUpdates": mcpExcluded, "DismissUpdateNotice": mcpExcluded,
+	"GetUpdateJournal": mcpExcluded, "GetUpdateStatus": mcpExcluded, "RestartToUpdate": mcpExcluded,
+	"SetSilentUpdates": mcpExcluded, "RepairDatabase": mcpExcluded, "RescueDatabaseFromSnapshot": mcpExcluded,
+	"RetryStartup": mcpExcluded, "RemoveLegacyDatabaseServices": mcpExcluded, "RequestSystemPermission": mcpExcluded,
+	"ReportFrontendError": mcpExcluded, "TrackFeature": mcpExcluded, "TrackTiming": mcpExcluded,
+	"DismissDatabaseNotice": mcpExcluded, "DismissUpgradeBackupNotice": mcpExcluded,
+	"GetMCPStatus": mcpExcluded, "SetMCPServer": mcpExcluded, "ListMCPKeys": mcpExcluded, "CreateMCPKey": mcpExcluded,
+	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
+
+	// Read.
+	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
+	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "ExportNavetteCSV": mcpRead,
+	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetDashboard": mcpRead,
+	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
+	"GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
+	"GetMatriculeNumbering": mcpRead, "GetMatriculeScheme": mcpRead, "GetPointerConnectivity": mcpRead,
+	"GetPrinterState": mcpRead, "GetRestorableSnapshot": mcpRead, "GetSetupChecklist": mcpRead, "GetSnapshotStatus": mcpRead,
+	"GetStartupDiagnostic": mcpRead, "GetStartupStatus": mcpRead, "GetSystemPermissions": mcpRead,
+	"GetTelemetrySettings": mcpRead, "GetUpgradeBackupNotice": mcpRead, "ListAttendanceDevices": mcpRead,
+	"ListAttendanceHolidays": mcpRead, "ListAttendancePunchChanges": mcpRead, "ListAttendancePunches": mcpRead,
+	"ListCrashReports": mcpRead, "ListDocumentPrinters": mcpRead, "ListDocumentTemplateHistory": mcpRead,
+	"ListDocumentTemplates": mcpRead, "ListEmployeeLeaves": mcpRead, "ListEmployees": mcpRead, "ListNavette": mcpRead,
+	"ListPeriodEmployees": mcpRead, "ListPeriods": mcpRead, "ListSignatureTemplates": mcpRead, "ListSites": mcpRead,
+	"ListUsers": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
+	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
+	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelayStatus": mcpRead,
+	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead,
+	"SearchEmployees": mcpRead, "SuggestValues": mcpRead, "SummarizeAttendancePeriod": mcpRead,
+	"TestAttendanceDevice": mcpRead, "TestPointerWireGuard": mcpRead, "ValidatePayroll": mcpRead,
+
+	// Write (create / update / compute; no month closing, export or delete).
+	"AddEmployeesToPeriod": mcpWrite, "ApplyNavetteToPeriod": mcpWrite, "CreateEmployee": mcpWrite, "CreatePeriod": mcpWrite,
+	"FillNavetteDefaults": mcpWrite, "GenerateHRDocument": mcpWrite, "ImportNavetteCSV": mcpWrite,
+	"LinkAttendanceEmployee": mcpWrite, "RemoveEmployeeFromPeriod": mcpWrite, "SaveAttendancePunch": mcpWrite,
+	"SaveEmployee": mcpWrite, "SaveEmployeeLeave": mcpWrite, "SaveNavetteBulk": mcpWrite, "SaveNavetteEntry": mcpWrite,
+	"SavePeriodEmployee": mcpWrite, "SaveSetupChecklist": mcpWrite, "SyncAttendanceDevice": mcpWrite, "TakeSnapshotNow": mcpWrite,
+
+	// Manage (closing, exports and files, deletes, users, settings, backups, sync).
+	"BackupDatabase": mcpManage, "ChooseBackupToRestore": mcpManage, "ClearCrashReports": mcpManage, "ClosePeriod": mcpManage,
+	"CreateUser": mcpManage, "DeleteAttendanceHoliday": mcpManage, "DeleteDocumentTemplate": mcpManage,
+	"DeleteEmployee": mcpManage, "DeleteEmployeeLeave": mcpManage, "DeletePeriod": mcpManage,
+	"DeleteSignatureTemplate": mcpManage, "DeleteSite": mcpManage, "ExportEmployeesCSV": mcpManage,
+	"ExportLocalSyncSnapshot": mcpManage, "GenerateCNSSBDS": mcpManage, "GeneratePointerWireGuardIdentity": mcpManage,
+	"GenerateSiteSyncToken": mcpManage, "ImportEmployeesCSV": mcpManage, "ImportEmployeesCSVToPeriod": mcpManage,
+	"ImportRemoteSyncSnapshot": mcpManage, "LoadDemoData": mcpManage, "OpenNavetteCSVFile": mcpManage,
+	"PrintHRDocument": mcpManage, "PrintLivre": mcpManage, "PrintPayslips": mcpManage, "PrintSignedDocument": mcpManage,
+	"RelayBackupDelete": mcpManage, "RelayBackupRestore": mcpManage, "RelayBackupUpload": mcpManage,
+	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayReset": mcpManage,
+	"RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
+	"RelaySetOwnerOnlyAdmit": mcpManage, "RelayUserCommand": mcpManage, "ReopenPeriod": mcpManage,
+	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
+	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnnualSummary": mcpManage,
+	"SaveAttendanceDevice": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
+	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveDocumentTemplate": mcpManage,
+	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
+	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage,
+	"SavePointerConnectivity": mcpManage, "SaveSignatureTemplate": mcpManage, "SaveSignedDocument": mcpManage,
+	"SaveSite": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
+	"SendCrashReport": mcpManage, "SetDefaultPrinter": mcpManage, "SetSnapshotLimit": mcpManage,
+	"SetUserEnabled": mcpManage, "SetUserPaused": mcpManage, "SetUserPermissions": mcpManage,
+	"SyncWithRemoteSite": mcpManage, "VerifySiteSyncToken": mcpManage,
+}
+
+// Methods that ask for a file in the window: over MCP the paths are given as
+// savePaths / openPaths (absolute paths, used in order).
+var mcpFileMethods = map[string]bool{
+	"BackupDatabase": true, "ChooseBackupToRestore": true, "SaveNavetteCSVFile": true, "OpenNavetteCSVFile": true,
+	"ExportEmployeesCSV": true, "SaveAnnualSummary": true, "ImportEmployeesCSV": true, "ImportEmployeesCSVToPeriod": true,
+	"SaveExport": true, "SaveAllEmployeesExport": true, "GenerateCNSSBDS": true, "SaveAttendanceExport": true,
+	"SaveSignedDocument": true, "SaveHRDocumentPDF": true, "SaveLivrePDF": true, "SavePayslipsPDF": true,
+	"SaveTemplatePreviewPDF": true,
+}
+
+// mcpFilePlan: the paths an MCP call gives in place of the file dialogs.
+type mcpFilePlan struct {
+	mu   sync.Mutex
+	save []string
+	open []string
+}
+
+func (plan *mcpFilePlan) next(kind string) (string, error) {
+	if plan == nil {
+		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (chemins absolus)", kind)
+	}
+	plan.mu.Lock()
+	defer plan.mu.Unlock()
+	list := &plan.save
+	if kind == "open" {
+		list = &plan.open
+	}
+	if len(*list) == 0 {
+		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (chemins absolus)", kind)
+	}
+	path := (*list)[0]
+	*list = (*list)[1:]
+	return path, nil
+}
+
+// saveFileDialog asks where to save: the window's dialog, or the path given by an MCP call.
+func (app *App) saveFileDialog(options saveDialogOptions) (string, error) {
+	if app.principal != nil {
+		return app.files.next("save")
+	}
+	return saveFileDialog(app.ctx, options)
+}
+
+// openFileDialog asks which file to open: the window's dialog, or the path given by an MCP call.
+func (app *App) openFileDialog(options openDialogOptions) (string, error) {
+	if app.principal != nil {
+		return app.files.next("open")
+	}
+	return openFileDialog(app.ctx, options)
+}
+
+// mcpToolName: ListEmployees -> list_employees.
+func mcpToolName(method string) string {
+	var out []rune
+	runes := []rune(method)
+	for i, r := range runes {
+		if unicode.IsUpper(r) {
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			prevLower := i > 0 && unicode.IsLower(runes[i-1])
+			if i > 0 && (prevLower || nextLower) {
+				out = append(out, '_')
+			}
+			out = append(out, unicode.ToLower(r))
+			continue
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+type mcpTool struct {
+	method string
+	scope  string
+	tool   *mcp.Tool
+}
+
+var (
+	mcpToolsOnce sync.Once
+	mcpTools     []mcpTool
+	mcpToolsErr  error
+)
+
+var mcpScopeLabel = map[string]string{
+	mcpRead:   "lecture",
+	mcpWrite:  "écriture",
+	mcpManage: "gestion",
+}
+
+// buildMCPTools describes every classified method once (schemas from the Go types).
+func buildMCPTools() ([]mcpTool, error) {
+	mcpToolsOnce.Do(func() {
+		appType := reflect.TypeOf(&App{})
+		for i := range appType.NumMethod() {
+			method := appType.Method(i)
+			scope, ok := mcpMethodScopes[method.Name]
+			if !ok || scope == mcpExcluded {
+				continue
+			}
+			meta := mcpMethodInfo[method.Name]
+			fn := method.Type // includes the receiver
+			if fn.NumIn()-1 != len(meta.Params) {
+				mcpToolsErr = fmt.Errorf("mcp: %s: %d paramètres, %d noms", method.Name, fn.NumIn()-1, len(meta.Params))
+				return
+			}
+			properties := map[string]*jsonschema.Schema{}
+			required := []string{}
+			for p, name := range meta.Params {
+				schema, err := jsonschema.ForType(fn.In(p+1), &jsonschema.ForOptions{IgnoreInvalidTypes: true})
+				if err != nil {
+					schema = &jsonschema.Schema{}
+				}
+				properties[name] = schema
+				required = append(required, name)
+			}
+			if mcpFileMethods[method.Name] {
+				paths := &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string"},
+					Description: "Chemins absolus utilisés à la place de la fenêtre de choix de fichier, dans l'ordre."}
+				properties["savePaths"] = paths
+				properties["openPaths"] = paths
+			}
+			description := meta.Doc
+			if description == "" {
+				description = method.Name
+			}
+			description += " [portée : " + mcpScopeLabel[scope] + "]"
+			mcpTools = append(mcpTools, mcpTool{method: method.Name, scope: scope, tool: &mcp.Tool{
+				Name:        mcpToolName(method.Name),
+				Description: description,
+				InputSchema: &jsonschema.Schema{Type: "object", Properties: properties, Required: required},
+			}})
+		}
+	})
+	return mcpTools, mcpToolsErr
+}
+
+// mcpService runs the local listener.
+type mcpService struct {
+	app      *App
+	mu       sync.Mutex
+	server   *http.Server
+	port     int
+	startErr string
+}
+
+type mcpKeyContext struct{}
+
+// MCPStatus is shown in Paramètres › MCP.
+type MCPStatus struct {
+	Enabled    bool     `json:"enabled"`
+	Running    bool     `json:"running"`
+	Port       int      `json:"port"`
+	URL        string   `json:"url"`
+	Error      string   `json:"error"`
+	ExePath    string   `json:"exePath"`
+	ActiveKeys int      `json:"activeKeys"`
+	Scopes     []string `json:"scopes"`
+	ToolCount  int      `json:"toolCount"`
+}
+
+func mcpURL(port int) string { return "http://127.0.0.1:" + strconv.Itoa(port) + "/mcp" }
+
+// startMCP applies the saved switch (after the database opened).
+func (app *App) startMCP(ctx context.Context) {
+	if app.mcp == nil {
+		app.mcp = &mcpService{app: &App{appCore: app.appCore}}
+	}
+	settings, err := app.store.GetMCPServerSettings(ctx)
+	if err != nil {
+		log.Printf("mcp: réglages illisibles: %v", err)
+		return
+	}
+	app.mcp.apply(settings)
+}
+
+func (app *App) stopMCP() {
+	if app.mcp != nil {
+		app.mcp.apply(store.MCPServerSettings{})
+	}
+}
+
+func (svc *mcpService) apply(settings store.MCPServerSettings) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.server != nil && (!settings.Enabled || settings.Port != svc.port) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = svc.server.Shutdown(ctx)
+		cancel()
+		svc.server = nil
+	}
+	svc.startErr = ""
+	if !settings.Enabled || svc.server != nil {
+		return
+	}
+	if _, err := buildMCPTools(); err != nil {
+		svc.startErr = err.Error()
+		return
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(settings.Port))
+	if err != nil {
+		svc.startErr = fmt.Sprintf("le port %d est déjà utilisé ou indisponible (%v)", settings.Port, err)
+		return
+	}
+	svc.port = settings.Port
+	svc.server = &http.Server{Handler: svc.handler(settings.Port), ReadHeaderTimeout: 10 * time.Second}
+	go func(server *http.Server) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("mcp: %v", err)
+		}
+	}(svc.server)
+}
+
+func (svc *mcpService) status() (running bool, port int, errText string) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	return svc.server != nil, svc.port, svc.startErr
+}
+
+// handler: loopback Host only, no browser Origin, a valid key, then MCP.
+func (svc *mcpService) handler(port int) http.Handler {
+	hosts := map[string]bool{"127.0.0.1:" + strconv.Itoa(port): true, "localhost:" + strconv.Itoa(port): true}
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		key, _ := r.Context().Value(mcpKeyContext{}).(store.MCPKey)
+		return svc.serverFor(key)
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		// DNS rebinding and browser pages: refuse anything but a local client.
+		if !hosts[r.Host] {
+			http.Error(w, "hôte refusé", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "null" {
+			http.Error(w, "origine refusée", http.StatusForbidden)
+			return
+		}
+		secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="radex-paie"`)
+			http.Error(w, "clé MCP requise (Authorization: Bearer rxp_…)", http.StatusUnauthorized)
+			return
+		}
+		st, err := svc.app.liveStore()
+		if err != nil {
+			http.Error(w, usererr.Message(err), http.StatusServiceUnavailable)
+			return
+		}
+		key, err := st.VerifyMCPKey(r.Context(), strings.TrimSpace(secret), time.Now())
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="radex-paie", error="invalid_token"`)
+			http.Error(w, usererr.Message(err), http.StatusUnauthorized)
+			return
+		}
+		mcpHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpKeyContext{}, key)))
+	})
+	return mux
+}
+
+// liveStore returns the open database (nil while it restarts).
+func (app *App) liveStore() (*store.Store, error) {
+	app.dbMu.RLock()
+	current := app.store
+	app.dbMu.RUnlock()
+	if current == nil {
+		if err := app.ready(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("la base locale n'est pas prête")
+	}
+	return current, nil
+}
+
+// serverFor builds the tool list of one key (stateless: per request).
+func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "radex-paie", Title: "Radex Paie & RH", Version: version}, &mcp.ServerOptions{
+		Instructions: "Radex Paie & RH (paie marocaine). Montants en centimes entiers (MAD × 100), périodes au format AAAA-MM, " +
+			"sites SITE-01… Les fonctions vérifient les droits et les formats marocains (ICE, CNSS, RIB, CIN). " +
+			"Commencez par mcp_whoami puis list_sites, list_periods, get_company_settings.",
+	})
+	tools, _ := buildMCPTools()
+	for _, entry := range tools {
+		if !key.HasScope(entry.scope) {
+			continue
+		}
+		entry := entry
+		server.AddTool(entry.tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return svc.audit(ctx, key, entry.tool.Name, func() (any, error) {
+				return svc.callMethod(key, entry.method, req.Params.Arguments)
+			})
+		})
+	}
+	server.AddTool(&mcp.Tool{Name: "mcp_whoami", Description: "Nom, permissions et sites de la clé MCP utilisée.",
+		InputSchema: &jsonschema.Schema{Type: "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return svc.audit(ctx, key, "mcp_whoami", func() (any, error) {
+			return map[string]any{"name": key.Name, "scopes": key.Scopes, "siteIds": key.SiteIDs, "expiresAt": key.ExpiresAt,
+				"note": "siteIds vide = tous les sites ; une clé limitée à des sites n'a pas les fonctions réservées aux administrateurs."}, nil
+		})
+	})
+	if key.HasScope(store.MCPScopeSQLRead) && len(key.SiteIDs) == 0 {
+		server.AddTool(&mcp.Tool{Name: "sql_query", Description: "Requête SQL en lecture seule sur la base PostgreSQL de l'application " +
+			"(transaction READ ONLY, 30 s, 500 lignes par défaut). Paramètres $1, $2… via args. [portée : db.read]",
+			InputSchema: sqlSchema(true)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return svc.audit(ctx, key, "sql_query", func() (any, error) {
+				var in sqlInput
+				if err := json.Unmarshal(orEmpty(req.Params.Arguments), &in); err != nil {
+					return nil, err
+				}
+				st, err := svc.app.liveStore()
+				if err != nil {
+					return nil, err
+				}
+				return st.MCPQuery(ctx, in.SQL, in.Args, in.MaxRows)
+			})
+		})
+	}
+	if key.HasScope(store.MCPScopeSQLWrite) && len(key.SiteIDs) == 0 {
+		server.AddTool(&mcp.Tool{Name: "sql_execute", Description: "Une instruction INSERT / UPDATE / DELETE (avec RETURNING si besoin) " +
+			"dans sa propre transaction, après un snapshot de sécurité. Refusé : DDL, tables mcp_*, app_users, paie_schema, catalogues pg_. " +
+			"Préférez les fonctions de l'application, qui valident les données. [portée : db.write]",
+			InputSchema: sqlSchema(false)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return svc.audit(ctx, key, "sql_execute", func() (any, error) {
+				var in sqlInput
+				if err := json.Unmarshal(orEmpty(req.Params.Arguments), &in); err != nil {
+					return nil, err
+				}
+				if err := store.CheckMCPWriteSQL(in.SQL); err != nil {
+					return nil, err
+				}
+				view, err := svc.view(key, nil)
+				if err != nil {
+					return nil, err
+				}
+				if err := view.snapshotBefore("mcp-sql", "Écriture SQL via MCP ("+key.Name+")"); err != nil {
+					return nil, err
+				}
+				st, err := svc.app.liveStore()
+				if err != nil {
+					return nil, err
+				}
+				return st.MCPExecute(ctx, in.SQL, in.Args)
+			})
+		})
+	}
+	return server
+}
+
+type sqlInput struct {
+	SQL     string `json:"sql"`
+	Args    []any  `json:"args"`
+	MaxRows int    `json:"maxRows"`
+}
+
+func sqlSchema(withMax bool) *jsonschema.Schema {
+	properties := map[string]*jsonschema.Schema{
+		"sql":  {Type: "string", Description: "Une instruction SQL (PostgreSQL)."},
+		"args": {Type: "array", Description: "Valeurs des paramètres $1, $2…", Items: &jsonschema.Schema{}},
+	}
+	if withMax {
+		properties["maxRows"] = &jsonschema.Schema{Type: "integer", Description: "Lignes maximum (défaut 500, max 5000)."}
+	}
+	return &jsonschema.Schema{Type: "object", Properties: properties, Required: []string{"sql"}}
+}
+
+func orEmpty(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
+// view is the App seen by one MCP call: the key's identity over the shared core.
+func (svc *mcpService) view(key store.MCPKey, files *mcpFilePlan) (*App, error) {
+	st, err := svc.app.liveStore()
+	if err != nil {
+		return nil, err
+	}
+	creator, err := st.GetUser(svc.app.ctx, key.CreatedBy)
+	if err != nil || !creator.Enabled || creator.Paused || creator.Role != auth.RoleAdmin {
+		return nil, errors.New("clé MCP inutilisable : l'administrateur qui l'a créée n'est plus actif")
+	}
+	principal := auth.User{
+		ID:          creator.ID,
+		Username:    creator.Username,
+		DisplayName: creator.DisplayName + " · MCP " + key.Name,
+		Role:        auth.RoleAdmin,
+		Enabled:     true,
+		Language:    creator.Language,
+	}
+	if len(key.SiteIDs) > 0 {
+		// A site-limited key works like a payroll manager of those sites.
+		principal.Role = auth.RoleManager
+		principal.SiteIDs = append([]string(nil), key.SiteIDs...)
+	}
+	return &App{appCore: svc.app.appCore, principal: &principal, files: files}, nil
+}
+
+func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMessage) (result any, err error) {
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(orEmpty(raw), &args); err != nil {
+		return nil, fmt.Errorf("arguments JSON invalides: %w", err)
+	}
+	var files *mcpFilePlan
+	if mcpFileMethods[name] {
+		files = &mcpFilePlan{}
+		for _, field := range []struct {
+			name string
+			list *[]string
+		}{{"savePaths", &files.save}, {"openPaths", &files.open}} {
+			if value, ok := args[field.name]; ok {
+				if err := json.Unmarshal(value, field.list); err != nil {
+					return nil, fmt.Errorf("%s: liste de chemins attendue", field.name)
+				}
+			}
+		}
+	}
+	view, err := svc.view(key, files)
+	if err != nil {
+		return nil, err
+	}
+	method := reflect.ValueOf(view).MethodByName(name)
+	if !method.IsValid() {
+		return nil, fmt.Errorf("fonction inconnue: %s", name)
+	}
+	meta := mcpMethodInfo[name]
+	fn := method.Type()
+	in := make([]reflect.Value, fn.NumIn())
+	for i := range in {
+		value := reflect.New(fn.In(i))
+		if rawArg, ok := args[meta.Params[i]]; ok && len(rawArg) > 0 && string(rawArg) != "null" {
+			if err := json.Unmarshal(rawArg, value.Interface()); err != nil {
+				return nil, fmt.Errorf("%s: %w", meta.Params[i], err)
+			}
+		}
+		in[i] = value.Elem()
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result, err = nil, fmt.Errorf("erreur interne: %v", recovered)
+		}
+	}()
+	out := method.Call(in)
+	errorType := reflect.TypeFor[error]()
+	values := []any{}
+	for _, value := range out {
+		if value.Type() == errorType {
+			if !value.IsNil() {
+				return nil, value.Interface().(error)
+			}
+			continue
+		}
+		values = append(values, value.Interface())
+	}
+	switch len(values) {
+	case 0:
+		return map[string]any{"ok": true}, nil
+	case 1:
+		return values[0], nil
+	}
+	return values, nil
+}
+
+// Secrets never leave through MCP, whatever the function returns.
+var mcpSecretKeys = map[string]bool{"password": true, "passwordhash": true, "synctoken": true, "secret": true,
+	"privatekey": true, "clientsecret": true, "apikey": true, "token": true, "keyhash": true}
+
+func scrubSecrets(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, inner := range v {
+			if mcpSecretKeys[strings.ToLower(key)] {
+				delete(v, key)
+				continue
+			}
+			v[key] = scrubSecrets(inner)
+		}
+	case []any:
+		for i := range v {
+			v[i] = scrubSecrets(v[i])
+		}
+	}
+	return value
+}
+
+// audit runs a tool, writes the audit row and shapes the MCP result.
+func (svc *mcpService) audit(ctx context.Context, key store.MCPKey, tool string, run func() (any, error)) (*mcp.CallToolResult, error) {
+	started := time.Now()
+	value, err := run()
+	entry := store.MCPAuditEntry{KeyID: key.ID, KeyName: key.Name, Tool: tool, OK: err == nil, DurationMs: time.Since(started).Milliseconds()}
+	if err != nil {
+		entry.Detail = usererr.Message(err)
+	}
+	if st, storeErr := svc.app.liveStore(); storeErr == nil {
+		if auditErr := st.AppendMCPAudit(context.WithoutCancel(ctx), entry); auditErr != nil {
+			log.Printf("mcp: journal: %v", auditErr)
+		}
+	}
+	if err != nil {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: usererr.Message(err)}}}, nil
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var generic any
+	if err := json.Unmarshal(encoded, &generic); err != nil {
+		return nil, err
+	}
+	clean, err := json.Marshal(scrubSecrets(generic))
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(clean)}}}, nil
+}

@@ -1,0 +1,470 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  CreateMCPKey,
+  GetMCPStatus,
+  ListMCPAudit,
+  ListMCPKeys,
+  ListSites,
+  RevokeMCPKey,
+  SetMCPServer,
+} from "../wailsjs/go/main/App";
+import { t, type MessageKey } from "./i18n";
+import { Select } from "./ds-select";
+import { MCP_CLIENTS, currentPlatform, mcpSnippet, type McpClient } from "./mcp-snippets";
+import "./mcp-settings.css";
+
+type Status = {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  error: string;
+  exePath: string;
+  activeKeys: number;
+  scopes: string[];
+  toolCount: number;
+};
+type Key = {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  siteIds: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string;
+  revokedAt: string;
+};
+type Audit = { id: number; keyName: string; tool: string; ok: boolean; detail: string; durationMs: number; createdAt: string };
+type Site = { id: string; name: string };
+
+const SCOPES = ["read", "write", "manage", "db.read", "db.write", "full"] as const;
+const SQL_SCOPES = new Set(["db.read", "db.write", "full"]);
+const EXPIRIES = [30, 90, 365, 0];
+const PLACEHOLDER_KEY = "rxp_…";
+
+const scopeKey = (scope: string) => `mcp.scope.${scope.replace(".", "_")}` as MessageKey;
+const scopeHint = (scope: string) => `mcp.scopeHint.${scope.replace(".", "_")}` as MessageKey;
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function keyState(key: Key): "revoked" | "expired" | "active" {
+  if (key.revokedAt) return "revoked";
+  if (key.expiresAt && new Date(key.expiresAt).getTime() <= Date.now()) return "expired";
+  return "active";
+}
+
+function day(value: string) {
+  return value ? value.slice(0, 10) : "—";
+}
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Paramètres › MCP: local server switch, keys, setup snippets and audit (administrators). */
+export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [keys, setKeys] = useState<Key[]>([]);
+  const [audit, setAudit] = useState<Audit[]>([]);
+  const [sites, setSites] = useState<Site[]>([]);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [port, setPort] = useState("");
+  const [name, setName] = useState("");
+  const [scopes, setScopes] = useState<string[]>(["read"]);
+  const [siteIds, setSiteIds] = useState<string[]>([]);
+  const [expires, setExpires] = useState("90");
+  const [secret, setSecret] = useState<{ name: string; value: string } | null>(null);
+  const [client, setClient] = useState<McpClient>("claude-code");
+  const [confirmRevoke, setConfirmRevoke] = useState<Key | null>(null);
+  const [copied, setCopied] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [nextStatus, nextKeys, nextAudit, nextSites] = await Promise.all([
+        GetMCPStatus(),
+        ListMCPKeys(),
+        ListMCPAudit(0),
+        ListSites(),
+      ]);
+      setStatus(nextStatus as Status);
+      setPort(String((nextStatus as Status).port));
+      setKeys((nextKeys ?? []) as Key[]);
+      setAudit((nextAudit ?? []) as Audit[]);
+      setSites(((nextSites ?? []) as Site[]).map((s) => ({ id: s.id, name: s.name })));
+    } catch (error) {
+      setMessage(errorText(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    // Through a promise: in the browser preview (no backend) the bindings throw synchronously.
+    void Promise.resolve().then(load);
+  }, [isAdmin, load]);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!isAdmin) {
+    return (
+      <section className="panel settings-section">
+        <p>{t("mcp.adminOnly")}</p>
+      </section>
+    );
+  }
+
+  const sqlBlocked = siteIds.length > 0;
+  const toggleScope = (scope: string) =>
+    setScopes((current) => (current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope]));
+  const toggleSite = (id: string) =>
+    setSiteIds((current) => (current.includes(id) ? current.filter((s) => s !== id) : [...current, id]));
+
+  const snippet = status
+    ? mcpSnippet(client, {
+        url: status.url,
+        port: status.port,
+        key: secret?.value ?? PLACEHOLDER_KEY,
+        exePath: status.exePath,
+        platform: currentPlatform(),
+      })
+    : null;
+
+  async function copyText(id: string, text: string) {
+    if (await copy(text)) {
+      setCopied(id);
+      window.setTimeout(() => setCopied((current) => (current === id ? "" : current)), 1600);
+    }
+  }
+
+  return (
+    <div className="settings-stack mcp-settings">
+      <section className="panel settings-section" aria-labelledby="mcp-server-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="mcp-server-title">{t("mcp.serverTitle")}</h3>
+            <p>{t("mcp.serverIntro")}</p>
+          </div>
+          <span className={`mcp-state ${status?.running ? "on" : "off"}`} role="status">
+            <i aria-hidden="true" />
+            {status?.running ? t("mcp.running") : t("mcp.stopped")}
+          </span>
+        </header>
+        <div className="mcp-server-row">
+          <label className="mcp-switch">
+            <input
+              type="checkbox"
+              checked={Boolean(status?.enabled)}
+              disabled={busy || !status}
+              onChange={(event) =>
+                void run(async () => setStatus((await SetMCPServer(event.target.checked, Number(port) || 0)) as Status))
+              }
+            />
+            <span>{t("mcp.enable")}</span>
+          </label>
+          <label className="mcp-port">
+            <span>{t("mcp.port")}</span>
+            <input
+              inputMode="numeric"
+              value={port}
+              onChange={(event) => setPort(event.target.value.replace(/\D/g, "").slice(0, 5))}
+              onBlur={() => {
+                if (status && Number(port) !== status.port)
+                  void run(async () => setStatus((await SetMCPServer(status.enabled, Number(port) || 0)) as Status));
+              }}
+            />
+          </label>
+          {status && (
+            <code className="mcp-url" title={t("mcp.urlTitle")}>
+              {status.url}
+            </code>
+          )}
+          {status && <span className="mcp-meta">{t("mcp.toolCount", { count: status.toolCount })}</span>}
+        </div>
+        {status?.error && <p className="rx-alert">{status.error}</p>}
+      </section>
+
+      <section className="panel settings-section" aria-labelledby="mcp-new-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="mcp-new-title">{t("mcp.newKeyTitle")}</h3>
+            <p>{t("mcp.newKeyIntro")}</p>
+          </div>
+        </header>
+        <form
+          className="mcp-key-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(async () => {
+              const created = (await CreateMCPKey({
+                name,
+                scopes: sqlBlocked ? scopes.filter((s) => !SQL_SCOPES.has(s)) : scopes,
+                siteIds,
+                expiresInDays: Number(expires),
+              } as never)) as { key: Key; secret: string };
+              setSecret({ name: created.key.name, value: created.secret });
+              setName("");
+              await load();
+            });
+          }}
+        >
+          <label className="field mcp-name">
+            <span className="mcp-label">{t("mcp.keyName")}</span>
+            <input value={name} maxLength={80} placeholder={t("mcp.keyNamePlaceholder")} onChange={(event) => setName(event.target.value)} required />
+          </label>
+          <fieldset className="mcp-scopes">
+            <legend className="mcp-label">{t("mcp.scopes")}</legend>
+            {SCOPES.map((scope) => {
+              const disabled = sqlBlocked && SQL_SCOPES.has(scope);
+              return (
+                <label key={scope} className={`mcp-scope${disabled ? " disabled" : ""}`}>
+                  <input type="checkbox" checked={scopes.includes(scope) && !disabled} disabled={disabled} onChange={() => toggleScope(scope)} />
+                  <span>
+                    <strong>{t(scopeKey(scope))}</strong>
+                    <small>{t(scopeHint(scope))}</small>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          <fieldset className="mcp-sites">
+            <legend className="mcp-label">{t("mcp.sites")}</legend>
+            <label className="mcp-chip">
+              <input type="checkbox" checked={siteIds.length === 0} onChange={() => setSiteIds([])} />
+              <span>{t("mcp.allSites")}</span>
+            </label>
+            {sites.map((site) => (
+              <label key={site.id} className="mcp-chip">
+                <input type="checkbox" checked={siteIds.includes(site.id)} onChange={() => toggleSite(site.id)} />
+                <span>
+                  {site.name} <small>{site.id}</small>
+                </span>
+              </label>
+            ))}
+            {sqlBlocked && <p className="mcp-note">{t("mcp.sitesLimitNote")}</p>}
+          </fieldset>
+          <label className="field mcp-expiry">
+            <span className="mcp-label">{t("mcp.expiry")}</span>
+            <Select value={expires} onChange={(event) => setExpires(event.target.value)} aria-label={t("mcp.expiry")}>
+              {EXPIRIES.map((days) => (
+                <option key={days} value={String(days)}>
+                  {days === 0 ? t("mcp.never") : t("mcp.days", { count: days })}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <div className="settings-actions">
+            <button type="submit" className="button primary" disabled={busy || !name.trim() || scopes.length === 0}>
+              {t("mcp.create")}
+            </button>
+          </div>
+        </form>
+        {secret && (
+          <div className="mcp-secret" role="alert">
+            <p>
+              <strong>{t("mcp.secretTitle", { name: secret.name })}</strong> {t("mcp.secretOnce")}
+            </p>
+            <div className="mcp-code-row">
+              <code>{secret.value}</code>
+              <button type="button" className="button secondary small" onClick={() => void copyText("secret", secret.value)}>
+                {copied === "secret" ? t("mcp.copied") : t("mcp.copy")}
+              </button>
+            </div>
+            <button type="button" className="link-button" onClick={() => setSecret(null)}>
+              {t("mcp.hideSecret")}
+            </button>
+          </div>
+        )}
+        {message && (
+          <p className="settings-message" role="status">
+            {message}
+          </p>
+        )}
+      </section>
+
+      <section className="panel settings-section" aria-labelledby="mcp-install-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="mcp-install-title">{t("mcp.installTitle")}</h3>
+            <p>{secret ? t("mcp.installWithKey", { name: secret.name }) : t("mcp.installPlaceholder")}</p>
+          </div>
+        </header>
+        <div className="folder-tabs mcp-client-tabs" role="tablist" aria-label={t("mcp.installTitle")}>
+          {MCP_CLIENTS.map((id) => (
+            <button key={id} type="button" role="tab" aria-selected={client === id} className={client === id ? "active" : ""} onClick={() => setClient(id)}>
+              {t(`mcp.client.${id.replace("-", "_")}` as MessageKey)}
+            </button>
+          ))}
+        </div>
+        {snippet && (
+          <div className="folder-body mcp-snippet" role="tabpanel">
+            <p className="mcp-howto">{t(`mcp.howto.${snippet.howto.replace("-", "_")}` as MessageKey)}</p>
+            <p className="mcp-where">
+              {snippet.where === "terminal" ? t("mcp.whereTerminal") : t("mcp.whereFile")} {snippet.where !== "terminal" && <code>{snippet.where}</code>}
+            </p>
+            <div className="mcp-code-block">
+              <pre>
+                <code>{snippet.text}</code>
+              </pre>
+              <button type="button" className="button secondary small" onClick={() => void copyText("snippet", snippet.text)}>
+                {copied === "snippet" ? t("mcp.copied") : t("mcp.copy")}
+              </button>
+            </div>
+            {!status?.running && <p className="mcp-note">{t("mcp.startFirst")}</p>}
+          </div>
+        )}
+      </section>
+
+      <section className="panel settings-section" aria-labelledby="mcp-keys-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="mcp-keys-title">{t("mcp.keysTitle")}</h3>
+          </div>
+        </header>
+        {keys.length === 0 ? (
+          <p className="mcp-empty">{t("mcp.noKeys")}</p>
+        ) : (
+          <div className="mcp-table-wrap">
+            <table className="mcp-table">
+              <thead>
+                <tr>
+                  <th>{t("mcp.keyName")}</th>
+                  <th>{t("mcp.scopes")}</th>
+                  <th>{t("mcp.sites")}</th>
+                  <th>{t("mcp.lastUsed")}</th>
+                  <th>{t("mcp.expiry")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {keys.map((key) => {
+                  const state = keyState(key);
+                  return (
+                    <tr key={key.id} className={state}>
+                      <td>
+                        <strong>{key.name}</strong>
+                        <small>
+                          <code>{key.prefix}…</code> · {day(key.createdAt)}
+                        </small>
+                      </td>
+                      <td>
+                        <span className="mcp-chips">
+                          {key.scopes.map((scope) => (
+                            <span key={scope} className="mcp-scope-chip">
+                              {t(scopeKey(scope))}
+                            </span>
+                          ))}
+                        </span>
+                      </td>
+                      <td>{key.siteIds.length ? key.siteIds.join(", ") : t("mcp.allSites")}</td>
+                      <td>{day(key.lastUsedAt)}</td>
+                      <td>
+                        {state === "active" ? (key.expiresAt ? day(key.expiresAt) : t("mcp.never")) : <span className="mcp-badge">{t(`mcp.state.${state}` as MessageKey)}</span>}
+                      </td>
+                      <td className="mcp-actions">
+                        {state === "active" && (
+                          <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmRevoke(key)}>
+                            {t("mcp.revoke")}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {confirmRevoke && (
+          <div className="settings-confirm" role="alertdialog" aria-label={t("mcp.revoke")}>
+            <p>{t("mcp.revokeConfirm", { name: confirmRevoke.name })}</p>
+            <div className="settings-actions">
+              <button type="button" className="button secondary" onClick={() => setConfirmRevoke(null)} disabled={busy}>
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                className="button danger"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await RevokeMCPKey(confirmRevoke.id);
+                    setConfirmRevoke(null);
+                    await load();
+                  })
+                }
+              >
+                {t("mcp.revoke")}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="panel settings-section" aria-labelledby="mcp-audit-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="mcp-audit-title">{t("mcp.auditTitle")}</h3>
+            <p>{t("mcp.auditIntro")}</p>
+          </div>
+          <button type="button" className="button secondary small" disabled={busy} onClick={() => void load()}>
+            {t("mcp.refresh")}
+          </button>
+        </header>
+        {audit.length === 0 ? (
+          <p className="mcp-empty">{t("mcp.noAudit")}</p>
+        ) : (
+          <div className="mcp-table-wrap">
+            <table className="mcp-table mcp-audit">
+              <tbody>
+                {audit.map((entry) => (
+                  <tr key={entry.id} className={entry.ok ? "" : "failed"}>
+                    <td className="mcp-time">{entry.createdAt.replace("T", " ").slice(0, 19)}</td>
+                    <td>{entry.keyName}</td>
+                    <td>
+                      <code>{entry.tool}</code>
+                    </td>
+                    <td>{entry.ok ? <span className="mcp-ok">{t("mcp.ok")}</span> : <span className="mcp-fail">{entry.detail || t("mcp.failed")}</span>}</td>
+                    <td className="mcp-ms">{entry.durationMs} ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {audit.length >= 100 && (
+              <button
+                type="button"
+                className="button secondary wide"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const more = (await ListMCPAudit(audit[audit.length - 1].id)) as Audit[];
+                    setAudit((current) => [...current, ...(more ?? [])]);
+                  })
+                }
+              >
+                {t("mcp.more")}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

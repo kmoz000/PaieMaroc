@@ -105,7 +105,7 @@ func TestBoundMethodPanicKeepsOnlyMethodAndErrorClass(t *testing.T) {
 
 func TestPGStartFailureSendsOnlyItsCode(t *testing.T) {
 	client := withTestTelemetry(t)
-	app := &App{}
+	app := &App{appCore: &appCore{}}
 	err := fmt.Errorf("ouverture: %w", telemetry.WithCode(telemetry.CodePGInitdbFailed,
 		errors.New(`pgserver: initdb: FATAL: rôle « karim.benali » (SQLSTATE 28000)`)))
 	app.telemetryDatabaseOpened(time.Now(), err)

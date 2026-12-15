@@ -40,7 +40,7 @@ func TestStartupDiagnosticCarriesTheError(t *testing.T) {
 	startup.set(func(status *StartupStatus) {
 		status.Phase, status.Error, status.Code = PhaseStartupError, "Espace disque insuffisant", telemetry.CodePGDiskFull
 	})
-	text := (&App{}).GetStartupDiagnostic()
+	text := (&App{appCore: &appCore{}}).GetStartupDiagnostic()
 	if !strings.Contains(text, "PG_DISK_FULL") || !strings.Contains(text, "Espace disque insuffisant") {
 		t.Fatal(text)
 	}

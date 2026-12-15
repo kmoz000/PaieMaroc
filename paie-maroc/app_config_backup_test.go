@@ -35,10 +35,10 @@ func configApp(t *testing.T) (*App, string) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	dir := t.TempDir()
-	app := &App{ctx: context.Background(), store: database, dbAppDir: dir,
+	app := &App{appCore: &appCore{ctx: context.Background(), store: database, dbAppDir: dir,
 		printingConfigPath:     filepath.Join(dir, configPrinting),
 		signatureTemplatesPath: filepath.Join(dir, configSignatureTemplates),
-		pointerConfigPath:      filepath.Join(dir, configPointer)}
+		pointerConfigPath:      filepath.Join(dir, configPointer)}}
 	app.attachConfigFiles(database)
 	return app, dsn
 }

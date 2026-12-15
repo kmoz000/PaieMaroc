@@ -315,7 +315,7 @@ func (app *App) ExportEmployeesCSV() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Exporter les collaborateurs",
 		DefaultFilename: "COLLABORATEURS.csv",
 		Filters:         []runtime.FileFilter{{DisplayName: "CSV compatible Excel (*.csv)", Pattern: "*.csv"}},

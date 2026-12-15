@@ -32,7 +32,19 @@ import (
 )
 
 // App is the Wails boundary. Business rules remain in internal packages.
+// App is what Wails binds. All state lives in the shared *appCore; an App
+// value only adds who is calling. The window's App has principal == nil and
+// uses the signed-in session; an MCP key gets its own App view over the same
+// core with principal set (see mcp_server.go), so both run side by side and a
+// database restore or reconnect is seen by both.
 type App struct {
+	*appCore
+	principal *auth.User
+	// files: paths given by an MCP call in place of the file dialogs.
+	files *mcpFilePlan
+}
+
+type appCore struct {
 	ctx                    context.Context
 	store                  *store.Store
 	startupErr             error
@@ -55,6 +67,7 @@ type App struct {
 	printingConfigPath     string
 	signatureTemplatesPath string
 	relay                  *relayRuntime
+	mcp                    *mcpService // local MCP server (mcp_server.go)
 }
 
 type AuthState struct {
@@ -120,7 +133,7 @@ type AttendanceExportResult struct {
 }
 
 func NewApp() *App {
-	return &App{}
+	return &App{appCore: &appCore{}}
 }
 
 func (app *App) startup(ctx context.Context) {
@@ -165,6 +178,7 @@ func (app *App) afterDatabaseOpened(ctx context.Context) {
 	}
 	app.startAttendanceAutoSync(ctx)
 	app.startRelay(ctx, appDir)
+	app.startMCP(ctx)
 }
 
 func (app *App) shutdown(context.Context) {
@@ -178,6 +192,7 @@ func (app *App) shutdown(context.Context) {
 		app.pointerManager.Close()
 	}
 	app.stopRelay()
+	app.stopMCP()
 	if app.pgWatchdog != nil {
 		app.pgWatchdog.Stop()
 	}
@@ -337,7 +352,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
-	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title: "Importer les salariés depuis un CSV",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Fichier CSV (*.csv)", Pattern: "*.csv"},
@@ -368,7 +383,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	if _, err := app.requireAnyModuleAllSites(modulesEmployeeEdit...); err != nil {
 		return store.ImportStats{}, err
 	}
-	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title: "Importer les salariés dans la paie " + period,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Fichier CSV (*.csv)", Pattern: "*.csv"},
@@ -449,7 +464,7 @@ func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 		return ExportResult{}, err
 	}
 
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Enregistrer le fichier de paie",
 		DefaultFilename: file.Name,
 	})
@@ -494,7 +509,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if input.Format == exporter.FormatSIMT500 {
 		extension = ".zip"
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Exporter toute la paie",
 		DefaultFilename: "PAIE_" + strings.ToUpper(string(input.Format)) + "_" + input.Period + extension,
 	})
@@ -542,7 +557,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 	if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
 		return CNSSResult{}, err
 	}
-	preEstablishedPath, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
+	preEstablishedPath, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title:   "1/2 — Choisir le fichier préétabli CNSS",
 		Filters: []runtime.FileFilter{{DisplayName: "Préétabli CNSS (DS_* ou TXT)", Pattern: "DS_*;*.txt"}},
 	})
@@ -552,7 +567,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 	if preEstablishedPath == "" {
 		return CNSSResult{}, errors.New("génération CNSS annulée")
 	}
-	outputPath, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	outputPath, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "2/2 — Enregistrer le BDS contrôlé",
 		DefaultFilename: "DS_CNSS_" + period + ".txt",
 	})
@@ -997,7 +1012,7 @@ func (app *App) SaveAttendanceExport(input AttendanceExportInput) (AttendanceExp
 	if err != nil {
 		return AttendanceExportResult{}, err
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Exporter le journal de pointage",
 		DefaultFilename: "JOURNAL_POINTAGE_" + input.Filter.From + "_" + input.Filter.To + ".csv",
 		Filters:         []runtime.FileFilter{{DisplayName: "CSV compatible Excel (*.csv)", Pattern: "*.csv"}},
@@ -1364,6 +1379,9 @@ func (app *App) sessionStillOpen() bool {
 }
 
 func (app *App) currentUser() (auth.User, error) {
+	if app.principal != nil {
+		return *app.principal, nil
+	}
 	app.sessionMu.RLock()
 	id := app.sessionID
 	app.sessionMu.RUnlock()

@@ -142,7 +142,7 @@ func newTestApp(t *testing.T) *App {
 		t.Fatalf("store.Open() error = %v", err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	return &App{ctx: context.Background(), store: database}
+	return &App{appCore: &appCore{ctx: context.Background(), store: database}}
 }
 
 func appTestPreEstablished() string {

@@ -127,7 +127,8 @@ func (app *App) safetySnapshot(runtime *snapshotRuntime, code, reason string) (s
 	cause := usererr.Message(err)
 	log.Printf("snapshot de sécurité (%s) en échec: %v", reason, err)
 	warning := SnapshotWarning{Reason: reason, Error: cause, DiskFull: strings.Contains(cause, usererr.DiskFull)}
-	if !snapshotPrompt.ask(ctx, warning) {
+	// An MCP call has nobody to answer the prompt: cancel, as without a window.
+	if app.principal != nil || !snapshotPrompt.ask(ctx, warning) {
 		appendSnapshotJournal(updater.LevelError, fmt.Sprintf("Snapshot de sécurité en échec (%s) : %s. Opération annulée.", reason, cause))
 		return store.Snapshot{}, fmt.Errorf("opération annulée : le snapshot de sécurité a échoué (%s). Libérez de l'espace disque puis réessayez", cause)
 	}

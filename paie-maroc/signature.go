@@ -119,7 +119,7 @@ func (app *App) SaveSignedDocument(name string, contentBase64 string) (SignedDoc
 	if !strings.HasSuffix(strings.ToLower(name), ".pdf") {
 		name += ".pdf"
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Enregistrer le document signé",
 		DefaultFilename: name,
 	})

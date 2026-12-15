@@ -15,7 +15,7 @@ func (app *App) BackupDatabase() (string, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Sauvegarder la base de paie",
 		DefaultFilename: "RadexPaieRH-sauvegarde-" + time.Now().Format("2006-01-02") + store.BackupExtension,
 		Filters:         []runtime.FileFilter{{DisplayName: "Sauvegarde Radex Paie & RH (*" + store.BackupExtension + ")", Pattern: "*" + store.BackupExtension}},
@@ -43,7 +43,7 @@ func (app *App) ChooseBackupToRestore() (BackupCandidate, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return BackupCandidate{}, err
 	}
-	path, err := openFileDialog(app.ctx, runtime.OpenDialogOptions{
+	path, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title: "Choisir une sauvegarde Radex Paie & RH",
 		// New dumps and SQLite-era .db backups are both accepted.
 		Filters: []runtime.FileFilter{{

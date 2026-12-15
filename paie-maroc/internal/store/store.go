@@ -901,6 +901,7 @@ func (store *Store) prepare() error {
 	statements = append(statements, profileSchemaStatements...)      // profile merge, exit month (store.go)
 	statements = append(statements, syncConflictSchemaStatements...) // relay identity conflicts (sync_conflicts.go)
 	statements = append(statements, searchSchemaStatements...)       // global search (search.go)
+	statements = append(statements, mcpSchemaStatements...)          // MCP keys and audit (mcp_keys.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {

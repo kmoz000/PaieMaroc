@@ -74,7 +74,7 @@ func rescueFixture(t *testing.T) (*App, clusterPlace, store.Snapshot) {
 	if err := os.WriteFile(filepath.Join(place.Root, "pgdata", "marqueur-test"), []byte("origine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{ctx: ctx, dbAppDir: appDir, currentPlace: place}
+	app := &App{appCore: &appCore{ctx: ctx, dbAppDir: appDir, currentPlace: place}}
 	failStartup(t)
 	saved := selfcheckMode
 	selfcheckMode = true // no relay, pointers or schedules in the test

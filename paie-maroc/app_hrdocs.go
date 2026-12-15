@@ -162,7 +162,7 @@ func (app *App) saveBytes(title, name, filterName, pattern string, content func(
 	if len(data) == 0 {
 		return SavedFile{}, errors.New("document vide")
 	}
-	path, err := saveFileDialog(app.ctx, runtime.SaveDialogOptions{
+	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           title,
 		DefaultFilename: name,
 		Filters:         []runtime.FileFilter{{DisplayName: filterName, Pattern: pattern}},
