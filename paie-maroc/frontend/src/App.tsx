@@ -131,7 +131,6 @@ import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import { DatabaseNoticeBanner } from "./database-notice";
 import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
-import { SiteSyncToken } from "./site-sync-token";
 import { SiteIdentityPanel } from "./site-identity";
 import { CnssExportOptions } from "./cnss-export-options";
 import { LoginScreen } from "./login-screen";
@@ -2965,8 +2964,8 @@ export function SitesPage({
                 <strong>{s.name} {s.isLocal && <em>{t("app.local")}</em>}</strong>
                 <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || t("app.localUniquement")}</small>
                 <small>Synchro : {siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
-                {/* The Sites page is only in the admin menu; the backend re-checks admin + site scope. */}
-                {!s.isLocal && <SiteSyncToken site={s} isAdmin onChanged={reload} />}
+                {/* Legacy per-site WireGuard/LAN sync token retired: all sync now
+                    goes through the self-contained relay group keys (relay-sync). */}
               </span>
               {!s.isLocal && s.syncEndpoint && (
                 <button
