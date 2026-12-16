@@ -14,6 +14,7 @@ import {
   SaveDocumentTemplate,
   SaveTemplatePreviewPDF,
 } from "../../wailsjs/go/main/App";
+import { confirmDialog, promptDialog } from "../ui-dialogs";
 import {
   FONTS,
   MM,
@@ -483,10 +484,17 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
 
   // ---------- actions ----------
 
-  const confirmDiscard = () => !dirty || window.confirm("Des modifications ne sont pas enregistrées. Les abandonner ?");
+  const confirmDiscard = async () =>
+    !dirty ||
+    (await confirmDialog({
+      title: "Modifications non enregistrées",
+      message: "Des modifications ne sont pas enregistrées. Les abandonner ?",
+      confirmLabel: "Abandonner",
+      danger: true,
+    }));
 
-  function choose(id: string) {
-    if (id === current?.id || !confirmDiscard()) return;
+  async function choose(id: string) {
+    if (id === current?.id || !(await confirmDiscard())) return;
     const t = templates.find((x) => x.id === id);
     if (t) loadIntoEditor(t);
   }
@@ -497,9 +505,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     return id;
   }
 
-  function createTemplate() {
-    if (!confirmDiscard()) return;
-    const title = window.prompt("Titre du nouveau modèle (ex. Ordre de mission)");
+  async function createTemplate() {
+    if (!(await confirmDiscard())) return;
+    const title = await promptDialog({ title: "Nouveau modèle", message: "Titre du nouveau modèle (ex. Ordre de mission)" });
     if (!title?.trim()) return;
     const fresh = freshTemplate(uniqueId(title), title.trim().slice(0, 80));
     setTemplates((list) => [...list, fresh]);
@@ -507,10 +515,10 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     loadIntoEditor(fresh);
   }
 
-  function duplicateTemplate() {
+  async function duplicateTemplate() {
     const t = snapshot();
     if (!t) return;
-    const title = window.prompt("Titre de la copie", `Copie de ${t.title}`);
+    const title = await promptDialog({ title: "Dupliquer le modèle", message: "Titre de la copie", defaultValue: `Copie de ${t.title}` });
     if (!title?.trim()) return;
     const copy: DocTemplate = { ...t, id: uniqueId(title), title: title.trim().slice(0, 80), builtin: false, modified: false };
     setTemplates((list) => [...list, copy]);
@@ -518,9 +526,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     loadIntoEditor(copy);
   }
 
-  function renameTemplate() {
+  async function renameTemplate() {
     if (!current) return;
-    const title = window.prompt("Nouveau titre", current.title);
+    const title = await promptDialog({ title: "Renommer le modèle", message: "Nouveau titre", defaultValue: current.title });
     if (title?.trim() && title.trim() !== current.title) patchCurrent({ title: title.trim().slice(0, 80) });
   }
 
@@ -552,7 +560,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     const question = builtin
       ? `Rétablir le modèle par défaut « ${current.title} » ? Vos modifications seront remplacées (elles restent dans l'historique).`
       : `Supprimer définitivement le modèle « ${current.title} » ?`;
-    if (!window.confirm(question)) return;
+    if (!(await confirmDialog({ title: builtin ? "Rétablir le modèle" : "Supprimer le modèle", message: question, confirmLabel: builtin ? "Rétablir" : "Supprimer", danger: true }))) return;
     setBusy(true);
     try {
       localStorage.removeItem(draftKey(current.id));
@@ -605,8 +613,8 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  function restoreVersion(v: TemplateVersion) {
-    if (!confirmDiscard()) return;
+  async function restoreVersion(v: TemplateVersion) {
+    if (!(await confirmDiscard())) return;
     replaceContent(templateHtml(v), { title: v.title || current?.title || "", page: normalizePage(v.page) });
     setHistoryView(-1);
     setNotice({ kind: "info", text: "Version restaurée dans l'éditeur : enregistrez pour la conserver." });
@@ -675,7 +683,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     const e = editorRef.current;
     if (!e) return;
     if (!/\.docx$/i.test(file.name)) return setNotice({ kind: "error", text: "Choisissez un fichier Word .docx." });
-    if (!e.isEmpty && !window.confirm("Remplacer le contenu actuel par le document Word importé ?")) return;
+    if (!e.isEmpty && !(await confirmDialog({ message: "Remplacer le contenu actuel par le document Word importé ?", confirmLabel: "Remplacer", danger: true }))) return;
     setBusy(true);
     try {
       const result = await importDocx(file);

@@ -125,7 +125,9 @@ import { LivreExportActions } from "./livre-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
+import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { applySiteTheme, defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
+import { confirmDialog } from "./ui-dialogs";
 import { SiteChip, SiteColorPicker, firstSiteDefaults } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import { DatabaseNoticeBanner } from "./database-notice";
@@ -1355,7 +1357,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   async function removeFromPeriod(employee: Employee) {
     if (!activePeriod || !canEdit) return;
     const name = `${employee.firstName} ${employee.lastName}`.trim();
-    if (!confirm(t("roster.removeConfirm", { name, period: activePeriod }))) return;
+    if (!(await confirmDialog({ message: t("roster.removeConfirm", { name, period: activePeriod }), danger: true }))) return;
     try {
       if (isNative) {
         await RemoveEmployeeFromPeriod(activePeriod, employee.id);
@@ -1452,11 +1454,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
   async function removePeriod() {
-    if (
-      !period ||
-      !confirm(t("confirm.deletePeriod", { period: period.period }))
-    )
-      return;
+    if (!period) return;
+    if (!(await confirmDialog({ message: t("confirm.deletePeriod", { period: period.period }), danger: true }))) return;
     try {
       if (isNative) await DeletePeriod(period.period);
       setActivePeriod("");
@@ -1561,12 +1560,19 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <button className="account" onClick={onLogout} title={t("shell.logout")}>
+          <button className="account" onClick={() => goTo("settings")} title={t("nav.settings")}>
             <b>{initials(user.displayName)}</b>
             <span>
               <strong>{user.displayName}</strong>
               <small>{roleName(user.role)}</small>
             </span>
+          </button>
+          <button
+            className="account-logout"
+            onClick={onLogout}
+            title={t("shell.logout")}
+            aria-label={t("shell.logout")}
+          >
             <Icon name="logout" />
           </button>
         </div>
@@ -1889,33 +1895,45 @@ export function PayrollEmployeeTable({
   /** State of a row after « Contrôler » (default: not checked yet). */
   status?: (employeeId: string) => "unchecked" | "ok" | "issue" | "closed";
 }) {
+  const { sort, onSort } = useSort();
+  const sortedRows = useSortedRows(rows, sort, {
+    name: (r) => `${r.employee.firstName} ${r.employee.lastName}`,
+    days: (r) => r.employee.daysWorked,
+    gross: (r) => r.employee.grossCentimes,
+    retenues: (r) => r.employeeCnss + r.employeeAmo + r.incomeTax + r.employee.advanceCentimes,
+    net: (r) => r.netPay,
+    status: (r) => status?.(r.employee.id) ?? "unchecked",
+  });
   return (
     <VirtualTable
       scrollClassName="table-scroll tall"
       tableClassName="payroll-table"
       colSpan={7}
-      count={rows.length}
+      count={sortedRows.length}
       estimate={57}
       head={
         <thead>
           <tr>
-            <th>{t("app.collaborateur")}</th>
-            <th className="num col-optional">{t("app.col.days")}</th>
-            <th className="num">{t("app.col.gross")}</th>
-            <th className="num">
+            <SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("app.collaborateur")}</SortableTh>
+            <SortableTh sortKey="days" className="num col-optional" sort={sort} onSort={onSort}>{t("app.col.days")}</SortableTh>
+            <SortableTh sortKey="gross" className="num" sort={sort} onSort={onSort}>{t("app.col.gross")}</SortableTh>
+            <SortableTh
+              sortKey="retenues"
+              className="num"
+              sort={sort}
+              onSort={onSort}
+              after={<><LegalTip rule="cnss" /><LegalTip rule="amo" /><LegalTip rule="irScale" /></>}
+            >
               {t("app.retenues")}
-              <LegalTip rule="cnss" />
-              <LegalTip rule="amo" />
-              <LegalTip rule="irScale" />
-            </th>
-            <th className="num">{t("app.col.net")}</th>
-            <th>{t("app.etat")}</th>
+            </SortableTh>
+            <SortableTh sortKey="net" className="num" sort={sort} onSort={onSort}>{t("app.col.net")}</SortableTh>
+            <SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("app.etat")}</SortableTh>
             <th><span className="visually-hidden">{t("app.actions")}</span></th>
           </tr>
         </thead>
       }
       renderRow={(index, rowProps) => {
-        const row = rows[index];
+        const row = sortedRows[index];
         return (
           <tr key={row.employee.id} {...rowProps}>
             <td>
@@ -2018,7 +2036,7 @@ export function PayrollEmployeeTable({
         );
       }}
       after={
-        rows.length === 0 && (
+        sortedRows.length === 0 && (
           <div className="empty-table">{t("app.aucunSalarieDansCettePeriode")}</div>
         )
       }
@@ -3521,6 +3539,39 @@ function AttendancePage({
     });
   }, [page.items]);
 
+  // Click-to-sort for the attendance data tables (shared primitive).
+  const eventSort = useSort();
+  const sortedEvents = useSortedRows(page.items, eventSort.sort, {
+    salarie: (p) => p.employeeName || `ZK ${p.deviceUserId}`,
+    when: (p) => p.occurredAt,
+    sens: (p) => p.direction,
+    pointeuse: (p) => p.deviceName,
+  });
+  const dailySort = useSort();
+  const sortedDaily = useSortedRows(dailyRows, dailySort.sort, {
+    salarie: (r) => r.items[0].employeeName || r.items[0].employeeId,
+    date: (r) => r.items[0].occurredAt.slice(0, 10),
+    worked: (r) => r.minutes,
+    anomalies: (r) => r.anomalies,
+  });
+  const summarySort = useSort();
+  const sortedSummary = useSortedRows(periodSummary, summarySort.sort, {
+    salarie: (s) => s.employeeName || s.employeeId,
+    days: (s) => s.daysWorked,
+    worked: (s) => s.workedMinutes,
+    late: (s) => s.lateMinutes,
+    overtime: (s) => s.overtimeMinutes,
+    holiday: (s) => s.holidayMinutes,
+    anomalies: (s) => s.anomalyCount,
+  });
+  const leaveSort = useSort();
+  const sortedLeaves = useSortedRows(leaves, leaveSort.sort, {
+    salarie: (l) => l.employeeName,
+    type: (l) => l.leaveType,
+    period: (l) => l.startDate,
+    days: (l) => l.days,
+  });
+
   async function synchronize() {
     const targets = devices.filter((device) => device.enabled && device.protocol === "standalone");
     if (!targets.length) {
@@ -3998,11 +4049,11 @@ function AttendancePage({
               />
             ) : journalMode === "events" ? (
               <VirtualTable
-                count={page.items.length}
+                count={sortedEvents.length}
                 colSpan={7}
-                head={<thead><tr><th>{t("app.salarie2")}</th><th>{t("app.dateHeure")}</th><th>SENS</th><th>PREUVE</th><th>{t("app.pointeuse2")}</th><th>{t("app.etat")}</th><th><span className="visually-hidden">{t("app.actions")}</span></th></tr></thead>}
+                head={<thead><tr><SortableTh sortKey="salarie" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.salarie2")}</SortableTh><SortableTh sortKey="when" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.dateHeure")}</SortableTh><SortableTh sortKey="sens" sort={eventSort.sort} onSort={eventSort.onSort}>SENS</SortableTh><th>PREUVE</th><SortableTh sortKey="pointeuse" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.pointeuse2")}</SortableTh><th>{t("app.etat")}</th><th><span className="visually-hidden">{t("app.actions")}</span></th></tr></thead>}
                 renderRow={(index, rowProps) => {
-                  const punch = page.items[index];
+                  const punch = sortedEvents[index];
                   return (
                     <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
                       <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || t("app.nonRattache")}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
@@ -4018,11 +4069,11 @@ function AttendancePage({
               />
             ) : (
               <VirtualTable
-                count={dailyRows.length}
+                count={sortedDaily.length}
                 colSpan={6}
-                head={<thead><tr><th>{t("app.salarie2")}</th><th>DATE</th><th>{t("app.premiereEntree")}</th><th>{t("app.derniereSortie")}</th><th>{t("app.travailLu")}</th><th>{t("app.anomalies")}</th></tr></thead>}
+                head={<thead><tr><SortableTh sortKey="salarie" sort={dailySort.sort} onSort={dailySort.onSort}>{t("app.salarie2")}</SortableTh><SortableTh sortKey="date" sort={dailySort.sort} onSort={dailySort.onSort}>DATE</SortableTh><th>{t("app.premiereEntree")}</th><th>{t("app.derniereSortie")}</th><SortableTh sortKey="worked" sort={dailySort.sort} onSort={dailySort.onSort}>{t("app.travailLu")}</SortableTh><SortableTh sortKey="anomalies" sort={dailySort.sort} onSort={dailySort.onSort}>{t("app.anomalies")}</SortableTh></tr></thead>}
                 renderRow={(index, rowProps) => {
-                  const row = dailyRows[index];
+                  const row = sortedDaily[index];
                   return (
                     <tr key={`${row.items[0].employeeId}-${row.items[0].occurredAt.slice(0, 10)}`} {...rowProps}>
                       <td className="site-framed" style={row.items[0].employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(row.items[0].employeeId))) : undefined}><span><strong>{row.items[0].employeeName || `ID ZK ${row.items[0].deviceUserId}`}</strong><small>{row.items[0].employeeId || t("app.nonRattache")}</small></span></td>
@@ -4047,23 +4098,23 @@ function AttendancePage({
                 </div>
               </div>
               <VirtualTable
-                count={periodSummary.length}
+                count={sortedSummary.length}
                 colSpan={7}
                 head={
                   <thead>
                     <tr>
-                      <th>{t("app.salarie2")}</th>
-                      <th>{t("app.joursPointes")}</th>
-                      <th>{t("app.heuresTravaillees")}</th>
-                      <th>{t("app.retards")}</th>
-                      <th>{t("app.heuresSupp")}</th>
-                      <th>{t("app.feries")}</th>
-                      <th>{t("app.anomalies")}</th>
+                      <SortableTh sortKey="salarie" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.salarie2")}</SortableTh>
+                      <SortableTh sortKey="days" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.joursPointes")}</SortableTh>
+                      <SortableTh sortKey="worked" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.heuresTravaillees")}</SortableTh>
+                      <SortableTh sortKey="late" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.retards")}</SortableTh>
+                      <SortableTh sortKey="overtime" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.heuresSupp")}</SortableTh>
+                      <SortableTh sortKey="holiday" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.feries")}</SortableTh>
+                      <SortableTh sortKey="anomalies" sort={summarySort.sort} onSort={summarySort.onSort}>{t("app.anomalies")}</SortableTh>
                     </tr>
                   </thead>
                 }
                 renderRow={(index, rowProps) => {
-                  const s = periodSummary[index];
+                  const s = sortedSummary[index];
                   return (
                       <tr key={s.employeeId} {...rowProps}>
                         <td><strong>{s.employeeName || s.employeeId}</strong><small>{s.employeeId}</small></td>
@@ -4103,16 +4154,16 @@ function AttendancePage({
               <table>
                 <thead>
                   <tr>
-                    <th>{t("app.salarie2")}</th>
-                    <th>TYPE</th>
-                    <th>{t("app.periode")}</th>
-                    <th>{t("app.col.days")}</th>
+                    <SortableTh sortKey="salarie" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.salarie2")}</SortableTh>
+                    <SortableTh sortKey="type" sort={leaveSort.sort} onSort={leaveSort.onSort}>TYPE</SortableTh>
+                    <SortableTh sortKey="period" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.periode")}</SortableTh>
+                    <SortableTh sortKey="days" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.col.days")}</SortableTh>
                     <th>NOTE</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {leaves.map((l) => (
+                  {sortedLeaves.map((l) => (
                     <tr key={l.id}>
                       <td><strong>{l.employeeName}</strong><small>{l.employeeId}</small></td>
                       <td>

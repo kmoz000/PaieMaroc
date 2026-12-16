@@ -359,11 +359,12 @@ button:disabled {
 .button.primary {
   color: var(--on-accent);
   background: var(--brand-blue);
-  box-shadow: var(--shadow-primary);
+  /* Soft, layered shadow (Stripe-like) instead of one heavy coloured drop. */
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(2, 82, 42, 0.14);
 }
-.button.primary:hover {
+.button.primary:hover:not(:disabled) {
   background: var(--brand-blue-dark);
-  transform: translateY(-1px);
+  box-shadow: 0 2px 5px rgba(2, 82, 42, 0.2);
 }
 .button:focus-visible {
   outline: 2px solid var(--gray-0);
@@ -386,6 +387,27 @@ button:disabled {
 }
 .button.danger:hover {
   border-color: var(--danger-fg);
+}
+/* Stripe-like: a faint resting shadow on light buttons, and a tactile press
+   (the button tucks down a hair on click) instead of a floaty hover lift. */
+.button.secondary,
+.button:where(:not(.primary, .secondary, .danger)) {
+  box-shadow: var(--shadow-xs);
+}
+.button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.button.primary:active:not(:disabled) {
+  box-shadow: 0 1px 1px rgba(2, 82, 42, 0.14);
+}
+.button.secondary:active:not(:disabled),
+.button:where(:not(.primary, .secondary, .danger)):active:not(:disabled) {
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .button:active:not(:disabled) {
+    transform: none;
+  }
 }
 .button.wide {
   width: 100%;
@@ -1867,6 +1889,35 @@ td {
   border-top: 1px solid var(--surface-sunken);
   color: var(--text-body);
   white-space: nowrap;
+}
+/* Click-to-sort header (sortable-table.tsx): the label becomes a button that
+   inherits the th typography, with a small ▲/▼ for the active column. */
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.th-sort:hover {
+  color: var(--text-secondary);
+}
+th[aria-sort="ascending"] .th-sort,
+th[aria-sort="descending"] .th-sort {
+  color: var(--text-secondary);
+}
+.th-sort-ind {
+  font-size: 0.85em;
+}
+th.num .th-sort {
+  flex-direction: row-reverse;
 }
 tbody tr:hover {
   background: var(--surface-hover);

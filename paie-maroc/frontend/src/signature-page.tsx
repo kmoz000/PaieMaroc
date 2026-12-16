@@ -26,6 +26,7 @@ import {
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
+import { confirmDialog } from "./ui-dialogs";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 
@@ -228,7 +229,7 @@ export default function SignaturePage({
     if (!templateChoice || !isNative) return;
     const template = templates.find((item) => item.id === templateChoice);
     if (!template) return;
-    if (!confirm(t("sig.supprimerLeModele", { name: template.name }))) return;
+    if (!(await confirmDialog({ message: t("sig.supprimerLeModele", { name: template.name }), danger: true }))) return;
     try {
       const api = await backend();
       await api.DeleteSignatureTemplate(templateChoice);

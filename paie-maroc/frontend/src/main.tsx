@@ -7,6 +7,7 @@ import {initTheme} from './theme'
 import {initLocale} from './i18n'
 import {installDialogManager} from './dialog-manager'
 import {ErrorBoundary} from './error-boundary'
+import {DialogHost} from './ui-dialogs'
 import {installErrorReporting} from './telemetry'
 
 // Before the first render, so the first paint already has the right theme.
@@ -30,6 +31,7 @@ root.render(
     <React.StrictMode>
         <ErrorBoundary>
             <App/>
+            <DialogHost/>
         </ErrorBoundary>
     </React.StrictMode>
 )

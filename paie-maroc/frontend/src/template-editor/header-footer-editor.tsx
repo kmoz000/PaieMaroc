@@ -11,6 +11,7 @@ import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { GetLetterheadDesigner, NormalizeLetterheadImage, PreviewLetterheadPDF, SaveLetterhead } from "../../wailsjs/go/main/App";
+import { confirmDialog } from "../ui-dialogs";
 import { TemplateField, WordTextStyle, type FieldContext } from "./extensions";
 import { AlignIcon, Btn, FONT_SIZES, Group, I, Popover, Swatches } from "./ribbon";
 import { FONTS, MM, toStorageHtml } from "./helpers";
@@ -634,8 +635,8 @@ export default function HeaderFooterEditor({
       setBusy(false);
     }
   }
-  const requestClose = () => {
-    if (dirty && !window.confirm("Fermer sans enregistrer les modifications de l’en-tête et du pied de page ?")) return;
+  const requestClose = async () => {
+    if (dirty && !(await confirmDialog({ message: "Fermer sans enregistrer les modifications de l’en-tête et du pied de page ?", confirmLabel: "Fermer sans enregistrer", danger: true }))) return;
     close();
   };
 
@@ -796,9 +797,9 @@ export default function HeaderFooterEditor({
               type="button"
               className="wd-mini"
               disabled={!defaults}
-              onClick={() => {
+              onClick={async () => {
                 if (!defaults) return;
-                if (frames.header.items.length + frames.footer.items.length > 0 && !window.confirm("Remplacer la mise en page par l’en-tête classique (logo, raison sociale, coordonnées, mentions légales) ?")) return;
+                if (frames.header.items.length + frames.footer.items.length > 0 && !(await confirmDialog({ message: "Remplacer la mise en page par l’en-tête classique (logo, raison sociale, coordonnées, mentions légales) ?", confirmLabel: "Remplacer", danger: true }))) return;
                 update(() => ({ ...defaults, enabled: frames.enabled, firstPageDifferent: frames.firstPageDifferent }));
                 setSelection(null);
               }}

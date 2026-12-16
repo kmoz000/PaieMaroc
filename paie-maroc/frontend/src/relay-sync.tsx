@@ -28,6 +28,7 @@ import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
 import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
 import { t, type MessageKey } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
+import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
 
 export type RelayStatusInfo = {
@@ -427,6 +428,12 @@ export function RelayBackupSectionView({
 }) {
   const [confirm, setConfirm] = useState<{ action: "restore" | "delete"; backup: RelayBackup } | null>(null);
   const manage = canManageBackups(status);
+  const { sort, onSort } = useSort();
+  const sortedBackups = useSortedRows(list?.backups ?? [], sort, {
+    name: (b) => b.name,
+    date: (b) => b.createdAt,
+    size: (b) => b.size,
+  });
   if (!status.backupEnabled) {
     return (
       <section className="panel settings-section" aria-labelledby="relay-backup-title">
@@ -479,10 +486,10 @@ export function RelayBackupSectionView({
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("relay.sauvegarde")}</th><th>{t("app.date")}</th><th>{t("relay.taille")}</th><th /></tr>
+            <tr><SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("relay.sauvegarde")}</SortableTh><SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh><SortableTh sortKey="size" sort={sort} onSort={onSort}>{t("relay.taille")}</SortableTh><th /></tr>
           </thead>
           <tbody>
-            {(list?.backups ?? []).map((backup) => (
+            {sortedBackups.map((backup) => (
               <tr key={backup.name}>
                 <td><code>{backup.name}</code>{backup.automatic && " (automatique)"}</td>
                 <td>{formatTime(backup.createdAt)}</td>
@@ -1132,6 +1139,15 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
   };
   const [upgrade, setUpgrade] = useState<{ member: RelayMember; picked: string[]; other: string; confirming: boolean } | null>(null);
   const showKind = members.some((member) => member.kind);
+  const { sort, onSort } = useSort();
+  const sortedMembers = useSortedRows(members, sort, {
+    poste: (m) => m.label,
+    kind: (m) => m.kind,
+    role: (m) => m.role,
+    sites: (m) => sitesLabel(m.sites),
+    status: (m) => m.status,
+    seen: (m) => m.lastSeenAt,
+  });
   const current = upgrade ? parseSites(upgrade.member.sites) : [];
   const added = upgrade ? branchIds([...upgrade.picked, ...parseSites(upgrade.other)]).filter((id) => !current.includes(id)) : [];
   const fullList = siteSetKey([...current, ...added]).split(",");
@@ -1146,10 +1162,10 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("relay.poste")}</th>{showKind && <th>{t("relay.v2.colKind")}</th>}<th>{t("app.role")}</th><th>{t("relay.sites")}</th><th>{t("app.etat2")}</th><th>{t("relay.vu")}</th><th /></tr>
+            <tr><SortableTh sortKey="poste" sort={sort} onSort={onSort}>{t("relay.poste")}</SortableTh>{showKind && <SortableTh sortKey="kind" sort={sort} onSort={onSort}>{t("relay.v2.colKind")}</SortableTh>}<SortableTh sortKey="role" sort={sort} onSort={onSort}>{t("app.role")}</SortableTh><SortableTh sortKey="sites" sort={sort} onSort={onSort}>{t("relay.sites")}</SortableTh><SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("app.etat2")}</SortableTh><SortableTh sortKey="seen" sort={sort} onSort={onSort}>{t("relay.vu")}</SortableTh><th /></tr>
           </thead>
           <tbody>
-            {members.map((member) => (
+            {sortedMembers.map((member) => (
               <tr key={member.kid}>
                 <td>
                   {member.label || "—"}{member.isSelf && " (ce poste)"}

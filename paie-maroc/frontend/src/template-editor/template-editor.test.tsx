@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../wailsjs/go/main/App", () => api);
 
 import TemplateWorkspace from "./editor";
+import { DialogHost } from "../ui-dialogs";
 
 const page = { marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0, landscape: false, hideHeader: false, hideFooter: false, fontFamily: "Helvetica", fontSize: 11, lineHeight: 1.35 };
 const placeholders = [
@@ -62,7 +63,7 @@ afterEach(() => {
 });
 
 async function ready() {
-  render(<TemplateWorkspace isAdmin />);
+  render(<><TemplateWorkspace isAdmin /><DialogHost /></>);
   await screen.findByRole("button", { name: /Ordre de mission/ });
   await waitFor(() => expect(document.querySelector(".wd-doc")?.textContent).toContain("Bonjour"));
 }
@@ -101,18 +102,18 @@ describe("TemplateWorkspace", () => {
   });
 
   it("resets a modified built-in after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Rétablir le modèle par défaut" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rétablir" }));
     await waitFor(() => expect(api.DeleteDocumentTemplate).toHaveBeenCalledWith("attestation_travail"));
-    expect(confirm).toHaveBeenCalled();
     expect(api.ListDocumentTemplates).toHaveBeenCalledTimes(2);
   });
 
   it("does not reset when the confirmation is refused", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Rétablir le modèle par défaut" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.DeleteDocumentTemplate).not.toHaveBeenCalled();
   });
 

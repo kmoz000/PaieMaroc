@@ -9,6 +9,7 @@ import {
   SetMCPServer,
 } from "../wailsjs/go/main/App";
 import { t, type MessageKey } from "./i18n";
+import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
 import { MCP_CLIENTS, currentPlatform, mcpSnippet, type McpClient } from "./mcp-snippets";
 import "./mcp-settings.css";
@@ -86,6 +87,12 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
   const [client, setClient] = useState<McpClient>("claude-code");
   const [confirmRevoke, setConfirmRevoke] = useState<Key | null>(null);
   const [copied, setCopied] = useState("");
+  const { sort, onSort } = useSort();
+  const sortedKeys = useSortedRows(keys, sort, {
+    name: (k) => k.name,
+    lastUsed: (k) => k.lastUsedAt,
+    expiry: (k) => k.expiresAt,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -345,16 +352,16 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
             <table className="mcp-table">
               <thead>
                 <tr>
-                  <th>{t("mcp.keyName")}</th>
+                  <SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("mcp.keyName")}</SortableTh>
                   <th>{t("mcp.scopes")}</th>
                   <th>{t("mcp.sites")}</th>
-                  <th>{t("mcp.lastUsed")}</th>
-                  <th>{t("mcp.expiry")}</th>
+                  <SortableTh sortKey="lastUsed" sort={sort} onSort={onSort}>{t("mcp.lastUsed")}</SortableTh>
+                  <SortableTh sortKey="expiry" sort={sort} onSort={onSort}>{t("mcp.expiry")}</SortableTh>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {keys.map((key) => {
+                {sortedKeys.map((key) => {
                   const state = keyState(key);
                   return (
                     <tr key={key.id} className={state}>

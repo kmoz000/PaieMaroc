@@ -7,6 +7,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { exitMonth, type Employee } from "./employee-validation";
 import { VirtualTable } from "./virtual-rows";
+import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { siteColorOf, siteStyle } from "./site-colors";
 import { t } from "./i18n";
 import { Select } from "./ds-select";
@@ -288,8 +289,16 @@ export function EmployeesDirectory({
   onOpen?: (employee: Employee) => void;
 }) {
   const [query, setQuery] = useState("");
-  const rows = useMemo(() => rosterCandidates(employees, new Set(), { query, siteId: "ALL", department: "" }), [employees, query]);
+  const filtered = useMemo(() => rosterCandidates(employees, new Set(), { query, siteId: "ALL", department: "" }), [employees, query]);
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name || id;
+  const { sort, onSort } = useSort();
+  const rows = useSortedRows(filtered, sort, {
+    name: (e) => `${e.firstName} ${e.lastName}`,
+    site: (e) => siteName(siteOf(e)),
+    job: (e) => [e.jobTitle, e.department].filter(Boolean).join(" · "),
+    hire: (e) => e.hireDate,
+    payroll: (e) => (rosterIds.has(e.id) ? 0 : 1),
+  });
   return (
     <section className="panel table-panel" data-tour="payroll-table">
       <div className="panel-head">
@@ -327,11 +336,11 @@ export function EmployeesDirectory({
         head={
           <thead>
             <tr>
-              <th>{t("app.collaborateur")}</th>
-              <th>{t("pr.col.site")}</th>
-              <th>{t("pr.posteDepartement")}</th>
-              <th>{t("pr.embauche")}</th>
-              <th>{period ? t("pr.col.payroll", { period }) : t("app.paie").toUpperCase()}</th>
+              <SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("app.collaborateur")}</SortableTh>
+              <SortableTh sortKey="site" sort={sort} onSort={onSort}>{t("pr.col.site")}</SortableTh>
+              <SortableTh sortKey="job" sort={sort} onSort={onSort}>{t("pr.posteDepartement")}</SortableTh>
+              <SortableTh sortKey="hire" sort={sort} onSort={onSort}>{t("pr.embauche")}</SortableTh>
+              <SortableTh sortKey="payroll" sort={sort} onSort={onSort}>{period ? t("pr.col.payroll", { period }) : t("app.paie").toUpperCase()}</SortableTh>
               <th><span className="visually-hidden">{t("app.actions")}</span></th>
             </tr>
           </thead>

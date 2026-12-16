@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { GetSnapshotStatus, RestoreSnapshot, SetSnapshotLimit, TakeSnapshotNow } from "../wailsjs/go/main/App";
 import "./snapshots-panel.css";
 import { t } from "./i18n";
+import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 
 // Paramètres › Sauvegardes › Snapshots automatiques: one verified snapshot a
 // day (15 kept) and one before every risky operation, in the user's data
@@ -73,6 +74,12 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
   const [message, setMessage] = useState("");
   const [confirm, setConfirm] = useState<SnapshotItem | null>(null);
   const [limitGB, setLimitGB] = useState("");
+  const { sort, onSort } = useSort();
+  const sortedSnapshots = useSortedRows(status?.snapshots ?? [], sort, {
+    date: (s) => s.createdAt,
+    reason: (s) => s.reason || s.name,
+    size: (s) => s.size,
+  });
 
   const load = useCallback(async () => {
     if (!isNative() || !isAdmin) return;
@@ -200,15 +207,15 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
         <table className="snapshots-table">
           <thead>
             <tr>
-              <th>{t("app.date")}</th>
-              <th>{t("snap.motif")}</th>
+              <SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh>
+              <SortableTh sortKey="reason" sort={sort} onSort={onSort}>{t("snap.motif")}</SortableTh>
               <th>{t("snap.contenu")}</th>
-              <th>{t("relay.taille")}</th>
+              <SortableTh sortKey="size" sort={sort} onSort={onSort}>{t("relay.taille")}</SortableTh>
               <th aria-label={t("snap.action")} />
             </tr>
           </thead>
           <tbody>
-            {status.snapshots.map((item) => (
+            {sortedSnapshots.map((item) => (
               <tr key={item.name} className={item.problem ? "invalid" : ""}>
                 <td>{formatWhen(item.createdAt)}</td>
                 <td>{item.reason || item.name}</td>
