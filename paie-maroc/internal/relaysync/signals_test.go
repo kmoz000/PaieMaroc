@@ -60,9 +60,16 @@ func TestSignalsRoundTripTamperDedupeAndUnknownAuthor(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(sink.list()) == 2 })
-	first := sink.list()[0]
-	if first.From != owner.engine.identity.Kid() || first.FromLabel != "Siège" || string(first.Payload) != `{"n":1}` {
-		t.Fatalf("signal reçu: %+v", first)
+	// Delivery order between the addressed and the broadcast signal is not
+	// guaranteed (async push/poll); find the addressed one (n:1) by content.
+	var addressed *ReceivedSignal
+	for i := range sink.list() {
+		if signal := sink.list()[i]; string(signal.Payload) == `{"n":1}` {
+			addressed = &signal
+		}
+	}
+	if addressed == nil || addressed.From != owner.engine.identity.Kid() || addressed.FromLabel != "Siège" {
+		t.Fatalf("signal addressé n:1 absent ou incorrect: %+v", sink.list())
 	}
 
 	// Pushed twice: handled once.
