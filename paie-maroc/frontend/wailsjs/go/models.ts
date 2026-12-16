@@ -923,7 +923,39 @@ export namespace hrdocs {
 }
 
 export namespace main {
-	
+
+	export class EmployeeSaveResult {
+	    employee: payroll.Employee;
+	    warnings: payroll.ValidationIssue[];
+
+	    static createFrom(source: any = {}) {
+	        return new EmployeeSaveResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employee = this.convertValues(source["employee"], payroll.Employee);
+	        this.warnings = this.convertValues(source["warnings"], payroll.ValidationIssue);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class AttendanceExportInput {
 	    filter: attendance.PunchFilter;
 	    columns: string[];
@@ -2950,16 +2982,18 @@ export namespace payroll {
 	    employeeId: string;
 	    field: string;
 	    message: string;
-	
+	    severity: string;
+
 	    static createFrom(source: any = {}) {
 	        return new ValidationIssue(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.employeeId = source["employeeId"];
 	        this.field = source["field"];
 	        this.message = source["message"];
+	        this.severity = source["severity"];
 	    }
 	}
 
@@ -3792,17 +3826,19 @@ export namespace store {
 	    imported: number;
 	    rejected: number;
 	    errors: string[];
+	    warnings: string[];
 	    durationMs: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ImportStats(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.imported = source["imported"];
 	        this.rejected = source["rejected"];
 	        this.errors = source["errors"];
+	        this.warnings = source["warnings"];
 	        this.durationMs = source["durationMs"];
 	    }
 	}

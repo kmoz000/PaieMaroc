@@ -118,4 +118,23 @@ describe("validateEmployee uses the Moroccan formats", () => {
     expect(fields({ hireDate: "2024-05-01", exitDate: "2025-01-31", exitReason: "fin_cdd" })).toEqual([]);
     expect(fields({ exitReason: "retraite" })).toEqual(["exitDate"]);
   });
+  it("classifies issues: calculation errors block, plausibility issues only warn", () => {
+    const severity = (employee: Partial<Employee>, field: string) =>
+      validateEmployee({ ...base, ...employee }).find((issue) => issue.field === field)?.severity;
+    // Calculation-time checks (mirror of payroll.Validate) stay blocking.
+    expect(severity({ cnss: "1234" }, "cnss")).toBe("error");
+    expect(severity({ grossCentimes: 0 }, "grossCentimes")).toBe("error");
+    expect(severity({ firstName: "" }, "firstName")).toBe("error");
+    // Odd-but-reasonable data only warns and never blocks the save.
+    expect(severity({ rib: "011780000012345678901297" }, "rib")).toBe("warning");
+    expect(severity({ phone: "0412345678" }, "phone")).toBe("warning");
+    expect(severity({ daysWorked: 28 }, "daysWorked")).toBe("warning");
+    expect(severity({ grossCentimes: 300_000 }, "grossCentimes")).toBe("warning");
+    // Below SMIG / more than 26 days / missing CNSS never block.
+    const blocked = (employee: Partial<Employee>) =>
+      validateEmployee({ ...base, ...employee }).some((issue) => issue.severity === "error");
+    expect(blocked({ grossCentimes: 300_000 })).toBe(false);
+    expect(blocked({ daysWorked: 28 })).toBe(false);
+    expect(blocked({ cnss: "" })).toBe(false);
+  });
 });

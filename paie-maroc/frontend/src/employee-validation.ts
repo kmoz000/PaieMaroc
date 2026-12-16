@@ -103,9 +103,18 @@ export type PayItem = {
 export const isItemized = (employee: Employee) =>
   (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0;
 
+/**
+ * Severity mirrors payroll.ValidationIssue: "error" blocks the save (the
+ * calculation-time checks a record must pass to be computed), "warning" is
+ * surfaced but never blocks (the "warn, never block" model for data that does
+ * not fit the salaried-CDI assumptions).
+ */
+export type Severity = "warning" | "error";
+
 export type EmployeeIssue = {
   field: keyof Employee;
   message: string;
+  severity: Severity;
 };
 
 export const employeePatterns = {
@@ -126,8 +135,10 @@ export function validCnssKey(cnss: string): boolean {
 
 export function validateEmployee(employee: Employee): EmployeeIssue[] {
   const issues: EmployeeIssue[] = [];
-  const add = (field: keyof Employee, message: string) =>
-    issues.push({ field, message });
+  // Default "error": the calculation-time checks (mirror of payroll.Validate)
+  // stay blocking. Save-time plausibility checks pass "warning" explicitly.
+  const add = (field: keyof Employee, message: string, severity: Severity = "error") =>
+    issues.push({ field, message, severity });
   const digits = (value: string) => value.replace(/[^0-9]/g, "");
 
   if (!new RegExp(`^${employeePatterns.id}$`).test(employee.id.trim()))
@@ -144,26 +155,26 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   if (!new RegExp(`^${employeePatterns.cin}$`).test(cinValue) && (cinValue !== "" || isMoroccan(employee)))
     add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.");
   if (!isMoroccan(employee) && cinValue === "") {
-    if (!foreignDocument(employee)) add("idDocType", "Salarié étranger sans CIN : choisissez le passeport ou la carte de séjour.");
-    else if (!(employee.idDocNumber ?? "").trim()) add("idDocNumber", "Saisissez le numéro de la pièce d'identité.");
+    if (!foreignDocument(employee)) add("idDocType", "Salarié étranger sans CIN : choisissez le passeport ou la carte de séjour.", "warning");
+    else if (!(employee.idDocNumber ?? "").trim()) add("idDocNumber", "Saisissez le numéro de la pièce d'identité.", "warning");
   }
   if (foreignDocument(employee)) {
     const error = (employee.idDocType === "residence" ? checkResidenceCard : checkPassport)(employee.idDocNumber ?? "").error;
-    if (error) add("idDocNumber", error);
+    if (error) add("idDocNumber", error, "warning");
   }
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   if ((employee.idDocExpiry ?? "").trim() && !iso.test((employee.idDocExpiry ?? "").trim()))
-    add("idDocExpiry", "La date d'expiration doit être au format AAAA-MM-JJ.");
+    add("idDocExpiry", "La date d'expiration doit être au format AAAA-MM-JJ.", "warning");
   const exit = (employee.exitDate ?? "").trim();
   if (exit) {
-    if (!iso.test(exit)) add("exitDate", "La date de sortie doit être au format AAAA-MM-JJ.");
+    if (!iso.test(exit)) add("exitDate", "La date de sortie doit être au format AAAA-MM-JJ.", "warning");
     else if (employee.hireDate && iso.test(employee.hireDate.trim()) && exit < employee.hireDate.trim())
-      add("exitDate", "La date de sortie doit être postérieure ou égale à la date d'embauche.");
-    if (!(employee.exitReason ?? "").trim()) add("exitReason", "Indiquez le motif de sortie.");
-  } else if ((employee.exitReason ?? "").trim()) add("exitDate", "Indiquez la date de sortie.");
+      add("exitDate", "La date de sortie doit être postérieure ou égale à la date d'embauche.", "warning");
+    if (!(employee.exitReason ?? "").trim()) add("exitReason", "Indiquez le motif de sortie.", "warning");
+  } else if ((employee.exitReason ?? "").trim()) add("exitDate", "Indiquez la date de sortie.", "warning");
   for (const field of ["city", "nationality", "category", "costCenter"] as const) {
     const error = checkText(employee[field] ?? "", maLimits.name).error;
-    if (error) add(field, error);
+    if (error) add(field, error, "warning");
   }
   const cnss = checkCNSSNumber(employee.cnss);
   if (cnss.error) add("cnss", cnss.error);
@@ -171,12 +182,15 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   const rib = checkRIB(employee.rib);
   if (digits(employee.rib).length > 0 && digits(employee.rib).length !== 24)
     add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.");
-  else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error);
+  // A wrong key is advisory (the transfer would be rejected): warn, never block.
+  else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error, "warning");
   if (employee.daysWorked < 0 || employee.daysWorked > 30)
     add(
       "daysWorked",
       "Les jours travaillés doivent être compris entre 0 et 30.",
     );
+  else if (employee.daysWorked > ENGINE_RULES.workTime.standardMonthlyDays)
+    add("daysWorked", "Plus de 26 jours travaillés : à vérifier.", "warning");
   if (employee.dependants < 0 || employee.dependants > 20)
     add(
       "dependants",
@@ -188,6 +202,14 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
       employee.grossCentimes <= 0)
   )
     add("grossCentimes", "Le salaire brut doit être supérieur à zéro.");
+  else if (
+    !isItemized(employee) &&
+    employee.grossCentimes > 0 &&
+    employee.daysWorked >= ENGINE_RULES.workTime.standardMonthlyDays &&
+    employee.grossCentimes < ENGINE_RULES.minimumWage.smigMonthlyCentimes
+  )
+    // A roughly full month paid under the monthly SMIG: surfaced, never blocked.
+    add("grossCentimes", "Salaire mensuel inférieur au SMIG : à vérifier.", "warning");
   for (const item of employee.items ?? []) {
     if (!item.label.trim() || !(item.amountCentimes > 0)) {
       add("items", "Chaque rubrique doit avoir un libellé et un montant positif.");
@@ -221,15 +243,17 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   ];
   for (const [field, value, check] of optional) {
     const error = check(value ?? "").error;
-    if (error) add(field, error);
+    if (error) add(field, error, "warning");
   }
+  // Control characters / over-length in names are sanitized server-side, so they
+  // only warn here (the save repairs them rather than refusing).
   for (const field of ["firstName", "lastName", "jobTitle"] as const) {
     const error = checkText(employee[field] ?? "", maLimits.name).error;
-    if (error && !issues.some((issue) => issue.field === field)) add(field, error);
+    if (error && !issues.some((issue) => issue.field === field)) add(field, error, "warning");
   }
   const children = employee.childrenCount ?? 0;
   if (!Number.isInteger(children) || children < 0 || children > 20)
-    add("childrenCount", "Le nombre d’enfants doit être compris entre 0 et 20.");
+    add("childrenCount", "Le nombre d’enfants doit être compris entre 0 et 20.", "warning");
   if (
     employee.birthDate &&
     /^\d{4}-\d{2}-\d{2}$/.test(employee.birthDate.trim()) &&
@@ -237,7 +261,7 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     /^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate.trim()) &&
     seniorityYears(employee.birthDate.trim(), employee.hireDate.trim()) < maLimits.minWorkingAge
   )
-    add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).");
+    add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).", "warning");
   return issues;
 }
 

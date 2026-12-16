@@ -135,11 +135,98 @@ type BatchResult struct {
 	RulesVersion         string   `json:"rulesVersion"`
 }
 
-// ValidationIssue points to a field that must be corrected before export.
+// Severity classifies a ValidationIssue for the "warn, never block" save model.
+// Warning is the default: odd-but-reasonable data (missing CNSS/RIB, a below-SMIG
+// salary, more than 26 days, an odd phone…) is saved and merely surfaced. Error
+// is reserved for data that cannot be stored or calculated (the calculation-time
+// checks of Validate, kept blocking so a record that cannot be computed is never
+// created).
+const (
+	SeverityWarning = "warning"
+	SeverityError   = "error"
+)
+
+// ValidationIssue points to a field to check. Severity decides whether a save is
+// blocked (Error) or allowed with a surfaced notice (Warning).
 type ValidationIssue struct {
 	EmployeeID string `json:"employeeId"`
 	Field      string `json:"field"`
 	Message    string `json:"message"`
+	Severity   string `json:"severity"`
+}
+
+// BlockingIssues returns the subset of issues that must stop a save (Error).
+func BlockingIssues(issues []ValidationIssue) []ValidationIssue {
+	blocking := []ValidationIssue{}
+	for _, issue := range issues {
+		if issue.Severity == SeverityError {
+			blocking = append(blocking, issue)
+		}
+	}
+	return blocking
+}
+
+// sanitizeField removes control characters and truncates value to max runes.
+// It never trims surrounding spaces (the stored value keeps the user's layout);
+// stripping control characters and capping the length is enough to make
+// mavalid.Text accept it, so the save proceeds with a Warning instead of an
+// Error.
+func sanitizeField(value string, max int) (clean string, removedControl, truncated bool) {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+	removedControl = cleaned != value
+	if utf8.RuneCountInString(cleaned) > max {
+		cleaned = string([]rune(cleaned)[:max])
+		truncated = true
+	}
+	return cleaned, removedControl, truncated
+}
+
+// Sanitize cleans the free-text fields that otherwise feed a hard error
+// (control characters, over-length) and returns the cleaned employee together
+// with a Warning for every field it had to repair. The cleaned record is what
+// callers must persist.
+func Sanitize(employee Employee) (Employee, []ValidationIssue) {
+	warnings := []ValidationIssue{}
+	fields := []struct {
+		name string
+		ptr  *string
+		max  int
+	}{
+		{"firstName", &employee.FirstName, mavalid.NameMaxLength},
+		{"lastName", &employee.LastName, mavalid.NameMaxLength},
+		{"jobTitle", &employee.JobTitle, mavalid.NameMaxLength},
+		{"address", &employee.Address, mavalid.AddressMaxLength},
+		{"department", &employee.Department, mavalid.NameMaxLength},
+		{"bankName", &employee.BankName, mavalid.NameMaxLength},
+		{"city", &employee.City, mavalid.NameMaxLength},
+		{"category", &employee.Category, mavalid.NameMaxLength},
+		{"costCenter", &employee.CostCenter, mavalid.NameMaxLength},
+		{"nationality", &employee.Nationality, mavalid.NameMaxLength},
+		// Identifier fields are no longer rejected on a bad format (warn, never
+		// block), so control characters must still be stripped here or a NUL
+		// would corrupt the database row on insert.
+		{"phone", &employee.Phone, mavalid.AddressMaxLength},
+		{"email", &employee.Email, mavalid.AddressMaxLength},
+		{"cimrNumber", &employee.CIMRNumber, mavalid.AddressMaxLength},
+		{"mutuelleNumber", &employee.MutuelleNumber, mavalid.AddressMaxLength},
+		{"idDocNumber", &employee.IDDocNumber, mavalid.AddressMaxLength},
+	}
+	for _, field := range fields {
+		clean, removed, truncated := sanitizeField(*field.ptr, field.max)
+		*field.ptr = clean
+		if removed {
+			warnings = append(warnings, ValidationIssue{EmployeeID: employee.ID, Field: field.name, Message: "Caractères de contrôle retirés.", Severity: SeverityWarning})
+		}
+		if truncated {
+			warnings = append(warnings, ValidationIssue{EmployeeID: employee.ID, Field: field.name, Message: fmt.Sprintf("Texte tronqué à %d caractères.", field.max), Severity: SeverityWarning})
+		}
+	}
+	return employee, warnings
 }
 
 // Validate checks boundary data before it enters payroll or export logic.
@@ -234,8 +321,28 @@ func Validate(employee Employee) []ValidationIssue {
 // is set).
 func ValidateForSave(employee Employee) []ValidationIssue {
 	issues := Validate(employee)
+	// The calculation-time checks of Validate stay blocking: a record that fails
+	// them cannot be computed (Calculate rejects the same issues), so saving one
+	// would only move the block to payroll time.
+	for i := range issues {
+		issues[i].Severity = SeverityError
+	}
+	// Every plausibility check below is advisory: it is surfaced but never blocks
+	// a save (the "warn, never block" model for the tourism businesses whose data
+	// does not fit the salaried-CDI assumptions).
 	add := func(field, message string) {
-		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message})
+		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message, Severity: SeverityWarning})
+	}
+	// A roughly full month (26+ days) paid under the monthly SMIG is worth a look
+	// but legitimate (apprenticeship, partial start); it must save.
+	if !employee.Itemized() && employee.GrossCentimes > 0 && employee.DaysWorked >= 26 &&
+		employee.GrossCentimes < SMIGHourlyCentimes*StandardMonthlyHours {
+		add("grossCentimes", "Salaire mensuel inférieur au SMIG : à vérifier.")
+	}
+	// The CNSS e-BDS counts 26 days for a full month; more is plausible (extra
+	// days, a correction) but worth confirming.
+	if employee.DaysWorked > 26 && employee.DaysWorked <= MaxDaysWorked {
+		add("daysWorked", "Plus de 26 jours travaillés : à vérifier.")
 	}
 	for field, value := range map[string]string{
 		"firstName": employee.FirstName, "lastName": employee.LastName, "jobTitle": employee.JobTitle,

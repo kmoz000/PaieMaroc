@@ -747,6 +747,25 @@ button:disabled {
   background: var(--danger-bg);
   font-size: var(--fs-sm);
 }
+/* Non-blocking warnings: amber, distinct from the red blocking errors. */
+.form-warning {
+  padding: 10px 11px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-md);
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+  font-size: var(--fs-sm);
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.form-warning ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .secure-note {
   padding: 11px;
   border-radius: var(--radius-md);
@@ -2148,6 +2167,7 @@ td span small {
 .employee-dialog > .dialog-head,
 .employee-dialog > .secure-note,
 .employee-dialog > .dialog-error,
+.employee-dialog > .dialog-warning,
 .employee-dialog > .dialog-actions {
   flex: none;
 }

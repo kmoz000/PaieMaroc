@@ -26,7 +26,7 @@ func TestSnapshotsBeforeRiskyOperationsAndRestore(t *testing.T) {
 	}
 	employee := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000}
-	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 		t.Fatal(err)
 	}
 	app.startSnapshots(ctx, app.store, dir)

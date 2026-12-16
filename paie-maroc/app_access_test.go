@@ -23,7 +23,7 @@ func TestModulePermissionsAreEnforcedServerSide(t *testing.T) {
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000,
 	}
-	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 		t.Fatal(err)
 	}
 	for _, input := range []auth.CreateInput{
@@ -123,7 +123,7 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 	rabat.ID, rabat.SiteID = "EMP-0002", "RABAT"
 	rabat.CIN, rabat.CNSS, rabat.RIB = "BK654321", "213456785", "011780000099998888777797"
 	for _, employee := range []payroll.Employee{casa, rabat} {
-		if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+		if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,12 +149,12 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 	if err != nil || len(master.Items) != 1 || master.Total != 1 {
 		t.Fatalf("site-limited master list = %+v, %v", master, err)
 	}
-	if err := app.SavePeriodEmployee("2026-10", rabat); err == nil {
+	if _, err := app.SavePeriodEmployee("2026-10", rabat); err == nil {
 		t.Fatal("editing an employee of another site was allowed")
 	}
 	moved := casa
 	moved.SiteID = "RABAT"
-	if err := app.SavePeriodEmployee("2026-10", moved); err == nil {
+	if _, err := app.SavePeriodEmployee("2026-10", moved); err == nil {
 		t.Fatal("moving an employee to another site was allowed")
 	}
 	if err := app.DeleteEmployee("EMP-0002"); err == nil {
@@ -169,7 +169,7 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 	if _, err := app.ListNavette("CASA", "2026-10"); err != nil {
 		t.Fatalf("own-site navette error = %v", err)
 	}
-	if err := app.SavePeriodEmployee("2026-10", casa); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", casa); err != nil {
 		t.Fatalf("own-site edit error = %v", err)
 	}
 	if err := app.SaveNavetteEntry(store.NavetteEntry{SiteID: "CASA", Month: "2026-10", EmployeeID: "EMP-0002", Day: 3, Code: "ABS"}); err == nil {
@@ -191,16 +191,32 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 	}
 }
 
-func TestSaveEmployeeRejectsBadRIBKey(t *testing.T) {
+// hasWarning reports whether the issues carry a (non-blocking) warning on field.
+func hasWarning(issues []payroll.ValidationIssue, field string) bool {
+	for _, issue := range issues {
+		if issue.Field == field && issue.Severity == payroll.SeverityWarning {
+			return true
+		}
+	}
+	return false
+}
+
+// Warn, never block: a wrong RIB key is surfaced but the record still saves (the
+// transfer will be fixed; it was a hard refusal before the 2026 model change).
+func TestSaveEmployeeWarnsOnBadRIBKey(t *testing.T) {
 	t.Parallel()
 	employee := payroll.Employee{ID: "EMP-0001", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456",
 		RIB: "011780000012345678901297", DaysWorked: 26, GrossCentimes: 800_000}
-	if err := checkEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "rib:") || !strings.Contains(err.Error(), "clé du RIB") {
-		t.Fatalf("bad RIB key error = %v", err)
+	_, warnings, err := prepareEmployeeForSave("", employee)
+	if err != nil {
+		t.Fatalf("bad RIB key must not block the save: %v", err)
+	}
+	if !hasWarning(warnings, "rib") {
+		t.Fatalf("bad RIB key must surface a warning: %+v", warnings)
 	}
 	employee.RIB = "011780000012345678901296"
-	if err := checkEmployeeForSave("", employee); err != nil {
-		t.Fatalf("valid RIB rejected: %v", err)
+	if _, warnings, err := prepareEmployeeForSave("", employee); err != nil || hasWarning(warnings, "rib") {
+		t.Fatalf("valid RIB: err = %v, warnings = %+v", err, warnings)
 	}
 }
 
@@ -208,39 +224,64 @@ func TestSaveEmployeeAcceptsAnyNineDigitCNSS(t *testing.T) {
 	t.Parallel()
 	employee := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456789", DaysWorked: 26, GrossCentimes: 800_000, PaymentMethod: "Espèces"}
-	if err := checkEmployeeForSave("", employee); err != nil {
+	if _, _, err := prepareEmployeeForSave("", employee); err != nil {
 		t.Fatalf("9-digit CNSS or missing RIB (cash) refused: %v", err)
 	}
+	// A malformed CNSS is a calculation-time (Validate) error: it still blocks.
 	employee.CNSS = "1234"
-	if err := checkEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "cnss:") {
+	if _, _, err := prepareEmployeeForSave("", employee); err == nil || !strings.HasPrefix(err.Error(), "cnss:") {
 		t.Fatalf("short CNSS error = %v, want a cnss: field error", err)
 	}
 }
 
-func TestSaveRejectsImplausibleEmployeeData(t *testing.T) {
+// The plausibility checks became non-blocking warnings, and the corrupting text
+// cases are sanitized in place instead of rejected.
+func TestSaveSanitizesAndWarnsImplausibleData(t *testing.T) {
 	t.Parallel()
 	base := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000,
 		HireDate: "2020-01-01", BirthDate: "1990-05-01"}
-	if err := checkEmployeeForSave("2026-10", base); err != nil {
-		t.Fatalf("plausible employee rejected: %v", err)
+	if _, warnings, err := prepareEmployeeForSave("2026-10", base); err != nil || len(warnings) != 0 {
+		t.Fatalf("plausible employee: err = %v, warnings = %+v", err, warnings)
 	}
-	cases := map[string]func(*payroll.Employee){
-		"control char": func(e *payroll.Employee) { e.LastName = "Idr\x07issi" },
-		"too long":     func(e *payroll.Employee) { e.LastName = strings.Repeat("A", 81) },
-		"hired at 12":  func(e *payroll.Employee) { e.BirthDate = "2008-01-01" },
-		"future hire":  func(e *payroll.Employee) { e.HireDate = "2031-01-01" },
+
+	// Control characters are stripped and the record saves with a warning.
+	control := base
+	control.LastName = "Idr\x07issi"
+	clean, warnings, err := prepareEmployeeForSave("2026-10", control)
+	if err != nil {
+		t.Fatalf("control char blocked the save: %v", err)
 	}
-	for name, mutate := range cases {
+	if clean.LastName != "Idrissi" || !hasWarning(warnings, "lastName") {
+		t.Fatalf("control char not sanitized: name = %q, warnings = %+v", clean.LastName, warnings)
+	}
+
+	// Over-length text is truncated to the limit and the record saves.
+	long := base
+	long.LastName = strings.Repeat("A", 81)
+	clean, warnings, err = prepareEmployeeForSave("2026-10", long)
+	if err != nil {
+		t.Fatalf("over-length name blocked the save: %v", err)
+	}
+	if len([]rune(clean.LastName)) != 80 || !hasWarning(warnings, "lastName") {
+		t.Fatalf("name not truncated: len = %d, warnings = %+v", len([]rune(clean.LastName)), warnings)
+	}
+
+	// A worker under 15 at hire and a future hire date only warn, never block.
+	for name, mutate := range map[string]func(*payroll.Employee){
+		"hired at 12": func(e *payroll.Employee) { e.BirthDate = "2008-01-01" },
+		"future hire": func(e *payroll.Employee) { e.HireDate = "2031-01-01" },
+	} {
 		employee := base
 		mutate(&employee)
-		if err := checkEmployeeForSave("2026-10", employee); err == nil {
-			t.Errorf("%s accepted", name)
+		if _, warnings, err := prepareEmployeeForSave("2026-10", employee); err != nil || len(warnings) == 0 {
+			t.Errorf("%s: err = %v, warnings = %+v (want saved with a warning)", name, err, warnings)
 		}
 	}
+
 	future := base
 	future.HireDate = "2031-01-01"
-	if err := checkEmployeeForSave("", future); err != nil {
+	if _, _, err := prepareEmployeeForSave("", future); err != nil {
 		t.Errorf("master record with a future hire date (onboarding) rejected: %v", err)
 	}
 }

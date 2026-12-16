@@ -139,8 +139,10 @@ func ParseIDDocType(value string) (string, bool) {
 // without the other plausibility checks of ValidateForSave).
 func ValidateIdentityFields(employee Employee) []ValidationIssue {
 	issues := []ValidationIssue{}
+	// Identity/exit plausibility is advisory (warn, never block): an import keeps
+	// the row and surfaces the notice.
 	validateIdentityForSave(employee, func(field, message string) {
-		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message})
+		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message, Severity: SeverityWarning})
 	})
 	return issues
 }

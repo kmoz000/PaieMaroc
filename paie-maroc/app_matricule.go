@@ -32,30 +32,38 @@ func (app *App) PeekMatricule(siteID, hireDate string) (store.MatriculePreview, 
 // CreateEmployee adds a new employee and returns it with its matricule. An
 // empty ID is numbered server-side; an existing ID is refused (a creation
 // never overwrites another record, unlike SaveEmployee).
-func (app *App) CreateEmployee(employee payroll.Employee) (payroll.Employee, error) {
+func (app *App) CreateEmployee(employee payroll.Employee) (EmployeeSaveResult, error) {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
-		return payroll.Employee{}, err
+		return EmployeeSaveResult{}, err
 	}
 	if !siteAllowed(user, employee.SiteID) {
-		return payroll.Employee{}, errSiteRestricted
+		return EmployeeSaveResult{}, errSiteRestricted
 	}
+	// Validate under an "AUTO" placeholder so an empty matricule passes the ID
+	// check; the server numbers it at insert time.
 	check := employee
 	if strings.TrimSpace(check.ID) == "" {
 		check.ID = "AUTO"
 	}
-	if err := checkEmployeeForSave("", check); err != nil {
-		return payroll.Employee{}, err
+	clean, warnings, err := prepareEmployeeForSave("", check)
+	if err != nil {
+		return EmployeeSaveResult{}, err
 	}
 	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
-		return payroll.Employee{}, err
+		return EmployeeSaveResult{}, err
 	}
-	created, err := app.store.CreateEmployee(app.actorContext(user), employee)
+	clean.ID = employee.ID // restore the original (possibly empty) matricule to persist
+	created, err := app.store.CreateEmployee(app.actorContext(user), clean)
 	if err != nil {
-		return payroll.Employee{}, err
+		return EmployeeSaveResult{}, err
+	}
+	// The warnings carried the "AUTO" placeholder id: point them at the real one.
+	for i := range warnings {
+		warnings[i].EmployeeID = created.ID
 	}
 	app.relayEmit(relaysync.KindEmployeeSave, created.SiteID, created)
-	return created, nil
+	return EmployeeSaveResult{Employee: created, Warnings: warnings}, nil
 }
 
 // SuggestValues returns values already used for a free-text field (most

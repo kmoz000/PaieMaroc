@@ -34,10 +34,10 @@ func TestHRDocumentAndPayslipPDFBindings(t *testing.T) {
 			DaysWorked: 24, HireDate: "2009-05-01", BaseSalaryCentimes: 700_000, OvertimeHours25: 4, Dependants: 2,
 			Items: []payroll.PayItem{{Code: "2100", Label: "Prime", Kind: "gain", AmountCentimes: 50_000, Taxable: true}}},
 	} {
-		if err := app.SaveEmployee(e); err != nil {
+		if _, err := app.SaveEmployee(e); err != nil {
 			t.Fatal(err)
 		}
-		if err := app.SavePeriodEmployee("2026-10", e); err != nil {
+		if _, err := app.SavePeriodEmployee("2026-10", e); err != nil {
 			t.Fatal(err)
 		}
 	}

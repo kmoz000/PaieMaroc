@@ -44,7 +44,7 @@ func TestAppEmployeeLifecycleThroughWailsBoundary(t *testing.T) {
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26,
 		Dependants: 1, GrossCentimes: 800_000,
 	}
-	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 		t.Fatalf("SavePeriodEmployee(new) error = %v", err)
 	}
 	page, err := app.ListPeriodEmployees("2026-10", "", "", 50)
@@ -53,7 +53,7 @@ func TestAppEmployeeLifecycleThroughWailsBoundary(t *testing.T) {
 	}
 
 	employee.GrossCentimes = 925_000
-	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 		t.Fatalf("SavePeriodEmployee(edit) error = %v", err)
 	}
 	batch, err := app.CalculatePayroll([]payroll.Employee{employee})
@@ -63,7 +63,7 @@ func TestAppEmployeeLifecycleThroughWailsBoundary(t *testing.T) {
 	if err := app.ClosePeriod("2026-10"); err != nil {
 		t.Fatalf("ClosePeriod() error = %v", err)
 	}
-	if err := app.SavePeriodEmployee("2026-10", employee); err == nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err == nil {
 		t.Fatal("SavePeriodEmployee() modified a closed period")
 	}
 	if err := app.ReopenPeriod("2026-10"); err != nil {
@@ -85,7 +85,7 @@ func TestAppEmployeeValidationReturnsFieldCode(t *testing.T) {
 	if _, err := app.CreatePeriod(store.CreatePeriodInput{Period: "2026-10"}); err != nil {
 		t.Fatal(err)
 	}
-	err := app.SavePeriodEmployee("2026-10", payroll.Employee{ID: "EMP-0001"})
+	_, err := app.SavePeriodEmployee("2026-10", payroll.Employee{ID: "EMP-0001"})
 	if err == nil || !strings.HasPrefix(err.Error(), "firstName:") {
 		t.Fatalf("SavePeriodEmployee() error = %v", err)
 	}
@@ -107,7 +107,7 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 		{ID: "EMP-0002", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", RIB: "022780000098765432109887", DaysWorked: 20, GrossCentimes: 500_000},
 	}
 	for _, employee := range employees {
-		if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+		if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 			t.Fatal(err)
 		}
 	}

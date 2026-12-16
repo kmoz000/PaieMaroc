@@ -306,22 +306,24 @@ func (app *App) ListEmployees(cursor, prefix string, limit int) (store.Page, err
 }
 
 // SaveEmployee updates an employee's record (identity, contract, pay, bank); every Moroccan format is validated (CIN, CNSS, RIB, ICE…).
-func (app *App) SaveEmployee(employee payroll.Employee) error {
+func (app *App) SaveEmployee(employee payroll.Employee) (EmployeeSaveResult, error) {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	if !siteAllowed(user, employee.SiteID) {
-		return errSiteRestricted
+		return EmployeeSaveResult{}, errSiteRestricted
 	}
 	if err := app.requireEmployeeSite(user, employee.ID); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
-	if err := checkEmployeeForSave("", employee); err != nil {
-		return err
+	clean, warnings, err := prepareEmployeeForSave("", employee)
+	if err != nil {
+		return EmployeeSaveResult{}, err
 	}
+	employee = clean // persist the sanitized record
 	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	// The person identity is server-owned: the store keeps the stored one.
 	employee.PersonUID = ""
@@ -330,7 +332,7 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 		previousSite = before.SiteID
 	}
 	if err := app.store.Upsert(app.actorContext(user), employee); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	if stored, err := app.store.GetEmployee(app.ctx, employee.ID); err == nil {
 		employee.PersonUID = stored.PersonUID
@@ -341,7 +343,7 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 	if previousSite != "" && !strings.EqualFold(normalizedSiteID(previousSite), normalizedSiteID(employee.SiteID)) {
 		app.relayEmit(relaysync.KindEmployeeDelete, previousSite, relaysync.EmployeeDelete{ID: employee.ID})
 	}
-	return nil
+	return EmployeeSaveResult{Employee: employee, Warnings: warnings}, nil
 }
 
 // DeleteEmployee deletes an employee and their history after a safety snapshot; prefer an exit date for someone who left.
@@ -755,28 +757,30 @@ func (app *App) ListPeriodEmployees(period, cursor, prefix string, limit int) (s
 }
 
 // SavePeriodEmployee stores one employee's variables for a pay month (days worked, overtime, advanceCentimes, pay items, mutuelle).
-func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) error {
+func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) (EmployeeSaveResult, error) {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	if !siteAllowed(user, employee.SiteID) {
-		return errSiteRestricted
+		return EmployeeSaveResult{}, errSiteRestricted
 	}
 	if err := app.requireEmployeeSite(user, employee.ID); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
-	if err := checkEmployeeForSave(period, employee); err != nil {
-		return err
+	clean, warnings, err := prepareEmployeeForSave(period, employee)
+	if err != nil {
+		return EmployeeSaveResult{}, err
 	}
+	employee = clean // persist the sanitized record
 	if err := app.relayAllow(relaysync.KindPeriodEmployeeSave, employee.SiteID); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	if err := app.store.SavePeriodEmployee(app.actorContext(user), period, employee); err != nil {
-		return err
+		return EmployeeSaveResult{}, err
 	}
 	app.relayEmit(relaysync.KindPeriodEmployeeSave, employee.SiteID, relaysync.PeriodEmployee{Period: period, Employee: employee})
-	return nil
+	return EmployeeSaveResult{Employee: employee, Warnings: warnings}, nil
 }
 
 // ClosePeriod closes a pay month (AAAA-MM) after a safety snapshot: its payslips become final until it is reopened.
@@ -1706,14 +1710,28 @@ func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) e
 	return app.afterUserChange(app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs))
 }
 
-// checkEmployeeForSave applies the save-time checks (plausibility, Moroccan
-// identifier formats, CNSS and RIB keys); period is "" for the master record.
-func checkEmployeeForSave(period string, employee payroll.Employee) error {
-	employee.Period = period
-	if issues := payroll.ValidateForSave(employee); len(issues) > 0 {
-		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
+// EmployeeSaveResult is returned by the employee save bindings: the record as
+// it was persisted (sanitized) and the non-blocking warnings to surface.
+type EmployeeSaveResult struct {
+	Employee payroll.Employee          `json:"employee"`
+	Warnings []payroll.ValidationIssue `json:"warnings"`
+}
+
+// prepareEmployeeForSave applies the "warn, never block" save model: it
+// sanitizes the free-text fields (control characters removed, over-length
+// truncated), runs the save-time checks and returns the cleaned record plus the
+// warnings to surface. period is "" for the master record. A non-nil error
+// means an Error-severity issue remains and the save must be refused; the
+// returned warnings always exclude the blocking issue.
+func prepareEmployeeForSave(period string, employee payroll.Employee) (payroll.Employee, []payroll.ValidationIssue, error) {
+	clean, warnings := payroll.Sanitize(employee)
+	forCheck := clean
+	forCheck.Period = period // the hire-date-vs-month check only; not persisted
+	issues := append(warnings, payroll.ValidateForSave(forCheck)...)
+	if blocking := payroll.BlockingIssues(issues); len(blocking) > 0 {
+		return clean, nil, fmt.Errorf("%s: %s", blocking[0].Field, blocking[0].Message)
 	}
-	return nil
+	return clean, issues, nil
 }
 
 // normalizedSiteID is a site id as compared by the sync ("" = SITE-01).

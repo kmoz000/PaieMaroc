@@ -98,6 +98,26 @@ describe("employee dialog", () => {
     expect(await screen.findByText("Nadia Idrissi")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
   }, 20_000);
+
+  it("saves despite a non-blocking warning (odd phone) instead of blocking", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Collaborateurs/ }, { timeout: 2000 }));
+    await user.click(
+      await screen.findByRole("button", { name: "Nouveau collaborateur" }, { timeout: 2000 }),
+    );
+    await user.type(screen.getByLabelText(/Prénom/), validEmployee.firstName);
+    await user.type(screen.getByLabelText(/^Nom/), validEmployee.lastName);
+    await user.type(screen.getByLabelText(/^CIN/), validEmployee.cin);
+    await user.type(screen.getByLabelText(/^N° CNSS/), validEmployee.cnss);
+    // An ill-formed phone number is a warning, never a block.
+    await user.type(screen.getByLabelText(/Téléphone/), "0412345678");
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    // The record is saved (the dialog closes), with the warning surfaced.
+    expect(await screen.findByText("Nadia Idrissi")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+  }, 20_000);
 });
 
 describe("CNSS visual workflow", () => {

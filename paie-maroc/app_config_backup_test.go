@@ -119,11 +119,11 @@ func TestBackupRestoresTheWholeConfiguration(t *testing.T) {
 	// Employee history: a saved employee journals its creation and a change;
 	// a produced document is logged.
 	employee := payroll.Employee{ID: "E9001", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", RIB: "022780000098765432109887", DaysWorked: 26, GrossCentimes: 500_000}
-	if err := source.SaveEmployee(employee); err != nil {
+	if _, err := source.SaveEmployee(employee); err != nil {
 		t.Fatal(err)
 	}
 	employee.GrossCentimes = 550_000
-	if err := source.SaveEmployee(employee); err != nil {
+	if _, err := source.SaveEmployee(employee); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.store.RecordHRDocument(source.ctx, store.HRDocumentRecord{EmployeeID: "E9001", Kind: "attestation_travail", Title: "Attestation de travail", InputJSON: `{"issueDate":"2026-12-14"}`, Action: "save"}); err != nil {

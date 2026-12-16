@@ -40,7 +40,7 @@ func TestRelayHooksQueueAndGuardLocalWrites(t *testing.T) {
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01",
 	}
-	if err := app.SaveEmployee(employee); err != nil {
+	if _, err := app.SaveEmployee(employee); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.SaveNavetteEntry(store.NavetteEntry{SiteID: "SITE-01", Month: "2026-11", EmployeeID: "EMP-0001", Day: 2, Code: "P"}); err != nil {
@@ -51,7 +51,7 @@ func TestRelayHooksQueueAndGuardLocalWrites(t *testing.T) {
 	}
 	other := employee
 	other.ID, other.CIN, other.CNSS, other.SiteID = "EMP-0002", "AB654321", "987654326", "SITE-02"
-	if err := app.SaveEmployee(other); err == nil {
+	if _, err := app.SaveEmployee(other); err == nil {
 		t.Fatal("SITE-02 employee saved on a SITE-01 instance")
 	}
 	if _, err := app.store.GetEmployee(context.Background(), "EMP-0002"); err == nil {
@@ -137,7 +137,7 @@ func TestRelayEntityHooksAndReset(t *testing.T) {
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
 		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, SiteID: "SITE-01",
 	}
-	if err := app.SaveEmployee(employee); err != nil {
+	if _, err := app.SaveEmployee(employee); err != nil {
 		t.Fatal(err)
 	}
 	leave, err := app.SaveEmployeeLeave(store.LeaveInput{EmployeeID: "EMP-0001", LeaveType: "conge_paye", StartDate: "2026-12-01", EndDate: "2026-12-02", Days: 2})

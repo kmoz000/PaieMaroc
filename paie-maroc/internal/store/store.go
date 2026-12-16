@@ -45,6 +45,9 @@ type ImportStats struct {
 	Imported   int64    `json:"imported"`
 	Rejected   int64    `json:"rejected"`
 	Errors     []string `json:"errors"`
+	// Warnings lists the non-blocking notices of imported rows (odd phone, RIB
+	// key, truncated text…): the row is kept, the notice surfaced.
+	Warnings   []string `json:"warnings"`
 	DurationMS int64    `json:"durationMs"`
 }
 
@@ -408,7 +411,7 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, readErr))
 			continue
 		}
-		employee, parseErr := employeeFromRecord(record, columns)
+		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -418,6 +421,9 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
 			continue
+		}
+		for _, warning := range rowWarnings {
+			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
 		}
 		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, execErr := statement.ExecContext(ctx, employeeArgs(employee)...); execErr != nil {
@@ -523,7 +529,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, readErr))
 			continue
 		}
-		employee, parseErr := employeeFromRecord(record, columns)
+		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -533,6 +539,9 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
 			continue
+		}
+		for _, warning := range rowWarnings {
+			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
 		}
 		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, err := employeeStatement.ExecContext(ctx, employeeArgs(employee)...); err != nil {
@@ -963,6 +972,12 @@ func (stats *ImportStats) addError(message string) {
 	}
 }
 
+func (stats *ImportStats) addWarning(message string) {
+	if len(stats.Warnings) < 100 {
+		stats.Warnings = append(stats.Warnings, message)
+	}
+}
+
 // employeeCSVDelimiter picks ";" (Excel FR), "," or tab from the header line
 // without consuming it.
 func employeeCSVDelimiter(reader *bufio.Reader) rune {
@@ -1007,7 +1022,7 @@ func mapColumns(header []string) (map[string]int, error) {
 	return columns, nil
 }
 
-func employeeFromRecord(record []string, columns map[string]int) (payroll.Employee, error) {
+func employeeFromRecord(record []string, columns map[string]int) (payroll.Employee, []string, error) {
 	value := func(name string) string {
 		index, exists := columns[name]
 		if !exists || index >= len(record) {
@@ -1017,23 +1032,23 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	}
 	days, err := strconv.Atoi(value("jours"))
 	if err != nil {
-		return payroll.Employee{}, errors.New("jours invalides")
+		return payroll.Employee{}, nil, errors.New("jours invalides")
 	}
 	dependants, err := strconv.Atoi(value("personnes_a_charge"))
 	if err != nil {
-		return payroll.Employee{}, errors.New("personnes à charge invalides")
+		return payroll.Employee{}, nil, errors.New("personnes à charge invalides")
 	}
 	gross, err := parseMAD(value("salaire_brut_mad"))
 	if err != nil {
-		return payroll.Employee{}, fmt.Errorf("salaire brut: %w", err)
+		return payroll.Employee{}, nil, fmt.Errorf("salaire brut: %w", err)
 	}
 	exempt, err := parseOptionalMAD(value("exonere_mad"))
 	if err != nil {
-		return payroll.Employee{}, fmt.Errorf("exonéré: %w", err)
+		return payroll.Employee{}, nil, fmt.Errorf("exonéré: %w", err)
 	}
 	advance, err := parseOptionalMAD(value("avance_mad"))
 	if err != nil {
-		return payroll.Employee{}, fmt.Errorf("avance: %w", err)
+		return payroll.Employee{}, nil, fmt.Errorf("avance: %w", err)
 	}
 	employee := payroll.Employee{
 		ID: value("matricule"), FirstName: value("prenom"), LastName: value("nom"), CIN: value("cin"),
@@ -1041,24 +1056,33 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 		GrossCentimes: gross, ExemptCentimes: exempt, AdvanceCentimes: advance,
 	}
 	if err := applyCSVProfileColumns(&employee, value); err != nil {
-		return payroll.Employee{}, err
+		return payroll.Employee{}, nil, err
+	}
+	// Warn, never block: sanitize the free text, keep the row and surface the
+	// plausibility notices. Only the calculation-time checks of Validate still
+	// reject a row (a record that cannot be computed must not import).
+	clean, sanitizeWarnings := payroll.Sanitize(employee)
+	employee = clean
+	warnings := []string{}
+	for _, issue := range sanitizeWarnings {
+		warnings = append(warnings, fmt.Sprintf("%s: %s", issue.Field, issue.Message))
 	}
 	check := employee
 	if check.ID == "" {
 		check.ID = "AUTO" // numbered at insert time (importNumbering)
 	}
 	if issues := payroll.Validate(check); len(issues) > 0 {
-		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
+		return payroll.Employee{}, nil, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
-	if issues := payroll.ValidateIdentityFields(check); len(issues) > 0 {
-		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
+	for _, issue := range payroll.ValidateIdentityFields(check) {
+		warnings = append(warnings, fmt.Sprintf("%s: %s", issue.Field, issue.Message))
 	}
-	// Same key check as a manual save (payroll.ValidateForSave): an import
-	// must not let in a number the employee form would refuse.
+	// The RIB key is advisory (the bank would reject the transfer, but the row
+	// is still worth importing); it was a hard refusal before.
 	if payroll.HasInvalidRIBKey(employee.RIB) {
-		return payroll.Employee{}, fmt.Errorf("rib: %s", mavalid.MsgRIBKey)
+		warnings = append(warnings, fmt.Sprintf("rib: %s", mavalid.MsgRIBKey))
 	}
-	return employee, nil
+	return employee, warnings, nil
 }
 
 // csvFirst returns the first non-empty value among column aliases.

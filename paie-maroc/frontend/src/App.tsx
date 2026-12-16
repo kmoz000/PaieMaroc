@@ -97,7 +97,7 @@ import {
   seniorityYears,
   validateEmployee,
 } from "./employee-validation";
-import type { Employee } from "./employee-validation";
+import type { Employee, Severity } from "./employee-validation";
 import { isItemized } from "./employee-validation";
 import {
   checkCIMR,
@@ -1244,14 +1244,20 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       setMessage(reason);
       throw new Error(reason);
     }
+    const saveWarnings: { field: string; message: string }[] = [];
     try {
       if (isNative) {
         // A creation never overwrites: the server numbers an empty matricule
         // (Paramètres › Numérotation) and refuses one already attributed.
-        if (created) employee = { ...employee, ...((await CreateEmployee(employee as never)) as unknown as Employee) };
+        if (created) {
+          const result = (await CreateEmployee(employee as never)) as unknown as { employee: Employee; warnings?: { field: string; message: string }[] };
+          employee = { ...employee, ...result.employee };
+          saveWarnings.push(...(result.warnings ?? []));
+        }
         if (toMonth) {
           try {
-            await SavePeriodEmployee(activePeriod, employee as never);
+            const result = (await SavePeriodEmployee(activePeriod, employee as never)) as unknown as { warnings?: { field: string; message: string }[] };
+            saveWarnings.push(...(result.warnings ?? []));
           } catch (monthError) {
             if (!created) throw monthError;
             // The fiche exists now: retrying the creation would be refused.
@@ -1260,7 +1266,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             setMessage(t("app.creeeMatriculeNonAjouteeA", { firstName: employee.firstName, lastName: employee.lastName, id: employee.id, activePeriod, monthError: friendlyError(monthError) }));
             return;
           }
-        } else if (!created) await SaveEmployee(employee as never);
+        } else if (!created) {
+          const result = (await SaveEmployee(employee as never)) as unknown as { warnings?: { field: string; message: string }[] };
+          saveWarnings.push(...(result.warnings ?? []));
+        }
         resetSuggestionCache();
         notifyDataChanged(); // the bell re-checks (a fixed field clears its notice)
       }
@@ -1295,14 +1304,19 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           );
       }
       const name = `${employee.firstName} ${employee.lastName}${created ? ` (matricule ${employee.id})` : ""}`;
-      setMessage(
+      const savedMessage =
         mode === "month"
           ? t("app.variablesDeEnregistreesDans", { name, activePeriod })
           : toMonth && isNew
             ? t("app.creeeEtAjouteeALa", { name, activePeriod })
             : toMonth
               ? t("app.ficheDeEnregistreePaieRecalculee", { name, activePeriod })
-              : t("app.ficheDeEnregistree", { name }),
+              : t("app.ficheDeEnregistree", { name });
+      // Surface the non-blocking warnings the server returned (saved anyway).
+      setMessage(
+        saveWarnings.length
+          ? `${savedMessage} — ${saveWarnings.length} point(s) à vérifier : ${saveWarnings.map((warning) => warning.message).join(" ")}`
+          : savedMessage,
       );
       setEditing(null);
     } catch (error) {
@@ -1384,9 +1398,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         return;
       }
       const result = canEdit && activePeriod ? await ImportEmployeesCSVToPeriod(activePeriod) : await ImportEmployeesCSV();
+      const warnings = (result.warnings ?? []) as string[];
       setMessage(
         t("app.collaborateurSImporteSRejet", { imported: result.imported.toLocaleString("fr"), rejected: result.rejected }) +
-          (canEdit && activePeriod ? t("app.ajoutesALaPaie", { activePeriod }) : ""),
+          (canEdit && activePeriod ? t("app.ajoutesALaPaie", { activePeriod }) : "") +
+          (warnings.length ? ` — ${warnings.length} point(s) à vérifier : ${warnings.slice(0, 5).join(" ")}` : ""),
       );
       setRefresh((value) => value + 1);
       await loadPeriods(activePeriod);
@@ -2088,7 +2104,9 @@ function PayrollPage({
       const found = isNative
         ? ((await ValidatePayroll(employees as never)) as { employeeId: string; field: string; message: string }[])
         : employees.flatMap((employee) =>
-            validateEmployee(employee).map((issue) => ({ employeeId: employee.id, field: String(issue.field), message: issue.message })),
+            validateEmployee(employee)
+              .filter((issue) => issue.severity === "error")
+              .map((issue) => ({ employeeId: employee.id, field: String(issue.field), message: issue.message })),
           );
       setIssues(found ?? []);
       notify(
@@ -5047,6 +5065,8 @@ function EmployeeDialog({
   const [employee, setEmployee] = useState(value),
     [error, setError] = useState(""),
     [errors, setErrors] = useState<EmployeeErrors>({}),
+    // Non-blocking warnings, surfaced with a distinct style; submit is allowed.
+    [warnings, setWarnings] = useState<EmployeeErrors>({}),
     [busy, setBusy] = useState(false);
   // Matricule of a new employee: proposed by the numbering scheme (not
   // reserved); left untouched, the server attributes the next free one.
@@ -5073,6 +5093,7 @@ function EmployeeDialog({
   const update = (next: Employee, field: keyof Employee) => {
     setEmployee(next);
     setErrors((current) => ({ ...current, [field]: undefined }));
+    setWarnings((current) => ({ ...current, [field]: undefined }));
     if (error) setError("");
   };
   const focusField = (field: keyof Employee) =>
@@ -5084,6 +5105,13 @@ function EmployeeDialog({
   }, [focus]);
   // On blur: put the normalised value back and show the format error inline
   // (moroccan-data-formats rules, ma-validation.ts).
+  // Blur-time severity: a format problem on an optional identifier (phone,
+  // e-mail, CIMR, mutuelle, foreign document, or a wrong RIB key) only warns;
+  // the CIN, the CNSS and a wrong RIB length are calculation-blocking errors.
+  const blurSeverity: Partial<Record<keyof Employee, Severity>> = {
+    phone: "warning", email: "warning", cimrNumber: "warning",
+    mutuelleNumber: "warning", idDocNumber: "warning",
+  };
   const checkOnBlur =
     (
       field: "cin" | "cnss" | "rib" | "phone" | "email" | "cimrNumber" | "mutuelleNumber" | "idDocNumber",
@@ -5092,7 +5120,17 @@ function EmployeeDialog({
     () => {
       const result = check(String(employee[field] ?? ""));
       setEmployee((current) => ({ ...current, [field]: result.value }));
-      setErrors((current) => ({ ...current, [field]: result.error || undefined }));
+      let severity: Severity = blurSeverity[field] ?? "error";
+      // The RIB: a wrong key (24 digits present) only warns; a wrong length blocks.
+      if (field === "rib" && result.error)
+        severity = result.value.replace(/\D/g, "").length === 24 ? "warning" : "error";
+      if (severity === "warning") {
+        setWarnings((current) => ({ ...current, [field]: result.error || undefined }));
+        setErrors((current) => ({ ...current, [field]: undefined }));
+      } else {
+        setErrors((current) => ({ ...current, [field]: result.error || undefined }));
+        setWarnings((current) => ({ ...current, [field]: undefined }));
+      }
     };
 
   return (
@@ -5112,20 +5150,29 @@ function EmployeeDialog({
         onSubmit={async (event) => {
           event.preventDefault();
           const issues = validateEmployee(employee);
-          if (issues.length) {
+          const blocking = issues.filter((issue) => issue.severity === "error");
+          const advisories = issues.filter((issue) => issue.severity === "warning");
+          // Warnings are surfaced inline but never block the submit.
+          setWarnings(
+            Object.fromEntries(
+              advisories.map((issue) => [issue.field, issue.message]),
+            ) as EmployeeErrors,
+          );
+          if (blocking.length) {
             setErrors(
               Object.fromEntries(
-                issues.map((issue) => [issue.field, issue.message]),
+                blocking.map((issue) => [issue.field, issue.message]),
               ) as EmployeeErrors,
             );
             setError(
-              issues.length === 1
-                ? issues[0].message
-                : t("app.corrigezLesChampsSignales2", { issuesCount: issues.length }),
+              blocking.length === 1
+                ? blocking[0].message
+                : t("app.corrigezLesChampsSignales2", { issuesCount: blocking.length }),
             );
-            focusField(issues[0].field);
+            focusField(blocking[0].field);
             return;
           }
+          setErrors({});
           setBusy(true);
           try {
             // Untouched proposal (or non-editable scheme): the server numbers it.
@@ -5663,6 +5710,18 @@ function EmployeeDialog({
           <div className="form-error dialog-error" role="alert">
             <Icon name="warning" size={14} />
             {error}
+          </div>
+        )}
+        {Object.values(warnings).some(Boolean) && (
+          <div className="form-warning dialog-warning" role="status">
+            <Icon name="warning" size={14} />
+            <ul>
+              {Object.entries(warnings)
+                .filter(([, message]) => Boolean(message))
+                .map(([field, message]) => (
+                  <li key={field}>{message}</li>
+                ))}
+            </ul>
           </div>
         )}
         <div className="secure-note">

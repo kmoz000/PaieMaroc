@@ -23,7 +23,7 @@ func TestSearchEmployeesIsSiteScopedAndRightsAware(t *testing.T) {
 		{ID: "RABAT-1", FirstName: "Nabil", LastName: "Idrissi", CIN: "BK652143", CNSS: "168764720", RIB: "011780000012345678901393", SiteID: "RABAT"},
 	} {
 		employee.DaysWorked, employee.GrossCentimes = 26, 800_000
-		if err := app.SaveEmployee(employee); err != nil {
+		if _, err := app.SaveEmployee(employee); err != nil {
 			t.Fatal(err)
 		}
 	}

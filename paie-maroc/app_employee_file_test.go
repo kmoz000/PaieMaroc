@@ -41,7 +41,7 @@ func timelineFixture(t *testing.T) (*App, payroll.Employee) {
 		if i == 2 {
 			month.Items = []payroll.PayItem{{Code: "9100", Label: "Remboursement prêt", Kind: payroll.ItemDeduction, AmountCentimes: 30_000}}
 		}
-		if err := app.SavePeriodEmployee(period, month); err != nil {
+		if _, err := app.SavePeriodEmployee(period, month); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,16 +65,16 @@ func timelineFixture(t *testing.T) (*App, payroll.Employee) {
 	// Three quick master edits: change-log rows share a timestamp (tie-break test).
 	raised := employee
 	raised.GrossCentimes, raised.JobTitle = 900_000, "Chef comptable"
-	if err := app.SaveEmployee(raised); err != nil {
+	if _, err := app.SaveEmployee(raised); err != nil {
 		t.Fatal(err)
 	}
 	moved := raised
 	moved.SiteID = "SITE-02"
-	if err := app.SaveEmployee(moved); err != nil {
+	if _, err := app.SaveEmployee(moved); err != nil {
 		t.Fatal(err)
 	}
 	moved.Phone = "0612345678"
-	if err := app.SaveEmployee(moved); err != nil {
+	if _, err := app.SaveEmployee(moved); err != nil {
 		t.Fatal(err)
 	}
 	return app, moved
@@ -284,13 +284,13 @@ func TestEmployeeChangeLogWritesOnlyRealChanges(t *testing.T) {
 	other.ID, other.CNSS, other.RIB = "EMP-0002", "213456785", "011780000099998888777797"
 	other.CIN = "BK654321"
 	for _, e := range []payroll.Employee{employee, employee, other} { // second save is a no-op
-		if err := app.SaveEmployee(e); err != nil {
+		if _, err := app.SaveEmployee(e); err != nil {
 			t.Fatal(err)
 		}
 	}
 	duplicate := other
 	duplicate.CIN = employee.CIN // refused: CIN already used
-	if err := app.SaveEmployee(duplicate); err == nil {
+	if _, err := app.SaveEmployee(duplicate); err == nil {
 		t.Fatal("duplicate CIN accepted")
 	}
 	history := func(id string) []TimelineItem {
@@ -346,11 +346,11 @@ func TestDeletedEmployeeHistoryIsNotInheritedByAReusedMatricule(t *testing.T) {
 	}
 	first := payroll.Employee{ID: "EMP-0007", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, HireDate: "2019-03-01"}
-	if err := app.SaveEmployee(first); err != nil {
+	if _, err := app.SaveEmployee(first); err != nil {
 		t.Fatal(err)
 	}
 	first.JobTitle = "Comptable"
-	if err := app.SaveEmployee(first); err != nil {
+	if _, err := app.SaveEmployee(first); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.RenderHRDocumentPDF(HRDocumentInput{Kind: hrdocs.KindAttestationTravail, EmployeeID: first.ID, IssueDate: "2026-12-12"}); err != nil {
@@ -361,7 +361,7 @@ func TestDeletedEmployeeHistoryIsNotInheritedByAReusedMatricule(t *testing.T) {
 	}
 	second := payroll.Employee{ID: "EMP-0007", FirstName: "Omar", LastName: "Haddad", CIN: "BK654321",
 		CNSS: "213456785", RIB: "011780000099998888777797", DaysWorked: 26, GrossCentimes: 700_000}
-	if err := app.SaveEmployee(second); err != nil {
+	if _, err := app.SaveEmployee(second); err != nil {
 		t.Fatal(err)
 	}
 	page, err := app.GetEmployeeTimeline(EmployeeTimelineQuery{EmployeeID: second.ID, Limit: 100})

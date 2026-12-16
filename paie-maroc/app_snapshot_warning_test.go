@@ -28,7 +28,7 @@ func TestFailedSafetySnapshotWarnsAndLetsTheUserChoose(t *testing.T) {
 	if _, err := app.CreatePeriod(store.CreatePeriodInput{Period: "2026-10"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.SavePeriodEmployee("2026-10", payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi",
+	if _, err := app.SavePeriodEmployee("2026-10", payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi",
 		CIN: "AB123456", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000}); err != nil {
 		t.Fatal(err)
 	}

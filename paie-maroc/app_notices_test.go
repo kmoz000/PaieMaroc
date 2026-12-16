@@ -20,7 +20,7 @@ func TestDataNoticesRespectRightsAndSites(t *testing.T) {
 	rabat := casa
 	rabat.ID, rabat.SiteID, rabat.CIN, rabat.RIB = "EMP-0002", "RABAT", "BK654321", "011780000099998888777797"
 	for _, employee := range []payroll.Employee{casa, rabat} {
-		if err := app.SaveEmployee(employee); err != nil {
+		if _, err := app.SaveEmployee(employee); err != nil {
 			t.Fatal(err)
 		}
 	}

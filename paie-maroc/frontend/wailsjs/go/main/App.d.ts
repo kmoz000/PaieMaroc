@@ -43,7 +43,7 @@ export function ClosePeriod(arg1:string):Promise<void>;
 
 export function ComputeSTC(arg1:hrdocs.STCInput):Promise<hrdocs.STCResult>;
 
-export function CreateEmployee(arg1:payroll.Employee):Promise<payroll.Employee>;
+export function CreateEmployee(arg1:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
 export function CreateInitialAdmin(arg1:auth.CreateInput):Promise<main.AuthState>;
 
@@ -335,7 +335,7 @@ export function SaveCompanySettings(arg1:store.CompanySettings):Promise<store.Co
 
 export function SaveDocumentTemplate(arg1:hrdocs.Template):Promise<hrdocs.Template>;
 
-export function SaveEmployee(arg1:payroll.Employee):Promise<void>;
+export function SaveEmployee(arg1:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
 export function SaveEmployeeLeave(arg1:store.LeaveInput):Promise<store.LeaveRecord>;
 
@@ -357,7 +357,7 @@ export function SaveNavetteEntry(arg1:store.NavetteEntry):Promise<void>;
 
 export function SavePayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.SavedFile>;
 
-export function SavePeriodEmployee(arg1:string,arg2:payroll.Employee):Promise<void>;
+export function SavePeriodEmployee(arg1:string,arg2:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
 export function SavePointerConnectivity(arg1:pointerservice.Config):Promise<pointerservice.Status>;
 

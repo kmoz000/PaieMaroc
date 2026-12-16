@@ -75,7 +75,7 @@ func TestSetupChecklistRoundTripAndFacts(t *testing.T) {
 		ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000,
 	}
-	if err := app.SavePeriodEmployee("2026-10", employee); err != nil {
+	if _, err := app.SavePeriodEmployee("2026-10", employee); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.CreateUser(auth.CreateInput{Username: "gestion.paie", DisplayName: "Gestion", Password: setupTestPassword, Role: "manager"}); err != nil {

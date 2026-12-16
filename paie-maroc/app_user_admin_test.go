@@ -71,7 +71,7 @@ func TestAddEmployeesToPeriodRespectsSites(t *testing.T) {
 	}
 	casa := payroll.Employee{ID: "EMP-0002", FirstName: "Omar", LastName: "Chraibi", CIN: "AB654321",
 		RIB: "011780000012345678901393", DaysWorked: 26, GrossCentimes: 500_000, SiteID: "SITE-02"}
-	if err := app.SaveEmployee(casa); err != nil {
+	if _, err := app.SaveEmployee(casa); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.CreateUser(auth.CreateInput{Username: "paie.rabat", DisplayName: "Rabat", Password: password,
