@@ -163,7 +163,8 @@ func foreignWorker(id string) payroll.Employee {
 }
 
 // A foreign worker is saved without CIN, with a passport validated per the
-// moroccan-data-formats skill; a Moroccan still needs the CIN.
+// moroccan-data-formats skill; a Moroccan without a CIN also saves now, with a
+// non-blocking advisory (warn, never block).
 func TestForeignWorkerWithoutCIN(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)
@@ -198,8 +199,19 @@ func TestForeignWorkerWithoutCIN(t *testing.T) {
 	}
 	moroccan := validEmployee("EMP-011", "")
 	moroccan.CIN = ""
-	if issues := payroll.Validate(moroccan); len(issues) == 0 || issues[0].Field != "cin" {
-		t.Fatalf("Moroccan without CIN accepted: %+v", issues)
+	// A Moroccan without a CIN now saves with a non-blocking advisory (warn,
+	// never block); Validate stays clean so the record still computes.
+	if blocking := payroll.BlockingIssues(payroll.ValidateForSave(moroccan)); len(blocking) != 0 {
+		t.Fatalf("Moroccan without CIN blocked: %+v", blocking)
+	}
+	cinAdvisory := false
+	for _, issue := range payroll.ValidateForSave(moroccan) {
+		if issue.Field == "cin" {
+			cinAdvisory = true
+		}
+	}
+	if cinAdvisory == false {
+		t.Fatalf("Moroccan without CIN: expected a cin advisory, got %+v", payroll.ValidateForSave(moroccan))
 	}
 	// Same passport twice: refused like a duplicate CIN.
 	twin := foreignWorker("EMP-012")
