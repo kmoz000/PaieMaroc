@@ -44,6 +44,9 @@ export function errorCode(error: unknown): { code: MessageKey; params?: Record<s
  * (path)" wrapping) is replaced; unknown parts stay French. */
 export function translateError(error: unknown): string {
   const text = rawErrorText(error);
+  // Never render an empty toast: a blank message is what "it responds with
+  // nothing" looks like. Fall back to a generic, localised failure message.
+  if (!text.trim()) return t("common.operationFailed");
   if (getLocale() === "fr") return text;
   let out = text;
   for (const [french, key] of exact) if (out.includes(french)) out = out.split(french).join(t(key));

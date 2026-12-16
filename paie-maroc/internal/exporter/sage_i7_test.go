@@ -150,3 +150,21 @@ func parseSageAmount(t *testing.T, value string) int64 {
 	}
 	return int64(f*100 + 0.5)
 }
+
+// A batch with rows but only zero amounts must fail loudly, not return a silent
+// empty OD — what "the Sage export responds with nothing" looked like.
+func TestSage100EmptyODIsAnError(t *testing.T) {
+	t.Parallel()
+	zero := payroll.Result{Employee: payroll.Employee{ID: "EMP-0", FirstName: "A", LastName: "B", SiteID: "SIEGE"}}
+	_, err := exporter.Generate(exporter.Request{
+		Format:      exporter.FormatSage100,
+		Company:     exporter.Company{Name: "RSC", AffiliateCNSS: "6389401", RIB: "011780000000000000000150", Participant: "011"},
+		Payroll:     payroll.BatchResult{Rows: []payroll.Result{zero}},
+		Period:      "2026-11",
+		ExecutionAt: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		BatchNumber: 1,
+	})
+	if err == nil || !strings.Contains(err.Error(), "aucune écriture Sage") {
+		t.Fatalf("empty Sage OD must error, got %v", err)
+	}
+}

@@ -265,6 +265,12 @@ func generateSage100(request Request) (File, error) {
 	if err := writer.Error(); err != nil {
 		return File{}, fmt.Errorf("finalisation Sage 100: %w", err)
 	}
+	// A batch with rows but no written line (every montant à zéro) must fail
+	// loudly rather than return an empty file: that silent empty export is what
+	// "doesn't respond with anything" looks like to the user.
+	if lines == 0 {
+		return File{}, fmt.Errorf("aucune écriture Sage générée pour %s : tous les montants sont à zéro (salaires nuls, jours travaillés à 0, ou période non calculée). Vérifiez les salaires et le pointage avant d'exporter", request.Period)
+	}
 	if totalDebit != totalCredit {
 		return File{}, fmt.Errorf("écriture Sage 100 déséquilibrée: débit=%d crédit=%d", totalDebit, totalCredit)
 	}
