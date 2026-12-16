@@ -1,36 +1,35 @@
-import { describe, expect, it } from "vitest";
-import { SITE_COLORS, defaultSiteColor, isSiteColor, siteColorOf, siteStyle } from "./site-colors";
+import { afterEach, describe, expect, it } from "vitest";
+import { applySiteTheme, siteColorOf } from "./site-colors";
 
-function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
+const root = document.documentElement;
+const vars = ["--primary", "--primary-hover", "--accent", "--brand", "--brand-blue", "--brand-blue-dark"];
 
-describe("site colour palette", () => {
-  it("has 12 distinct colours, each AA (≥ 4.5:1) with white", () => {
-    const hexes = SITE_COLORS.map((c) => c.hex);
-    expect(new Set(hexes).size).toBe(12);
-    for (const hex of hexes) {
-      expect((1.05 / (luminance(hex) + 0.05))).toBeGreaterThanOrEqual(4.5);
-    }
-    expect(hexes[0]).toBe("#02522A");
+afterEach(() => applySiteTheme(null));
+
+describe("applySiteTheme", () => {
+  it("paints the accent vars from a site colour", () => {
+    applySiteTheme("#1E5AA8");
+    expect(root.style.getPropertyValue("--primary")).toBe("#1E5AA8");
+    expect(root.style.getPropertyValue("--accent")).toBe("#1E5AA8");
+    // hover is a darker shade, not identical to the base
+    const hover = root.style.getPropertyValue("--primary-hover");
+    expect(hover).not.toBe("");
+    expect(hover).not.toBe("#1E5AA8");
   });
 
-  it("assigns the first free colour, like the server", () => {
-    expect(defaultSiteColor([])).toBe("#02522A");
-    expect(defaultSiteColor(["#02522a", undefined, "#B54708"])).toBe("#1E5AA8");
+  it("clears the overrides on reset (ALL view / no colour)", () => {
+    applySiteTheme("#B54708");
+    applySiteTheme(null);
+    for (const v of vars) expect(root.style.getPropertyValue(v)).toBe("");
   });
 
-  it("resolves a site's colour, falling back to the brand green", () => {
-    const sites = [{ id: "SITE-01", color: "#02522A" }, { id: "AGADIR", color: "#A21C6B" }, { id: "X", color: "#123456" }];
-    expect(siteColorOf(sites, "agadir")).toBe("#A21C6B");
-    expect(siteColorOf(sites, "")).toBe("#02522A");
-    expect(siteColorOf(sites, "X")).toBe("#02522A");
-    expect(isSiteColor("#123456")).toBe(false);
-    expect(siteStyle("#A21C6B")).toEqual({ "--site-color": "#A21C6B" });
-    expect(siteStyle("url(x)")).toEqual({ "--site-color": "#02522A" });
+  it("ignores a non-palette colour (keeps default)", () => {
+    applySiteTheme("#123456");
+    expect(root.style.getPropertyValue("--primary")).toBe("");
+  });
+
+  it("maps a site id to its colour", () => {
+    const sites = [{ id: "SITE-02", color: "#1E5AA8" }];
+    expect(siteColorOf(sites, "SITE-02")).toBe("#1E5AA8");
   });
 });

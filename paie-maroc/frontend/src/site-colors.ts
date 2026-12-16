@@ -46,3 +46,39 @@ export function siteColorOf(sites: SiteLike[] | undefined, siteId: string | unde
 export function siteStyle(color: string | undefined): CSSProperties {
   return { ["--site-color" as string]: isSiteColor(color) ? color : PALETTE[0] } as CSSProperties;
 }
+
+/** Darken a #rrggbb hex toward black by factor (0..1). */
+function darken(hex: string, factor: number): string {
+  const n = hex.replace("#", "");
+  const channel = (i: number) => {
+    const v = Math.round(parseInt(n.slice(i, i + 2), 16) * (1 - factor));
+    return Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0");
+  };
+  return `#${channel(0)}${channel(2)}${channel(4)}`;
+}
+
+/** The accent custom properties the app theme keys off (see App.css :root). */
+const THEME_VARS = ["--primary", "--primary-hover", "--accent", "--brand", "--brand-blue", "--brand-blue-dark"];
+
+/**
+ * Repaint the whole app accent palette to a site colour, or reset to the brand
+ * default (remove the overrides) when color is null/unknown. Setting the vars on
+ * documentElement overrides the stylesheet :root in both light and dark themes,
+ * so the active site's colour follows the user as they switch sites.
+ */
+export function applySiteTheme(color: string | null | undefined): void {
+  const root = typeof document !== "undefined" ? document.documentElement : null;
+  if (!root) return;
+  if (!color || !isSiteColor(color)) {
+    THEME_VARS.forEach((v) => root.style.removeProperty(v));
+    return;
+  }
+  const c = color.toUpperCase();
+  const hover = darken(c, 0.12);
+  root.style.setProperty("--primary", c);
+  root.style.setProperty("--primary-hover", hover);
+  root.style.setProperty("--accent", c);
+  root.style.setProperty("--brand", c);
+  root.style.setProperty("--brand-blue", c);
+  root.style.setProperty("--brand-blue-dark", hover);
+}

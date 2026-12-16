@@ -125,7 +125,7 @@ import { LivreExportActions } from "./livre-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
-import { defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
+import { applySiteTheme, defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
 import { SiteChip, SiteColorPicker, firstSiteDefaults } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import { DatabaseNoticeBanner } from "./database-notice";
@@ -1068,6 +1068,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   useEffect(() => trackFeature(`page:${route}`), [route]);
   // Legal tooltips quote the rules of the selected month's year.
   useEffect(() => setLegalPeriod(activePeriod), [activePeriod]);
+  // Repaint the app accent to the active site's colour; the "ALL" view and
+  // unknown colours fall back to the brand default.
+  useEffect(() => {
+    applySiteTheme(activeSiteId === "ALL" ? null : siteColorOf(sites, activeSiteId));
+  }, [activeSiteId, sites]);
   useEffect(() => {
     const idle = (window as { requestIdleCallback?: (fn: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
     const start = () => void prefetchPages().catch(() => undefined);
