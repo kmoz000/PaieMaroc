@@ -155,7 +155,9 @@ func parseSageAmount(t *testing.T, value string) int64 {
 // empty OD — what "the Sage export responds with nothing" looked like.
 func TestSage100EmptyODIsAnError(t *testing.T) {
 	t.Parallel()
-	zero := payroll.Result{Employee: payroll.Employee{ID: "EMP-0", FirstName: "A", LastName: "B", SiteID: "SIEGE"}}
+	// Cash so validateRequest's transfer-RIB check doesn't fire first; the point
+	// is the empty OD (all amounts zero), not a missing RIB.
+	zero := payroll.Result{Employee: payroll.Employee{ID: "EMP-0", FirstName: "A", LastName: "B", SiteID: "SIEGE", PaymentMethod: "Espèces"}}
 	_, err := exporter.Generate(exporter.Request{
 		Format:      exporter.FormatSage100,
 		Company:     exporter.Company{Name: "RSC", AffiliateCNSS: "6389401", RIB: "011780000000000000000150", Participant: "011"},
