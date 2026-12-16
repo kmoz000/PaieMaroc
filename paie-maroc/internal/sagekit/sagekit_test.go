@@ -72,16 +72,17 @@ func TestDecember2026SageKit(t *testing.T) {
 		got     int64
 		want    int64
 	}{
-		{"617100", acc["617100"].Debit, b.GrossTotalCentimes},
-		{"617400", acc["617400"].Debit, b.EmployerChargesTotal},
-		{"443200", acc["443200"].Credit, b.NetTotalCentimes},
-		{"445250", acc["445250"].Credit, b.IncomeTaxTotal},
-		{"343100", acc["343100"].Credit, kit.Advances},
-		{"448700", acc["448700"].Credit, deductions},
-		{"444100", acc["444100"].Credit, cnss},
-		{"444500", acc["444500"].Credit, amo},
-		{"444300", acc["444300"].Credit, cimr},
-		{"444800", acc["444800"].Credit, mutuelle},
+		// Default Sage account length is 8 (CGNC codes padded right with zeros).
+		{"61710000", acc["61710000"].Debit, b.GrossTotalCentimes},
+		{"61740000", acc["61740000"].Debit, b.EmployerChargesTotal},
+		{"44320000", acc["44320000"].Credit, b.NetTotalCentimes},
+		{"44525000", acc["44525000"].Credit, b.IncomeTaxTotal},
+		{"34310000", acc["34310000"].Credit, kit.Advances},
+		{"44870000", acc["44870000"].Credit, deductions},
+		{"44410000", acc["44410000"].Credit, cnss},
+		{"44450000", acc["44450000"].Credit, amo},
+		{"44430000", acc["44430000"].Credit, cimr},
+		{"44480000", acc["44480000"].Credit, mutuelle},
 		// Every social contribution (employee + employer) lands on a 444x account.
 		{"444x", cnss + amo + cimr + mutuelle, b.EmployeeSocialTotal + b.EmployerChargesTotal},
 		{"total", report.Total.Debit, b.GrossTotalCentimes + b.EmployerChargesTotal},
@@ -119,7 +120,7 @@ func TestDecember2026SageKit(t *testing.T) {
 		},
 		"lf":         func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") },
 		"date":       func(s string) string { return strings.Replace(s, "311226", "301126", 1) },
-		"account":    func(s string) string { return strings.Replace(s, ";617100;", ";6171;", 1) },
+		"account":    func(s string) string { return strings.Replace(s, ";61710000;", ";6171;", 1) },
 		"unbalanced": func(s string) string { return strings.Replace(s, ";D;", ";D;1", 1) },
 		"dot":        func(s string) string { return strings.Replace(s, ",", ".", 1) },
 	} {

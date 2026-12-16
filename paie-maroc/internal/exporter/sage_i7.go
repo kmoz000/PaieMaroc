@@ -52,6 +52,7 @@ type SageConfig struct {
 func DefaultSageConfig() SageConfig {
 	return SageConfig{
 		JournalCode:     "OD",
+		AccountLength:   8, // Sage 100 Maroc default « longueur des comptes » (CGNC padded right with zeros)
 		DecimalComma:    true,
 		Gross:           SageAccount{Account: "617100"}, // Rémunérations du personnel
 		EmployerSocial:  SageAccount{Account: "617400"}, // Charges sociales
