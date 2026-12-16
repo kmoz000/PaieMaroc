@@ -70,6 +70,21 @@ type fakeRelay struct {
 	wrapPosts  int // accepted POST /wraps
 	loseWraps  int // store the next N POST /wraps, then answer 503 (lost response)
 	regrantErr string
+
+	// Protocol v3 signals (V3.1).
+	signals       []Signal
+	tamperSignals bool // flip a ciphertext byte of every signal pushed or served
+	pushTwice     bool // push every signal twice (dedupe)
+	forgeFrom     string
+
+	// V3.6 silent relay / V3.7 long-poll.
+	unsigned      int  // requests without a valid signature (answered by an empty 404)
+	allowUnsigned bool // the test sends unsigned requests on purpose
+	keyBackupPubs int  // key backup reads signed with a throwaway key
+	wake          chan struct{}
+	polls         int
+	pollMaxWait   int
+	noPoll        bool // a relay without V3.7 long-poll (silent 404)
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
@@ -79,8 +94,17 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		policies: map[string]Policy{}, backups: map[string][]byte{}, backupMeta: map[string]BackupInfo{},
 		protocol: 1, limits: RoomLimits{MaxClonesPerSite: 5, MaxBranchSites: 3, MaxUsersPerInstallation: 10},
 	}
+	relay.wake = make(chan struct{})
+	relay.pollMaxWait = 25
 	relay.server = httptest.NewServer(http.HandlerFunc(relay.serve))
 	t.Cleanup(relay.server.Close)
+	t.Cleanup(func() {
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		if relay.unsigned > 0 && !relay.allowUnsigned {
+			t.Errorf("le client a envoyé %d requête(s) non signée(s) au relais", relay.unsigned)
+		}
+	})
 	return relay
 }
 
@@ -95,7 +119,24 @@ func fail(status int, code string) *relayError { return &relayError{status: stat
 var roomPath = regexp.MustCompile(`^/v1/rooms/([0-9a-f]{32})/(.+)$`)
 
 func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	// Silent relay (V3.6): anything not correctly signed gets an empty 404.
+	relay.mu.Lock()
+	signed := relay.signedRequest(r, body)
+	if !signed {
+		relay.unsigned++
+	}
+	relay.mu.Unlock()
+	if !signed {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	if room, ok := strings.CutPrefix(r.URL.Path, "/v1/keybackup/"); ok && r.Method == http.MethodGet {
+		relay.mu.Lock()
+		if r.Header.Get("X-Paie-Pub") != "" {
+			relay.keyBackupPubs++
+		}
+		relay.mu.Unlock()
 		relay.mu.Lock()
 		blob := relay.keyBackup
 		relay.mu.Unlock()
@@ -113,9 +154,12 @@ func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	body, _ := io.ReadAll(r.Body)
 	if match[2] == "ws" {
 		relay.websocket(w, r)
+		return
+	}
+	if match[2] == "poll" {
+		relay.poll(w, r)
 		return
 	}
 	relay.mu.Lock()
@@ -387,6 +431,17 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		relay.epoch = req.Epoch
 		relay.broadcast(Message{T: "rekey", Epoch: req.Epoch})
 		return map[string]any{"epoch": req.Epoch}, nil
+	case rest == "signals" && r.Method == http.MethodPost:
+		return relay.postSignal(caller, body)
+	case rest == "signals" && r.Method == http.MethodGet:
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		out := []Signal{}
+		for _, signal := range relay.signals {
+			if signal.TS > after && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
+				out = append(out, relay.servedSignal(signal))
+			}
+		}
+		return map[string]any{"signals": out}, nil
 	case rest == "events" && r.Method == http.MethodPost:
 		relay.posts++
 		if relay.rateLimitPosts > 0 {
@@ -501,7 +556,13 @@ func (relay *fakeRelay) addMember(member *Member) {
 	relay.order = append(relay.order, member.Kid)
 }
 
+func (relay *fakeRelay) wakePolls() {
+	close(relay.wake)
+	relay.wake = make(chan struct{})
+}
+
 func (relay *fakeRelay) broadcast(message Message) {
+	relay.wakePolls()
 	data, _ := json.Marshal(message)
 	for conn := range relay.subs {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -863,4 +924,165 @@ func (relay *fakeRelay) handleV2(r *http.Request, rest string, caller *Member, b
 	}
 	relay.broadcast(Message{T: "member", Kid: target.Kid, Status: StatusActive})
 	return map[string]any{"status": "active"}, nil, true
+}
+
+// postSignal implements POST /signals (V3.1) for the fake relay.
+func (relay *fakeRelay) postSignal(caller *Member, body []byte) (any, *relayError) {
+	if caller.Status != StatusActive {
+		return nil, fail(403, "forbidden")
+	}
+	var signal Signal
+	if err := json.Unmarshal(body, &signal); err != nil || signal.From != "" {
+		return nil, fail(400, "bad_request")
+	}
+	if !ValidSignalKind(signal.Kind) || signal.Domain != DomainCommon {
+		return nil, fail(400, "bad_kind")
+	}
+	if signal.To != SignalToAll {
+		if target := relay.members[signal.To]; target == nil || target.Status != StatusActive {
+			return nil, fail(404, "unknown_recipient")
+		}
+	}
+	ct, err := UnB64(signal.CT)
+	if err != nil || len(ct) > MaxSignalCiphertext {
+		return nil, fail(413, "too_large")
+	}
+	sig, _ := UnB64(signal.Sig)
+	sigPub, _ := UnB64(caller.SigPub)
+	if !Verify(sigPub, CanonicalSignal(relay.room, signal.ID, caller.Kid, signal.To, signal.Kind, signal.TS, ct), sig) {
+		return nil, fail(400, "bad_signature")
+	}
+	signal.From = caller.Kid
+	if relay.forgeFrom != "" {
+		signal.From = relay.forgeFrom
+	}
+	relay.signals = append(relay.signals, signal)
+	relay.wakePolls()
+	if len(relay.signals) > 500 {
+		relay.signals = relay.signals[1:]
+	}
+	served := relay.servedSignal(signal)
+	data, _ := json.Marshal(Message{T: "signal", Signal: &served})
+	for conn, kid := range relay.subs {
+		if kid == caller.Kid || (signal.To != SignalToAll && signal.To != kid) {
+			continue
+		}
+		for range 1 + boolCount(relay.pushTwice) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = conn.Write(ctx, websocket.MessageText, data)
+			cancel()
+		}
+	}
+	return map[string]any{"id": signal.ID}, nil
+}
+
+func (relay *fakeRelay) servedSignal(signal Signal) Signal {
+	if relay.tamperSignals {
+		ct, _ := UnB64(signal.CT)
+		ct[len(ct)-1] ^= 1
+		signal.CT = B64(ct)
+	}
+	return signal
+}
+
+func boolCount(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// signedRequest checks the signature headers of any request (relay.mu held):
+// a member's key, a self-signed register/join body key, or a throwaway key
+// in X-Paie-Pub (key backup read). The nonce is consumed by authenticate.
+func (relay *fakeRelay) signedRequest(r *http.Request, body []byte) bool {
+	kid := r.Header.Get("X-Paie-Kid")
+	ts, err := strconv.ParseInt(r.Header.Get("X-Paie-Ts"), 10, 64)
+	nonce := r.Header.Get("X-Paie-Nonce")
+	sig, sigErr := UnB64(r.Header.Get("X-Paie-Sig"))
+	if kid == "" || err != nil || nonce == "" || sigErr != nil {
+		return false
+	}
+	var keys [][]byte
+	if member := relay.members[kid]; member != nil {
+		key, _ := UnB64(member.SigPub)
+		keys = append(keys, key)
+	}
+	if pub, err := UnB64(r.Header.Get("X-Paie-Pub")); err == nil && len(pub) > 0 {
+		keys = append(keys, pub)
+	}
+	var probe struct {
+		Member MemberKeys `json:"member"`
+	}
+	if json.Unmarshal(body, &probe) == nil && probe.Member.SigPub != "" {
+		key, _ := UnB64(probe.Member.SigPub)
+		keys = append(keys, key)
+	}
+	canonical := CanonicalRequest(r.Method, r.URL.Path, r.URL.RawQuery, ts, nonce, body)
+	for _, key := range keys {
+		if len(key) == 32 && KidOf(key) == kid && Verify(key, canonical, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// poll implements GET /poll (V3.7): waits for events after `after` or
+// signals for the caller after `signalsAfter`, up to `wait` seconds.
+func (relay *fakeRelay) poll(w http.ResponseWriter, r *http.Request) {
+	relay.mu.Lock()
+	caller, err := relay.authenticate(r, nil, nil)
+	if err == nil && caller.Status != StatusActive {
+		err = fail(403, "forbidden")
+	}
+	if err != nil {
+		relay.mu.Unlock()
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	relay.polls++
+	if relay.noPoll {
+		relay.mu.Unlock()
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	query := r.URL.Query()
+	after, _ := strconv.ParseInt(query.Get("after"), 10, 64)
+	signalsAfter, _ := strconv.ParseInt(query.Get("signalsAfter"), 10, 64)
+	wait, _ := strconv.Atoi(query.Get("wait"))
+	wait = min(max(wait, 0), relay.pollMaxWait)
+	relay.mu.Unlock()
+	deadline := time.After(time.Duration(wait) * time.Second)
+	for {
+		relay.mu.Lock()
+		result := PollResult{Events: []Event{}, Signals: []Signal{}, Head: relay.head, Epoch: relay.epoch}
+		for _, event := range relay.events {
+			if event.Seq > after && len(result.Events) < 200 {
+				result.Events = append(result.Events, relay.served(event))
+			}
+		}
+		result.More = len(result.Events) == 200
+		for _, signal := range relay.signals {
+			if signal.TS > signalsAfter && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
+				result.Signals = append(result.Signals, relay.servedSignal(signal))
+			}
+		}
+		wake := relay.wake
+		relay.mu.Unlock()
+		if len(result.Events) > 0 || len(result.Signals) > 0 {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(result)
+			return
+		}
+		select {
+		case <-wake:
+		case <-deadline:
+			result.Head, result.Epoch = Head{}, 0
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(result)
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
 }

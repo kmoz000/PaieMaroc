@@ -2,3 +2,5 @@ node_modules/
 .wrangler/
 .dev.vars
 coverage/
+rust/build/
+rust/target/

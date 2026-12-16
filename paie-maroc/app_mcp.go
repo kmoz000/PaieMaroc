@@ -36,7 +36,7 @@ func (app *App) GetMCPStatus() (MCPStatus, error) {
 		}
 	}
 	if tools, err := buildMCPTools(); err == nil {
-		status.ToolCount = len(tools) + 3 // + mcp_whoami, sql_query, sql_execute
+		status.ToolCount = len(tools) + 5 // + mcp_whoami, sql_query, sql_execute, e2e_devices, e2e_step
 	}
 	return status, nil
 }

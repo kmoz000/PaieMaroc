@@ -1,7 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "radex-paierh-relay",
-  "main": "src/index.ts",
+  // Rust (workers-rs, wasm): rust/src. Durable Object class, bindings and migrations are unchanged from the
+  // TypeScript build (wrangler.ts.jsonc), and the room SQLite schema keeps its table/column names, so deployed rooms carry over.
+  "main": "rust/build/index.js",
+  "build": { "command": "cd rust && PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=${TMPDIR:-/tmp}/radex-rust-target-paierelay CARGO_BUILD_JOBS=2 worker-build --release" },
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,

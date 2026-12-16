@@ -20,7 +20,7 @@ vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
 const {
   canManageBackups, contactURL, describeRelayState, formatBytes, parseSites, RelayAdmissionSection, RelayBackupSectionView,
   RelayInviteSection, RelayKeyBackupSection, RelayMembersSection, RelayResetSection, RelaySetupSection, sitesLabel,
-  passphraseStrength, relayErrorText, RelaySyncPanel,
+  passphraseStrength, relayErrorText, RelaySyncPanel, RelayKeyAlerts, RelayRotationSection, RelayTestModeSection, minutesLeft,
 } = await import("./relay-sync");
 import type { RelayMember, RelayStatusInfo } from "./relay-sync";
 
@@ -406,5 +406,66 @@ describe("protocol v2 panel", () => {
     await waitFor(() => expect(keyBackupRestore).toHaveBeenCalledWith({
       relayUrl: "https://paie-relay.radex.ma", room: "ab".repeat(16), passphrase: "cheval agrafe batterie",
     }));
+  });
+});
+
+describe("protocol v3: device verification, rotation, e2e test mode", () => {
+  const base = {
+    configured: true, enabled: true, connected: true, state: "online", relayUrl: "", room: "r", roomLabel: "G", kid: "a".repeat(32),
+    label: "Siège", role: "owner", sites: "*", isOwner: true, epoch: 2, lastSeq: 0, headSeq: 0, pending: 0, skipped: 0, lastError: "",
+    lastSyncAt: "", tokenMaxUses: 1, defaultRelayUrl: "", contactEmail: "",
+  } as RelayStatusInfo;
+  const members: RelayMember[] = [
+    { kid: "a".repeat(32), label: "Siège", role: "owner", sites: "*", status: "active", joinedAt: 1, lastSeenAt: 0, isSelf: false },
+    { kid: "b".repeat(32), label: "Tanger", role: "paie", sites: "SITE-02", status: "active", joinedAt: 2, lastSeenAt: 0, isSelf: true },
+    { kid: "c".repeat(32), label: "Fès", role: "admin", sites: "*", status: "active", joinedAt: 3, lastSeenAt: 0, isSelf: false, verified: true },
+    { kid: "d".repeat(32), label: "Agadir", role: "paie", sites: "*", status: "active", joinedAt: 4, lastSeenAt: 0, isSelf: false, newDevice: true },
+  ];
+
+  it("shows the safety number and marks a member verified", async () => {
+    const onSafetyNumber = vi.fn().mockResolvedValue({ kid: "a".repeat(32), label: "Siège", number: "12345 67890 11111 22222 33333 44444 55555 66666 77777 88888 99999 00000", verified: false });
+    const onSetVerified = vi.fn().mockResolvedValue(undefined);
+    render(<RelayMembersSection members={members} canRevoke={false} busy="" onRevoke={vi.fn()} onSafetyNumber={onSafetyNumber} onSetVerified={onSetVerified} />);
+    expect(screen.getByText("Vérifié")).toBeTruthy();
+    expect(screen.getByText("Nouvel appareil")).toBeTruthy();
+    const buttons = screen.getAllByText("Numéro de sécurité");
+    expect(buttons).toHaveLength(3); // never on this computer's own row
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(screen.getByTestId("safety-number").textContent).toContain("12345 67890"));
+    expect(onSafetyNumber).toHaveBeenCalledWith("a".repeat(32));
+    fireEvent.click(screen.getByText("Marquer comme vérifié"));
+    await waitFor(() => expect(onSetVerified).toHaveBeenCalledWith("a".repeat(32), true));
+    await waitFor(() => expect(screen.getByText("Retirer la vérification")).toBeTruthy());
+  });
+
+  it("lists key alerts", () => {
+    render(<RelayKeyAlerts alerts={[{ kind: "new_device", kid: "d".repeat(32), label: "Agadir" }, { kind: "verification_lost", kid: "c".repeat(32), label: "Fès" }]} />);
+    expect(screen.getByText("Nouvel appareil pour Agadir : vérifiez le numéro de sécurité")).toBeTruthy();
+    expect(screen.getByText(/Les clés de Fès ont changé/)).toBeTruthy();
+  });
+
+  it("changes the owner's rotation schedule", () => {
+    const onChange = vi.fn();
+    render(<RelayRotationSection status={{ ...base, rotateEveryDays: 0, epochSince: Date.now() }} busy="" onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/Renouveler les clés/, { selector: "select" }), { target: { value: "90" } });
+    expect(onChange).toHaveBeenCalledWith(90);
+  });
+
+  it("turns the e2e test mode on for the owner by default, shows the time left and turns it off", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<RelayTestModeSection status={{ ...base, isOwner: false, role: "paie" }} members={members} busy="" onChange={onChange} />);
+    fireEvent.click(screen.getByText("Activer pour 60 minutes"));
+    expect(onChange).toHaveBeenCalledWith(true, ["a".repeat(32)]);
+    fireEvent.change(screen.getByLabelText(/Coordinateur autorisé/, { selector: "select" }), { target: { value: "c".repeat(32) } });
+    fireEvent.click(screen.getByText("Activer pour 60 minutes"));
+    expect(onChange).toHaveBeenLastCalledWith(true, ["c".repeat(32)]);
+    rerender(<RelayTestModeSection status={{ ...base, testMode: true, testModeExpiresAt: Date.now() + 45 * 60000 - 1000, testCoordinators: ["a".repeat(32)] }}
+      members={members} busy="" onChange={onChange} />);
+    expect(screen.getByText("Actif — 45 min restantes")).toBeTruthy();
+    expect(screen.getByText("Coordinateur(s) : Siège")).toBeTruthy();
+    fireEvent.click(screen.getByText("Désactiver le mode test"));
+    expect(onChange).toHaveBeenLastCalledWith(false, []);
+    expect(minutesLeft(1000, 2000)).toBe(0);
+    expect(minutesLeft(61000, 1000)).toBe(1);
   });
 });

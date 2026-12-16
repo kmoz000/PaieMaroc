@@ -157,7 +157,7 @@ func (client *Client) httpClient() *http.Client {
 	if client.HTTP != nil {
 		return client.HTTP
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return defaultHTTPClient()
 }
 
 func (client *Client) roomPath(suffix string) string {
@@ -220,8 +220,16 @@ func (client *Client) doRaw(ctx context.Context, method, path string, query url.
 	return nil
 }
 
+// ErrRelayRefused is the silent relay's answer (V3.6): an empty 404 to any
+// request it does not accept (unsigned, unknown member, unknown route).
+const silentRefusal = "relais injoignable ou requête refusée"
+
 func decodeAPIError(response *http.Response, data []byte) error {
 	apiErr := &APIError{Status: response.StatusCode}
+	if response.StatusCode == http.StatusNotFound && len(bytes.TrimSpace(data)) == 0 {
+		apiErr.Code, apiErr.Message = "refused", silentRefusal
+		return apiErr
+	}
 	var decoded struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`
@@ -483,6 +491,8 @@ type Message struct {
 	Epoch  int64  `json:"epoch,omitempty"`
 	Kid    string `json:"kid,omitempty"`
 	Status string `json:"status,omitempty"`
+	// Signal is a V3.1 push ({"t":"signal","signal":{…}}).
+	Signal *Signal `json:"signal,omitempty"`
 }
 
 // Subscribe opens the push channel. Messages are delivered until ctx ends or
@@ -492,7 +502,7 @@ func (client *Client) Subscribe(ctx context.Context) (<-chan Message, error) {
 	target := strings.TrimRight(client.BaseURL, "/") + path
 	target = strings.Replace(strings.Replace(target, "https://", "wss://", 1), "http://", "ws://", 1)
 	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
-		HTTPClient: client.httpClient(),
+		HTTPClient: tcpClient(client.httpClient()),
 		HTTPHeader: client.signedHeaders(http.MethodGet, path, "", nil),
 	})
 	if err != nil {

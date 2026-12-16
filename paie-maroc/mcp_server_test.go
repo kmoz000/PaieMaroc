@@ -155,12 +155,14 @@ func TestMCPServerEndToEnd(t *testing.T) {
 		}
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"list_sites", "create_employee", "close_period", "sql_query", "sql_execute", "mcp_whoami"} {
+	for _, want := range []string{"list_sites", "create_employee", "close_period", "sql_query", "sql_execute", "mcp_whoami",
+		"e2e_devices", "e2e_step", "relay_safety_number"} {
 		if !names[want] {
 			t.Errorf("outil %s absent pour la clé complète", want)
 		}
 	}
-	for _, never := range []string{"login", "create_mcp_key", "revoke_mcp_key", "restart_to_update", "change_own_password"} {
+	for _, never := range []string{"login", "create_mcp_key", "revoke_mcp_key", "restart_to_update", "change_own_password",
+		"relay_set_test_mode", "relay_set_verified", "relay_set_rotation"} {
 		if names[never] {
 			t.Errorf("outil %s exposé", never)
 		}
@@ -194,7 +196,7 @@ func TestMCPServerEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tool.Name == "create_employee" || tool.Name == "sql_query" || tool.Name == "close_period" {
+		if tool.Name == "create_employee" || tool.Name == "sql_query" || tool.Name == "close_period" || tool.Name == "e2e_step" || tool.Name == "e2e_devices" {
 			t.Errorf("clé lecture: %s exposé", tool.Name)
 		}
 	}

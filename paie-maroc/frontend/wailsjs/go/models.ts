@@ -2073,6 +2073,24 @@ export namespace main {
 	        this.instanceLabel = source["instanceLabel"];
 	    }
 	}
+	export class RelayKeyAlert {
+	    kind: string;
+	    kid: string;
+	    label: string;
+	    oldKid?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayKeyAlert(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.kid = source["kid"];
+	        this.label = source["label"];
+	        this.oldKid = source["oldKid"];
+	    }
+	}
 	export class RelayKeyRestoreInput {
 	    relayUrl: string;
 	    room: string;
@@ -2099,6 +2117,8 @@ export namespace main {
 	    joinedAt: number;
 	    lastSeenAt: number;
 	    isSelf: boolean;
+	    verified: boolean;
+	    newDevice: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RelayMemberView(source);
@@ -2115,6 +2135,8 @@ export namespace main {
 	        this.joinedAt = source["joinedAt"];
 	        this.lastSeenAt = source["lastSeenAt"];
 	        this.isSelf = source["isSelf"];
+	        this.verified = source["verified"];
+	        this.newDevice = source["newDevice"];
 	    }
 	}
 	export class RelayRegrantInput {
@@ -2143,6 +2165,24 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
 	        this.safetyPath = source["safetyPath"];
+	    }
+	}
+	export class RelaySafetyView {
+	    kid: string;
+	    label: string;
+	    number: string;
+	    verified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelaySafetyView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kid = source["kid"];
+	        this.label = source["label"];
+	        this.number = source["number"];
+	        this.verified = source["verified"];
 	    }
 	}
 	export class RelayStatusView {
@@ -2181,8 +2221,14 @@ export namespace main {
 	    usage: any;
 	    backfilling: boolean;
 	    lastKeyBackupAt: string;
+	    rotateEveryDays: number;
+	    epochSince: number;
 	    defaultRelayUrl: string;
 	    contactEmail: string;
+	    testMode: boolean;
+	    testModeExpiresAt: number;
+	    testCoordinators: string[];
+	    keyAlerts: RelayKeyAlert[];
 	
 	    static createFrom(source: any = {}) {
 	        return new RelayStatusView(source);
@@ -2223,8 +2269,14 @@ export namespace main {
 	        this.usage = this.convertValues(source["usage"], null);
 	        this.backfilling = source["backfilling"];
 	        this.lastKeyBackupAt = source["lastKeyBackupAt"];
+	        this.rotateEveryDays = source["rotateEveryDays"];
+	        this.epochSince = source["epochSince"];
 	        this.defaultRelayUrl = source["defaultRelayUrl"];
 	        this.contactEmail = source["contactEmail"];
+	        this.testMode = source["testMode"];
+	        this.testModeExpiresAt = source["testModeExpiresAt"];
+	        this.testCoordinators = source["testCoordinators"];
+	        this.keyAlerts = this.convertValues(source["keyAlerts"], RelayKeyAlert);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

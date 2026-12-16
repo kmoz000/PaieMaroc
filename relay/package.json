@@ -4,10 +4,17 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "build": "cd rust && PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=${TMPDIR:-/tmp}/radex-rust-target-paierelay CARGO_BUILD_JOBS=2 worker-build --release",
     "dev": "wrangler dev",
+    "dev:ts": "wrangler dev -c wrangler.ts.jsonc",
     "deploy": "wrangler deploy",
+    "deploy:ts": "wrangler deploy -c wrangler.ts.jsonc",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --maxWorkers=2"
+    "test": "npm run build && vitest run --maxWorkers=1",
+    "test:ts": "vitest run -c vitest.ts.config.ts --maxWorkers=1",
+    "test:rust": "cd rust && PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=${TMPDIR:-/tmp}/radex-rust-target-paierelay CARGO_BUILD_JOBS=2 cargo test --lib",
+    "bench": "npm run build && RELAY_BENCH=1 vitest run --reporter=verbose bench",
+    "bench:ts": "RELAY_BENCH=1 vitest run -c vitest.ts.config.ts --reporter=verbose bench"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",

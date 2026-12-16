@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "radex-paierh-relay",
+  // TypeScript build (kept for comparison and rollback): npm run test:ts, npx wrangler deploy -c wrangler.ts.jsonc.
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "paie-relay.radex.ma", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "RoomDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "radex-paierh-relay",
+      "database_id": "0525aa88-d5ba-4fd1-a1e3-29d3f60ef433",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "radex-paierh-relay-backups" }],
+  "observability": { "enabled": true }
+}

@@ -32,6 +32,7 @@ licence, whose text is distributed with the upstream binaries.
 | github.com/ulikunitz/xz | BSD-3-Clause | https://github.com/ulikunitz/xz |
 | codeberg.org/go-pdf/fpdf | MIT | https://codeberg.org/go-pdf/fpdf |
 | github.com/coder/websocket | ISC | https://github.com/coder/websocket |
+| github.com/quic-go/quic-go, github.com/quic-go/qpack (HTTP/3) | MIT | https://github.com/quic-go/quic-go |
 | golang.org/x/crypto, x/image, x/net, x/sys, x/text, x/sync, x/time | BSD-3-Clause | https://go.googlesource.com/ |
 | golang.zx2c4.com/wireguard (wireguard-go) | MIT | https://git.zx2c4.com/wireguard-go |
 | golang.zx2c4.com/wintun (Go bindings) | MIT | https://git.zx2c4.com/wintun-go |

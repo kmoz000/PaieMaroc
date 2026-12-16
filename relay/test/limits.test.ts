@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { b64, roomIdOf } from "../src/crypto";
-import { TestMember, call, createRoom, createToken, operator, registerBody } from "./helpers";
+import { TestMember, call, createRoom, createToken, expectDenied, operator, registerBody } from "./helpers";
 
 type Json = Record<string, any>;
 const body = async (res: Response) => (await res.json()) as Json;
@@ -45,7 +45,7 @@ describe("registration abuse limits", () => {
   it("validates and protects the settings endpoint", async () => {
     expect((await operator("PATCH", "/v1/operator/settings", { max_rooms: -1 })).status).toBe(400);
     expect((await operator("PATCH", "/v1/operator/settings", { unknown: 1 })).status).toBe(400);
-    expect((await operator("GET", "/v1/operator/settings", undefined, "nope")).status).toBe(401);
+    await expectDenied(await operator("GET", "/v1/operator/settings", undefined, "nope"), 401, "unauthorized");
   });
 });
 

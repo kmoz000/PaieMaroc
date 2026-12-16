@@ -1,9 +1,29 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
+import { expect } from "vitest";
 import {
   b64, canonicalClaim, canonicalRevocation, canonicalEvent, canonicalRequest, canonicalWrapSig, eventHash, keysHash, kidOf, roomIdOf, sha256Hex, utf8,
 } from "../src/crypto";
 
 export const OPERATOR = "test-operator-token-0123456789abcdef";
+
+/** The suite runs against the Rust build (vitest.config.ts) or the TypeScript one (vitest.ts.config.ts). */
+export const RUST = env.RELAY_IMPL === "rust";
+
+/**
+ * V3.6 (Rust relay): anything that is not a verified protocol request gets the same answer: 404, empty body and
+ * no headers at all. The TypeScript relay answers `tsStatus` with a JSON error instead.
+ */
+export async function expectDenied(res: Response, tsStatus: number, tsError?: string): Promise<void> {
+  if (RUST) {
+    expect(res.status).toBe(404);
+    expect([...res.headers.keys()]).toEqual([]);
+    expect(new Uint8Array(await res.arrayBuffer()).length).toBe(0);
+    return;
+  }
+  expect(res.status).toBe(tsStatus);
+  const json = (await res.json()) as { error?: string };
+  if (tsError) expect(json.error).toBe(tsError);
+}
 export const GENESIS = "0".repeat(64);
 
 function random(n: number): Uint8Array {
@@ -57,6 +77,25 @@ export interface CallOptions {
   tamper?: boolean;
   /** Client IP seen by the edge (random per call by default). */
   ip?: string;
+  /** V3.8 app release proof: signs with this release key (and lets a test alter what is signed). */
+  app?: { release: TestRelease; host?: string; path?: string; body?: Uint8Array; ts?: string };
+}
+
+/** An app release key (V3.8): the relay knows its public key through the operator API. */
+export class TestRelease {
+  private constructor(readonly kid: string, readonly pub: Uint8Array, private readonly priv: CryptoKey) {}
+
+  static async create(): Promise<TestRelease> {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const pub = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+    return new TestRelease(await kidOf(pub), pub, pair.privateKey);
+  }
+
+  /** "PAIE-APP-v1\n" kid "\n" METHOD "\n" host "\n" path?query "\n" ts "\n" nonce "\n" hex(H(body)) */
+  async proof(method: string, host: string, pathQuery: string, ts: string, nonce: string, body: Uint8Array): Promise<string> {
+    const canonical = ["PAIE-APP-v1", this.kid, method, host, pathQuery, ts, nonce, await sha256Hex(body)].join("\n");
+    return b64(new Uint8Array(await crypto.subtle.sign("Ed25519", this.priv, utf8(canonical))));
+  }
 }
 
 export async function call(member: TestMember | null, method: string, path: string, options: CallOptions = {}): Promise<Response> {
@@ -72,6 +111,12 @@ export async function call(member: TestMember | null, method: string, path: stri
     let sig = await member.sign(canonicalRequest(method, path, query, ts, nonce, await sha256Hex(body)));
     if (options.tamper) sig = (sig[0] === "A" ? "B" : "A") + sig.slice(1);
     Object.assign(headers, { "x-paie-kid": member.kid, "x-paie-ts": ts, "x-paie-nonce": nonce, "x-paie-sig": sig });
+    if (options.app) {
+      const a = options.app;
+      const pathQuery = a.path ?? `${path}${query ? `?${query}` : ""}`;
+      const proof = await a.release.proof(method, a.host ?? "relay.test", pathQuery, a.ts ?? ts, nonce, a.body ?? body);
+      Object.assign(headers, { "x-radex-app": a.release.kid, "x-radex-app-proof": proof });
+    }
   }
   const url = `https://relay.test${path}${query ? `?${query}` : ""}`;
   return exports.default.fetch(url, { method, headers, body: method === "GET" || method === "DELETE" ? undefined : body });
@@ -180,4 +225,14 @@ export async function expectedHash(room: TestRoom, author: TestMember, event: Aw
   const { unb64 } = await import("../src/crypto");
   const canonical = canonicalEvent(room.id, event.seq, event.prev, author.kid, event.ts, event.epoch, event.scope, await sha256Hex(unb64(event.ct)!));
   return eventHash(canonical, unb64(event.sig)!);
+}
+
+/**
+ * GET /v1/keybackup/<room>. Rust relay (V3.6): signed by a throwaway key sent in x-paie-pub; the TypeScript relay
+ * takes the unsigned request.
+ */
+export async function fetchKeyBackup(room: string, ip: string, options: { tamper?: boolean } = {}): Promise<Response> {
+  if (!RUST) return call(null, "GET", `/v1/keybackup/${room}`, { ip });
+  const throwaway = await TestMember.create();
+  return call(throwaway, "GET", `/v1/keybackup/${room}`, { ip, tamper: options.tamper, headers: { "x-paie-pub": b64(throwaway.sigPub) } });
 }

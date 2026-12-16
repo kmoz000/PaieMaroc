@@ -78,6 +78,9 @@ var mcpMethodScopes = map[string]string{
 	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
 	// Owner key backup (passphrase-sealed sync identity): never over MCP.
 	"RelayKeyBackupUpload": mcpExcluded, "RelayKeyBackupDelete": mcpExcluded, "RelayKeyBackupRestore": mcpExcluded,
+	// Device trust and remote control (PROTOCOL.md V3.2–V3.3): an AI key can neither mark
+	// devices verified, change the key rotation, nor turn on the e2e test mode.
+	"RelaySetVerified": mcpExcluded, "RelaySetRotation": mcpExcluded, "RelaySetTestMode": mcpExcluded,
 
 	// Read.
 	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
@@ -95,7 +98,7 @@ var mcpMethodScopes = map[string]string{
 	"ListPeriodEmployees": mcpRead, "ListPeriods": mcpRead, "ListSignatureTemplates": mcpRead, "ListSites": mcpRead,
 	"ListUsers": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
-	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelayStatus": mcpRead,
+	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead,
 	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead,
 	"SearchEmployees": mcpRead, "SuggestValues": mcpRead, "SummarizeAttendancePeriod": mcpRead,
 	"TestAttendanceDevice": mcpRead, "TestPointerWireGuard": mcpRead, "ValidatePayroll": mcpRead,
@@ -480,6 +483,9 @@ func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
 				"note": "siteIds vide = tous les sites ; une clé limitée à des sites n'a pas les fonctions réservées aux administrateurs."}, nil
 		})
 	})
+	if key.HasScope(mcpWrite) {
+		svc.addE2ETools(server, key) // e2e coordination (PROTOCOL.md V3.3)
+	}
 	if key.HasScope(store.MCPScopeSQLRead) && len(key.SiteIDs) == 0 {
 		server.AddTool(&mcp.Tool{Name: "sql_query", Description: "Requête SQL en lecture seule sur la base PostgreSQL de l'application " +
 			"(transaction READ ONLY, 30 s, 500 lignes par défaut). Paramètres $1, $2… via args. [portée : db.read]",

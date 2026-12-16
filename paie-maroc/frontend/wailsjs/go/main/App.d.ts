@@ -259,11 +259,19 @@ export function RelayReset():Promise<main.RelayStatusView>;
 
 export function RelayRevokeMember(arg1:string):Promise<void>;
 
+export function RelaySafetyNumber(arg1:string):Promise<main.RelaySafetyView>;
+
 export function RelaySetDailyBackup(arg1:boolean):Promise<main.RelayStatusView>;
 
 export function RelaySetEnabled(arg1:boolean):Promise<main.RelayStatusView>;
 
 export function RelaySetOwnerOnlyAdmit(arg1:boolean):Promise<main.RelayStatusView>;
+
+export function RelaySetRotation(arg1:number):Promise<main.RelayStatusView>;
+
+export function RelaySetTestMode(arg1:boolean,arg2:Array<string>):Promise<main.RelayStatusView>;
+
+export function RelaySetVerified(arg1:string,arg2:boolean):Promise<void>;
 
 export function RelayStatus():Promise<main.RelayStatusView>;
 

@@ -78,6 +78,12 @@ type Status struct {
 	// Backfilling: the claim gained sites and their history is being replayed.
 	Backfilling     bool   `json:"backfilling"`
 	LastKeyBackupAt string `json:"lastKeyBackupAt"`
+
+	// V3.2: key alerts, scheduled rotation (owner) and the date (ms) the
+	// newest epoch was first held here.
+	KeyAlerts       []KeyAlert `json:"-"` // shown by the app (RelayStatusView.KeyAlerts)
+	RotateEveryDays int        `json:"rotateEveryDays"`
+	EpochSince      int64      `json:"epochSince"`
 }
 
 // Engine keeps one instance in sync with its room.
@@ -107,6 +113,15 @@ type Engine struct {
 	statusMu sync.RWMutex
 	status   Status
 
+	// Signals (V3.1): handlers by kind, ids already handled (dedupe) and
+	// the newest ts seen (catch-up cursor).
+	sigMu       sync.Mutex
+	sigHandlers map[string]SignalHandler
+	sigSeen     map[string]int64
+	sigAfter    int64
+	// noPollUntil: the relay has no /poll (V3.7): WebSocket until then.
+	noPollUntil time.Time
+
 	kick   chan struct{}
 	life   sync.Mutex // guards cancel/done
 	cancel context.CancelFunc
@@ -123,6 +138,8 @@ type Options struct {
 	Logf       func(format string, args ...any)
 	// Protocol of a group created with these options (0: v2; 1: legacy v1).
 	Protocol int
+	// SignalHandlers are registered on the engine (V3.1 signals, by kind).
+	SignalHandlers map[string]SignalHandler
 }
 
 var (
@@ -157,11 +174,14 @@ func newEngine(options Options, cfg *Config) (*Engine, error) {
 		engine.logf = func(string, ...any) {}
 	}
 	if engine.httpc == nil {
-		engine.httpc = &http.Client{Timeout: 30 * time.Second}
+		engine.httpc = defaultHTTPClient()
 	}
 	engine.client = &Client{BaseURL: cfg.RelayURL, Room: cfg.Room, Identity: identity, HTTP: engine.httpc, Now: engine.now}
 	engine.cursor = Head{Hash: GenesisHash}
 	engine.status = Status{Configured: true}
+	for kind, handler := range options.SignalHandlers {
+		engine.HandleSignal(kind, handler)
+	}
 	engine.syncStatusFromConfig()
 	return engine, nil
 }
@@ -189,6 +209,11 @@ func CreateGroup(ctx context.Context, options Options, relayURL, roomLabel, memb
 		cfg.Protocol, cfg.Kind = ProtocolV2, InstallMain
 	}
 	cfg.setKey(1, key)
+	now := time.Now
+	if options.Now != nil {
+		now = options.Now
+	}
+	cfg.KeyEpoch, cfg.KeyEpochAt = 1, now().UnixMilli()
 	if err := SaveConfig(options.ConfigPath, cfg); err != nil {
 		return nil, err
 	}
@@ -249,6 +274,8 @@ func (engine *Engine) syncStatusFromConfig() {
 	}
 	engine.status.Backfilling = cfg.Backfill != ""
 	engine.status.LastKeyBackupAt = cfg.LastKeyBackupAt
+	engine.status.RotateEveryDays = cfg.RotateEveryDays
+	engine.status.EpochSince = cfg.KeyEpochAt
 	if !cfg.Enabled {
 		engine.status.State = "off"
 	} else if cfg.Status == StatusPending {
@@ -400,14 +427,21 @@ func (engine *Engine) session(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the WebSocket reader of this session
-	messages, err := engine.client.Subscribe(ctx)
-	if err != nil {
+	// Live push: long-poll over HTTP/3 (V3.7), the WebSocket over TCP.
+	var messages <-chan Message
+	engine.sigMu.Lock()
+	pollAllowed := !engine.now().Before(engine.noPollUntil)
+	engine.sigMu.Unlock()
+	if usesHTTP3(engine.httpc) && pollAllowed {
+		messages = engine.pollMessages(ctx)
+	} else if messages, err = engine.client.Subscribe(ctx); err != nil {
 		return err
 	}
 	engine.setStatus(func(status *Status) { status.Connected = true; status.State = "online"; status.LastError = "" })
 	if err := engine.SyncOnce(ctx); err != nil {
 		return err
 	}
+	engine.catchUpSignals(ctx)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -498,6 +532,11 @@ func (engine *Engine) handleMessage(ctx context.Context, message Message) error 
 			}
 			return engine.catchUp(ctx)
 		})
+	case "signal":
+		if message.Signal != nil {
+			engine.receiveSignal(ctx, *message.Signal)
+		}
+		return nil
 	case "member", "rekey", "settings":
 		if message.T == "member" && message.Kid == engine.identity.Kid() && message.Status == StatusRevoked {
 			return errRevoked
@@ -523,9 +562,14 @@ func (engine *Engine) SyncOnce(ctx context.Context) error {
 		if err := engine.admitPending(ctx); err != nil {
 			engine.recordError(err)
 		}
+		if engine.rotationDue() {
+			engine.cfg.RekeyPending = true // scheduled rotation (V3.2)
+		}
 		if engine.cfg.RekeyPending {
 			if err := engine.rekey(ctx); err != nil {
 				engine.recordError(fmt.Errorf("renouvellement de la clé du groupe: %w", err))
+			} else {
+				engine.announceRotation(ctx)
 			}
 		}
 		if err := engine.flush(ctx); err != nil {
@@ -687,6 +731,8 @@ func (engine *Engine) refresh(ctx context.Context) error {
 		return fmt.Errorf("clé de l'époque %d indisponible", state.Epoch)
 	}
 	engine.epoch = highest
+	engine.noteEpoch(highest)
+	engine.updateKeyAlerts()
 	engine.syncStatusFromConfig()
 	if err := engine.loadCursor(ctx); err != nil {
 		return err
@@ -1529,6 +1575,7 @@ func (engine *Engine) rekey(ctx context.Context) error {
 		return err
 	}
 	engine.epoch = newEpoch
+	engine.noteEpoch(newEpoch)
 	engine.setStatus(func(status *Status) { status.Epoch = newEpoch })
 	return nil
 }

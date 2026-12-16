@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   b64, canonicalClaim2, canonicalEvent, canonicalEvent2, canonicalWrapSig2, roomIdOf, sha256Hex,
 } from "../src/crypto";
-import { SCHEMA, upgradeSchema } from "../src/room";
-import { GENESIS, TestMember, call, createRoom, createToken, join, operator, postEvent, revoke, type Head, type TestRoom } from "./helpers";
+import {
+  GENESIS, RUST, TestMember, call, createRoom, createToken, expectDenied, fetchKeyBackup, join, operator, postEvent, revoke, type Head, type TestRoom,
+} from "./helpers";
 
 type Json = Record<string, any>;
 const body = async (res: Response) => (await res.json()) as Json;
@@ -359,15 +360,27 @@ describe("v2 owner key backup", () => {
     expect((await call(room.owner, "PUT", path, { body: { ...value, nonce: b64(random(16)) } })).status).toBe(400);
     expect((await call(room.owner, "PUT", path, { body: { ...value, ct: b64(random(13_000)) } })).status).toBe(413);
     expect((await call(room.owner, "PUT", path, { body: value })).status).toBe(200);
-    const res = await call(null, "GET", `/v1/keybackup/${room.id}`, { ip: "10.9.0.1" });
+    const res = await fetchKeyBackup(room.id, "10.9.0.1");
     expect(res.status).toBe(200);
     expect(await body(res)).toEqual(value);
+    if (RUST) await expectDenied(await fetchKeyBackup(room.id, "10.9.0.2", { tamper: true }), 200); // V3.6: signed by a throwaway key
     expect((await call(room.owner, "DELETE", path)).status).toBe(200);
-    expect((await call(null, "GET", `/v1/keybackup/${room.id}`, { ip: "10.9.0.1" })).status).toBe(404);
-    expect((await call(null, "GET", `/v1/keybackup/not-a-room`, { ip: "10.9.0.1" })).status).toBe(400);
+    await expectDenied(await fetchKeyBackup(room.id, "10.9.0.1"), 404, "not_found");
+    await expectDenied(await fetchKeyBackup("not-a-room", "10.9.0.1"), 400, "bad_room");
   });
 
   it("throttles reads per IP and per room", async () => {
+    if (RUST) {
+      // V3.6: a throttled read is the same silent 404 as a missing backup, so throttling shows on a room that has one.
+      const room = await createRoom2();
+      expect((await call(room.owner, "PUT", `/v1/rooms/${room.id}/keybackup`, { body: blob() })).status).toBe(200);
+      for (let i = 0; i < 5; i++) await expectDenied(await fetchKeyBackup("a".repeat(32), "10.8.0.1"), 404);
+      await expectDenied(await fetchKeyBackup(room.id, "10.8.0.1"), 429); // IP limit reached
+      expect((await fetchKeyBackup(room.id, "10.8.0.2")).status).toBe(200);
+      for (let i = 1; i < 20; i++) expect((await fetchKeyBackup(room.id, `10.7.0.${i}`)).status).toBe(200);
+      await expectDenied(await fetchKeyBackup(room.id, "10.7.1.1"), 429); // 21st read of the room today
+      return;
+    }
     const room = await createRoom2();
     const get = (ip: string, id = room.id) => call(null, "GET", `/v1/keybackup/${id}`, { ip });
     for (let i = 0; i < 5; i++) expect((await get("10.8.0.1", "a".repeat(32))).status).toBe(404);
@@ -411,26 +424,91 @@ describe("v2 operator limits", () => {
   });
 });
 
+/**
+ * The room schema as the first (v1) relay created it: rooms stored before v2 have exactly these tables and columns.
+ * Black-box on purpose (both builds): the object is aborted so the next request constructs it again, which is the
+ * path a deployed room takes after an upgrade of the Worker.
+ */
+const LEGACY_SCHEMA = `
+CREATE TABLE room (
+  id TEXT PRIMARY KEY, salt TEXT NOT NULL, owner_kid TEXT NOT NULL, label TEXT NOT NULL,
+  created_at INTEGER NOT NULL, epoch INTEGER NOT NULL, head_seq INTEGER NOT NULL, head_hash TEXT NOT NULL,
+  rate_limit_bps INTEGER NOT NULL, token_max_uses INTEGER NOT NULL, backup_enabled INTEGER NOT NULL,
+  backup_quota_bytes INTEGER NOT NULL, backup_used_bytes INTEGER NOT NULL, suspended INTEGER NOT NULL);
+CREATE TABLE members (
+  kid TEXT PRIMARY KEY, label TEXT NOT NULL, role TEXT NOT NULL, sites TEXT NOT NULL, status TEXT NOT NULL,
+  sig_pub TEXT NOT NULL, x_pub TEXT NOT NULL, kem_pub TEXT NOT NULL, issuer TEXT NOT NULL DEFAULT '',
+  iat INTEGER NOT NULL DEFAULT 0, claim_sig TEXT NOT NULL DEFAULT '', token_id TEXT NOT NULL DEFAULT '',
+  join_mac TEXT NOT NULL DEFAULT '', joined_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL DEFAULT 0,
+  revoked_by TEXT NOT NULL DEFAULT '', revoke_after INTEGER NOT NULL DEFAULT 0, revoke_ts INTEGER NOT NULL DEFAULT 0,
+  revoke_sig TEXT NOT NULL DEFAULT '');
+CREATE TABLE tokens (
+  id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL, role TEXT NOT NULL, sites TEXT NOT NULL,
+  max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL,
+  created_by TEXT NOT NULL, created_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+  sealed TEXT NOT NULL, sealed_epoch INTEGER NOT NULL);
+CREATE TABLE wraps (
+  epoch INTEGER NOT NULL, kid TEXT NOT NULL, wrap TEXT NOT NULL, by TEXT NOT NULL, sig TEXT NOT NULL,
+  PRIMARY KEY (epoch, kid));
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY, prev TEXT NOT NULL, author TEXT NOT NULL, ts INTEGER NOT NULL, epoch INTEGER NOT NULL,
+  scope TEXT NOT NULL, ct TEXT NOT NULL, sig TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL);
+`;
+
 describe("Durable Object schema upgrade", () => {
-  it("adds the v2 columns to a room created before v2", async () => {
-    const stub = env.ROOMS.get(env.ROOMS.idFromName("legacy-upgrade-test"));
-    await runInDurableObject(stub, (_instance, state) => {
+  it("upgrades a room stored before v2 and keeps serving it", async () => {
+    const owner = await TestMember.create();
+    const salt = random(16);
+    const id = await roomIdOf(owner.sigPub, salt);
+    // A stub of an aborted object stays broken: take a fresh one for each step.
+    const stub = () => env.ROOMS.get(env.ROOMS.idFromName(id));
+    await runInDurableObject(stub(), (_instance, state) => {
       const sql = state.storage.sql;
-      for (const table of ["room", "members", "tokens", "wraps", "events", "wraps2"]) sql.exec(`DROP TABLE IF EXISTS ${table}`);
-      sql.exec(SCHEMA);
-      sql.exec("INSERT INTO room VALUES ('r', 's', 'o', 'l', 1, 1, 0, ?, 102400, 3, 0, 0, 0, 0)", GENESIS);
-      sql.exec("INSERT INTO events VALUES (1, ?, 'a', 1, 1, 'payroll', 'ct', 'sig', 'h', 2)", GENESIS);
-      upgradeSchema(sql);
-      upgradeSchema(sql); // idempotent
-      const room = sql.exec("SELECT protocol, max_clones_per_site, max_branch_sites, max_users_per_installation FROM room").one();
-      expect(room).toEqual({ protocol: 1, max_clones_per_site: 5, max_branch_sites: 3, max_users_per_installation: 10 });
+      for (const table of ["room", "members", "tokens", "wraps", "events", "wraps2", "signals"]) sql.exec(`DROP TABLE IF EXISTS ${table}`);
+      sql.exec(LEGACY_SCHEMA);
+      sql.exec("INSERT INTO room VALUES (?, ?, ?, 'Legacy', 1, 1, 0, ?, 102400, 3, 0, 0, 0, 0)", id, b64(salt), owner.kid, GENESIS);
+      sql.exec(
+        "INSERT INTO members (kid, label, role, sites, status, sig_pub, x_pub, kem_pub, issuer, joined_at) VALUES (?, 'Siège', 'owner', '*', 'active', ?, ?, ?, ?, 1)",
+        owner.kid, b64(owner.sigPub), b64(owner.xPub), b64(owner.kemPub), owner.kid,
+      );
+    });
+    // Restart the object: its constructor upgrades the stored schema (twice: the upgrade is idempotent).
+    for (let i = 0; i < 2; i++) {
+      await expect(runInDurableObject(stub(), (_instance, state) => state.abort("upgrade test"))).rejects.toThrow();
+      const state = await call(owner, "GET", `/v1/rooms/${id}/state`);
+      expect(state.status).toBe(200);
+      expect(await body(state)).toMatchObject({ room: id, protocol: 1, epoch: 1, head: { seq: 0, hash: GENESIS }, me: { kid: owner.kid, role: "owner" } });
+    }
+    const room = { id, owner, epoch: 1 };
+    const appended = await postEvent(room, owner, { seq: 0, hash: GENESIS });
+    expect(appended.status).toBe(201);
+    await runInDurableObject(stub(), (_instance, state) => {
+      const sql = state.storage.sql;
+      const row = sql.exec("SELECT protocol, max_clones_per_site, max_branch_sites, max_users_per_installation FROM room").one();
+      expect(row).toEqual({ protocol: 1, max_clones_per_site: 5, max_branch_sites: 3, max_users_per_installation: 10 });
       expect(sql.exec("SELECT domain FROM events").one()).toEqual({ domain: "" });
+      expect(sql.exec("SELECT kind FROM members").one()).toEqual({ kind: "" });
       expect(sql.exec("SELECT count(*) AS n FROM wraps2").one()).toEqual({ n: 0 });
     });
   });
 });
 
 describe("v2 backup domain and first-wins wraps (V2.10)", () => {
+  it("rolls an admission back when one of its wraps conflicts (transactional storage)", async () => {
+    const room = await createRoom2();
+    const token = await token2(room, room.owner);
+    const { joiner } = await join(room, token);
+    await runInDurableObject(env.ROOMS.get(env.ROOMS.idFromName(room.id)), (_i, state) => {
+      state.storage.sql.exec("INSERT INTO wraps2 VALUES (1, '*', ?, 'other-wrap', 'x', 'y')", joiner.kid);
+    });
+    const res = await admit2(room, room.owner, joiner);
+    expect(res.status).toBe(409);
+    expect((await body(res)).error).toBe("wrap_exists");
+    // The status update ran before the refused wrap in the same transaction: it must be undone.
+    const state = await body(await call(room.owner, "GET", `/v1/rooms/${room.id}/state`));
+    expect(state.members.find((m: Json) => m.kid === joiner.kid)).toMatchObject({ status: "pending", issuer: "" });
+  });
+
   it("gives @all to all-sites members only", async () => {
     const room = await createRoom2();
     const branch = await member2(room, { sites: "SITE-02", kind: "branch" });

@@ -490,6 +490,10 @@ export function RelayRevokeMember(arg1) {
   return window['go']['main']['App']['RelayRevokeMember'](arg1);
 }
 
+export function RelaySafetyNumber(arg1) {
+  return window['go']['main']['App']['RelaySafetyNumber'](arg1);
+}
+
 export function RelaySetDailyBackup(arg1) {
   return window['go']['main']['App']['RelaySetDailyBackup'](arg1);
 }
@@ -500,6 +504,18 @@ export function RelaySetEnabled(arg1) {
 
 export function RelaySetOwnerOnlyAdmit(arg1) {
   return window['go']['main']['App']['RelaySetOwnerOnlyAdmit'](arg1);
+}
+
+export function RelaySetRotation(arg1) {
+  return window['go']['main']['App']['RelaySetRotation'](arg1);
+}
+
+export function RelaySetTestMode(arg1, arg2) {
+  return window['go']['main']['App']['RelaySetTestMode'](arg1, arg2);
+}
+
+export function RelaySetVerified(arg1, arg2) {
+  return window['go']['main']['App']['RelaySetVerified'](arg1, arg2);
 }
 
 export function RelayStatus() {

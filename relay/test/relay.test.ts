@@ -3,8 +3,8 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { admittedHash, b64, canonicalPolicy, canonicalPolicyV2, policyHash, roomIdOf } from "../src/crypto";
 import {
-  GENESIS, TestMember, addMember, admit, call, createRoom, createToken, expectedHash, join, makeEvent, operator, postEvent,
-  registerBody, revoke,
+  GENESIS, OPERATOR, RUST, TestMember, addMember, admit, call, createRoom, createToken, expectDenied, expectedHash, join, makeEvent, operator,
+  postEvent, registerBody, revoke,
 } from "./helpers";
 
 type Json = Record<string, any>;
@@ -12,6 +12,17 @@ const body = async (res: Response) => (await res.json()) as Json;
 
 describe("health and transport", () => {
   it("answers health without CORS", async () => {
+    if (RUST) {
+      // V3.6: no public health; members ask their room, signed.
+      await expectDenied(await exports.default.fetch("https://relay.test/v1/health"), 200);
+      const room = await createRoom();
+      const res = await call(room.owner, "GET", `/v1/rooms/${room.id}/health`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      expect(await res.json()).toMatchObject({ ok: true, protocols: [1, 2] });
+      await expectDenied(await exports.default.fetch(`https://relay.test/v1/rooms/${room.id}/health`, { method: "OPTIONS" }), 405);
+      return;
+    }
     const res = await exports.default.fetch("https://relay.test/v1/health");
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
@@ -20,7 +31,7 @@ describe("health and transport", () => {
   });
 
   it("rejects malformed room ids and oversized bodies", async () => {
-    expect((await exports.default.fetch("https://relay.test/v1/rooms/NOT-A-ROOM/state")).status).toBe(400);
+    await expectDenied(await exports.default.fetch("https://relay.test/v1/rooms/NOT-A-ROOM/state"), 400, "bad_room");
     const room = await createRoom();
     const res = await call(room.owner, "POST", `/v1/rooms/${room.id}/events`, { raw: new Uint8Array(600 * 1024) });
     expect(res.status).toBe(413);
@@ -61,7 +72,7 @@ describe("room registration", () => {
     const third = await TestMember.create();
     const thirdRoom = await roomIdOf(third.sigPub, salt);
     const bad = await call(third, "POST", `/v1/rooms/${thirdRoom}/register`, { body: await registerBody(third, salt, thirdRoom), tamper: true });
-    expect(bad.status).toBe(401);
+    await expectDenied(bad, 401, "bad_signature");
     const skew = await call(third, "POST", `/v1/rooms/${thirdRoom}/register`, { body: await registerBody(third, salt, thirdRoom), ts: Date.now() - 3_600_000 });
     expect((await body(skew)).error).toBe("clock_skew");
   });
@@ -263,7 +274,7 @@ describe("event chain contract", () => {
     expect((await body(bad)).error).toBe("bad_signature");
 
     const stranger = await TestMember.create();
-    expect((await postEvent(room, stranger, { seq: 0, hash: GENESIS })).status).toBe(401);
+    await expectDenied(await postEvent(room, stranger, { seq: 0, hash: GENESIS }), 401, "unknown_member");
 
     const paie = await addMember(room, "paie");
     expect((await revoke(room, room.owner, paie.kid)).status).toBe(200);
@@ -436,9 +447,9 @@ describe("premium backups", () => {
 
 describe("operator", () => {
   it("requires the operator token", async () => {
-    expect((await operator("GET", "/v1/operator/stats", undefined, "")).status).toBe(401);
-    expect((await operator("GET", "/v1/operator/stats", undefined, "wrong-token-wrong-token-wrong-token")).status).toBe(401);
-    expect((await exports.default.fetch("https://relay.test/v1/operator/rooms")).status).toBe(401);
+    await expectDenied(await operator("GET", "/v1/operator/stats", undefined, ""), 401, "unauthorized");
+    await expectDenied(await operator("GET", "/v1/operator/stats", undefined, "wrong-token-wrong-token-wrong-token"), 401, "unauthorized");
+    await expectDenied(await exports.default.fetch("https://relay.test/v1/operator/rooms"), 401, "unauthorized");
     expect((await operator("GET", "/v1/operator/stats")).status).toBe(200);
   });
 
@@ -478,7 +489,8 @@ describe("operator", () => {
   });
 
   it("serves the operator page with a strict CSP", async () => {
-    const res = await exports.default.fetch("https://relay.test/operator");
+    if (RUST) await expectDenied(await exports.default.fetch("https://relay.test/operator"), 200); // V3.6: token required
+    const res = await exports.default.fetch("https://relay.test/operator", RUST ? { headers: { authorization: `Bearer ${OPERATOR}` } } : {});
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
     await res.text();

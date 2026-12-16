@@ -70,6 +70,19 @@ type Config struct {
 	Backfill string `json:"backfill,omitempty"`
 	// LastKeyBackupAt is the RFC 3339 time of the last owner key backup upload (V2.6).
 	LastKeyBackupAt string `json:"lastKeyBackupAt,omitempty"`
+
+	// V3.2 device verification: members marked verified by a local user
+	// (kid -> keysHash at the time), the keysHash first seen per kid, and the
+	// members that lost their verified mark (kid -> label) until re-verified.
+	Verified   map[string]string `json:"verified,omitempty"`
+	KnownKeys  map[string]string `json:"knownKeys,omitempty"`
+	VerifyLost map[string]string `json:"verifyLost,omitempty"`
+	// V3.2 scheduled rotation (owner): 0 = off, else 30–365 days. KeyEpoch is
+	// the newest epoch this instance holds and KeyEpochAt (ms) when it first
+	// held it (the relay does not date epochs).
+	RotateEveryDays int   `json:"rotateEveryDays,omitempty"`
+	KeyEpoch        int64 `json:"keyEpoch,omitempty"`
+	KeyEpochAt      int64 `json:"keyEpochAt,omitempty"`
 }
 
 // ProtocolV2 is the protocol of rooms created by this version.

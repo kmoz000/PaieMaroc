@@ -45,7 +45,7 @@ var (
 	// ErrKeyBackupPassphrase is returned for a wrong passphrase (or a damaged backup).
 	ErrKeyBackupPassphrase = errors.New("phrase de récupération incorrecte ou sauvegarde des clés endommagée")
 	// ErrNoKeyBackup is returned when the relay keeps no key backup for the room.
-	ErrNoKeyBackup = errors.New("aucune sauvegarde des clés pour ce groupe sur le relais")
+	ErrNoKeyBackup = errors.New("aucune sauvegarde des clés pour ce groupe sur le relais (ou relais injoignable ou requête refusée)")
 )
 
 func keyBackupAAD(room string) []byte { return []byte("PAIE-KEYBACKUP-v1\n" + room) }
@@ -110,12 +110,15 @@ func FetchKeyBackup(ctx context.Context, httpc *http.Client, relayURL, room stri
 		return KeyBackupBlob{}, errors.New("identifiant de groupe invalide (32 caractères hexadécimaux)")
 	}
 	if httpc == nil {
-		httpc = &http.Client{Timeout: 30 * time.Second}
+		httpc = defaultHTTPClient()
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(relayURL, "/")+"/v1/keybackup/"+room, nil)
+	path := "/v1/keybackup/" + room
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(relayURL, "/")+path, nil)
 	if err != nil {
 		return KeyBackupBlob{}, err
 	}
+	// Silent relay (V3.6): a fresh self-signed request with a throwaway key.
+	request.Header = throwawaySignedHeaders(http.MethodGet, path, "", time.Now().UnixMilli())
 	response, err := httpc.Do(request)
 	if err != nil {
 		return KeyBackupBlob{}, fmt.Errorf("relais injoignable: %w", err)
@@ -146,6 +149,7 @@ func keyBackupConfig(cfg *Config) ([]byte, error) {
 	copy := *cfg
 	copy.PolicyChain = nil
 	copy.Backfill = ""
+	copy.KnownKeys, copy.VerifyLost = nil, nil // re-derived from the roster
 	data, err := json.Marshal(&copy)
 	if err != nil {
 		return nil, err

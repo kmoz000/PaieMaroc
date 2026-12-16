@@ -17,6 +17,10 @@ import {
   RelaySetDailyBackup,
   RelaySetEnabled,
   RelaySetOwnerOnlyAdmit,
+  RelaySafetyNumber,
+  RelaySetRotation,
+  RelaySetTestMode,
+  RelaySetVerified,
   RelayStatus,
   ListSites,
 } from "../wailsjs/go/main/App";
@@ -60,6 +64,13 @@ export type RelayStatusInfo = {
   usage?: RelayUsage | null;
   backfilling?: boolean;
   lastKeyBackupAt?: string;
+  /** Protocol v3 (V3.2–V3.3). */
+  keyAlerts?: RelayKeyAlert[] | null;
+  rotateEveryDays?: number;
+  epochSince?: number;
+  testMode?: boolean;
+  testModeExpiresAt?: number;
+  testCoordinators?: string[] | null;
   defaultRelayUrl: string;
   contactEmail: string;
 };
@@ -93,7 +104,14 @@ export type RelayMember = {
   joinedAt: number;
   lastSeenAt: number;
   isSelf: boolean;
+  /** Safety number compared and marked on this computer. */
+  verified?: boolean;
+  /** Its label reappears under a new key (« Nouvel appareil »). */
+  newDevice?: boolean;
 };
+
+export type RelayKeyAlert = { kind: "new_device" | "verification_lost" | string; kid: string; label: string; oldKid?: string };
+export type RelaySafety = { kid: string; label: string; number: string; verified: boolean };
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const MAIN_SITE = "SITE-01";
@@ -284,6 +302,7 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
       ) : (
         <RelaySetupSection status={status} busy={busy} run={run} />
       )}
+      {status.configured && <RelayKeyAlerts alerts={status.keyAlerts ?? []} />}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
         <RelayInviteSection status={status} siteIds={siteIds} />
       )}
@@ -299,6 +318,27 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
           })}
         />
       )}
+      {status.configured && status.state !== "pending" && status.state !== "revoked" && status.isOwner && (
+        <RelayRotationSection
+          status={status}
+          busy={busy}
+          onChange={(days) => run("rotation", async () => {
+            await RelaySetRotation(days);
+            return days ? t("relay.v3.rotationOn", { days }) : t("relay.v3.rotationOff");
+          })}
+        />
+      )}
+      {status.configured && status.state !== "pending" && status.state !== "revoked" && (
+        <RelayTestModeSection
+          status={status}
+          members={members}
+          busy={busy}
+          onChange={(on, coordinators) => run("testmode", async () => {
+            await RelaySetTestMode(on, coordinators);
+            return on ? t("relay.v3.testOnDone") : t("relay.v3.testOffDone");
+          })}
+        />
+      )}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && <RelayBackupSection status={status} onStatus={() => void refresh(false)} />}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && ownerV2 && (
         <RelayKeyBackupSection status={status} onChanged={() => void refresh(false)} />
@@ -310,6 +350,11 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
           busy={busy}
           canRegrant={ownerV2}
           siteIds={siteIds}
+          onSafetyNumber={async (kid) => (await RelaySafetyNumber(kid)) as unknown as RelaySafety}
+          onSetVerified={async (kid, verified) => {
+            await RelaySetVerified(kid, verified);
+            await refresh(true);
+          }}
           onRegrant={(member, sites) => run("regrant", async () => {
             const updated = await RelayRegrantMember({ kid: member.kid, sites });
             return t("relay.v2.upgradeDone", { name: updated.label || member.label || member.kid, sites: sitesLabel(updated.sites) });
@@ -1044,7 +1089,7 @@ export function joinTokenEmail(group: string, invite: { token: string; expiresAt
   };
 }
 
-export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canRegrant = false, siteIds = [], onRegrant }: {
+export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canRegrant = false, siteIds = [], onRegrant, onSafetyNumber, onSetVerified }: {
   members: RelayMember[];
   canRevoke: boolean;
   busy: string;
@@ -1054,8 +1099,37 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
   siteIds?: string[];
   /** Called with the complete new site list (current + added). */
   onRegrant?: (member: RelayMember, sites: string[]) => void;
+  /** Safety number of a member (V3.2), read from the last verified roster. */
+  onSafetyNumber?: (kid: string) => Promise<RelaySafety>;
+  onSetVerified?: (kid: string, verified: boolean) => Promise<void>;
 }) {
   const [confirm, setConfirm] = useState<RelayMember | null>(null);
+  const [safety, setSafety] = useState<RelaySafety | null>(null);
+  const [safetyError, setSafetyError] = useState("");
+  const [safetyBusy, setSafetyBusy] = useState(false);
+  const openSafety = async (member: RelayMember) => {
+    if (!onSafetyNumber) return;
+    setSafetyError("");
+    try {
+      setSafety(await onSafetyNumber(member.kid));
+    } catch (reason) {
+      setSafety(null);
+      setSafetyError(errorText(reason));
+    }
+  };
+  const markVerified = async (verified: boolean) => {
+    if (!safety || !onSetVerified) return;
+    setSafetyBusy(true);
+    setSafetyError("");
+    try {
+      await onSetVerified(safety.kid, verified);
+      setSafety({ ...safety, verified });
+    } catch (reason) {
+      setSafetyError(errorText(reason));
+    } finally {
+      setSafetyBusy(false);
+    }
+  };
   const [upgrade, setUpgrade] = useState<{ member: RelayMember; picked: string[]; other: string; confirming: boolean } | null>(null);
   const showKind = members.some((member) => member.kind);
   const current = upgrade ? parseSites(upgrade.member.sites) : [];
@@ -1077,13 +1151,23 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
           <tbody>
             {members.map((member) => (
               <tr key={member.kid}>
-                <td>{member.label || "—"}{member.isSelf && " (ce poste)"}<br /><code>{member.kid.slice(0, 12)}</code></td>
+                <td>
+                  {member.label || "—"}{member.isSelf && " (ce poste)"}
+                  {member.verified && <> <span className="badge success">{t("relay.v3.verifiedBadge")}</span></>}
+                  {member.newDevice && <> <span className="badge warning">{t("relay.v3.newDeviceBadge")}</span></>}
+                  <br /><code>{member.kid.slice(0, 12)}</code>
+                </td>
                 {showKind && <td>{member.kind ? <span className="badge neutral">{kindLabel(member.kind)}</span> : "—"}</td>}
                 <td>{relayRoleLabel[member.role] ?? member.role}</td>
                 <td>{sitesLabel(member.sites)}</td>
                 <td><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ?? member.status}</span></td>
                 <td>{formatTime(member.lastSeenAt)}</td>
                 <td className="settings-actions">
+                  {onSafetyNumber && !member.isSelf && member.status === "active" && (
+                    <button type="button" className="button secondary" disabled={busy !== ""} onClick={() => void openSafety(member)}>
+                      {t("relay.v3.safetyNumber")}
+                    </button>
+                  )}
                   {canRegrant && onRegrant && member.kind === "branch" && member.status === "active" && (
                     <button type="button" className="button secondary" disabled={busy !== ""}
                       onClick={() => setUpgrade({ member, picked: [], other: "", confirming: false })}>{t("relay.v2.upgrade")}</button>
@@ -1098,6 +1182,28 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
           </tbody>
         </table>
       </div>
+      {safetyError && !safety && <p className="form-error" role="alert">{safetyError}</p>}
+      {safety && (
+        <div className="settings-confirm" role="dialog" aria-label={t("relay.v3.safetyTitle", { name: safety.label || safety.kid })}>
+          <p><strong>{t("relay.v3.safetyTitle", { name: safety.label || safety.kid })}</strong></p>
+          <p className="relay-safety-number" data-testid="safety-number"><code>{safety.number}</code></p>
+          <p className="muted">{t("relay.v3.safetyHelp")}</p>
+          {safety.verified && <p role="status"><span className="badge success">{t("relay.v3.verifiedBadge")}</span></p>}
+          {safetyError && <p className="form-error" role="alert">{safetyError}</p>}
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setSafety(null)}>{t("common.close")}</button>
+            {onSetVerified && (safety.verified ? (
+              <button type="button" className="button secondary" disabled={safetyBusy} onClick={() => void markVerified(false)}>
+                {t("relay.v3.unmarkVerified")}
+              </button>
+            ) : (
+              <button type="button" className="button primary" disabled={safetyBusy} onClick={() => void markVerified(true)}>
+                {t("relay.v3.markVerified")}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {upgrade && !upgrade.confirming && (
         <div className="settings-confirm" role="dialog" aria-label={t("relay.v2.upgradeAria")}>
           <p><strong>{t("relay.v2.upgradeTitle", { name: upgrade.member.label || upgrade.member.kid })}</strong></p>
@@ -1154,3 +1260,125 @@ const memberStatus: Record<string, string> = {
   revoked: "Révoqué",
   unverified: "Non vérifiable",
 };
+
+/** Key alerts (V3.2): new device under a known label, verified mark lost. */
+export function RelayKeyAlerts({ alerts }: { alerts: RelayKeyAlert[] }) {
+  if (alerts.length === 0) return null;
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-key-alerts-title">
+      <header className="settings-section-head">
+        <div><h3 id="relay-key-alerts-title">{t("relay.v3.alertsTitle")}</h3></div>
+      </header>
+      <ul className="relay-key-alerts">
+        {alerts.map((alert) => (
+          <li key={`${alert.kind}-${alert.kid}`} role="alert" className="form-error">
+            {alert.kind === "new_device"
+              ? t("relay.v3.alertNewDevice", { label: alert.label || alert.kid })
+              : t("relay.v3.alertLost", { label: alert.label || alert.kid })}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export const ROTATION_CHOICES = [0, 30, 60, 90, 180, 365];
+
+/** Owner setting: scheduled key rotation (V3.2). */
+export function RelayRotationSection({ status, busy, onChange }: {
+  status: RelayStatusInfo;
+  busy: string;
+  onChange: (days: number) => void;
+}) {
+  const days = status.rotateEveryDays ?? 0;
+  const choices = ROTATION_CHOICES.includes(days) ? ROTATION_CHOICES : [...ROTATION_CHOICES, days].sort((a, b) => a - b);
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-rotation-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-rotation-title">{t("relay.v3.rotationTitle")}</h3>
+          <p>{t("relay.v3.rotationHelp")}</p>
+        </div>
+      </header>
+      <label className="field pm-control">
+        <span className="control-label">{t("relay.v3.rotationLabel")}</span>
+        <Select value={String(days)} disabled={busy !== ""} onChange={(e) => onChange(Number(e.target.value))}>
+          {choices.map((choice) => (
+            <option key={choice} value={String(choice)}>
+              {choice === 0 ? t("relay.v3.rotationNever") : t("relay.v3.rotationEvery", { days: choice })}
+            </option>
+          ))}
+        </Select>
+      </label>
+      {status.epochSince ? <p className="muted">{t("relay.v3.rotationSince", { epoch: status.epoch, date: formatTime(status.epochSince) })}</p> : null}
+    </section>
+  );
+}
+
+/** Minutes left before an expiry (ms), at least 0. */
+export function minutesLeft(expiresAt: number, now: number): number {
+  return Math.max(0, Math.ceil((expiresAt - now) / 60000));
+}
+
+/** « Mode test e2e » (V3.3): local, 60 minutes, coordinators chosen here. */
+export function RelayTestModeSection({ status, members, busy, onChange }: {
+  status: RelayStatusInfo;
+  members: RelayMember[];
+  busy: string;
+  onChange: (on: boolean, coordinators: string[]) => void;
+}) {
+  const candidates = members.filter((member) => !member.isSelf && member.status === "active");
+  const owner = candidates.find((member) => member.role === "owner");
+  const [coordinator, setCoordinator] = useState("");
+  const chosen = coordinator || owner?.kid || candidates[0]?.kid || "";
+  // Remaining time from the expiry, on the local clock (no status polling).
+  const [now, setNow] = useState(() => Date.now());
+  const on = Boolean(status.testMode && status.testModeExpiresAt && status.testModeExpiresAt > now);
+  useEffect(() => {
+    if (!status.testMode) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [status.testMode]);
+  const labelOf = (kid: string) => members.find((member) => member.kid === kid)?.label || kid.slice(0, 12);
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-testmode-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-testmode-title">{t("relay.v3.testTitle")}</h3>
+          <p>{t("relay.v3.testHelp")}</p>
+        </div>
+        {on && <span className="badge warning" role="status">{t("relay.v3.testRemaining", { minutes: minutesLeft(status.testModeExpiresAt ?? 0, now) })}</span>}
+      </header>
+      {on ? (
+        <>
+          <p>{t("relay.v3.testCoordinators", { names: (status.testCoordinators ?? []).map(labelOf).join(", ") })}</p>
+          <div className="settings-actions">
+            <button type="button" className="button danger" disabled={busy !== ""} onClick={() => onChange(false, [])}>
+              {t("relay.v3.testOff")}
+            </button>
+          </div>
+        </>
+      ) : candidates.length === 0 ? (
+        <p className="muted">{t("relay.v3.testNoCoordinator")}</p>
+      ) : (
+        <>
+          <label className="field pm-control">
+            <span className="control-label">{t("relay.v3.testCoordinator")}</span>
+            <Select value={chosen} disabled={busy !== ""} onChange={(e) => setCoordinator(e.target.value)}>
+              {candidates.map((member) => (
+                <option key={member.kid} value={member.kid}>
+                  {member.label || member.kid.slice(0, 12)}{member.role === "owner" ? ` — ${relayRoleLabel.owner}` : ""}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <div className="settings-actions">
+            <button type="button" className="button primary" disabled={busy !== "" || !chosen} onClick={() => onChange(true, [chosen])}>
+              {t("relay.v3.testOn")}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

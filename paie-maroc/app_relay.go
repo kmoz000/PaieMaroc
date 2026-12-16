@@ -29,6 +29,7 @@ type relayRuntime struct {
 	engine  *relaysync.Engine
 	dataDir string
 	ctx     context.Context
+	e2e     relayE2E // « Mode test e2e » (memory only) and coordinator waiters
 }
 
 type RelayCreateInput struct {
@@ -72,6 +73,10 @@ type RelayMemberView struct {
 	JoinedAt   int64  `json:"joinedAt"`
 	LastSeenAt int64  `json:"lastSeenAt"`
 	IsSelf     bool   `json:"isSelf"`
+	// Verified: the safety number was compared and marked here (V3.2).
+	Verified bool `json:"verified"`
+	// NewDevice: the label reappears under a new key (« Nouvel appareil »).
+	NewDevice bool `json:"newDevice"`
 }
 
 // RelayStatusView is the Synchronisation tab state.
@@ -79,6 +84,20 @@ type RelayStatusView struct {
 	relaysync.Status
 	DefaultRelayURL string `json:"defaultRelayUrl"`
 	ContactEmail    string `json:"contactEmail"`
+	// « Mode test e2e » (V3.3, this instance only): expiry in ms, coordinator kids.
+	TestMode          bool     `json:"testMode"`
+	TestModeExpiresAt int64    `json:"testModeExpiresAt"`
+	TestCoordinators  []string `json:"testCoordinators"`
+	// Key alerts (V3.2): « Nouvel appareil pour <label> », verified mark lost.
+	KeyAlerts []RelayKeyAlert `json:"keyAlerts"`
+}
+
+// RelayKeyAlert is one key alert (kind: new_device or verification_lost).
+type RelayKeyAlert struct {
+	Kind   string `json:"kind"`
+	Kid    string `json:"kid"`
+	Label  string `json:"label"`
+	OldKid string `json:"oldKid,omitempty"`
 }
 
 // startRelay loads the relay identity, if any, and starts syncing.
@@ -152,7 +171,8 @@ func (app *App) relayOptions() relaysync.Options {
 				return "*"
 			},
 		},
-		Logf: log.Printf,
+		Logf:           log.Printf,
+		SignalHandlers: app.relaySignalHandlers(),
 	}
 }
 
@@ -167,8 +187,15 @@ func (app *App) relayEngine() *relaysync.Engine {
 
 func (app *App) relayStatus() RelayStatusView {
 	view := RelayStatusView{DefaultRelayURL: DefaultRelayURL, ContactEmail: RelayContactEmail}
+	view.TestCoordinators, view.KeyAlerts = []string{}, []RelayKeyAlert{}
 	if engine := app.relayEngine(); engine != nil {
 		view.Status = engine.Status(app.ctx)
+		for _, alert := range view.Status.KeyAlerts {
+			view.KeyAlerts = append(view.KeyAlerts, RelayKeyAlert{Kind: alert.Kind, Kid: alert.Kid, Label: alert.Label, OldKid: alert.OldKid})
+		}
+		if on, until, coordinators, _ := app.relayE2E().testMode(time.Now()); on {
+			view.TestMode, view.TestModeExpiresAt, view.TestCoordinators = true, until.UnixMilli(), coordinators
+		}
 	} else {
 		view.State = "off"
 		view.Limits.MaxUsersPerInstallation = relaysync.DefaultMaxUsersPerInstallation
@@ -352,12 +379,21 @@ func (app *App) RelayMembers() ([]RelayMemberView, error) {
 	if err != nil {
 		return nil, err
 	}
-	self := engine.Status(ctx).Kid
+	status := engine.Status(ctx)
+	self := status.Kid
+	verified := engine.Verified()
+	newDevice := map[string]bool{}
+	for _, alert := range status.KeyAlerts {
+		if alert.Kind == relaysync.KeyAlertNewDevice {
+			newDevice[alert.Kid] = true
+		}
+	}
 	views := make([]RelayMemberView, 0, len(members))
 	for _, member := range members {
 		views = append(views, RelayMemberView{
 			Kid: member.Kid, Label: member.Label, Role: member.Role, Sites: member.Sites, Status: member.Status, Kind: member.Kind,
 			JoinedAt: member.JoinedAt, LastSeenAt: member.LastSeenAt, IsSelf: member.Kid == self,
+			Verified: verified[member.Kid], NewDevice: newDevice[member.Kid],
 		})
 	}
 	return views, nil

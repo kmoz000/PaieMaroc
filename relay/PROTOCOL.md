@@ -795,3 +795,287 @@ left room.
   site's domain. A client applies `employee.delete` only if its local copy is
   still on the change's site, so a branch of the old site drops its stale
   copy while instances that already have the employee on the new site keep it.
+
+---
+
+# Protocol v3 additions — signals, device verification, e2e test coordination
+
+Additive: v1/v2 rooms and clients are unaffected. Served by the Rust relay
+(relay/rust) and, until the switch, by the TypeScript relay.
+
+## V3.1 Signals (ephemeral member-to-member messages)
+
+Signals are short-lived messages between active members of a room, outside
+the event chain (never stored in it, never part of backups).
+
+```
+signal = {"id": b64(16 random), "from": kid (set by the relay), "to": kid | "*",
+          "kind": text, "ts": ms, "epoch": e, "domain": "*",
+          "ct": b64(nonce || AES-256-GCM(K_{e,*}, nonce, payloadJSON, aad)), "sig": b64}
+aad    = "PAIE-SIGNAL-v1\n" room "\n" id "\n" from "\n" to "\n" kind "\n" ts
+sigMsg = "PAIE-SIGNAL-SIG-v1\n" room "\n" id "\n" from "\n" to "\n" kind "\n" ts "\n" hex(H(ctBytes))
+```
+
+* `POST /v1/rooms/<room>/signals` (active member): body = signal without
+  `from`; ≤ 16 KiB ct; `|ts − now| ≤ 120 s`; `to` must be `*` or an active
+  member; kinds match `^(test|verify|keys)\.[a-z_.]{1,40}$`. The relay
+  verifies `sig` with the author's key, stores it with a TTL of 10 minutes
+  (max 500 per room, oldest dropped) and pushes `{"t":"signal","signal":{…}}`
+  over the WebSocket to `to` (or every member but the sender).
+* `GET /v1/rooms/<room>/signals?after=<ms>` returns the caller's pending
+  signals (addressed to it or to `*`, not sent by it) newer than `after`.
+* Rate: charged like every request; additionally 120 signals per member per
+  minute (`429 signal_rate_limited`).
+* Clients drop signals whose `sig` or AEAD fails, whose author is not an
+  active verified member, or whose `id` they already handled.
+
+## V3.2 Device verification and key alerts (encryption coordination)
+
+* **Safety number** of two members A, B:
+  `hex(H("PAIE-SAFETY-v1\n" room "\n" min(keysHashA,keysHashB) "\n" max(…)))`
+  shown as 12 groups of 5 digits (decimal of successive 5-byte chunks mod
+  100000). Users compare it in person or by phone; marking a member
+  verified is local (identity.json `verified: {kid: keysHash}`).
+* **Key alerts**: a client records each member's `keysHash` the first time
+  it verifies its claim; a later different keysHash for the same kid is
+  impossible by construction (kid = H(sigPub)), but a member *label* that
+  reappears under a new kid while the old one is revoked or pending is shown
+  as « Nouvel appareil pour <label> : vérifiez le numéro de sécurité ».
+  Verified members whose key changed lose their verified mark.
+* **Scheduled rotation**: an owner setting `rotateEveryDays` (0 = off,
+  default 0, 30–365) rotates the epoch (V2.3 rotation) when the newest
+  epoch is older than that; announced with a `keys.rotated` signal.
+
+## V3.3 E2E test coordination
+
+* A device takes part only if a local administrator turns on **« Mode test
+  e2e »** (Paramètres › Synchronisation), which expires after 60 minutes
+  and is never synced. While on, the app answers `test.*` signals from the
+  coordinator kids listed in that setting (default: the owner), and only
+  them.
+* `test.step` payload `{runId, step, tool, args}`: the device runs the MCP
+  tool `tool` (same registry, scopes `read` + `write` only — never manage,
+  SQL, or excluded tools) as its local administrator, and replies to the
+  sender with `test.result {runId, step, ok, result | error, ms}` (result
+  truncated to 8 KiB). `test.ping` → `test.pong {version, kind, sites,
+  testMode: true}`.
+* Every executed step is written to the device's MCP audit (`tool` =
+  `e2e:<tool>`, key name = coordinator label).
+* The coordinator side is an MCP tool on the Mac: `e2e_devices` (lists group
+  members answering `test.ping`), `e2e_step {targetKid, tool, args,
+  timeoutMs}` (sends `test.step`, waits for the matching `test.result`).
+
+## V3.5 Client notes
+
+Choices made by the client (`paie-maroc/internal/relaysync`, app package)
+where V3.1–V3.3 (and the announced V3.6/V3.7) left room.
+
+* **Signals.** Sealed with the key of the sender's newest epoch (`cfg.key`,
+  i.e. `K_{e,*}` in v2 rooms and `K_e` in v1 rooms); `domain` is always `"*"`.
+  `id` is 16 random bytes in unpadded base64url, like every other b64 field.
+  Received signals are checked in this order: kind pattern, `domain = "*"`,
+  `from` ≠ self, `to` = self or `*`, `ts` within [now − 12 min, now + 2 min],
+  id not already handled, author verified in the roster, active and not
+  revoked locally, signature, then AEAD. An unknown epoch (checked after the
+  signature) triggers one refresh of `/keys`. Ids are remembered (≤ 4096, at least 14 min) and only
+  after a successful check, so a forged copy cannot block the real signal.
+  Catch-up: `GET /signals?after=` at each (re)connection with the newest
+  handled `ts` (at least now − 12 min); the client accepts a bare array or
+  `{"signals": [...]}`. A missing `/signals` route never stops the sync.
+  Handlers run outside the engine lock, on their own goroutine.
+* **Safety number.** The 12 groups are cut from the 64-character hex text of
+  the hash (its ASCII bytes): group *i* = big-endian integer of bytes
+  `5i … 5i+4`, mod 100000, zero-padded to 5 digits. `min`/`max` compare the
+  two `keysHash` hex strings as text. Vector: hex text
+  `"0000000000" "1111111111" "aaaaaaaaaa" "ffffffffff" "0123456789"
+  "abcdef0123" "4567"` → `94640 94640 04945 04945 99585 99585 51110 51110
+  03700 55225 08645 94675`.
+* **identity.json (V3.2).** `verified {kid: keysHash}`, `knownKeys {kid:
+  keysHash}` (first verified claim), `verifyLost {kid: label}` (marks dropped
+  because the keys changed, shown until re-verified), `rotateEveryDays`,
+  `keyEpoch`, `keyEpochAt` (ms). All optional; older files load unchanged.
+* **Key alert.** « Nouvel appareil » is raised for an active, verified,
+  not-yet-marked member (not this instance) when another listed member with
+  the same label (case-insensitive, trimmed), joined no later, is revoked
+  (relay or local record) or pending. Marking the new member verified clears it.
+* **Scheduled rotation.** The relay does not date epochs: the client dates
+  the newest epoch when it first holds it (`keyEpochAt`; a file without a
+  date gets "now", so enabling the schedule never rotates at once). Owner
+  only, v1 and v2 rooms, using the existing rotation. After any successful
+  rotation from the sync loop the owner sends `keys.rotated {epoch}` to `*`,
+  sealed with the new epoch's key; a send failure never undoes the rotation.
+  Receivers re-read `/keys` on their next refresh.
+* **E2E test mode.** Kept in memory only (never in `identity.json`, which the
+  owner key backup uploads): a restart turns it off. Coordinators default to
+  the owner; they must be verified members other than this instance. Steps
+  run one at a time, as the administrator who turned the mode on, with a
+  synthetic key `{read, write}`; the tool must be classified exactly `read`
+  or `write` and must not use file dialogs (`sql_*`, `mcp_whoami`, `e2e_*`
+  are not registry tools and are refused). Refusals (off, expired,
+  non-coordinator) are silent: no execution, no audit row, no reply. A step
+  that is refused for a bad tool is audited and answered `ok: false`.
+  `test.ping` / `test.step` carry `runId` (and `step`); `test.pong` echoes
+  `runId`. A result above 8 KiB is sent as a JSON string of the first 8 KiB
+  of its JSON text with `"truncated": true`. Secrets are scrubbed as for MCP.
+  `e2e_step` uses `step = 1` and a fresh `runId` per call; `timeoutMs`
+  defaults to 30000, clamped to 1000–120000. `e2e_devices` waits 3 s.
+* **Transport (V3.7).** HTTP/3 over QUIC first (TLS ≥ 1.3, certificates
+  verified); on any QUIC transport error the request is retried over
+  HTTP/1.1–2 TCP and TCP is used for 10 minutes before QUIC is tried again.
+  On HTTP/3 the live push is `GET /poll?after=<seq>&signalsAfter=<ms>&wait=25`
+  (signed; response `{events, head, more, signals, epoch}`), on TCP the
+  WebSocket. A poll error ends the session; the next one may use the other
+  path. An `epoch` above the known one is treated as a `rekey` push. Polls
+  are at least 1 s apart and the signal cursor advances past every signal
+  served (also those the client drops). A `404`/`405` on `/poll` switches to
+  the WebSocket for 10 minutes. Member/settings changes have no poll push:
+  the 30 s refresh covers them.
+* **Silent relay (V3.6).** The client sends only signed requests. An empty
+  `404` is reported as « relais injoignable ou requête refusée ». The key
+  backup read is signed with a fresh throwaway Ed25519 key: the usual
+  `X-Paie-Kid` (= kid of that key), `X-Paie-Ts`, `X-Paie-Nonce`, `X-Paie-Sig`
+  over the canonical request, plus `X-Paie-Pub` = b64 of the public key
+  (assumption until V3.6 is written; the relay must agree). The client uses
+  neither `/v1/health` nor any other unsigned endpoint.
+  Open point: a revoked or pending member now sees the same empty `404`
+  as an unreachable relay, so it cannot tell « révoqué » / « en attente »
+  apart and keeps retrying with backoff (up to 1 min).
+
+## V3.4 Rust relay notes
+
+* `relay/rust` (workers-rs 0.8.7, wasm, `worker-build --release`, opt-level `z` + LTO) is the relay
+  deployed by `wrangler.jsonc`; the TypeScript relay stays buildable with `wrangler.ts.jsonc`
+  (`npm run test:ts`, `npm run deploy:ts`). Same Worker name, bindings, `RoomDO` class and migration
+  tag (`v1`); no Durable Object migration was added.
+* Room storage is the TypeScript schema, table for table and column for column. A room created by
+  the TypeScript relay is upgraded in the object's constructor exactly as before (missing v2
+  columns added with the same defaults); v3 only adds the tables `signals` and `presence`.
+* D1 migration `0004_app_releases.sql` must be applied before the Rust Worker is deployed (V3.8).
+  Without it the relay still serves rooms (no release known, proof not required).
+* Every handler is synchronous between its storage reads and writes (Ed25519 verification is
+  synchronous in Rust), so check-then-write sections cannot interleave; multi-row writes run in
+  `storage.transactionSync`.
+* Same routes, JSON shapes, error codes and French messages as the TypeScript relay, with the V3.6
+  difference that unverified requests get the silent 404 and that `POST /tokens` is IP-throttled in
+  the Durable Object after the member signature (it was throttled at the edge before).
+* In-memory per object (as in the TypeScript relay, reset when the object is evicted or
+  hibernates): the request token buckets and the `last_seen_at` mirror throttle. Persisting the
+  buckets would cost one storage write per request; eviction only makes the limit more lenient.
+
+### V3.4.1 Signals: relay rules (complements V3.1)
+
+* `POST /signals` body `{id, to, kind, ts, epoch, domain: "*", ct, sig}`; `epoch` between 1 and the
+  room epoch; `ct` ≥ 28 bytes. Errors: `400 bad_request` (shape), `400 bad_timestamp`, `413
+  too_large`, `409 not_active` (recipient not an active member), `400 bad_signature`, `409
+  signal_exists` (same id), `429 signal_rate_limited` (+ `retryAfter`). Answer `201 {signal}` with
+  the stored signal `{id, from, to, kind, ts, epoch, domain, ct, sig}`.
+* The rate (120 per member per sliding minute) is counted from the stored signals, so it survives
+  hibernation. Expired signals are deleted on each post; the 500-per-room cap drops the oldest.
+* `GET /signals?after=<ms>` → `{signals: [...]}` ordered by `ts`, charged like a read.
+
+## V3.6 Silent relay
+
+Anything that is not a well-formed, verified protocol request gets one answer: **HTTP 404, empty
+body, no headers**. This covers unknown paths and methods, `OPTIONS`, malformed or missing
+`x-paie-*` headers, a bad signature, an unknown member or room, a register/join body without a
+usable `member.sigPub`, an operator request without the operator token, any unverifiable body
+larger than the route's read cap, and every failure of `GET /v1/keybackup/<room>`.
+
+* Detailed JSON errors start once a signature verifies: a member's request signature, the
+  self-signature of register/join (verified at the edge before the register/join limits are
+  counted, then again in the room), or the operator Bearer token. The order is: signature, then
+  clock skew (`401 clock_skew`), then nonce (`401 replay`).
+* `GET /v1/health` is gone; members use `GET /v1/rooms/<room>/health` (signed, any non-revoked
+  member) → `{ok: true, protocol: 1, protocols: [1, 2], features: ["signals", "poll", "app-proof"]}`.
+* `GET /operator` and `/v1/operator/*` need `Authorization: Bearer <OPERATOR_TOKEN>` (the token is
+  never accepted in the URL). The page is therefore served only to a client that sends the header.
+* `GET /v1/keybackup/<room>` (no identity yet) is signed by a throwaway Ed25519 key: headers
+  `x-paie-pub: b64(pub)`, `x-paie-kid: hex(H(pub))[0:32]`, `x-paie-ts`, `x-paie-nonce`, `x-paie-sig`
+  over the §5 canonical request (empty body). Each nonce is accepted once; the per-IP (5/hour) and
+  per-room (20/day) throttles count verified attempts only; a throttled, missing or failed read is
+  the silent 404.
+* WebSocket upgrades are only accepted on a signed `GET /v1/rooms/<room>/ws`.
+* Client impact: a 404 with an empty body replaces `401 unknown_member`, `404 room_not_found`,
+  `400 bad_room`, `401 bad_signature`, `401 unauthenticated` and the public health check.
+
+## V3.7 Long-poll
+
+For clients on HTTP/3 (QUIC), where Cloudflare offers no WebSocket:
+
+`GET /v1/rooms/<room>/poll?after=<seq>&signalsAfter=<ms>&wait=<0..25>` (signed, active member;
+defaults `after=0`, `signalsAfter=0`, `wait=25`). The relay answers at once when events with
+`seq > after` or signals for the caller with `ts > signalsAfter` are pending; otherwise it parks
+the request in the room object (no polling: a waiter resolved by an append, by a signal for the
+caller, or by the `wait` timer) and then answers
+`{events, head, more, signals, epoch, presence}` (empty arrays on timeout). `events` is the first
+page of `GET /events?after=` and is charged like it. Optional `presence=<state>&view=<text>`
+carries the presence heartbeat (V3.9). A revoked member gets `403 revoked` when its poll returns.
+Note: a parked poll keeps the room object awake (billed duration), unlike a hibernated WebSocket.
+
+## V3.8 App release proof
+
+Each app release embeds an Ed25519 release key (generated per version at build time; the private
+key is a CI secret injected into the release build, never stored in the repository or the relay).
+The relay knows the public keys in D1:
+
+```
+app_releases(kid TEXT PRIMARY KEY, version TEXT, pub TEXT, active INTEGER, added_at INTEGER)
+kid = hex(SHA-256(pub))[0:32]          pub = b64url(32 bytes)
+```
+
+Operator API: `GET /v1/operator/releases`, `POST /v1/operator/releases {version, pub}` (→ 201, 409
+`release_exists`), `PATCH /v1/operator/releases/<kid> {active: bool}`; setting
+`app_proof_required` (0/1, default 0) in `PATCH /v1/operator/settings`.
+
+Every request may carry:
+
+```
+x-radex-app:       releaseKid
+x-radex-app-proof: b64(Ed25519_release("PAIE-APP-v1\n" releaseKid "\n" METHOD "\n" host "\n"
+                                        pathAndQuery "\n" ts "\n" nonce "\n" hex(H(body))))
+```
+
+`host` is the URL authority the client used (e.g. `paie-relay.radex.ma`), `pathAndQuery` the
+request path plus `?query` when the query is not empty, `ts` and `nonce` the same values as
+`x-paie-ts` / `x-paie-nonce` of the signed request, `body` the bytes on the wire. The edge checks
+the proof before the member signature: active release, valid signature, `|now − ts| ≤ 120 s`.
+With `app_proof_required = 0` a request without both headers passes; a present proof is always
+verified. Any failure is the silent 404. The nonce is consumed once with the member signature
+(the room's nonce table). Release and switch changes reach other edge isolates within 30 s.
+
+This stops casual and third-party clients; it is not a hard guarantee: the release key ships
+inside the app binary and can be extracted by a determined attacker. It is defence in depth on top
+of the silent relay and the member signatures, which remain the identity factor.
+
+## V3.9 Wire format: binary frames, gzip, batching, presence
+
+* **gzip requests**: a body may be sent with `content-encoding: gzip`. Signatures (request, app
+  proof) cover the bytes on the wire; the relay inflates only after verification, within the
+  route's limit (`400 bad_encoding` otherwise).
+* **gzip answers**: verified JSON and frame answers carry `content-encoding: gzip` when the request
+  accepts it; the runtime compresses natively on the wire. The silent 404 is never compressed.
+* **Frames** (`application/x-paie-frames`):
+
+```
+frame  = "PAIE" u8(1) u8(type) varint(count) record{count} [trailer]
+varint = unsigned LEB128 (≤ 2^53 − 1)    bytes = varint(len) raw    str = bytes (UTF-8)
+scope  = u8: 0 settings, 1 payroll, 2 attendance        domain "" = none (v1 rooms)
+type 1 events (answer of GET /events with "Accept: application/x-paie-frames"):
+  record  = varint seq, raw32 prev, raw16 author, varint ts, varint epoch, u8 scope, str domain,
+            bytes ct, raw64 sig, raw32 hash
+  trailer = varint headSeq, raw32 headHash, u8 more
+type 2 batch (body of POST /v1/rooms/<room>/batch):
+  record  = u8 1, varint seq, raw32 prev, varint ts, varint epoch, u8 scope, str domain, bytes ct, raw64 sig
+          | u8 2, u8 presenceState, str view
+```
+
+* **Batching**: `POST /batch` appends its events in order (each a complete signed chain event,
+  validated exactly as `POST /events`), applies the presence record, and answers
+  `{appended, head, presence}`. The first refused event stops the batch: its usual error is
+  returned with `appended` (events stored before it) and `head`. Analytics are mirrored once per
+  batch. One request per sync round instead of one per change.
+* **Presence** (`state`: 0 offline, 1 online, 2 idle, 3 away; `view` ≤ 64 bytes): carried by a
+  batch record or by `presence=&view=` on `/poll`, never by a request of its own. Coalesced: the
+  stored row changes only when the state or view changes or every 15 s, and only a change is pushed
+  (`{"t":"presence", kid, state, view, at}` on the WebSocket). `presence` lists members seen in the
+  last 90 s with a state other than offline.

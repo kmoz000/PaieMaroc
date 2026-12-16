@@ -1,0 +1,31 @@
+[package]
+name = "paierh-relay"
+version = "0.1.0"
+edition = "2021"
+description = "paie-relay.radex.ma: Radex Paie & RH sync relay (PROTOCOL.md), Rust port of relay/src"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+worker = { version = "0.8.7", features = ["d1"] }
+ed25519-dalek = { version = "2", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+getrandom = { version = "0.2", features = ["js"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde-wasm-bindgen = "0.6.5"
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+futures-channel = "0.3"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+crc32fast = { version = "1", default-features = false }
+futures-util = { version = "0.3", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+

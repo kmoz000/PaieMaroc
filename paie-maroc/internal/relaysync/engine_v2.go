@@ -313,6 +313,7 @@ func (engine *Engine) rekeyV2(ctx context.Context) error {
 		return err
 	}
 	engine.epoch = newEpoch
+	engine.noteEpoch(newEpoch)
 	engine.setStatus(func(status *Status) { status.Epoch = newEpoch })
 	return nil
 }
