@@ -644,9 +644,11 @@ func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMes
 	return values, nil
 }
 
-// Secrets never leave through MCP, whatever the function returns.
+// Secrets never leave through MCP, whatever the function returns. A sync
+// group invitation ("token" of relay_issue_join_token) is not one of them:
+// handing it out is that tool's purpose (manage scope).
 var mcpSecretKeys = map[string]bool{"password": true, "passwordhash": true, "synctoken": true, "secret": true,
-	"privatekey": true, "clientsecret": true, "apikey": true, "token": true, "keyhash": true}
+	"privatekey": true, "clientsecret": true, "apikey": true, "keyhash": true, "seeds": true}
 
 func scrubSecrets(value any) any {
 	switch v := value.(type) {

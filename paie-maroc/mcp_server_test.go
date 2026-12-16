@@ -272,3 +272,21 @@ func TestMCPDoesNotTouchWindowSession(t *testing.T) {
 		t.Fatalf("whoami: %s", text)
 	}
 }
+
+func TestMCPScrubKeepsInvitationsDropsSecrets(t *testing.T) {
+	value := map[string]any{"token": "invite", "syncToken": "s", "nested": []any{map[string]any{"passwordHash": "h", "name": "x", "seeds": "k"}}}
+	got := scrubSecrets(value).(map[string]any)
+	if got["token"] != "invite" {
+		t.Fatal("invitation token removed")
+	}
+	if _, ok := got["syncToken"]; ok {
+		t.Fatal("sync token kept")
+	}
+	inner := got["nested"].([]any)[0].(map[string]any)
+	if _, ok := inner["passwordHash"]; ok || inner["name"] != "x" {
+		t.Fatalf("nested scrub: %+v", inner)
+	}
+	if _, ok := inner["seeds"]; ok {
+		t.Fatal("seeds kept")
+	}
+}
