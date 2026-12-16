@@ -23,6 +23,9 @@ type Client struct {
 	Identity *Identity
 	HTTP     *http.Client
 	Now      func() time.Time
+	// AppProof, when set, adds the per-release app proof (PROTOCOL.md V3.8) to
+	// every signed request. Nil on dev builds.
+	AppProof *AppReleaseSigner
 }
 
 // APIError is a non-2xx relay answer.
@@ -166,13 +169,30 @@ func (client *Client) roomPath(suffix string) string {
 
 func (client *Client) signedHeaders(method, path, rawQuery string, body []byte) http.Header {
 	ts := client.now().UnixMilli()
+	tsStr := strconv.FormatInt(ts, 10)
 	nonce := B64(randomBytes(16))
 	header := http.Header{}
 	header.Set("X-Paie-Kid", client.Identity.Kid())
-	header.Set("X-Paie-Ts", strconv.FormatInt(ts, 10))
+	header.Set("X-Paie-Ts", tsStr)
 	header.Set("X-Paie-Nonce", nonce)
 	header.Set("X-Paie-Sig", B64(client.Identity.Sign(CanonicalRequest(method, path, rawQuery, ts, nonce, body))))
+	if client.AppProof != nil {
+		pathAndQuery := path
+		if rawQuery != "" {
+			pathAndQuery = path + "?" + rawQuery
+		}
+		header.Set("X-Radex-App", client.AppProof.Kid())
+		header.Set("X-Radex-App-Proof", client.AppProof.proof(method, client.host(), pathAndQuery, tsStr, nonce, body))
+	}
 	return header
+}
+
+// host is the URL authority used against the relay, as the app proof signs it.
+func (client *Client) host() string {
+	if u, err := url.Parse(client.BaseURL); err == nil {
+		return u.Host
+	}
+	return ""
 }
 
 func (client *Client) do(ctx context.Context, method, path string, query url.Values, payload, out any) error {

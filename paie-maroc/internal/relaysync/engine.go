@@ -176,7 +176,7 @@ func newEngine(options Options, cfg *Config) (*Engine, error) {
 	if engine.httpc == nil {
 		engine.httpc = defaultHTTPClient()
 	}
-	engine.client = &Client{BaseURL: cfg.RelayURL, Room: cfg.Room, Identity: identity, HTTP: engine.httpc, Now: engine.now}
+	engine.client = &Client{BaseURL: cfg.RelayURL, Room: cfg.Room, Identity: identity, HTTP: engine.httpc, Now: engine.now, AppProof: ReleaseSigner()}
 	engine.cursor = Head{Hash: GenesisHash}
 	engine.status = Status{Configured: true}
 	for kind, handler := range options.SignalHandlers {
@@ -191,7 +191,7 @@ func CreateGroup(ctx context.Context, options Options, relayURL, roomLabel, memb
 	identity := NewIdentity()
 	salt := randomBytes(16)
 	room := RoomID(identity.Public().Sig, salt)
-	client := &Client{BaseURL: relayURL, Room: room, Identity: identity, HTTP: options.HTTP, Now: options.Now}
+	client := &Client{BaseURL: relayURL, Room: room, Identity: identity, HTTP: options.HTTP, Now: options.Now, AppProof: ReleaseSigner()}
 	v2 := options.Protocol != 1
 	register := client.RegisterV2
 	if !v2 {
@@ -228,7 +228,7 @@ func JoinGroup(ctx context.Context, options Options, tokenText, memberLabel stri
 		return nil, err
 	}
 	identity := NewIdentity()
-	client := &Client{BaseURL: token.RelayURL, Room: token.Room, Identity: identity, HTTP: options.HTTP, Now: options.Now}
+	client := &Client{BaseURL: token.RelayURL, Room: token.Room, Identity: identity, HTTP: options.HTTP, Now: options.Now, AppProof: ReleaseSigner()}
 	if err := client.Join(ctx, token, memberLabel); err != nil {
 		return nil, err
 	}

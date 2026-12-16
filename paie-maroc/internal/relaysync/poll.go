@@ -39,7 +39,7 @@ func (client *Client) Poll(ctx context.Context, after, signalsAfter int64, wait 
 	defer cancel()
 	// The shared client's 30 s timeout would cut a 25 s wait on a slow link.
 	poller := &Client{BaseURL: client.BaseURL, Room: client.Room, Identity: client.Identity, Now: client.Now,
-		HTTP: &http.Client{Transport: client.httpClient().Transport}}
+		AppProof: client.AppProof, HTTP: &http.Client{Transport: client.httpClient().Transport}}
 	err := poller.do(ctx, http.MethodGet, client.roomPath("/poll"), query, nil, &result)
 	return result, err
 }
