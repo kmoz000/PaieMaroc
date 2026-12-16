@@ -251,9 +251,11 @@ func Validate(employee Employee) []ValidationIssue {
 	}
 
 	cin := strings.ToUpper(strings.ReplaceAll(employee.CIN, " ", ""))
-	// The CIN is mandatory for Moroccans only: a foreign worker is identified
-	// by a passport or a carte de séjour (checked at save, ValidateForSave).
-	if !validCIN.MatchString(cin) && (cin != "" || employee.IsMoroccan()) {
+	// A missing CIN never blocks (warn, never block): cash-paid / seasonal /
+	// unregistered staff may have none, and Calculate must still compute. A
+	// Moroccan with no CIN gets a save-time advisory only (ValidateForSave).
+	// Only a non-empty, malformed CIN is an error here.
+	if cin != "" && !validCIN.MatchString(cin) {
 		add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.")
 	}
 	if exit := strings.TrimSpace(employee.ExitDate); exit != "" {
@@ -332,6 +334,19 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	// does not fit the salaried-CDI assumptions).
 	add := func(field, message string) {
 		issues = append(issues, ValidationIssue{EmployeeID: employee.ID, Field: field, Message: message, Severity: SeverityWarning})
+	}
+	// Missing registration identifiers never block (cash-paid / seasonal /
+	// unregistered staff): they save and compute, with a quiet advisory so the
+	// gap is visible and can be completed. The compliant CNSS/Sage/AMO exports
+	// are responsible for only emitting records that respect their own rules.
+	if employee.IsMoroccan() && strings.TrimSpace(employee.CIN) == "" {
+		add("cin", "CIN manquant pour un salarié marocain : à compléter.")
+	}
+	if compactDigits(employee.CNSS) == "" {
+		add("cnss", "Numéro CNSS manquant : à compléter (sinon déclaré nouvel entrant).")
+	}
+	if compactDigits(employee.RIB) == "" {
+		add("rib", "RIB manquant : paiement en espèces ou par chèque (pas d'export virement).")
 	}
 	// A roughly full month (26+ days) paid under the monthly SMIG is worth a look
 	// but legitimate (apprenticeship, partial start); it must save.

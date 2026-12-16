@@ -215,13 +215,14 @@ func TestValidateForSaveAcceptsAnyNineDigitCNSS(t *testing.T) {
 	// No check digit is enforced: real CNSS numbers fail every known key.
 	for _, ok := range []string{"123456789", "123456784", "123 456 784", "", "999999999"} {
 		employee.CNSS = ok
-		if issues := payroll.ValidateForSave(employee); len(issues) != 0 {
-			t.Fatalf("CNSS %q refused: %+v", ok, issues)
+		// An empty CNSS now carries a non-blocking advisory; it must not block.
+		if blocking := payroll.BlockingIssues(payroll.ValidateForSave(employee)); len(blocking) != 0 {
+			t.Fatalf("CNSS %q blocked: %+v", ok, blocking)
 		}
 	}
 	employee.CNSS = "12345678"
-	if issues := payroll.ValidateForSave(employee); len(issues) != 1 || issues[0].Field != "cnss" {
-		t.Fatalf("8-digit CNSS accepted: %+v", issues)
+	if blocking := payroll.BlockingIssues(payroll.ValidateForSave(employee)); len(blocking) != 1 || blocking[0].Field != "cnss" {
+		t.Fatalf("8-digit CNSS not blocked: %+v", blocking)
 	}
 }
 
@@ -229,12 +230,13 @@ func TestValidateForSaveAcceptsAnyNineDigitCNSS(t *testing.T) {
 func TestRIBOptionalAndPaymentMethod(t *testing.T) {
 	employee := validEmployee(800_000)
 	employee.RIB = ""
-	if issues := payroll.ValidateForSave(employee); len(issues) != 0 {
-		t.Fatalf("empty RIB refused: %+v", issues)
+	// An empty RIB (cash/cheque) now carries a non-blocking advisory; not blocked.
+	if blocking := payroll.BlockingIssues(payroll.ValidateForSave(employee)); len(blocking) != 0 {
+		t.Fatalf("empty RIB blocked: %+v", blocking)
 	}
 	employee.RIB = "1234"
-	if issues := payroll.ValidateForSave(employee); len(issues) != 1 || issues[0].Field != "rib" {
-		t.Fatalf("short RIB accepted: %+v", issues)
+	if blocking := payroll.BlockingIssues(payroll.ValidateForSave(employee)); len(blocking) != 1 || blocking[0].Field != "rib" {
+		t.Fatalf("short RIB not blocked: %+v", blocking)
 	}
 	for method, transfer := range map[string]bool{"": true, "Virement": true, "virement": true, "Espèces": false, "Chèque": false} {
 		employee.PaymentMethod = method

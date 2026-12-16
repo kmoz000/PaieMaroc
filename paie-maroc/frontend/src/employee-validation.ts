@@ -152,8 +152,12 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   // The CIN is required for Moroccans only (payroll.Validate); a foreign
   // worker is identified by a passport or a carte de séjour.
   const cinValue = employee.cin.replaceAll(" ", "");
-  if (!new RegExp(`^${employeePatterns.cin}$`).test(cinValue) && (cinValue !== "" || isMoroccan(employee)))
+  // A missing CIN never blocks (warn, never block): only a non-empty malformed
+  // CIN is an error. A Moroccan with no CIN gets a quiet advisory below.
+  if (cinValue !== "" && !new RegExp(`^${employeePatterns.cin}$`).test(cinValue))
     add("cin", "Le CIN doit contenir 1 à 2 lettres puis 3 à 8 chiffres.");
+  if (isMoroccan(employee) && cinValue === "")
+    add("cin", "CIN manquant pour un salarié marocain : à compléter.", "warning");
   if (!isMoroccan(employee) && cinValue === "") {
     if (!foreignDocument(employee)) add("idDocType", "Salarié étranger sans CIN : choisissez le passeport ou la carte de séjour.", "warning");
     else if (!(employee.idDocNumber ?? "").trim()) add("idDocNumber", "Saisissez le numéro de la pièce d'identité.", "warning");
@@ -178,12 +182,16 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   }
   const cnss = checkCNSSNumber(employee.cnss);
   if (cnss.error) add("cnss", cnss.error);
+  else if (digits(employee.cnss).length === 0)
+    add("cnss", "Numéro CNSS manquant : à compléter (sinon déclaré nouvel entrant).", "warning");
   // Optional (cash / cheque pay, or still to collect); 24 digits with a valid key when given.
   const rib = checkRIB(employee.rib);
   if (digits(employee.rib).length > 0 && digits(employee.rib).length !== 24)
     add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.");
   // A wrong key is advisory (the transfer would be rejected): warn, never block.
   else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error, "warning");
+  else if (digits(employee.rib).length === 0)
+    add("rib", "RIB manquant : paiement en espèces ou par chèque (pas d'export virement).", "warning");
   if (employee.daysWorked < 0 || employee.daysWorked > 30)
     add(
       "daysWorked",

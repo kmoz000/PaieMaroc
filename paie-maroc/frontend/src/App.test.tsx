@@ -24,7 +24,8 @@ describe("employee validation", () => {
   });
 
   it("accepts an empty CNSS number for an employee awaiting registration", () => {
-    expect(validateEmployee({ ...validEmployee, cnss: "" })).toEqual([]);
+    // Empty CNSS saves with a non-blocking advisory, no error-severity issue.
+    expect(validateEmployee({ ...validEmployee, cnss: "" }).filter((i) => i.severity === "error")).toEqual([]);
   });
 
   it("returns actionable errors before persistence", () => {
@@ -42,12 +43,15 @@ describe("employee validation", () => {
   });
 
   it("accepts any 9-digit CNSS number (no check digit) and an empty RIB", () => {
+    // Empty CNSS/RIB now carry a non-blocking advisory; only error-severity blocks.
+    const blocking = (e: Parameters<typeof validateEmployee>[0]) =>
+      validateEmployee(e).filter((i) => i.severity === "error");
     for (const cnss of ["123456789", "123 456 784", "999999999", ""]) {
-      expect(validateEmployee({ ...validEmployee, cnss })).toEqual([]);
+      expect(blocking({ ...validEmployee, cnss })).toEqual([]);
     }
-    expect(validateEmployee({ ...validEmployee, cnss: "12345678" })[0]?.field).toBe("cnss");
-    expect(validateEmployee({ ...validEmployee, rib: "" })).toEqual([]);
-    expect(validateEmployee({ ...validEmployee, rib: "1234" })[0]?.field).toBe("rib");
+    expect(blocking({ ...validEmployee, cnss: "12345678" })[0]?.field).toBe("cnss");
+    expect(blocking({ ...validEmployee, rib: "" })).toEqual([]);
+    expect(blocking({ ...validEmployee, rib: "1234" })[0]?.field).toBe("rib");
   });
 
   it("chooses the first available stable matricule", () => {
