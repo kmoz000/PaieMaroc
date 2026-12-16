@@ -169,8 +169,9 @@ func TestForeignWorkerWithoutCIN(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
 	worker := foreignWorker("EMP-010")
-	if issues := payroll.ValidateForSave(worker); len(issues) != 0 {
-		t.Fatalf("foreign worker refused: %+v", issues)
+	// A missing CNSS now only warns; the save must not be blocked.
+	if blocking := payroll.BlockingIssues(payroll.ValidateForSave(worker)); len(blocking) != 0 {
+		t.Fatalf("foreign worker refused: %+v", blocking)
 	}
 	if err := database.Upsert(ctx, worker); err != nil {
 		t.Fatal(err)
@@ -184,8 +185,16 @@ func TestForeignWorkerWithoutCIN(t *testing.T) {
 	}
 	missing := worker
 	missing.IDDocNumber = ""
-	if issues := payroll.ValidateForSave(missing); len(issues) == 0 || issues[0].Field != "idDocNumber" {
-		t.Fatalf("foreign worker without document accepted: %+v", issues)
+	// A foreign worker with no identity document surfaces an idDocNumber advisory
+	// (alongside the missing-CNSS advisory); order-independent check.
+	hasDocAdvisory := false
+	for _, issue := range payroll.ValidateForSave(missing) {
+		if issue.Field == "idDocNumber" {
+			hasDocAdvisory = true
+		}
+	}
+	if !hasDocAdvisory {
+		t.Fatalf("foreign worker without document: expected an idDocNumber advisory, got %+v", payroll.ValidateForSave(missing))
 	}
 	moroccan := validEmployee("EMP-011", "")
 	moroccan.CIN = ""

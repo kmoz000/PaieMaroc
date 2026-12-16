@@ -140,8 +140,10 @@ func TestDemoDataPassesMoroccanFormats(t *testing.T) {
 		employees = append(employees, plan.Hires(m)...)
 	}
 	for _, employee := range employees {
-		if issues := payroll.ValidateForSave(employee); len(issues) > 0 {
-			t.Fatalf("%s (%s): %s: %s", employee.ID, employee.CIN, issues[0].Field, issues[0].Message)
+		// Advisory warnings (e.g. a new entrant with no CNSS yet) are fine; the
+		// generated data must only be free of blocking (error-severity) issues.
+		if blocking := payroll.BlockingIssues(payroll.ValidateForSave(employee)); len(blocking) > 0 {
+			t.Fatalf("%s (%s): %s: %s", employee.ID, employee.CIN, blocking[0].Field, blocking[0].Message)
 		}
 	}
 }
