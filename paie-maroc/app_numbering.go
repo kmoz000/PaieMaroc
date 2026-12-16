@@ -61,6 +61,8 @@ func (app *App) installationGuard(ctx context.Context, code string) error {
 func (app *App) attachInstallationGuard(database *store.Store) {
 	if database != nil {
 		database.SetInstallationGuard(app.installationGuard)
+		// Active local accounts limit (sync group's max_users_per_installation, default 10).
+		database.SetUserLimit(app.maxLocalUsers)
 	}
 }
 

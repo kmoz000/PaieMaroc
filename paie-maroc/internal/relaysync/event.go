@@ -115,6 +115,8 @@ type Event struct {
 	TS     int64  `json:"ts"`
 	Epoch  int64  `json:"epoch"`
 	Scope  string `json:"scope"`
+	// Domain is the key domain of a v2 event ("*" or a site id; V2.4).
+	Domain string `json:"domain,omitempty"`
 	CT     string `json:"ct"`
 	Sig    string `json:"sig"`
 	Hash   string `json:"hash,omitempty"`
@@ -159,8 +161,98 @@ func SealEvent(identity *Identity, room string, head Head, ts, epoch int64, key 
 	}, nil
 }
 
+// Installation kinds of a v2 room (V2.1).
+const (
+	InstallMain   = "main"
+	InstallClone  = "clone"
+	InstallBranch = "branch"
+)
+
+// DomainCommon is the key domain of the data shared by the whole group (V2.3).
+const DomainCommon = "*"
+
+// DomainAll is the key domain held only by all-sites members (main site and
+// its clones, all-sites admins): it seals the full-database backups, which a
+// branch site must not read (V2.10).
+const DomainAll = "@all"
+
+// MainSite is the main site, never part of a branch claim.
+const MainSite = "SITE-01"
+
+// commonKinds are the change kinds of the common domain "*" (V2.4); every
+// other kind belongs to the domain of its site.
+var commonKinds = map[string]bool{
+	KindSettingsSave: true, KindMatriculeScheme: true, KindInstallationCode: true, KindPeriodCreate: true,
+	KindPeriodReopen: true, KindPeriodDelete: true, KindPeriodClose: true, KindUserDirectory: true, KindUserCommand: true,
+}
+
+// IsCommonKind reports whether a change kind belongs to the common domain.
+func IsCommonKind(kind string) bool { return commonKinds[kind] }
+
+// DomainOf returns the v2 key domain of a change: "*" for common kinds, the
+// change's site otherwise. A site kind marked "*" (all sites) has no valid
+// domain (""): it must never be sealed with the common key that every
+// branch holds.
+func DomainOf(change Change) string {
+	if commonKinds[change.Kind] {
+		return DomainCommon
+	}
+	if site := normalizeSite(change.Site); site != DomainCommon {
+		return site
+	}
+	return ""
+}
+
+// ClaimCoversDomain reports whether a claim's sites cover a key domain ("*"
+// is covered by every member).
+func ClaimCoversDomain(sites, domain string) bool {
+	if domain == DomainAll {
+		return sites == "*"
+	}
+	return domain == DomainCommon || (domain != "" && SitesCover(sites, domain))
+}
+
+// SealEventV2 encrypts and signs a v2 payload with the key of its domain.
+func SealEventV2(identity *Identity, room string, head Head, ts, epoch int64, key []byte, scope, domain string, plaintext []byte) (Event, error) {
+	seq := head.Seq + 1
+	author := identity.Kid()
+	ct, err := Seal(key, plaintext, eventAADV2(room, seq, author, epoch, scope, domain))
+	if err != nil {
+		return Event{}, err
+	}
+	if len(ct) > MaxCiphertext {
+		return Event{}, errors.New("relaysync: événement trop volumineux")
+	}
+	canonical := CanonicalEventV2(room, seq, head.Hash, author, ts, epoch, scope, domain, ct)
+	sig := identity.Sign(canonical)
+	return Event{
+		Seq: seq, Prev: head.Hash, Author: author, TS: ts, Epoch: epoch, Scope: scope, Domain: domain,
+		CT: B64(ct), Sig: B64(sig), Hash: EventHash(canonical, sig),
+	}, nil
+}
+
+// canonicalOf is the signed form of an event in a room of the given protocol.
+func canonicalOf(room string, protocol int, event Event, ct []byte) string {
+	if protocol == ProtocolV2 {
+		return CanonicalEventV2(room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, event.Domain, ct)
+	}
+	return CanonicalEvent(room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, ct)
+}
+
 // VerifyEvent checks an event's hash and signature against the author's key.
 func VerifyEvent(room string, event Event, authorSigPub []byte) error {
+	return verifyEvent(room, 1, event, authorSigPub)
+}
+
+// VerifyEventV2 checks a v2 event (domain bound in the signature).
+func VerifyEventV2(room string, event Event, authorSigPub []byte) error {
+	return verifyEvent(room, ProtocolV2, event, authorSigPub)
+}
+
+func verifyEvent(room string, protocol int, event Event, authorSigPub []byte) error {
+	if protocol == ProtocolV2 && event.Domain == "" {
+		return errors.New("relaysync: événement sans domaine de clé")
+	}
 	ct, err := UnB64(event.CT)
 	if err != nil {
 		return errors.New("relaysync: chiffré mal encodé")
@@ -169,7 +261,7 @@ func VerifyEvent(room string, event Event, authorSigPub []byte) error {
 	if err != nil {
 		return errors.New("relaysync: signature mal encodée")
 	}
-	canonical := CanonicalEvent(room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, ct)
+	canonical := canonicalOf(room, protocol, event, ct)
 	if EventHash(canonical, sig) != event.Hash {
 		return errChainBroken
 	}
@@ -196,11 +288,24 @@ func VerifyLink(head Head, event Event) error {
 
 // OpenEvent decrypts an event payload.
 func OpenEvent(room string, event Event, key []byte) (Payload, error) {
+	return openEvent(room, 1, event, key)
+}
+
+// OpenEventV2 decrypts a v2 event payload (aad2 binds the domain).
+func OpenEventV2(room string, event Event, key []byte) (Payload, error) {
+	return openEvent(room, ProtocolV2, event, key)
+}
+
+func openEvent(room string, protocol int, event Event, key []byte) (Payload, error) {
 	ct, err := UnB64(event.CT)
 	if err != nil {
 		return Payload{}, err
 	}
-	plaintext, err := Open(key, ct, eventAAD(room, event.Seq, event.Author, event.Epoch, event.Scope))
+	aad := eventAAD(room, event.Seq, event.Author, event.Epoch, event.Scope)
+	if protocol == ProtocolV2 {
+		aad = eventAADV2(room, event.Seq, event.Author, event.Epoch, event.Scope, event.Domain)
+	}
+	plaintext, err := Open(key, ct, aad)
 	if err != nil {
 		return Payload{}, errors.New("relaysync: déchiffrement impossible")
 	}

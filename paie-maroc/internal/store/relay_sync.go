@@ -133,9 +133,6 @@ func (store *Store) ApplyPeriodClose(ctx context.Context, closeID, period, close
 	if len(snapshots) == 0 || len(snapshots) != count || SnapshotDigest(snapshots) != digest {
 		return fmt.Errorf("clôture %s : instantanés incomplets (%d reçus sur %d)", period, len(snapshots), count)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_periods (period) VALUES (?) ON CONFLICT (period) DO NOTHING`, period); err != nil {
-		return fmt.Errorf("clôture %s: %w", period, err)
-	}
 	ids := make([]any, 0, len(snapshots)+1)
 	ids = append(ids, period)
 	for id := range snapshots {
@@ -143,6 +140,18 @@ func (store *Store) ApplyPeriodClose(ctx context.Context, closeID, period, close
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM payroll_entries WHERE period = ? AND employee_id NOT IN (?`+
 		strings.Repeat(",?", len(snapshots)-1)+`)`, ids...); err != nil {
+		return fmt.Errorf("clôture %s: %w", period, err)
+	}
+	if err := writeClosedMonth(ctx, tx, closeID, period, closedAt, snapshots); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// writeClosedMonth writes the frozen entries of a closed month, marks it
+// closed and drops the staged snapshots of closeID (inside tx).
+func writeClosedMonth(ctx context.Context, tx *sql.Tx, closeID, period, closedAt string, snapshots map[string]string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_periods (period) VALUES (?) ON CONFLICT (period) DO NOTHING`, period); err != nil {
 		return fmt.Errorf("clôture %s: %w", period, err)
 	}
 	for id, snapshot := range snapshots {
@@ -168,7 +177,7 @@ func (store *Store) ApplyPeriodClose(ctx context.Context, closeID, period, close
 	if _, err := tx.ExecContext(ctx, `DELETE FROM relay_close_staging WHERE close_id = ?`, closeID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ApplyPeriodReopen reopens a month (no-op when already in preparation).

@@ -207,6 +207,30 @@ func wrapContext(room string, epoch int64, recipient string) string {
 	return lines("PAIE-WRAP-v1", room, itoa(epoch), recipient)
 }
 
+// CanonicalClaimV2 is the signed form of a v2 claim (V2.1), with the
+// installation kind.
+func CanonicalClaimV2(room, kid, role, sites, keysHash, issuer string, iat int64, kind string) string {
+	return lines("PAIE-CLAIM-v2", room, kid, role, sites, keysHash, issuer, itoa(iat), kind)
+}
+
+// CanonicalEventV2 is the signed form of a v2 event header (V2.4).
+func CanonicalEventV2(room string, seq int64, prev, author string, ts int64, epoch int64, scope, domain string, ct []byte) string {
+	return lines("PAIE-EVENT-v2", room, itoa(seq), prev, author, itoa(ts), itoa(epoch), scope, domain, HexSHA256(ct))
+}
+
+func eventAADV2(room string, seq int64, author string, epoch int64, scope, domain string) []byte {
+	return []byte(lines("PAIE-EVENT-AAD-v2", room, itoa(seq), author, itoa(epoch), scope, domain))
+}
+
+func wrapContextV2(room string, epoch int64, domain, recipient string) string {
+	return lines("PAIE-WRAP-v2", room, itoa(epoch), domain, recipient)
+}
+
+// CanonicalWrapSigV2 is the signed form of a v2 key wrap (V2.3).
+func CanonicalWrapSigV2(room string, epoch int64, domain, recipient string, wrap []byte) string {
+	return lines("PAIE-WRAPSIG-v2", room, itoa(epoch), domain, recipient, HexSHA256(wrap))
+}
+
 // CanonicalRevocation is the signed form of a revocation: kid is revoked by
 // revoker for every event after afterSeq.
 func CanonicalRevocation(room, kid, revoker string, afterSeq, ts int64) string {
@@ -287,6 +311,15 @@ const wrapSize = 1 + 32 + mlkem.CiphertextSize768 + 12 + 32 + 16
 
 // WrapKey encrypts a 32-byte content key to a member's hybrid public key.
 func WrapKey(recipient PublicKeys, room string, epoch int64, recipientKid string, key []byte) ([]byte, error) {
+	return wrapWithContext(recipient, wrapContext(room, epoch, recipientKid), key)
+}
+
+// WrapKeyV2 wraps the key of (epoch, domain) (ctx2 of V2.3).
+func WrapKeyV2(recipient PublicKeys, room string, epoch int64, domain, recipientKid string, key []byte) ([]byte, error) {
+	return wrapWithContext(recipient, wrapContextV2(room, epoch, domain, recipientKid), key)
+}
+
+func wrapWithContext(recipient PublicKeys, context string, key []byte) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, errBadKey
 	}
@@ -307,7 +340,6 @@ func WrapKey(recipient PublicKeys, room string, epoch int64, recipientKid string
 		return nil, errBadKey
 	}
 	ssK, ctK := ek.Encapsulate()
-	context := wrapContext(room, epoch, recipientKid)
 	kek, err := wrapKEK(ssK, ssX, ctK, eph.PublicKey().Bytes(), recipient.X, context)
 	if err != nil {
 		return nil, err
@@ -326,6 +358,15 @@ func WrapKey(recipient PublicKeys, room string, epoch int64, recipientKid string
 
 // UnwrapKey recovers a content key wrapped to this identity.
 func (identity *Identity) UnwrapKey(wrap []byte, room string, epoch int64) ([]byte, error) {
+	return identity.unwrapWithContext(wrap, wrapContext(room, epoch, identity.Kid()))
+}
+
+// UnwrapKeyV2 recovers the key of (epoch, domain) wrapped to this identity.
+func (identity *Identity) UnwrapKeyV2(wrap []byte, room string, epoch int64, domain string) ([]byte, error) {
+	return identity.unwrapWithContext(wrap, wrapContextV2(room, epoch, domain, identity.Kid()))
+}
+
+func (identity *Identity) unwrapWithContext(wrap []byte, context string) ([]byte, error) {
 	if len(wrap) != wrapSize || wrap[0] != 1 {
 		return nil, errBadWrap
 	}
@@ -344,7 +385,6 @@ func (identity *Identity) UnwrapKey(wrap []byte, room string, epoch int64) ([]by
 	if err != nil {
 		return nil, errBadWrap
 	}
-	context := wrapContext(room, epoch, identity.Kid())
 	kek, err := wrapKEK(ssK, ssX, ctK, ephPub, identity.x.PublicKey().Bytes(), context)
 	if err != nil {
 		return nil, err

@@ -26,7 +26,7 @@ func TestUserCommandsTravelThroughTheChain(t *testing.T) {
 	engines := map[*store.Store]*Engine{}
 	applied := map[*store.Store]int{}
 	options := func(db *store.Store) Options {
-		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
+		return Options{Protocol: 1, ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
 			Target:             db,
 			Self:               func() string { return engines[db].Status(ctx).Kid },
 			UserCommandApplied: func() { applied[db]++ },
@@ -37,7 +37,7 @@ func TestUserCommandsTravelThroughTheChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	engines[mainDB] = main
-	token, _, err := main.IssueToken(ctx, RoleAdmin, []string{"SITE-02"}, 1, 0)
+	token, _, err := main.IssueToken(ctx, "", RoleAdmin, []string{"SITE-02"}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,13 +19,13 @@ func TestRelayMatriculeIdentityRosterAndNumbering(t *testing.T) {
 	relay := newFakeRelay(t)
 	ownerDB, twinDB := openStore(t), openStore(t)
 	options := func(db *store.Store) Options {
-		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{Target: db}}
+		return Options{Protocol: 1, ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{Target: db}}
 	}
 	owner, err := CreateGroup(ctx, options(ownerDB), relay.server.URL, "Société", "Siège")
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := owner.IssueToken(ctx, RoleAdmin, nil, 1, 0)
+	token, _, err := owner.IssueToken(ctx, "", RoleAdmin, nil, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

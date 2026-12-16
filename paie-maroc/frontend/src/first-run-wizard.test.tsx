@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   RestoreDatabase: vi.fn(),
   GetAuthState: vi.fn(),
   RelayJoin: vi.fn(),
+  RelayKeyBackupRestore: vi.fn(),
   SaveTelemetrySettings: vi.fn(),
   GetUpdateStatus: vi.fn(),
 }));
@@ -217,6 +218,37 @@ describe("FirstRunWizard", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({ setupRequired: false, authenticated: false }));
     expect(mocks.RestoreDatabase).toHaveBeenCalledWith("/tmp/b.paiebak");
     expect(mocks.CreateInitialAdmin).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores a group owner from the recovery ID and passphrase after creating the admin", async () => {
+    render(<FirstRunWizard onSuccess={vi.fn()} />);
+    await userEvent.click(screen.getByRole("radio", { name: /Restaurer le propriétaire d’un groupe/ }));
+    await next();
+    expect(current()).toHaveTextContent("Récupération");
+    expect(screen.getByLabelText("Adresse du relais")).toHaveValue("https://paie-relay.radex.ma");
+    await userEvent.type(screen.getByLabelText(/^Identifiant de récupération/), "pas-un-id");
+    await userEvent.type(screen.getByLabelText("Phrase de récupération"), "court");
+    await next();
+    expect(current()).toHaveTextContent("Récupération");
+    expect(screen.getByText(/32 caractères hexadécimaux/)).toBeInTheDocument();
+    expect(screen.getByText(/12 caractères au moins/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/^Identifiant de récupération/));
+    await userEvent.type(screen.getByLabelText(/^Identifiant de récupération/), "AB".repeat(16));
+    await userEvent.type(screen.getByLabelText("Phrase de récupération"), " de récupération");
+    await next();
+    await userEvent.type(screen.getByLabelText("Nom complet"), "Karim Benali");
+    await userEvent.type(screen.getByLabelText("Identifiant"), "admin.paie");
+    await userEvent.type(screen.getByLabelText("Mot de passe"), "Secret-Paie-2026");
+    await userEvent.type(screen.getByLabelText("Confirmer le mot de passe"), "Secret-Paie-2026");
+    await next();
+    expect(current()).toHaveTextContent("Récapitulatif");
+    expect(userCalls()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Créer le compte et restaurer" }));
+    await waitFor(() => expect(mocks.RelayKeyBackupRestore).toHaveBeenCalledWith({
+      relayUrl: "https://paie-relay.radex.ma", room: "ab".repeat(16), passphrase: "court de récupération",
+    }));
+    expect(userCalls().indexOf("CreateInitialAdmin")).toBeLessThan(userCalls().indexOf("RelayKeyBackupRestore"));
+    expect(await screen.findByText(/Propriétaire du groupe restauré/)).toBeInTheDocument();
   });
 
   it("refuses an invalid join token before anything is created", async () => {

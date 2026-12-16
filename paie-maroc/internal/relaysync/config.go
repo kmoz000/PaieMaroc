@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 // Config is the instance's relay membership, stored in
@@ -53,7 +55,36 @@ type Config struct {
 	DailyBackup bool `json:"dailyBackup,omitempty"`
 	// LastBackupAt is the RFC 3339 time of the last successful upload.
 	LastBackupAt string `json:"lastBackupAt,omitempty"`
+	// Protocol is the room protocol (PROTOCOL.md "Protocol v2"): 0 or 1 for
+	// v1 rooms (identity files written before v2 carry none), 2 for v2 rooms.
+	// It is pinned locally: a relay announcing another protocol is refused.
+	Protocol int `json:"protocol,omitempty"`
+	// Kind is the installation kind of this member in a v2 room (main,
+	// clone, branch).
+	Kind string `json:"kind,omitempty"`
+	// Limits are the room limits last read from /state (v2 rooms).
+	Limits *RoomLimits `json:"limits,omitempty"`
+	// Backfill is set when this member's claim gained sites (regrant): the
+	// chain is replayed from the start once the new sites' keys are held, so
+	// the history of the added sites is applied (V2.5).
+	Backfill string `json:"backfill,omitempty"`
+	// LastKeyBackupAt is the RFC 3339 time of the last owner key backup upload (V2.6).
+	LastKeyBackupAt string `json:"lastKeyBackupAt,omitempty"`
 }
+
+// ProtocolV2 is the protocol of rooms created by this version.
+const ProtocolV2 = 2
+
+// protocol returns the room protocol (1 for identity files without one).
+func (cfg *Config) protocol() int {
+	if cfg.Protocol == 0 {
+		return 1
+	}
+	return cfg.Protocol
+}
+
+// v2 reports whether the room uses protocol v2.
+func (cfg *Config) v2() bool { return cfg.protocol() == ProtocolV2 }
 
 // ConfigPath returns the identity file inside an app data directory.
 func ConfigPath(dataDir string) string { return filepath.Join(dataDir, "relay", "identity.json") }
@@ -111,28 +142,86 @@ func SaveConfig(path string, cfg *Config) error {
 
 func (cfg *Config) identity() (*Identity, error) { return IdentityFromSeeds(cfg.Seeds) }
 
+// keyName is the Keys entry of an epoch key: "<epoch>" in v1 rooms,
+// "<epoch>/<domain>" in v2 rooms (V2.3; domain "*" or a site id).
+func keyName(epoch int64, domain string) string {
+	if domain == "" {
+		return strconv.FormatInt(epoch, 10)
+	}
+	return strconv.FormatInt(epoch, 10) + "/" + domain
+}
+
+// key returns the content key of an epoch: the room key (v1) or the common
+// domain "*" key (v2).
 func (cfg *Config) key(epoch int64) []byte {
-	raw, err := UnB64(cfg.Keys[strconv.FormatInt(epoch, 10)])
+	if cfg.v2() {
+		return cfg.domainKey(epoch, DomainCommon)
+	}
+	return cfg.rawKey(keyName(epoch, ""))
+}
+
+// domainKey returns the v2 key of (epoch, domain), nil when not held.
+func (cfg *Config) domainKey(epoch int64, domain string) []byte {
+	return cfg.rawKey(keyName(epoch, domain))
+}
+
+func (cfg *Config) rawKey(name string) []byte {
+	raw, err := UnB64(cfg.Keys[name])
 	if err != nil || len(raw) != 32 {
 		return nil
 	}
 	return raw
 }
 
-// maxEpoch is the highest epoch whose key this instance holds.
+// maxEpoch is the highest epoch whose (common) key this instance holds.
 func (cfg *Config) maxEpoch() int64 {
 	var highest int64
 	for text := range cfg.Keys {
-		if epoch, err := strconv.ParseInt(text, 10, 64); err == nil && epoch > highest && cfg.key(epoch) != nil {
+		epochText, domain, _ := strings.Cut(text, "/")
+		if cfg.v2() != (domain != "") || (domain != "" && domain != DomainCommon) {
+			continue
+		}
+		if epoch, err := strconv.ParseInt(epochText, 10, 64); err == nil && epoch > highest && cfg.key(epoch) != nil {
 			highest = epoch
 		}
 	}
 	return highest
 }
 
+// heldDomains lists the site domains (not "*") whose key of epoch is held.
+func (cfg *Config) heldDomains(epoch int64) []string {
+	prefix := strconv.FormatInt(epoch, 10) + "/"
+	var out []string
+	for name := range cfg.Keys {
+		if domain, ok := strings.CutPrefix(name, prefix); ok && domain != DomainCommon && cfg.rawKey(name) != nil {
+			out = append(out, domain)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (cfg *Config) setKey(epoch int64, key []byte) {
+	if cfg.v2() {
+		cfg.setDomainKey(epoch, DomainCommon, key)
+		return
+	}
 	if cfg.Keys == nil {
 		cfg.Keys = map[string]string{}
 	}
-	cfg.Keys[strconv.FormatInt(epoch, 10)] = B64(key)
+	cfg.Keys[keyName(epoch, "")] = B64(key)
+}
+
+// setDomainKey stores a v2 key. A key already held for (epoch, domain) is
+// never replaced (a relay or a racing administrator cannot swap it).
+func (cfg *Config) setDomainKey(epoch int64, domain string, key []byte) bool {
+	if cfg.Keys == nil {
+		cfg.Keys = map[string]string{}
+	}
+	name := keyName(epoch, domain)
+	if cfg.rawKey(name) != nil {
+		return false
+	}
+	cfg.Keys[name] = B64(key)
+	return true
 }

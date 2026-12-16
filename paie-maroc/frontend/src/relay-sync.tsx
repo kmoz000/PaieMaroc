@@ -7,18 +7,23 @@ import {
   RelayCreateGroup,
   RelayIssueJoinToken,
   RelayJoin,
+  RelayKeyBackupDelete,
+  RelayKeyBackupRestore,
+  RelayKeyBackupUpload,
   RelayMembers,
+  RelayRegrantMember,
   RelayReset,
   RelayRevokeMember,
   RelaySetDailyBackup,
   RelaySetEnabled,
   RelaySetOwnerOnlyAdmit,
   RelayStatus,
+  ListSites,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
 import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
-import { t } from "./i18n";
-import { translateError } from "./i18n/errors";
+import { t, type MessageKey } from "./i18n";
+import { rawErrorText, translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
 
 export type RelayStatusInfo = {
@@ -48,9 +53,20 @@ export type RelayStatusInfo = {
   ownerOnlyAdmit?: boolean;
   dailyBackup?: boolean;
   lastBackupAt?: string;
+  /** Protocol v2 (absent or 1: v1 group). */
+  protocol?: number;
+  kind?: string;
+  limits?: RelayLimits | null;
+  usage?: RelayUsage | null;
+  backfilling?: boolean;
+  lastKeyBackupAt?: string;
   defaultRelayUrl: string;
   contactEmail: string;
 };
+
+export type RelayLimits = { maxClonesPerSite: number; maxBranchSites: number; maxUsersPerInstallation: number };
+/** clones: active members per site set ("*" = main site, owner included). */
+export type RelayUsage = { clones?: Record<string, number> | null; branchSites: number };
 
 export type RelayBackup = {
   name: string;
@@ -73,13 +89,55 @@ export type RelayMember = {
   role: string;
   sites: string;
   status: string;
+  kind?: string;
   joinedAt: number;
   lastSeenAt: number;
   isSelf: boolean;
 };
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
-const errorText = (reason: unknown) => (reason ? translateError(reason) : t("common.operationFailed"));
+const MAIN_SITE = "SITE-01";
+
+/** Relay error codes (suffix « (code) » of the backend message) → friendly text. */
+const relayErrorKeys: Record<string, MessageKey> = {
+  limit_clones: "relay.v2.err.limitClones",
+  limit_branches: "relay.v2.err.limitBranches",
+  wrap_exists: "relay.v2.err.wrapExists",
+  forbidden_backups: "relay.v2.err.forbiddenBackups",
+  owner_only_branch: "relay.v2.err.ownerOnlyBranch",
+};
+
+/** Error text for a relay action: known relay codes get a friendly message. */
+export function relayErrorText(reason: unknown): string {
+  if (!reason) return t("common.operationFailed");
+  const text = rawErrorText(reason);
+  const code = Object.keys(relayErrorKeys).find((name) => text.includes(`(${name})`));
+  return code ? t(relayErrorKeys[code]) : translateError(reason);
+}
+const errorText = relayErrorText;
+
+const kindKeys: Record<string, MessageKey> = {
+  main: "relay.v2.kindShort.main",
+  clone: "relay.v2.kindShort.clone",
+  branch: "relay.v2.kindShort.branch",
+};
+/** Short label of an installation kind (main / clone / branch). */
+export const kindLabel = (kind?: string) => (kind && kindKeys[kind] ? t(kindKeys[kind]) : kind || "—");
+
+/** Relay site-set key: sorted, de-duplicated ids, "*" for all sites. */
+export const siteSetKey = (sites: string[]) => (sites.length === 0 || sites.includes("*") ? "*" : [...new Set(sites)].sort().join(","));
+
+/** Ids a branch may carry: never SITE-01, never "*". */
+const branchIds = (sites: string[]) => [...new Set(sites)].filter((id) => id !== MAIN_SITE && id !== "*");
+
+/** Passphrase robustness hint (the backend only enforces ≥ 12 characters). */
+export function passphraseStrength(passphrase: string): { score: number; key: MessageKey } {
+  if (passphrase.length < 12) return { score: 0, key: "relay.v2.kb.strength.weak" };
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(passphrase)).length;
+  if (passphrase.length >= 20 || (passphrase.length >= 16 && classes >= 3)) return { score: 3, key: "relay.v2.kb.strength.strong" };
+  if (passphrase.length >= 16 || classes >= 3) return { score: 2, key: "relay.v2.kb.strength.good" };
+  return { score: 1, key: "relay.v2.kb.strength.fair" };
+}
 
 export const relayRoleLabel: Record<string, string> = {
   owner: "Principal (propriétaire)",
@@ -172,6 +230,20 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  // Site ids for branch invitations and upgrades (owner of a v2 group only; read once).
+  const [siteIds, setSiteIds] = useState<string[]>([]);
+  const ownerV2 = Boolean(status?.isOwner && status.protocol === 2);
+  useEffect(() => {
+    if (!ownerV2 || !isNative()) return;
+    let live = true;
+    ListSites()
+      .then((sites) => live && setSiteIds((sites ?? []).map((site) => site.id)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ownerV2]);
+
   const run = async (name: string, action: () => Promise<string | void>) => {
     setBusy(name);
     setMessage("");
@@ -213,7 +285,7 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
         <RelaySetupSection status={status} busy={busy} run={run} />
       )}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
-        <RelayInviteSection status={status} />
+        <RelayInviteSection status={status} siteIds={siteIds} />
       )}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
         <RelayAdmissionSection
@@ -228,11 +300,20 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
         />
       )}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && <RelayBackupSection status={status} onStatus={() => void refresh(false)} />}
+      {status.configured && status.state !== "pending" && status.state !== "revoked" && ownerV2 && (
+        <RelayKeyBackupSection status={status} onChanged={() => void refresh(false)} />
+      )}
       {status.configured && status.state !== "pending" && (
         <RelayMembersSection
           members={members}
           canRevoke={status.role === "owner" || status.role === "admin"}
           busy={busy}
+          canRegrant={ownerV2}
+          siteIds={siteIds}
+          onRegrant={(member, sites) => run("regrant", async () => {
+            const updated = await RelayRegrantMember({ kid: member.kid, sites });
+            return t("relay.v2.upgradeDone", { name: updated.label || member.label || member.kid, sites: sitesLabel(updated.sites) });
+          })}
           onRevoke={(member) => run("revoke", async () => {
             await RelayRevokeMember(member.kid);
             return t("relay.aEteRevoqueLaCle", { kid: member.label || member.kid });
@@ -450,6 +531,126 @@ function RelayBackupSection({ status, onStatus }: { status: RelayStatusInfo; onS
   );
 }
 
+/** Owner key backup (V2.6): passphrase-sealed identity stored on the relay. */
+export function RelayKeyBackupSection({ status, onChanged }: { status: RelayStatusInfo; onChanged: () => void }) {
+  const [passphrase, setPassphrase] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [errors, setErrors] = useState<{ passphrase?: string; confirmation?: string }>({});
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // The backend answers with the new status; shown until the panel refreshes.
+  const [last, setLast] = useState<string | null>(null);
+  const lastAt = last ?? status.lastKeyBackupAt ?? "";
+  const strength = passphraseStrength(passphrase);
+
+  const act = async (name: string, action: () => Promise<string>) => {
+    setBusy(name);
+    setError("");
+    setMessage("");
+    try {
+      setMessage(await action());
+      onChanged();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const upload = () => {
+    const found: typeof errors = {};
+    if (passphrase.length < 12) found.passphrase = t("relay.v2.kb.tooShort");
+    else if (confirmation !== passphrase) found.confirmation = t("relay.v2.kb.mismatch");
+    setErrors(found);
+    if (found.passphrase || found.confirmation) return;
+    void act("upload", async () => {
+      const next = await RelayKeyBackupUpload(passphrase);
+      setLast(next.lastKeyBackupAt || new Date().toISOString());
+      setPassphrase("");
+      setConfirmation("");
+      return t("relay.v2.kb.uploaded");
+    });
+  };
+
+  return (
+    <section className="panel settings-section" aria-labelledby="relay-keybackup-title">
+      <header className="settings-section-head">
+        <div>
+          <h3 id="relay-keybackup-title">{t("relay.v2.kb.title")}</h3>
+          <p>{t("relay.v2.kb.intro")}</p>
+        </div>
+        <span className={`badge ${lastAt ? "success" : "neutral"}`}>{lastAt ? t("relay.active") : t("relay.v2.kb.none")}</span>
+      </header>
+      <dl className="settings-facts">
+        <dt>{t("relay.v2.kb.recoveryId")}</dt>
+        <dd>
+          <code>{status.room}</code>{" "}
+          <button type="button" className="button secondary" onClick={async () => setCopied((await copyText(status.room)) ? "ok" : "fail")}>
+            {t("priv.copier")}
+          </button>
+        </dd>
+        <dt>{t("relay.v2.kb.last")}</dt>
+        <dd>{lastAt ? new Date(lastAt).toLocaleString("fr-MA") : t("relay.v2.kb.never")}</dd>
+      </dl>
+      {copied === "ok" && <p role="status">{t("relay.v2.kb.copied")}</p>}
+      {copied === "fail" && <p className="form-error" role="alert">{t("relay.v2.kb.copyFailed")}</p>}
+      <p className="rx-alert warning" role="note">{t("relay.v2.kb.warning")}</p>
+      <div className="settings-actions">
+        <label className="field pm-control">
+          <span className="control-label">{t("relay.v2.kb.passphrase")}</span>
+          <span className="control-shell">
+            <input type="password" autoComplete="new-password" value={passphrase} aria-invalid={errors.passphrase ? true : undefined}
+              aria-describedby="relay-kb-strength" onChange={(e) => { setPassphrase(e.target.value); setErrors({}); }} />
+          </span>
+        </label>
+        <label className="field pm-control">
+          <span className="control-label">{t("relay.v2.kb.confirmation")}</span>
+          <span className="control-shell">
+            <input type="password" autoComplete="new-password" value={confirmation} aria-invalid={errors.confirmation ? true : undefined}
+              onChange={(e) => { setConfirmation(e.target.value); setErrors({}); }} />
+          </span>
+        </label>
+      </div>
+      <p id="relay-kb-strength" className="muted" data-score={strength.score}>
+        {passphrase ? t("relay.v2.kb.strength", { label: t(strength.key) }) : t("relay.v2.kb.rule")}
+      </p>
+      {errors.passphrase && <p className="form-error" role="alert">{errors.passphrase}</p>}
+      {errors.confirmation && <p className="form-error" role="alert">{errors.confirmation}</p>}
+      <div className="settings-actions">
+        <button type="button" className="button primary" disabled={busy !== ""} onClick={upload}>
+          {busy === "upload" ? t("relay.v2.kb.uploading") : lastAt ? t("relay.v2.kb.replace") : t("relay.v2.kb.upload")}
+        </button>
+        {lastAt && (
+          <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirmDelete(true)}>
+            {t("relay.v2.kb.delete")}
+          </button>
+        )}
+      </div>
+      {confirmDelete && (
+        <div className="settings-confirm" role="alertdialog" aria-label={t("relay.v2.kb.deleteAria")}>
+          <p>{t("relay.v2.kb.deleteConfirm")}</p>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setConfirmDelete(false)}>{t("common.cancel")}</button>
+            <button type="button" className="button danger" onClick={() => {
+              setConfirmDelete(false);
+              void act("delete", async () => {
+                await RelayKeyBackupDelete();
+                setLast("");
+                return t("relay.v2.kb.deleted");
+              });
+            }}>{t("common.delete")}</button>
+          </div>
+        </div>
+      )}
+      {message && <p className="settings-message" role="status">{message}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
 export function RelayResetSection({ status, busy, onReset }: { status: RelayStatusInfo; busy: string; onReset: () => void }) {
   const [confirm, setConfirm] = useState(false);
   return (
@@ -501,6 +702,8 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
         <dt>{t("wizard.step.join")}</dt><dd>{status.roomLabel || "—"} <code>{status.room}</code></dd>
         <dt>{t("relay.cetteInstance")}</dt><dd>{status.label} — {relayRoleLabel[status.role] ?? (status.role || t("app.enAttente"))} · {sitesLabel(status.sites)}</dd>
         <dt>{t("relay.relais")}</dt><dd><code>{status.relayUrl}</code></dd>
+        <dt>{t("relay.v2.protocol")}</dt><dd>{t("relay.v2.protocolValue", { n: status.protocol || 1 })}</dd>
+        {status.protocol === 2 && status.kind && <><dt>{t("relay.v2.thisKind")}</dt><dd><span className="badge neutral">{kindLabel(status.kind)}</span></dd></>}
         <dt>{t("relay.chaine")}</dt><dd>événement {status.lastSeq} / {status.headSeq} · clé n° {status.epoch || 1}</dd>
         <dt>{t("relay.enAttenteDEnvoi")}</dt><dd>{status.pending} modification(s)</dd>
         {status.skipped > 0 && <><dt>{t("relay.ignores")}</dt><dd>{status.skipped} événement(s) refusé(s) à la vérification</dd></>}
@@ -511,7 +714,8 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
           Demande envoyée. Un administrateur du groupe doit être en ligne pour admettre ce poste ; l'admission est automatique dès qu'il se connecte.
         </p>
       )}
-      {status.lastError && <p className="form-error" role="alert">{status.lastError}</p>}
+      {status.backfilling && <p className="rx-alert unavailable" role="status">{t("relay.v2.backfilling")}</p>}
+      {status.lastError && <p className="form-error" role="alert">{relayErrorText(status.lastError)}</p>}
       <div className="settings-actions">
         {status.state !== "revoked" && (
           <button type="button" className="button secondary" disabled={busy !== ""} onClick={onToggle}>
@@ -535,6 +739,8 @@ export function RelaySetupSection({ status, busy, run }: {
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState("");
   const [joinLabel, setJoinLabel] = useState("");
+  const [recovery, setRecovery] = useState({ relayUrl: status.defaultRelayUrl, room: "", passphrase: "" });
+  const [recoveryError, setRecoveryError] = useState("");
   return (
     <>
       <section className="panel settings-section" aria-labelledby="relay-create-title">
@@ -604,22 +810,83 @@ export function RelaySetupSection({ status, busy, run }: {
           </button>
         </div>
       </section>
+      <section className="panel settings-section" aria-labelledby="relay-recover-title">
+        <header className="settings-section-head">
+          <div>
+            <h3 id="relay-recover-title">{t("wizard.path.recover")}</h3>
+            <p>{t("wizard.path.recoverText")}</p>
+          </div>
+        </header>
+        <div className="settings-actions">
+          <label className="field pm-control">
+            <span className="control-label">{t("wizard.recoverRelay")}</span>
+            <span className="control-shell"><input value={recovery.relayUrl} onChange={(e) => setRecovery({ ...recovery, relayUrl: e.target.value })} /></span>
+          </label>
+          <label className="field pm-control">
+            <span className="control-label">{t("wizard.recoverRoom")}</span>
+            <span className="control-shell"><input value={recovery.room} maxLength={32} spellCheck={false}
+              onChange={(e) => { setRecovery({ ...recovery, room: e.target.value }); setRecoveryError(""); }} /></span>
+          </label>
+          <label className="field pm-control">
+            <span className="control-label">{t("wizard.recoverPassphrase")}</span>
+            <span className="control-shell"><input type="password" autoComplete="off" value={recovery.passphrase}
+              onChange={(e) => { setRecovery({ ...recovery, passphrase: e.target.value }); setRecoveryError(""); }} /></span>
+          </label>
+        </div>
+        <p className="rx-alert warning" role="note">{t("wizard.recoverWarning")}</p>
+        {recoveryError && <p className="form-error" role="alert">{recoveryError}</p>}
+        <div className="settings-actions">
+          <button type="button" className="button primary" disabled={busy !== ""}
+            onClick={() => {
+              const room = recovery.room.trim().toLowerCase();
+              const issue = !/^[0-9a-f]{32}$/.test(room)
+                ? t("wizard.err.recoverRoom")
+                : recovery.passphrase.length < 12 ? t("wizard.err.recoverPassphrase") : "";
+              setRecoveryError(issue);
+              if (issue) return;
+              void run("recover", async () => {
+                await RelayKeyBackupRestore({ relayUrl: recovery.relayUrl.trim(), room, passphrase: recovery.passphrase });
+                setRecovery((r) => ({ ...r, passphrase: "" }));
+                return t("wizard.recoverDone");
+              });
+            }}>
+            {busy === "recover" ? t("wizard.restoring") : t("wizard.restore")}
+          </button>
+        </div>
+      </section>
     </>
   );
 }
 
-export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
+export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStatusInfo; siteIds?: string[] }) {
+  const v2 = status.protocol === 2;
+  const canBranch = v2 && status.isOwner;
+  const [kind, setKind] = useState<"clone" | "branch">("clone");
+  const branch = canBranch && kind === "branch";
+  const [picked, setPicked] = useState<string[]>([]);
+  const [otherSites, setOtherSites] = useState("");
   const [role, setRole] = useState("paie");
   const [sites, setSites] = useState(status.sites === "*" ? "" : status.sites);
   const usesCap = status.tokenMaxUses > 0 ? status.tokenMaxUses : 3;
   const [maxUses, setMaxUses] = useState(usesCap);
   const [ttlHours, setTtlHours] = useState(72);
-  const [issued, setIssued] = useState<{ token: string; expiresAt: number; maxUses: number } | null>(null);
+  const [issued, setIssued] = useState<{ token: string; expiresAt: number; maxUses: number; kind?: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const [recipient, setRecipient] = useState("");
   const [mailError, setMailError] = useState("");
+  const branchChoices = siteIds.filter((id) => id !== MAIN_SITE);
+  const branchSites = branchIds([...picked, ...parseSites(otherSites)]);
+  // Limits (V2.2), counted by the relay per site set, owner included.
+  const limits = v2 ? status.limits : null;
+  const cloneKey = siteSetKey(parseSites(sites));
+  const cloneUsed = status.usage?.clones?.[cloneKey] ?? 0;
+  const branchUsed = status.usage?.branchSites ?? 0;
+  const cloneFull = Boolean(limits && limits.maxClonesPerSite > 0 && cloneUsed >= limits.maxClonesPerSite);
+  const branchFull = Boolean(limits && limits.maxBranchSites > 0 && branchUsed >= limits.maxBranchSites);
+  const full = branch ? branchFull : cloneFull;
+  const blocked = full || (branch && branchSites.length === 0);
   return (
     <section className="panel settings-section" aria-labelledby="relay-invite-title">
       <header className="settings-section-head">
@@ -628,6 +895,56 @@ export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
           <p>Génère un jeton à usage limité ({usesCap} utilisations au plus pour ce groupe) à saisir sur l'autre poste. Il n'est affiché qu'une seule fois.</p>
         </div>
       </header>
+      {v2 && (
+        <>
+          <div className="folder-tabs" role="tablist" aria-label={t("relay.v2.kindLabel")}>
+            <button type="button" role="tab" aria-selected={!branch} className={!branch ? "active" : ""} onClick={() => setKind("clone")}>
+              {t("relay.v2.kind.clone")}
+            </button>
+            {canBranch && (
+              <button type="button" role="tab" aria-selected={branch} className={branch ? "active" : ""} onClick={() => setKind("branch")}>
+                {t("relay.v2.kind.branch")}
+              </button>
+            )}
+          </div>
+          <p className="muted">{branch ? t("relay.v2.kind.branchHelp") : t("relay.v2.kind.cloneHelp")}</p>
+          {limits && (
+            <ul className="muted" aria-label={t("relay.v2.limitsAria")}>
+              <li>
+                {cloneKey === "*"
+                  ? t("relay.v2.usageClones", { used: status.usage?.clones?.["*"] ?? 0, max: limits.maxClonesPerSite })
+                  : t("relay.v2.usageClonesOf", { sites: sitesLabel(cloneKey), used: cloneUsed, max: limits.maxClonesPerSite })}
+              </li>
+              {status.isOwner && <li>{t("relay.v2.usageBranches", { used: branchUsed, max: limits.maxBranchSites })}</li>}
+              <li>{t("relay.v2.usersPerInstallation", { max: limits.maxUsersPerInstallation })}</li>
+            </ul>
+          )}
+          {full && (
+            <p className="rx-alert warning" role="status">
+              {branch
+                ? t("relay.v2.limitBranchesReached", { max: limits?.maxBranchSites ?? 0 })
+                : t("relay.v2.limitClonesReached", { max: limits?.maxClonesPerSite ?? 0 })}
+            </p>
+          )}
+        </>
+      )}
+      {branch && (
+        <fieldset className="settings-actions">
+          <legend className="control-label">{t("relay.v2.branchSites")}</legend>
+          {branchChoices.map((id) => (
+            <label key={id} className="pm-check">
+              <input type="checkbox" checked={picked.includes(id)}
+                onChange={(e) => setPicked((list) => (e.target.checked ? [...list, id] : list.filter((x) => x !== id)))} />
+              <span>{id}</span>
+            </label>
+          ))}
+          <label className="field pm-control">
+            <span className="control-label">{t("relay.v2.branchSitesOther")}</span>
+            <span className="control-shell"><input value={otherSites} placeholder={t("relay.site02")} onChange={(e) => setOtherSites(e.target.value)} /></span>
+          </label>
+          <p className="muted">{t("relay.v2.branchSitesHint")}</p>
+        </fieldset>
+      )}
       <div className="settings-actions">
         <label className="field pm-control">
           <span className="control-label">{t("app.role")}</span>
@@ -639,10 +956,12 @@ export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
             </Select>
           </span>
         </label>
-        <label className="field pm-control">
-          <span className="control-label">Sites (vide = tous)</span>
-          <span className="control-shell"><input value={sites} placeholder={t("relay.site02")} onChange={(e) => setSites(e.target.value)} /></span>
-        </label>
+        {!branch && (
+          <label className="field pm-control">
+            <span className="control-label">Sites (vide = tous)</span>
+            <span className="control-shell"><input value={sites} placeholder={t("relay.site02")} onChange={(e) => setSites(e.target.value)} /></span>
+          </label>
+        )}
         <label className="field pm-control compact-control">
           <span className="control-label">{t("relay.utilisations")}</span>
           <span className="control-shell"><input type="number" min={1} max={usesCap} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Math.min(usesCap, Number(e.target.value) || 1)))} /></span>
@@ -651,13 +970,19 @@ export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
           <span className="control-label">{t("relay.validiteHeures")}</span>
           <span className="control-shell"><input type="number" min={1} max={720} value={ttlHours} onChange={(e) => setTtlHours(Math.max(1, Math.min(720, Number(e.target.value) || 72)))} /></span>
         </label>
-        <button type="button" className="button primary" disabled={busy}
+        <button type="button" className="button primary" disabled={busy || blocked}
           onClick={async () => {
             setBusy(true);
             setError("");
             try {
-              const result = await RelayIssueJoinToken({ role, sites: parseSites(sites), maxUses, ttlHours });
-              setIssued({ token: result.token, expiresAt: result.expiresAt, maxUses: result.maxUses });
+              const result = await RelayIssueJoinToken({
+                kind: v2 ? (branch ? "branch" : "clone") : "",
+                role,
+                sites: branch ? branchSites : parseSites(sites),
+                maxUses,
+                ttlHours,
+              });
+              setIssued({ token: result.token, expiresAt: result.expiresAt, maxUses: result.maxUses, kind: result.kind });
               setCopied("");
               setMailError("");
             } catch (reason) {
@@ -673,6 +998,7 @@ export function RelayInviteSection({ status }: { status: RelayStatusInfo }) {
       {issued && (
         <div className="settings-confirm" role="status">
           <p>Jeton valable jusqu'au {formatTime(issued.expiresAt)}, {issued.maxUses} utilisation(s). Copiez-le maintenant : il ne sera plus affiché.</p>
+          {issued.kind && <p>{t("relay.v2.issuedKind", { kind: kindLabel(issued.kind) })}</p>}
           <code className="relay-token">{issued.token}</code>
           <div className="settings-actions">
             <button type="button" className="button secondary" onClick={async () => setCopied((await copyText(issued.token)) ? "ok" : "fail")}>{t("priv.copier")}</button>
@@ -718,13 +1044,23 @@ export function joinTokenEmail(group: string, invite: { token: string; expiresAt
   };
 }
 
-export function RelayMembersSection({ members, canRevoke, busy, onRevoke }: {
+export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canRegrant = false, siteIds = [], onRegrant }: {
   members: RelayMember[];
   canRevoke: boolean;
   busy: string;
   onRevoke: (member: RelayMember) => void;
+  /** Owner of a v2 group: may add site ids to a branch (« Mettre à niveau »). */
+  canRegrant?: boolean;
+  siteIds?: string[];
+  /** Called with the complete new site list (current + added). */
+  onRegrant?: (member: RelayMember, sites: string[]) => void;
 }) {
   const [confirm, setConfirm] = useState<RelayMember | null>(null);
+  const [upgrade, setUpgrade] = useState<{ member: RelayMember; picked: string[]; other: string; confirming: boolean } | null>(null);
+  const showKind = members.some((member) => member.kind);
+  const current = upgrade ? parseSites(upgrade.member.sites) : [];
+  const added = upgrade ? branchIds([...upgrade.picked, ...parseSites(upgrade.other)]).filter((id) => !current.includes(id)) : [];
+  const fullList = siteSetKey([...current, ...added]).split(",");
   return (
     <section className="panel settings-section" aria-labelledby="relay-members-title">
       <header className="settings-section-head">
@@ -736,27 +1072,69 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke }: {
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>{t("relay.poste")}</th><th>{t("app.role")}</th><th>{t("relay.sites")}</th><th>{t("app.etat2")}</th><th>{t("relay.vu")}</th><th /></tr>
+            <tr><th>{t("relay.poste")}</th>{showKind && <th>{t("relay.v2.colKind")}</th>}<th>{t("app.role")}</th><th>{t("relay.sites")}</th><th>{t("app.etat2")}</th><th>{t("relay.vu")}</th><th /></tr>
           </thead>
           <tbody>
             {members.map((member) => (
               <tr key={member.kid}>
                 <td>{member.label || "—"}{member.isSelf && " (ce poste)"}<br /><code>{member.kid.slice(0, 12)}</code></td>
+                {showKind && <td>{member.kind ? <span className="badge neutral">{kindLabel(member.kind)}</span> : "—"}</td>}
                 <td>{relayRoleLabel[member.role] ?? member.role}</td>
                 <td>{sitesLabel(member.sites)}</td>
                 <td><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ?? member.status}</span></td>
                 <td>{formatTime(member.lastSeenAt)}</td>
-                <td>
+                <td className="settings-actions">
+                  {canRegrant && onRegrant && member.kind === "branch" && member.status === "active" && (
+                    <button type="button" className="button secondary" disabled={busy !== ""}
+                      onClick={() => setUpgrade({ member, picked: [], other: "", confirming: false })}>{t("relay.v2.upgrade")}</button>
+                  )}
                   {canRevoke && !member.isSelf && member.role !== "owner" && member.status !== "revoked" && (
                     <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm(member)}>{t("relay.revoquer")}</button>
                   )}
                 </td>
               </tr>
             ))}
-            {members.length === 0 && <tr><td colSpan={6} className="muted">{t("relay.aucuneAutreInstance")}</td></tr>}
+            {members.length === 0 && <tr><td colSpan={showKind ? 7 : 6} className="muted">{t("relay.aucuneAutreInstance")}</td></tr>}
           </tbody>
         </table>
       </div>
+      {upgrade && !upgrade.confirming && (
+        <div className="settings-confirm" role="dialog" aria-label={t("relay.v2.upgradeAria")}>
+          <p><strong>{t("relay.v2.upgradeTitle", { name: upgrade.member.label || upgrade.member.kid })}</strong></p>
+          <p className="muted">{t("relay.v2.upgradeHelp")}</p>
+          <div className="settings-actions">
+            {siteIds.filter((id) => id !== MAIN_SITE && !current.includes(id)).map((id) => (
+              <label key={id} className="pm-check">
+                <input type="checkbox" checked={upgrade.picked.includes(id)}
+                  onChange={(e) => setUpgrade({ ...upgrade, picked: e.target.checked ? [...upgrade.picked, id] : upgrade.picked.filter((x) => x !== id) })} />
+                <span>{id}</span>
+              </label>
+            ))}
+            <label className="field pm-control">
+              <span className="control-label">{t("relay.v2.branchSitesOther")}</span>
+              <span className="control-shell"><input value={upgrade.other} placeholder={t("relay.site02")} onChange={(e) => setUpgrade({ ...upgrade, other: e.target.value })} /></span>
+            </label>
+          </div>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setUpgrade(null)}>{t("common.cancel")}</button>
+            <button type="button" className="button primary" disabled={added.length === 0} onClick={() => setUpgrade({ ...upgrade, confirming: true })}>
+              {t("relay.v2.upgrade")}
+            </button>
+          </div>
+          {added.length === 0 && <p className="muted">{t("relay.v2.upgradeNone")}</p>}
+        </div>
+      )}
+      {upgrade && upgrade.confirming && (
+        <div className="settings-confirm" role="alertdialog" aria-label={t("relay.v2.upgradeConfirmAria")}>
+          <p>{t("relay.v2.upgradeConfirm", { sites: added.join(", "), name: upgrade.member.label || upgrade.member.kid, all: fullList.join(", ") })}</p>
+          <div className="settings-actions">
+            <button type="button" className="button secondary" onClick={() => setUpgrade({ ...upgrade, confirming: false })}>{t("common.cancel")}</button>
+            <button type="button" className="button primary" onClick={() => { onRegrant?.(upgrade.member, fullList); setUpgrade(null); }}>
+              {t("relay.v2.upgradeConfirmButton")}
+            </button>
+          </div>
+        </div>
+      )}
       {confirm && (
         <div className="settings-confirm" role="alertdialog" aria-label={t("relay.confirmerLaRevocation")}>
           <p>Révoquer « {confirm.label || confirm.kid} » ? Ce poste ne recevra plus aucune modification du groupe.</p>

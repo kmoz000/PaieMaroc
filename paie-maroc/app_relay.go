@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,10 @@ type RelayJoinInput struct {
 }
 
 type RelayInviteInput struct {
+	// Kind (protocol 2 groups): "clone" (default; another device of an
+	// existing site set) or "branch" (a standalone branch site; owner only,
+	// explicit sites other than SITE-01). Ignored in protocol 1 groups.
+	Kind     string   `json:"kind"`
 	Role     string   `json:"role"`
 	Sites    []string `json:"sites"`
 	MaxUses  int      `json:"maxUses"`
@@ -50,6 +55,7 @@ type RelayInviteInput struct {
 
 type RelayInvite struct {
 	Token     string `json:"token"`
+	Kind      string `json:"kind"`
 	Role      string `json:"role"`
 	Sites     string `json:"sites"`
 	MaxUses   int64  `json:"maxUses"`
@@ -62,6 +68,7 @@ type RelayMemberView struct {
 	Role       string `json:"role"`
 	Sites      string `json:"sites"`
 	Status     string `json:"status"`
+	Kind       string `json:"kind"` // main, clone, branch (protocol 2)
 	JoinedAt   int64  `json:"joinedAt"`
 	LastSeenAt int64  `json:"lastSeenAt"`
 	IsSelf     bool   `json:"isSelf"`
@@ -138,6 +145,12 @@ func (app *App) relayOptions() relaysync.Options {
 			},
 			// Publish the outcome outside the apply loop (Enqueue kicks the engine).
 			UserCommandApplied: func() { go app.relayPublishUserDirectory() },
+			Sites: func() string {
+				if engine := app.relayEngine(); engine != nil {
+					return engine.Status(app.ctx).Sites
+				}
+				return "*"
+			},
 		},
 		Logf: log.Printf,
 	}
@@ -158,8 +171,23 @@ func (app *App) relayStatus() RelayStatusView {
 		view.Status = engine.Status(app.ctx)
 	} else {
 		view.State = "off"
+		view.Limits.MaxUsersPerInstallation = relaysync.DefaultMaxUsersPerInstallation
 	}
 	return view
+}
+
+// maxLocalUsers is the maximum number of active local accounts: the group's
+// max_users_per_installation, 10 without a group.
+func (app *App) maxLocalUsers() int {
+	if app.relay != nil {
+		if engine := app.relayEngine(); engine != nil {
+			// Limits only: called inside a store transaction (no database query here).
+			if limit := engine.Limits().MaxUsersPerInstallation; limit > 0 {
+				return limit
+			}
+		}
+	}
+	return relaysync.DefaultMaxUsersPerInstallation
 }
 
 func (app *App) requireRelayReady() error {
@@ -302,11 +330,11 @@ func (app *App) RelayIssueJoinToken(input RelayInviteInput) (RelayInvite, error)
 	}
 	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
 	defer cancel()
-	token, info, err := engine.IssueToken(ctx, input.Role, input.Sites, input.MaxUses, ttl)
+	token, info, err := engine.IssueToken(ctx, strings.TrimSpace(input.Kind), input.Role, input.Sites, input.MaxUses, ttl)
 	if err != nil {
 		return RelayInvite{}, err
 	}
-	return RelayInvite{Token: token, Role: info.Role, Sites: info.Sites, MaxUses: info.MaxUses, ExpiresAt: info.ExpiresAt}, nil
+	return RelayInvite{Token: token, Kind: info.Kind, Role: info.Role, Sites: info.Sites, MaxUses: info.MaxUses, ExpiresAt: info.ExpiresAt}, nil
 }
 
 // RelayMembers lists the instances of the group.
@@ -328,7 +356,7 @@ func (app *App) RelayMembers() ([]RelayMemberView, error) {
 	views := make([]RelayMemberView, 0, len(members))
 	for _, member := range members {
 		views = append(views, RelayMemberView{
-			Kid: member.Kid, Label: member.Label, Role: member.Role, Sites: member.Sites, Status: member.Status,
+			Kid: member.Kid, Label: member.Label, Role: member.Role, Sites: member.Sites, Status: member.Status, Kind: member.Kind,
 			JoinedAt: member.JoinedAt, LastSeenAt: member.LastSeenAt, IsSelf: member.Kid == self,
 		})
 	}
@@ -460,6 +488,13 @@ func (app *App) relayEmitMany(ctx context.Context, engine *relaysync.Engine, cha
 		if relaysync.CheckWrite(status.Role, status.Sites, change) == nil {
 			allowed = append(allowed, change)
 		}
+	}
+	if status.Protocol == relaysync.ProtocolV2 {
+		// One event per key domain (V2.4): group interleaved sites so a bulk
+		// emission becomes one event per site, not one per change.
+		slices.SortStableFunc(allowed, func(a, b relaysync.Change) int {
+			return strings.Compare(relaysync.DomainOf(a), relaysync.DomainOf(b))
+		})
 	}
 	for start := 0; start < len(allowed); start += 200 {
 		if err := engine.Enqueue(ctx, allowed[start:min(start+200, len(allowed))]...); err != nil {

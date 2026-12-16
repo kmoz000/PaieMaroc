@@ -69,6 +69,15 @@ type Status struct {
 	OwnerOnlyAdmit bool   `json:"ownerOnlyAdmit"`
 	DailyBackup    bool   `json:"dailyBackup"`
 	LastBackupAt   string `json:"lastBackupAt"`
+	// Protocol v2 (PROTOCOL.md "Protocol v2").
+	Protocol int    `json:"protocol"`
+	Kind     string `json:"kind"` // main, clone, branch (v2 rooms)
+	// Limits of the room (MaxUsersPerInstallation defaults to 10) and their use.
+	Limits RoomLimits `json:"limits"`
+	Usage  RoomUsage  `json:"usage"`
+	// Backfilling: the claim gained sites and their history is being replayed.
+	Backfilling     bool   `json:"backfilling"`
+	LastKeyBackupAt string `json:"lastKeyBackupAt"`
 }
 
 // Engine keeps one instance in sync with its room.
@@ -91,6 +100,9 @@ type Engine struct {
 	head     int64 // relay head seq at the last refresh
 	epoch    int64
 	members  []Member
+	// wantKeys forces the next refresh to read GET /keys (a v2 domain key is
+	// missing, or the claim gained sites).
+	wantKeys bool
 
 	statusMu sync.RWMutex
 	status   Status
@@ -109,6 +121,8 @@ type Options struct {
 	HTTP       *http.Client
 	Now        func() time.Time
 	Logf       func(format string, args ...any)
+	// Protocol of a group created with these options (0: v2; 1: legacy v1).
+	Protocol int
 }
 
 var (
@@ -158,13 +172,21 @@ func CreateGroup(ctx context.Context, options Options, relayURL, roomLabel, memb
 	salt := randomBytes(16)
 	room := RoomID(identity.Public().Sig, salt)
 	client := &Client{BaseURL: relayURL, Room: room, Identity: identity, HTTP: options.HTTP, Now: options.Now}
-	key, err := client.Register(ctx, salt, roomLabel, memberLabel)
+	v2 := options.Protocol != 1
+	register := client.RegisterV2
+	if !v2 {
+		register = client.Register
+	}
+	key, err := register(ctx, salt, roomLabel, memberLabel)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &Config{
 		Version: 1, RelayURL: relayURL, Room: room, RoomLabel: roomLabel, Salt: B64(salt), OwnerKid: identity.Kid(),
 		Label: memberLabel, Seeds: identity.Seeds(), Enabled: true, Status: StatusActive, Role: RoleOwner, Sites: "*",
+	}
+	if v2 {
+		cfg.Protocol, cfg.Kind = ProtocolV2, InstallMain
 	}
 	cfg.setKey(1, key)
 	if err := SaveConfig(options.ConfigPath, cfg); err != nil {
@@ -188,6 +210,9 @@ func JoinGroup(ctx context.Context, options Options, tokenText, memberLabel stri
 	cfg := &Config{
 		Version: 1, RelayURL: token.RelayURL, Room: token.Room, Label: memberLabel, Seeds: identity.Seeds(),
 		Enabled: true, Status: StatusPending, Keys: map[string]string{},
+	}
+	if token.V2() {
+		cfg.Protocol, cfg.Kind = ProtocolV2, token.Kind
 	}
 	if err := SaveConfig(options.ConfigPath, cfg); err != nil {
 		return nil, err
@@ -213,6 +238,17 @@ func (engine *Engine) syncStatusFromConfig() {
 	engine.status.OwnerOnlyAdmit = engine.ownerOnlyAdmit()
 	engine.status.DailyBackup = cfg.DailyBackup
 	engine.status.LastBackupAt = cfg.LastBackupAt
+	engine.status.Protocol = cfg.protocol()
+	engine.status.Kind = cfg.Kind
+	engine.status.Limits = RoomLimits{MaxUsersPerInstallation: DefaultMaxUsersPerInstallation}
+	if cfg.Limits != nil {
+		engine.status.Limits = *cfg.Limits
+		if engine.status.Limits.MaxUsersPerInstallation <= 0 {
+			engine.status.Limits.MaxUsersPerInstallation = DefaultMaxUsersPerInstallation
+		}
+	}
+	engine.status.Backfilling = cfg.Backfill != ""
+	engine.status.LastKeyBackupAt = cfg.LastKeyBackupAt
 	if !cfg.Enabled {
 		engine.status.State = "off"
 	} else if cfg.Status == StatusPending {
@@ -241,6 +277,13 @@ func (engine *Engine) Status(ctx context.Context) Status {
 		}
 	}
 	return status
+}
+
+// Limits returns the room limits last known (no network, no database).
+func (engine *Engine) Limits() RoomLimits {
+	engine.statusMu.RLock()
+	defer engine.statusMu.RUnlock()
+	return engine.status.Limits
 }
 
 func (engine *Engine) recordError(err error) {
@@ -471,6 +514,9 @@ func (engine *Engine) SyncOnce(ctx context.Context) error {
 		if err := engine.refresh(ctx); err != nil {
 			return err
 		}
+		if err := engine.startBackfill(ctx); err != nil {
+			return err
+		}
 		if err := engine.catchUp(ctx); err != nil {
 			return err
 		}
@@ -508,7 +554,10 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	if engine.cfg.Salt != "" && (state.Salt != engine.cfg.Salt || state.OwnerKid != engine.cfg.OwnerKid) {
 		return errors.New("le propriétaire de la salle a changé : relais non fiable")
 	}
-	roster, err := VerifyRoster(state.Room, state.Salt, state.OwnerKid, state.Members)
+	if relayProtocol := max(state.Protocol, 1); relayProtocol != engine.cfg.protocol() {
+		return fmt.Errorf("le relais annonce le protocole %d pour un groupe en protocole %d : relais non fiable", relayProtocol, engine.cfg.protocol())
+	}
+	roster, err := engine.verifyRoster(state, AdmissionPolicy{})
 	if err != nil {
 		return err
 	}
@@ -519,8 +568,14 @@ func (engine *Engine) refresh(ctx context.Context) error {
 		engine.cfg.Revoked = map[string]int64{}
 	}
 	for kid, after := range roster.Revoked {
-		if known, ok := engine.cfg.Revoked[kid]; !ok || after < known {
+		known, ok := engine.cfg.Revoked[kid]
+		if !ok || after < known {
 			engine.cfg.Revoked[kid], changed = after, true
+		}
+		if !ok && engine.cfg.v2() && engine.cfg.Role == RoleOwner && roster.Members[kid].RevokedBy != engine.identity.Kid() {
+			// v2: only the owner or an all-sites admin can rotate every
+			// domain; the owner rotates after a revocation by another admin.
+			engine.cfg.RekeyPending = true
 		}
 	}
 	for kid, after := range engine.cfg.Revoked {
@@ -540,7 +595,7 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	if len(engine.cfg.OwnerOnlyWindows) > 0 || len(engine.cfg.PolicyChain) > 0 {
 		// Second pass: claims an admin issued while only the owner admits.
 		policy := AdmissionPolicy{Windows: engine.cfg.OwnerOnlyWindows, Chain: engine.cfg.PolicyChain}
-		if roster, err = VerifyRosterWithAdmission(state.Room, state.Salt, state.OwnerKid, state.Members, policy); err != nil {
+		if roster, err = engine.verifyRoster(state, policy); err != nil {
 			return err
 		}
 		for kid, after := range engine.cfg.Revoked {
@@ -569,10 +624,31 @@ func (engine *Engine) refresh(ctx context.Context) error {
 	if !ok {
 		return errors.New("la revendication de cette instance n'est pas vérifiable")
 	}
-	if engine.cfg.Status != StatusActive || engine.cfg.Role != me.Role || engine.cfg.Sites != me.Sites {
-		engine.cfg.Status, engine.cfg.Role, engine.cfg.Sites, changed = StatusActive, me.Role, me.Sites, true
+	if engine.cfg.v2() && engine.cfg.Status == StatusActive && engine.cfg.Sites != "" && me.Sites != engine.cfg.Sites && SitesSubset(engine.cfg.Sites, me.Sites) {
+		// Regrant (V2.5): the history of the added sites is replayed once
+		// their keys are held.
+		engine.cfg.Backfill, engine.wantKeys = me.Sites, true
 	}
-	if engine.cfg.key(state.Epoch) == nil || len(engine.cfg.Keys) < int(state.Epoch) {
+	if engine.cfg.Status != StatusActive || engine.cfg.Role != me.Role || engine.cfg.Sites != me.Sites ||
+		(engine.cfg.v2() && engine.cfg.Kind != me.Kind) {
+		engine.cfg.Status, engine.cfg.Role, engine.cfg.Sites, changed = StatusActive, me.Role, me.Sites, true
+		if engine.cfg.v2() {
+			engine.cfg.Kind = me.Kind
+		}
+	}
+	if state.Limits != nil && (engine.cfg.Limits == nil || *engine.cfg.Limits != *state.Limits) {
+		limits := *state.Limits
+		engine.cfg.Limits, changed = &limits, true
+	}
+	if engine.cfg.v2() {
+		if engine.cfg.key(state.Epoch) == nil || engine.wantKeys {
+			keyChanged, err := engine.fetchKeysV2(ctx, roster)
+			if err != nil {
+				return err
+			}
+			changed = changed || keyChanged
+		}
+	} else if engine.cfg.key(state.Epoch) == nil || len(engine.cfg.Keys) < int(state.Epoch) {
 		wraps, err := engine.client.Keys(ctx)
 		if err != nil {
 			return err
@@ -616,6 +692,9 @@ func (engine *Engine) refresh(ctx context.Context) error {
 		return err
 	}
 	engine.setStatus(func(status *Status) {
+		if state.Usage != nil {
+			status.Usage = *state.Usage
+		}
 		status.Epoch, status.HeadSeq, status.LastSeq = state.Epoch, state.Head.Seq, engine.cursor.Seq
 		status.RateLimit, status.BackupReady = state.Settings.RateLimitBps, state.Settings.BackupEnabled
 		status.BackupQuota, status.BackupUsed = state.Settings.BackupQuotaBytes, state.Settings.BackupUsedBytes
@@ -688,11 +767,16 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 		engine.recordError(err)
 		return err
 	}
-	if err := VerifyEvent(room, event, keys.Sig); err != nil {
+	if err := verifyEvent(room, engine.cfg.protocol(), event, keys.Sig); err != nil {
 		if errors.Is(err, errChainBroken) {
 			return err
 		}
 		return skip(err.Error())
+	}
+	if engine.cfg.v2() && !ClaimCoversDomain(engine.cfg.Sites, event.Domain) {
+		// V2.4: a domain this instance does not hold is not an error;
+		// nothing is stored.
+		return engine.advance(ctx, event, false)
 	}
 	author := engine.roster.Members[event.Author]
 	if after, revoked := engine.roster.Revoked[event.Author]; revoked && event.Seq > after {
@@ -704,17 +788,27 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 	if !RoleAllows(author.Role, event.Scope) {
 		return skip("rôle " + author.Role + " non autorisé pour " + event.Scope)
 	}
+	if engine.cfg.v2() && !ClaimCoversDomain(author.Sites, event.Domain) {
+		return skip("domaine " + event.Domain + " hors des sites de l'auteur")
+	}
 	key := engine.cfg.key(event.Epoch)
+	if engine.cfg.v2() {
+		key = engine.cfg.domainKey(event.Epoch, event.Domain)
+	}
 	if key == nil && mayRefresh {
+		engine.wantKeys = true
 		if err := engine.refresh(ctx); err != nil {
 			return err
 		}
 		return engine.applyEvent(ctx, event, false)
 	}
 	if key == nil {
+		if engine.cfg.v2() {
+			return fmt.Errorf("clé de l'époque %d du domaine %s indisponible", event.Epoch, event.Domain)
+		}
 		return fmt.Errorf("clé de l'époque %d indisponible", event.Epoch)
 	}
-	payload, err := OpenEvent(room, event, key)
+	payload, err := openEvent(room, engine.cfg.protocol(), event, key)
 	if err != nil {
 		return skip(err.Error())
 	}
@@ -722,6 +816,8 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 		switch {
 		case ScopeOf(change.Kind) != event.Scope:
 			engine.recordError(fmt.Errorf("événement %d: %s hors de la portée %s", event.Seq, change.Kind, event.Scope))
+		case engine.cfg.v2() && DomainOf(change) != event.Domain:
+			engine.recordError(fmt.Errorf("événement %d: %s hors du domaine %s", event.Seq, change.Kind, event.Domain))
 		case !SitesCover(author.Sites, change.Site):
 			engine.recordError(fmt.Errorf("événement %d: site %s non autorisé pour %s", event.Seq, change.Site, author.Label))
 		case engine.applier != nil:
@@ -763,6 +859,7 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 	}
 	engine.statusMu.RLock()
 	role, sites, room, enabled := engine.status.Role, engine.status.Sites, engine.status.Room, engine.status.Enabled
+	v2 := engine.status.Protocol == ProtocolV2
 	engine.statusMu.RUnlock()
 	if !enabled {
 		return nil
@@ -775,6 +872,9 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 		}
 		if err := CheckWrite(role, sites, change); err != nil {
 			return err
+		}
+		if v2 && !validDomain(DomainOf(change)) {
+			return fmt.Errorf("synchronisation : %s sans site précis (%q) ne peut pas être partagé", change.Kind, change.Site)
 		}
 		raw, err := json.Marshal(change)
 		if err != nil {
@@ -842,8 +942,8 @@ func (engine *Engine) flush(ctx context.Context) error {
 		if err != nil || len(items) == 0 {
 			return err
 		}
-		batch, scope := engine.nextBatch(items)
-		if err := engine.send(ctx, batch, scope); err != nil {
+		batch, scope, domain := engine.nextBatch(items)
+		if err := engine.send(ctx, batch, scope, domain); err != nil {
 			return err
 		}
 		for _, item := range batch {
@@ -855,26 +955,44 @@ func (engine *Engine) flush(ctx context.Context) error {
 // flushBudget bounds the bytes sent by one flush step.
 const flushBudget = 1 << 20
 
-// nextBatch takes the longest prefix of one scope that fits in an event.
-func (engine *Engine) nextBatch(items []OutboxItem) ([]OutboxItem, string) {
+// nextBatch takes the longest prefix of one scope (and, in v2 rooms, one key
+// domain) that fits in an event.
+func (engine *Engine) nextBatch(items []OutboxItem) ([]OutboxItem, string, string) {
 	scope := items[0].Scope
+	v2, domain := engine.cfg.v2(), ""
+	if v2 {
+		domain = outboxDomain(items[0])
+	}
 	size := 0
 	end := 0
-	for end < len(items) && items[end].Scope == scope {
+	for end < len(items) && items[end].Scope == scope && (!v2 || outboxDomain(items[end]) == domain) {
 		if end > 0 && size+len(items[end].Change) > engine.maxBatch {
 			break
 		}
 		size += len(items[end].Change) + 1
 		end++
 	}
-	return items[:end], scope
+	return items[:end], scope, domain
 }
 
-func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope string) error {
+// outboxDomain is the v2 key domain of a queued change.
+func outboxDomain(item OutboxItem) string {
+	var change Change
+	if err := json.Unmarshal(item.Change, &change); err != nil {
+		return "" // invalid: dropped at send time
+	}
+	return DomainOf(change)
+}
+
+func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope, domain string) error {
 	ids := make([]int64, len(batch))
 	changes := make([]json.RawMessage, len(batch))
 	for i, item := range batch {
 		ids[i], changes[i] = item.ID, item.Change
+	}
+	if engine.cfg.v2() && (!validDomain(domain) || !ClaimCoversDomain(engine.cfg.Sites, domain)) {
+		engine.recordError(fmt.Errorf("modifications abandonnées : domaine %q hors des sites de cette instance", domain))
+		return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
 	}
 	plaintext, err := json.Marshal(struct {
 		V       int               `json:"v"`
@@ -885,11 +1003,21 @@ func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope string
 		return err
 	}
 	for attempt := 0; attempt < 8; attempt++ {
-		key := engine.cfg.key(engine.epoch)
-		if key == nil {
-			return fmt.Errorf("clé de l'époque %d indisponible", engine.epoch)
+		var event Event
+		var err error
+		if engine.cfg.v2() {
+			key, keyErr := engine.ensureDomainKey(ctx, domain)
+			if keyErr != nil {
+				return keyErr
+			}
+			event, err = SealEventV2(engine.identity, engine.cfg.Room, engine.cursor, engine.now().UnixMilli(), engine.epoch, key, scope, domain, plaintext)
+		} else {
+			key := engine.cfg.key(engine.epoch)
+			if key == nil {
+				return fmt.Errorf("clé de l'époque %d indisponible", engine.epoch)
+			}
+			event, err = SealEvent(engine.identity, engine.cfg.Room, engine.cursor, engine.now().UnixMilli(), engine.epoch, key, scope, plaintext)
 		}
-		event, err := SealEvent(engine.identity, engine.cfg.Room, engine.cursor, engine.now().UnixMilli(), engine.epoch, key, scope, plaintext)
 		if err != nil {
 			return err
 		}
@@ -910,7 +1038,8 @@ func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope string
 			if err := engine.refresh(ctx); err != nil {
 				return err
 			}
-		case errors.As(err, &apiErr) && (apiErr.Code == "forbidden_scope" || apiErr.Code == "too_large"):
+		case errors.As(err, &apiErr) && (apiErr.Code == "forbidden_scope" || apiErr.Code == "too_large" ||
+			apiErr.Code == "domain_not_covered" || apiErr.Code == "forbidden_domain"):
 			engine.recordError(fmt.Errorf("modifications abandonnées : %w", err))
 			return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
 		default:
@@ -930,6 +1059,9 @@ func (engine *Engine) admitPending(ctx context.Context) error {
 	}
 	if role != RoleOwner && engine.ownerOnlyAdmit() {
 		return nil // the owner admits; the joiner stays pending meanwhile
+	}
+	if engine.cfg.v2() && !engine.keyMaster() {
+		return nil // v2: only the owner or an all-sites admin wraps keys
 	}
 	var pending []Member
 	for _, member := range engine.members {
@@ -961,6 +1093,9 @@ func (engine *Engine) admitOne(ctx context.Context, member Member, token TokenIn
 	room := engine.cfg.Room
 	if _, revoked := engine.cfg.Revoked[member.Kid]; revoked {
 		return nil
+	}
+	if engine.cfg.v2() {
+		return engine.admitOneV2(ctx, member, token)
 	}
 	if token.ID == "" || !CanGrant(engine.cfg.Role, engine.cfg.Sites, member.Role, member.Sites) {
 		return nil // another administrator may admit it
@@ -1234,7 +1369,9 @@ func (engine *Engine) nextPolicyStatement(value string) PolicyStatement {
 }
 
 // IssueToken creates a join token (shown once) for a new twin instance.
-func (engine *Engine) IssueToken(ctx context.Context, role string, sites []string, maxUses int, ttl time.Duration) (string, TokenInfo, error) {
+// In a v2 room kind is clone (default) or branch (owner only, explicit sites
+// other than SITE-01); it is ignored in v1 rooms.
+func (engine *Engine) IssueToken(ctx context.Context, kind, role string, sites []string, maxUses int, ttl time.Duration) (string, TokenInfo, error) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 	if engine.cfg.Status != StatusActive || (engine.cfg.Role != RoleOwner && engine.cfg.Role != RoleAdmin) {
@@ -1248,13 +1385,30 @@ func (engine *Engine) IssueToken(ctx context.Context, role string, sites []strin
 		return "", TokenInfo{}, errors.New("rôle ou sites non autorisés pour cette invitation")
 	}
 	token := NewJoinToken(engine.cfg.RelayURL, engine.cfg.Room)
-	sealed, err := SealGrant(engine.cfg.key(engine.epoch), engine.cfg.Room, token.TokenID, TokenGrant{MACSecret: token.MACSecret, Role: role, Sites: sitesText})
+	if engine.cfg.v2() {
+		if kind == "" {
+			kind = InstallClone
+		}
+		if kind == InstallBranch && engine.cfg.Role != RoleOwner {
+			return "", TokenInfo{}, errors.New("seul le site principal (propriétaire du groupe) peut inviter un site succursale")
+		}
+		if kind == InstallBranch && !validBranchSites(sitesText) {
+			return "", TokenInfo{}, errors.New("un site succursale doit nommer ses sites (jamais « tous les sites » ni SITE-01)")
+		}
+		if !CanGrantKind(engine.cfg.Role, engine.cfg.Sites, engine.cfg.Role == RoleOwner, role, sitesText, kind) {
+			return "", TokenInfo{}, errors.New("type d'installation non autorisé pour cette invitation")
+		}
+		token.Kind = kind
+	} else {
+		kind = ""
+	}
+	sealed, err := SealGrant(engine.cfg.key(engine.epoch), engine.cfg.Room, token.TokenID, TokenGrant{MACSecret: token.MACSecret, Role: role, Sites: sitesText, Kind: kind})
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
 	info := TokenInfo{
 		ID: token.TokenID, SecretHash: token.SecretHash(), Role: role, Sites: sitesText,
-		TTLSeconds: int64(ttl / time.Second), Sealed: sealed, SealedEpoch: engine.epoch,
+		TTLSeconds: int64(ttl / time.Second), Sealed: sealed, SealedEpoch: engine.epoch, Kind: kind,
 	}
 	if maxUses > 0 {
 		info.MaxUses = int64(maxUses)
@@ -1305,6 +1459,11 @@ func (engine *Engine) Revoke(ctx context.Context, kid string) error {
 	if err := engine.revokeMember(ctx, kid); err != nil {
 		return err
 	}
+	if engine.cfg.v2() && !engine.keyMaster() {
+		// Only the owner or an all-sites admin can rotate every domain; the
+		// owner rotates when it sees the revocation.
+		return nil
+	}
 	engine.cfg.RekeyPending = true
 	if err := SaveConfig(engine.cfgPath, engine.cfg); err != nil {
 		return err
@@ -1333,6 +1492,9 @@ func (engine *Engine) revokeMember(ctx context.Context, kid string) error {
 func (engine *Engine) rekey(ctx context.Context) error {
 	if err := engine.refresh(ctx); err != nil {
 		return err
+	}
+	if engine.cfg.v2() {
+		return engine.rekeyV2(ctx)
 	}
 	newEpoch := engine.epoch + 1
 	key := NewContentKey()

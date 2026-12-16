@@ -27,6 +27,8 @@ export function BackupDatabase():Promise<string>;
 
 export function CalculatePayroll(arg1:Array<payroll.Employee>):Promise<payroll.BatchResult>;
 
+export function CalculatePeriod(arg1:string,arg2:string):Promise<main.PeriodPayroll>;
+
 export function ChangeOwnPassword(arg1:string,arg2:string):Promise<main.AuthState>;
 
 export function CheckDocumentTemplate(arg1:hrdocs.Template):Promise<Array<hrdocs.TemplateIssue>>;
@@ -243,7 +245,15 @@ export function RelayIssueJoinToken(arg1:main.RelayInviteInput):Promise<main.Rel
 
 export function RelayJoin(arg1:main.RelayJoinInput):Promise<main.RelayStatusView>;
 
+export function RelayKeyBackupDelete():Promise<main.RelayStatusView>;
+
+export function RelayKeyBackupRestore(arg1:main.RelayKeyRestoreInput):Promise<main.RelayStatusView>;
+
+export function RelayKeyBackupUpload(arg1:string):Promise<main.RelayStatusView>;
+
 export function RelayMembers():Promise<Array<main.RelayMemberView>>;
+
+export function RelayRegrantMember(arg1:main.RelayRegrantInput):Promise<main.RelayMemberView>;
 
 export function RelayReset():Promise<main.RelayStatusView>;
 

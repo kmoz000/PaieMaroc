@@ -150,6 +150,22 @@ type PeriodClose struct {
 	ClosedAt string `json:"closedAt"`
 	Count    int    `json:"count"`
 	Digest   string `json:"digest"`
+	// Sites is the v2 manifest (V2.4): per site, the count and digest of
+	// its staged snapshots; Count and Digest are then unused.
+	Sites map[string]store.SiteCloseDigest `json:"sites,omitempty"`
+}
+
+// PeriodCloseV2 is the v2 form of period.close: {closeId, period, closedAt, sites}.
+type PeriodCloseV2 struct {
+	CloseID  string                           `json:"closeId"`
+	Period   string                           `json:"period"`
+	ClosedAt string                           `json:"closedAt"`
+	Sites    map[string]store.SiteCloseDigest `json:"sites"`
+}
+
+// SiteCloseTarget applies a v2 period.close for the sites this instance covers.
+type SiteCloseTarget interface {
+	ApplyPeriodCloseSites(ctx context.Context, closeID, period, closedAt string, sites map[string]store.SiteCloseDigest, covers func(site string) bool) error
 }
 
 // LeaveDelete is the data of leave.delete.
@@ -227,6 +243,9 @@ type StoreApplier struct {
 	// UserCommandApplied is called after a user.command for this instance was
 	// applied or refused (the app republishes its directory with the ack).
 	UserCommandApplied func()
+	// Sites returns this instance's claim sites ("*" or a list); a v2
+	// period.close is applied for those sites only. Nil: all sites.
+	Sites func() string
 }
 
 // UserAdminTarget is the part of *store.Store used by user.* changes.
@@ -367,6 +386,12 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		if err := covers(employee.SiteID); err != nil {
 			return err
 		}
+		// Sent on the old site's domain when an employee moves to another
+		// site: only a copy still on that site (a branch's stale copy) goes;
+		// an instance that already has the employee on the new site keeps it.
+		if change.Site != "" && normalizeSite(employee.SiteID) != normalizeSite(change.Site) {
+			return nil
+		}
 		return target.Delete(ctx, data.ID)
 	case KindPeriodCreate:
 		if author.Sites != "*" {
@@ -427,12 +452,12 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		if !ok {
 			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
 		}
-		return applyExtended(ctx, extended, target, author, change)
+		return applyExtended(ctx, extended, target, author, change, applier.Sites)
 	}
 	return fmt.Errorf("type de modification inconnu: %s", change.Kind)
 }
 
-func applyExtended(ctx context.Context, target ExtendedTarget, base Target, author Member, change Change) error {
+func applyExtended(ctx context.Context, target ExtendedTarget, base Target, author Member, change Change, self func() string) error {
 	covers := func(site string) error {
 		if !SitesCover(author.Sites, normalizeSite(site)) {
 			return fmt.Errorf("%w (%s)", errOutsideSites, site)
@@ -489,6 +514,18 @@ func applyExtended(ctx context.Context, target ExtendedTarget, base Target, auth
 		var data PeriodClose
 		if err := json.Unmarshal(change.Data, &data); err != nil {
 			return err
+		}
+		if data.Sites != nil {
+			siteTarget, ok := target.(SiteCloseTarget)
+			if !ok {
+				return fmt.Errorf("type de modification non pris en charge: %s (v2)", change.Kind)
+			}
+			mine := "*"
+			if self != nil {
+				mine = self()
+			}
+			return siteTarget.ApplyPeriodCloseSites(ctx, data.CloseID, data.Period, data.ClosedAt, data.Sites,
+				func(site string) bool { return SitesCover(mine, site) })
 		}
 		return target.ApplyPeriodClose(ctx, data.CloseID, data.Period, data.ClosedAt, data.Count, data.Digest)
 	case KindPeriodReopen, KindPeriodDelete:

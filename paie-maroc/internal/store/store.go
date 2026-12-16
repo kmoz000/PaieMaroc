@@ -31,6 +31,8 @@ type Store struct {
 	configFiles func() map[string]json.RawMessage // see SetConfigFiles
 	// installationGuard: see SetInstallationGuard (matricule.go).
 	installationGuard func(ctx context.Context, code string) error
+	// userLimit: see SetUserLimit (users_limit.go).
+	userLimit func() int
 }
 
 type Page struct {

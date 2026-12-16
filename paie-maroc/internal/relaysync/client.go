@@ -72,15 +72,39 @@ type RoomState struct {
 	Policies []Policy `json:"policies"`
 	// The whole owner policy chain, oldest first (absent on older relays).
 	PolicyChain []PolicyStatement `json:"policyChain"`
+	// Protocol of the room (absent or 1: v1).
+	Protocol int `json:"protocol"`
+	// Limits and Usage are published for v2 rooms (V2.2).
+	Limits *RoomLimits `json:"limits,omitempty"`
+	Usage  *RoomUsage  `json:"usage,omitempty"`
 }
+
+// RoomLimits are the operator-set limits of a v2 room (V2.2).
+type RoomLimits struct {
+	MaxClonesPerSite        int `json:"maxClonesPerSite"`
+	MaxBranchSites          int `json:"maxBranchSites"`
+	MaxUsersPerInstallation int `json:"maxUsersPerInstallation"`
+}
+
+// RoomUsage is the room's current use of its limits (V2.2): active members
+// per site set ("*" for main-site devices) and distinct branch site ids.
+type RoomUsage struct {
+	Clones      map[string]int `json:"clones"`
+	BranchSites int            `json:"branchSites"`
+}
+
+// DefaultMaxUsersPerInstallation applies without a group or before /state.
+const DefaultMaxUsersPerInstallation = 10
 
 // KeyWrap is one wrapped content key.
 type KeyWrap struct {
-	Epoch int64  `json:"epoch"`
-	Kid   string `json:"kid,omitempty"`
-	Wrap  string `json:"wrap"`
-	By    string `json:"by,omitempty"`
-	Sig   string `json:"sig"`
+	Epoch int64 `json:"epoch"`
+	// Domain is the v2 key domain ("*" or a site id; empty in v1 rooms).
+	Domain string `json:"domain,omitempty"`
+	Kid    string `json:"kid,omitempty"`
+	Wrap   string `json:"wrap"`
+	By     string `json:"by,omitempty"`
+	Sig    string `json:"sig"`
 }
 
 // TokenInfo is a join token as listed by the relay.
@@ -97,6 +121,8 @@ type TokenInfo struct {
 	Revoked     bool   `json:"revoked"`
 	Sealed      string `json:"sealed"`
 	SealedEpoch int64  `json:"sealedEpoch"`
+	// Kind is the installation kind of a v2 token (clone or branch).
+	Kind string `json:"kind,omitempty"`
 }
 
 // MemberKeys is the public part sent on register/join.
@@ -249,6 +275,61 @@ func (client *Client) Register(ctx context.Context, salt []byte, roomLabel, memb
 	return contentKey, nil
 }
 
+// RegisterRequestV2 is the body of POST /register for a v2 room (V2.7).
+type RegisterRequestV2 struct {
+	Salt     string     `json:"salt"`
+	Label    string     `json:"label"`
+	Protocol int        `json:"protocol"`
+	Kind     string     `json:"kind"`
+	Member   MemberKeys `json:"member"`
+	Claim    struct {
+		IAT int64  `json:"iat"`
+		Sig string `json:"sig"`
+	} `json:"claim"`
+	Wraps []KeyWrap `json:"wraps"`
+}
+
+// RegisterV2 creates a v2 room (kind main, claim2) and returns the common
+// domain key of epoch 1; site domain keys are added later with POST /wraps.
+func (client *Client) RegisterV2(ctx context.Context, salt []byte, roomLabel, memberLabel string) ([]byte, error) {
+	keys := client.Identity.Public()
+	if RoomID(keys.Sig, salt) != client.Room {
+		return nil, errors.New("relaysync: identifiant de salle incohérent")
+	}
+	contentKey := NewContentKey()
+	body := RegisterRequestV2{Salt: B64(salt), Label: roomLabel, Protocol: ProtocolV2, Kind: InstallMain, Member: KeysFor(client.Identity, memberLabel)}
+	body.Claim.IAT = client.now().UnixMilli()
+	body.Claim.Sig = B64(SignClaimV2(client.Identity, client.Room, client.Identity.Kid(), RoleOwner, "*", keys, body.Claim.IAT, InstallMain))
+	wrap, sig, err := WrapForV2(client.Identity, keys, client.Room, 1, DomainCommon, contentKey)
+	if err != nil {
+		return nil, err
+	}
+	body.Wraps = []KeyWrap{{Domain: DomainCommon, Wrap: wrap, Sig: sig}}
+	if err := client.do(ctx, http.MethodPost, client.roomPath("/register"), nil, body, nil); err != nil {
+		return nil, err
+	}
+	return contentKey, nil
+}
+
+// AddWraps publishes wraps of existing epochs (POST /wraps, V2.3).
+func (client *Client) AddWraps(ctx context.Context, wraps []KeyWrap) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/wraps"), nil, map[string]any{"wraps": wraps}, nil)
+}
+
+// RegrantRequest is the body of POST /members/<kid>/regrant (V2.5, V2.7).
+type RegrantRequest struct {
+	Role     string `json:"role"`
+	Sites    string `json:"sites"`
+	Kind     string `json:"kind"`
+	IAT      int64  `json:"iat"`
+	ClaimSig string `json:"claimSig"`
+}
+
+// Regrant replaces an active member's claim.
+func (client *Client) Regrant(ctx context.Context, kid string, request RegrantRequest) error {
+	return client.do(ctx, http.MethodPost, client.roomPath("/members/"+kid+"/regrant"), nil, request, nil)
+}
+
 // Join presents a token; the member stays pending until an admin admits it.
 func (client *Client) Join(ctx context.Context, token JoinToken, label string) error {
 	macSecret, err := UnB64(token.MACSecret)
@@ -357,6 +438,7 @@ func (client *Client) AppendPolicy(ctx context.Context, statement PolicyStatemen
 type AdmitRequest struct {
 	Role     string    `json:"role"`
 	Sites    string    `json:"sites"`
+	Kind     string    `json:"kind,omitempty"` // v2 rooms
 	IAT      int64     `json:"iat"`
 	ClaimSig string    `json:"claimSig"`
 	Wraps    []KeyWrap `json:"wraps"`

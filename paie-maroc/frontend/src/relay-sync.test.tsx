@@ -3,15 +3,24 @@ import { describe, expect, it, vi } from "vitest";
 
 const relayJoin = vi.hoisted(() => vi.fn());
 const issueToken = vi.hoisted(() => vi.fn());
+const keyBackupUpload = vi.hoisted(() => vi.fn());
+const keyBackupDelete = vi.hoisted(() => vi.fn());
+const keyBackupRestore = vi.hoisted(() => vi.fn());
+const panel = vi.hoisted(() => ({ RelayStatus: vi.fn(), RelayMembers: vi.fn(), ListSites: vi.fn(), RelayRegrantMember: vi.fn() }));
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   RelayJoin: relayJoin,
   RelayIssueJoinToken: issueToken,
+  RelayKeyBackupUpload: keyBackupUpload,
+  RelayKeyBackupDelete: keyBackupDelete,
+  RelayKeyBackupRestore: keyBackupRestore,
+  ...panel,
 }));
 
 const {
   canManageBackups, contactURL, describeRelayState, formatBytes, parseSites, RelayAdmissionSection, RelayBackupSectionView,
-  RelayInviteSection, RelayMembersSection, RelayResetSection, RelaySetupSection, sitesLabel,
+  RelayInviteSection, RelayKeyBackupSection, RelayMembersSection, RelayResetSection, RelaySetupSection, sitesLabel,
+  passphraseStrength, relayErrorText, RelaySyncPanel,
 } = await import("./relay-sync");
 import type { RelayMember, RelayStatusInfo } from "./relay-sync";
 
@@ -192,5 +201,210 @@ describe("join token sharing and checks", () => {
     } finally {
       delete (window as unknown as { runtime?: unknown }).runtime;
     }
+  });
+});
+
+describe("protocol v2", () => {
+  const v2Status: RelayStatusInfo = {
+    ...baseStatus, protocol: 2, kind: "main",
+    limits: { maxClonesPerSite: 5, maxBranchSites: 3, maxUsersPerInstallation: 10 },
+    usage: { clones: { "*": 2 }, branchSites: 1 },
+  };
+  const siteIds = ["SITE-01", "SITE-02", "SITE-03"];
+
+  it("offers clone and branch to the owner, issues a branch token without SITE-01", async () => {
+    issueToken.mockReset();
+    issueToken.mockResolvedValue({ token: "paie1.x", kind: "branch", role: "admin", sites: "SITE-02", maxUses: 1, expiresAt: 1 });
+    render(<RelayInviteSection status={v2Status} siteIds={siteIds} />);
+    expect(screen.getByRole("tab", { name: "Clone (poste supplémentaire du même site)" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Clones du site principal : 2 / 5")).toBeInTheDocument();
+    expect(screen.getByText("Sites succursales : 1 / 3")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Site succursale" }));
+    expect(screen.queryByRole("checkbox", { name: "SITE-01" })).toBeNull();
+    const generate = screen.getByText("Générer un jeton");
+    expect(generate).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "SITE-02" }));
+    expect(generate).toBeEnabled();
+    fireEvent.click(generate);
+    await waitFor(() => expect(issueToken).toHaveBeenCalled());
+    expect(issueToken.mock.calls[0][0]).toMatchObject({ kind: "branch", sites: ["SITE-02"] });
+    expect(await screen.findByText("Type : Site succursale")).toBeInTheDocument();
+  });
+
+  it("hides the branch option from non-owners and sends a clone kind", async () => {
+    issueToken.mockReset();
+    issueToken.mockResolvedValue({ token: "paie1.y", kind: "clone", role: "paie", sites: "*", maxUses: 1, expiresAt: 1 });
+    render(<RelayInviteSection status={{ ...v2Status, role: "admin", isOwner: false }} siteIds={siteIds} />);
+    expect(screen.queryByRole("tab", { name: "Site succursale" })).toBeNull();
+    expect(screen.queryByText(/Sites succursales :/)).toBeNull();
+    fireEvent.click(screen.getByText("Générer un jeton"));
+    await waitFor(() => expect(issueToken).toHaveBeenCalled());
+    expect(issueToken.mock.calls[0][0]).toMatchObject({ kind: "clone", sites: [] });
+  });
+
+  it("sends no kind on a protocol 1 group and shows no kind choice", async () => {
+    issueToken.mockReset();
+    issueToken.mockResolvedValue({ token: "paie1.z", kind: "", role: "paie", sites: "*", maxUses: 1, expiresAt: 1 });
+    render(<RelayInviteSection status={baseStatus} />);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.click(screen.getByText("Générer un jeton"));
+    await waitFor(() => expect(issueToken).toHaveBeenCalled());
+    expect(issueToken.mock.calls[0][0]).toMatchObject({ kind: "" });
+  });
+
+  it("disables issuing when a limit is reached", () => {
+    const full = { ...v2Status, usage: { clones: { "*": 5 }, branchSites: 3 } };
+    render(<RelayInviteSection status={full} siteIds={siteIds} />);
+    expect(screen.getByText("Clones du site principal : 5 / 5")).toBeInTheDocument();
+    expect(screen.getByText("Générer un jeton")).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("5 postes au plus");
+    fireEvent.click(screen.getByRole("tab", { name: "Site succursale" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "SITE-02" }));
+    expect(screen.getByText("Générer un jeton")).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("3 sites succursales au plus");
+  });
+
+  it("upgrades a branch with the complete site list after confirmation", () => {
+    const members: RelayMember[] = [
+      { kid: "a".repeat(32), label: "Siège", role: "owner", sites: "*", status: "active", kind: "main", joinedAt: 1, lastSeenAt: 0, isSelf: true },
+      { kid: "c".repeat(32), label: "Rabat", role: "paie", sites: "*", status: "active", kind: "clone", joinedAt: 2, lastSeenAt: 0, isSelf: false },
+      { kid: "b".repeat(32), label: "Tanger", role: "admin", sites: "SITE-02", status: "active", kind: "branch", joinedAt: 2, lastSeenAt: 0, isSelf: false },
+    ];
+    const onRegrant = vi.fn();
+    render(<RelayMembersSection members={members} canRevoke busy="" onRevoke={vi.fn()} canRegrant siteIds={siteIds} onRegrant={onRegrant} />);
+    expect(screen.getAllByText("Site succursale")).toHaveLength(1);
+    expect(screen.getByText("Clone")).toBeInTheDocument();
+    const upgrade = screen.getAllByText("Mettre à niveau");
+    expect(upgrade).toHaveLength(1);
+    fireEvent.click(upgrade[0]);
+    const dialog = screen.getByRole("dialog", { name: "Mettre à niveau un site succursale" });
+    expect(screen.queryByRole("checkbox", { name: "SITE-01" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "SITE-02" })).toBeNull();
+    const confirmUpgrade = () => screen.getAllByText("Mettre à niveau").find((b) => dialog.contains(b))!;
+    expect(confirmUpgrade()).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "SITE-03" }));
+    fireEvent.click(confirmUpgrade());
+    expect(onRegrant).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("SITE-02, SITE-03");
+    fireEvent.click(screen.getByText("Confirmer la mise à niveau"));
+    expect(onRegrant).toHaveBeenCalledWith(members[2], ["SITE-02", "SITE-03"]);
+  });
+
+  it("offers no upgrade without the owner right", () => {
+    const branch: RelayMember = { kid: "b".repeat(32), label: "Tanger", role: "admin", sites: "SITE-02", status: "active", kind: "branch", joinedAt: 2, lastSeenAt: 0, isSelf: false };
+    render(<RelayMembersSection members={[branch]} canRevoke busy="" onRevoke={vi.fn()} onRegrant={vi.fn()} />);
+    expect(screen.queryByText("Mettre à niveau")).toBeNull();
+  });
+
+  it("validates the key backup passphrase before uploading", async () => {
+    keyBackupUpload.mockReset();
+    keyBackupUpload.mockResolvedValue({ ...v2Status, lastKeyBackupAt: "2026-12-16T10:00:00Z" });
+    const onChanged = vi.fn();
+    render(<RelayKeyBackupSection status={v2Status} onChanged={onChanged} />);
+    expect(screen.getByText(v2Status.room)).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("ne peut pas être récupérée");
+    const pass = screen.getByLabelText("Phrase de récupération");
+    const confirm = screen.getByLabelText("Confirmer la phrase");
+    fireEvent.change(pass, { target: { value: "court" } });
+    fireEvent.click(screen.getByText("Sauvegarder les clés"));
+    expect(screen.getByRole("alert")).toHaveTextContent("12 caractères au moins");
+    fireEvent.change(pass, { target: { value: "cheval agrafe batterie" } });
+    fireEvent.change(confirm, { target: { value: "cheval agrafe batteri" } });
+    fireEvent.click(screen.getByText("Sauvegarder les clés"));
+    expect(screen.getByRole("alert")).toHaveTextContent("ne correspondent pas");
+    expect(keyBackupUpload).not.toHaveBeenCalled();
+    fireEvent.change(confirm, { target: { value: "cheval agrafe batterie" } });
+    fireEvent.click(screen.getByText("Sauvegarder les clés"));
+    await waitFor(() => expect(keyBackupUpload).toHaveBeenCalledWith("cheval agrafe batterie"));
+    expect(await screen.findByText("Clés sauvegardées sur le relais.")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
+    expect(screen.getByText("Supprimer la sauvegarde des clés")).toBeInTheDocument();
+  });
+
+  it("deletes the key backup only after confirmation", async () => {
+    keyBackupDelete.mockReset();
+    keyBackupDelete.mockResolvedValue({ ...v2Status, lastKeyBackupAt: "" });
+    render(<RelayKeyBackupSection status={{ ...v2Status, lastKeyBackupAt: "2026-12-16T10:00:00Z" }} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByText("Supprimer la sauvegarde des clés"));
+    expect(keyBackupDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Supprimer"));
+    await waitFor(() => expect(keyBackupDelete).toHaveBeenCalled());
+    expect(await screen.findByText("Sauvegarde des clés supprimée du relais.")).toBeInTheDocument();
+  });
+
+  it("rates passphrases and maps relay error codes", () => {
+    expect(passphraseStrength("short").score).toBe(0);
+    expect(passphraseStrength("abcdefghijkl").score).toBe(1);
+    expect(passphraseStrength("cheval agrafe batterie").score).toBe(3);
+    expect(relayErrorText(new Error("relais: nombre maximal atteint (5) (limit_clones)"))).toMatch(/^Nombre maximal de postes/);
+    expect(relayErrorText("relais: x (limit_branches)")).toMatch(/sites succursales/);
+    expect(relayErrorText("relais: x (owner_only_branch)")).toMatch(/^Seul le propriétaire/);
+    expect(relayErrorText("relais: x (wrap_exists)")).toMatch(/Réessayez/);
+    expect(relayErrorText("relais: x (forbidden_backups)")).toMatch(/site principal/);
+    expect(relayErrorText("autre erreur")).toBe("autre erreur");
+  });
+});
+
+describe("protocol v2 panel", () => {
+  const status: RelayStatusInfo = {
+    ...baseStatus, protocol: 2, kind: "main", backfilling: true, backupEnabled: false,
+    limits: { maxClonesPerSite: 5, maxBranchSites: 3, maxUsersPerInstallation: 10 },
+    usage: { clones: { "*": 1 }, branchSites: 1 },
+  };
+  const branch: RelayMember = { kid: "b".repeat(32), label: "Tanger", role: "admin", sites: "SITE-02", status: "active", kind: "branch", joinedAt: 2, lastSeenAt: 0, isSelf: false };
+
+  it("shows v2 status, backfilling and the key backup card, and regrants through the backend", async () => {
+    (window as unknown as { go?: unknown }).go = {};
+    panel.RelayStatus.mockResolvedValue(status);
+    panel.RelayMembers.mockResolvedValue([branch]);
+    panel.ListSites.mockResolvedValue([{ id: "SITE-01" }, { id: "SITE-02" }, { id: "SITE-03" }]);
+    panel.RelayRegrantMember.mockResolvedValue({ ...branch, sites: "SITE-02,SITE-03" });
+    try {
+      const { unmount } = render(<RelaySyncPanel isAdmin />);
+      expect(await screen.findByText("v2")).toBeInTheDocument();
+      expect(screen.getAllByText("Site principal").length).toBeGreaterThan(0);
+      expect(screen.getByText(/Rattrapage de l'historique/)).toBeInTheDocument();
+      expect(screen.getByText("Sauvegarde des clés du propriétaire")).toBeInTheDocument();
+      fireEvent.click(await screen.findByText("Mettre à niveau"));
+      fireEvent.click(await screen.findByRole("checkbox", { name: "SITE-03" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(screen.getAllByText("Mettre à niveau").find((b) => dialog.contains(b))!);
+      fireEvent.click(screen.getByText("Confirmer la mise à niveau"));
+      await waitFor(() => expect(panel.RelayRegrantMember).toHaveBeenCalledWith({ kid: branch.kid, sites: ["SITE-02", "SITE-03"] }));
+      expect(await screen.findByText("« Tanger » couvre désormais : SITE-02, SITE-03.")).toBeInTheDocument();
+      unmount();
+    } finally {
+      delete (window as unknown as { go?: unknown }).go;
+    }
+  });
+
+  it("hides the key backup card from a non-owner administrator", async () => {
+    (window as unknown as { go?: unknown }).go = {};
+    panel.RelayStatus.mockResolvedValue({ ...status, role: "admin", isOwner: false, kind: "clone", backfilling: false });
+    panel.RelayMembers.mockResolvedValue([]);
+    try {
+      const { unmount } = render(<RelaySyncPanel isAdmin />);
+      expect(await screen.findByText("v2")).toBeInTheDocument();
+      expect(screen.queryByText("Sauvegarde des clés du propriétaire")).toBeNull();
+      expect(screen.queryByText(/Rattrapage de l'historique/)).toBeNull();
+      unmount();
+    } finally {
+      delete (window as unknown as { go?: unknown }).go;
+    }
+  });
+
+  it("restores the owner from the setup screen after checking the recovery ID and passphrase", async () => {
+    keyBackupRestore.mockReset();
+    const run = vi.fn(async (_name: string, action: () => Promise<string | void>) => { await action(); });
+    render(<RelaySetupSection status={{ ...baseStatus, configured: false, defaultRelayUrl: "https://paie-relay.radex.ma" }} busy="" run={run} />);
+    fireEvent.change(screen.getByLabelText("Identifiant de récupération"), { target: { value: "xyz" } });
+    fireEvent.click(screen.getByText("Restaurer"));
+    expect(screen.getByRole("alert")).toHaveTextContent("32 caractères hexadécimaux");
+    fireEvent.change(screen.getByLabelText("Identifiant de récupération"), { target: { value: "AB".repeat(16) } });
+    fireEvent.change(screen.getByLabelText("Phrase de récupération"), { target: { value: "cheval agrafe batterie" } });
+    fireEvent.click(screen.getByText("Restaurer"));
+    await waitFor(() => expect(keyBackupRestore).toHaveBeenCalledWith({
+      relayUrl: "https://paie-relay.radex.ma", room: "ab".repeat(16), passphrase: "cheval agrafe batterie",
+    }));
   });
 });

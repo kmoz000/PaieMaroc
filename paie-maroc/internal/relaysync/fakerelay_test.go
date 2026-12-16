@@ -60,6 +60,16 @@ type fakeRelay struct {
 	backupEnabled   bool
 	backups         map[string][]byte
 	backupMeta      map[string]BackupInfo
+
+	// Protocol v2 (PROTOCOL.md "Protocol v2").
+	protocol   int
+	limits     RoomLimits
+	keyBackup  []byte
+	failWraps  int // answer 503 to the next N POST /wraps
+	failKeys   int // answer 503 to the next N GET /keys
+	wrapPosts  int // accepted POST /wraps
+	loseWraps  int // store the next N POST /wraps, then answer 503 (lost response)
+	regrantErr string
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
@@ -67,6 +77,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		t: t, members: map[string]*Member{}, tokens: map[string]*TokenInfo{}, wraps: map[string][]KeyWrap{},
 		head: Head{Hash: GenesisHash}, nonces: map[string]bool{}, subs: map[*websocket.Conn]string{}, epoch: 1,
 		policies: map[string]Policy{}, backups: map[string][]byte{}, backupMeta: map[string]BackupInfo{},
+		protocol: 1, limits: RoomLimits{MaxClonesPerSite: 5, MaxBranchSites: 3, MaxUsersPerInstallation: 10},
 	}
 	relay.server = httptest.NewServer(http.HandlerFunc(relay.serve))
 	t.Cleanup(relay.server.Close)
@@ -84,6 +95,19 @@ func fail(status int, code string) *relayError { return &relayError{status: stat
 var roomPath = regexp.MustCompile(`^/v1/rooms/([0-9a-f]{32})/(.+)$`)
 
 func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
+	if room, ok := strings.CutPrefix(r.URL.Path, "/v1/keybackup/"); ok && r.Method == http.MethodGet {
+		relay.mu.Lock()
+		blob := relay.keyBackup
+		relay.mu.Unlock()
+		if room != relay.room || blob == nil {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(blob)
+		return
+	}
 	match := roomPath.FindStringSubmatch(r.URL.Path)
 	if match == nil {
 		http.NotFound(w, r)
@@ -143,6 +167,13 @@ func (relay *fakeRelay) authenticate(r *http.Request, body []byte, selfKey []byt
 
 func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) (any, *relayError) {
 	if rest == "register" {
+		var probe struct {
+			Protocol int `json:"protocol"`
+		}
+		_ = json.Unmarshal(body, &probe)
+		if probe.Protocol == 2 {
+			return relay.registerV2(r, room, body)
+		}
 		var req RegisterRequest
 		_ = json.Unmarshal(body, &req)
 		sigPub, _ := UnB64(req.Member.SigPub)
@@ -190,7 +221,7 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 			sigPub, _ = UnB64(keys.SigPub)
 		}
 		relay.addMember(&Member{Kid: KidOf(sigPub), Label: keys.Label, Role: token.Role, Sites: token.Sites, Status: StatusPending,
-			SigPub: keys.SigPub, XPub: keys.XPub, KEMPub: keys.KEMPub, TokenID: token.ID, JoinMAC: req.JoinMAC})
+			SigPub: keys.SigPub, XPub: keys.XPub, KEMPub: keys.KEMPub, TokenID: token.ID, JoinMAC: req.JoinMAC, Kind: token.Kind})
 		relay.broadcast(Message{T: "member", Kid: KidOf(sigPub), Status: StatusPending})
 		return map[string]any{"status": "pending"}, nil
 	}
@@ -232,10 +263,20 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		for _, data := range relay.backups {
 			used += int64(len(data))
 		}
-		return RoomState{Room: relay.room, OwnerKid: relay.ownerKid, Salt: relay.salt, Label: relay.label, Epoch: epoch,
+		state := RoomState{Room: relay.room, OwnerKid: relay.ownerKid, Salt: relay.salt, Label: relay.label, Epoch: epoch,
 			Head: relay.head, Settings: RoomSettings{RateLimitBps: 102400, TokenMaxUses: 3, BackupEnabled: relay.backupEnabled,
-				BackupQuotaBytes: 1 << 30, BackupUsedBytes: used}, Me: *caller, Members: members, Policies: policies, PolicyChain: chain}, nil
+				BackupQuotaBytes: 1 << 30, BackupUsedBytes: used}, Me: *caller, Members: members, Policies: policies, PolicyChain: chain,
+			Protocol: relay.protocol}
+		if relay.protocol == 2 {
+			limits, usage := relay.limits, relay.usage()
+			state.Limits, state.Usage = &limits, &usage
+		}
+		return state, nil
 	case rest == "keys" && r.Method == http.MethodGet:
+		if relay.failKeys > 0 {
+			relay.failKeys--
+			return nil, fail(503, "unavailable")
+		}
 		return map[string]any{"wraps": relay.wraps[caller.Kid]}, nil
 	}
 	if caller.Status != StatusActive && !(relay.acceptRevoked && caller.Status == StatusRevoked) {
@@ -274,6 +315,11 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 				return nil, fail(404, "not_found")
 			}
 			return data, nil
+		}
+	}
+	if relay.protocol == 2 {
+		if out, err, handled := relay.handleV2(r, rest, caller, body); handled {
+			return out, err
 		}
 	}
 	switch {
@@ -362,6 +408,12 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		ct, _ := UnB64(event.CT)
 		sig, _ := UnB64(event.Sig)
 		canonical := CanonicalEvent(relay.room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, ct)
+		if relay.protocol == 2 {
+			if event.Domain == "" || !ClaimCoversDomain(caller.Sites, event.Domain) {
+				return nil, fail(403, "domain_not_covered")
+			}
+			canonical = CanonicalEventV2(relay.room, event.Seq, event.Prev, event.Author, event.TS, event.Epoch, event.Scope, event.Domain, ct)
+		}
 		sigPub, _ := UnB64(caller.SigPub)
 		if !Verify(sigPub, canonical, sig) {
 			return nil, fail(400, "bad_signature")
@@ -537,4 +589,278 @@ func (relay *fakeRelay) appendPolicy(caller *Member, body []byte) (any, *relayEr
 	}
 	relay.policyChain = append(relay.policyChain, statement)
 	return statement, nil
+}
+
+// ---------------------------------------------------------------- v2
+
+func (relay *fakeRelay) registerV2(r *http.Request, room string, body []byte) (any, *relayError) {
+	var req RegisterRequestV2
+	_ = json.Unmarshal(body, &req)
+	sigPub, _ := UnB64(req.Member.SigPub)
+	if _, err := relay.authenticate(r, body, sigPub); err != nil {
+		return nil, err
+	}
+	salt, _ := UnB64(req.Salt)
+	if relay.room != "" || RoomID(sigPub, salt) != room || req.Kind != InstallMain || len(req.Wraps) == 0 {
+		return nil, fail(409, "room_exists")
+	}
+	kid := KidOf(sigPub)
+	relay.protocol = 2
+	relay.room, relay.salt, relay.ownerKid, relay.label = room, req.Salt, kid, req.Label
+	relay.addMember(&Member{Kid: kid, Label: req.Member.Label, Role: RoleOwner, Sites: "*", Status: StatusActive, Kind: InstallMain,
+		SigPub: req.Member.SigPub, XPub: req.Member.XPub, KEMPub: req.Member.KEMPub, Issuer: kid, IAT: req.Claim.IAT, ClaimSig: req.Claim.Sig})
+	for _, wrap := range req.Wraps {
+		relay.putWrap(kid, KeyWrap{Epoch: 1, Domain: wrap.Domain, Wrap: wrap.Wrap, By: kid, Sig: wrap.Sig})
+	}
+	return map[string]any{"room": room, "protocol": 2}, nil
+}
+
+// putWrap stores a wrap, replacing the one of the same (epoch, domain).
+func (relay *fakeRelay) putWrap(kid string, wrap KeyWrap) {
+	wrap.Kid = ""
+	list := relay.wraps[kid]
+	for i, known := range list {
+		if known.Epoch == wrap.Epoch && known.Domain == wrap.Domain {
+			list[i] = wrap
+			return
+		}
+	}
+	relay.wraps[kid] = append(list, wrap)
+}
+
+func (relay *fakeRelay) usage() RoomUsage {
+	usage := RoomUsage{Clones: map[string]int{}}
+	branchSites := map[string]bool{}
+	for _, member := range relay.members {
+		if member.Status != StatusActive {
+			continue
+		}
+		usage.Clones[member.Sites]++
+		if member.Kind == InstallBranch {
+			for _, site := range strings.Split(member.Sites, ",") {
+				branchSites[site] = true
+			}
+		}
+	}
+	usage.BranchSites = len(branchSites)
+	return usage
+}
+
+// checkLimits mirrors V2.2 for kid taking (sites, kind).
+func (relay *fakeRelay) checkLimits(kid, sites, kind string) *relayError {
+	clones := 1
+	branchSites := map[string]bool{}
+	for _, member := range relay.members {
+		if member.Status != StatusActive || member.Kid == kid {
+			continue
+		}
+		if member.Sites == sites {
+			clones++
+		}
+		if member.Kind == InstallBranch {
+			for _, site := range strings.Split(member.Sites, ",") {
+				branchSites[site] = true
+			}
+		}
+	}
+	if kind == InstallBranch {
+		for _, site := range strings.Split(sites, ",") {
+			branchSites[site] = true
+		}
+	}
+	if clones > relay.limits.MaxClonesPerSite {
+		return fail(409, "limit_clones")
+	}
+	if len(branchSites) > relay.limits.MaxBranchSites {
+		return fail(409, "limit_branches")
+	}
+	return nil
+}
+
+func (relay *fakeRelay) verifyWrapV2(caller *Member, kid string, wrap KeyWrap) bool {
+	raw, err1 := UnB64(wrap.Wrap)
+	sig, err2 := UnB64(wrap.Sig)
+	sigPub, _ := UnB64(caller.SigPub)
+	return err1 == nil && err2 == nil && Verify(sigPub, CanonicalWrapSigV2(relay.room, wrap.Epoch, wrap.Domain, kid, raw), sig)
+}
+
+// handleV2 serves the v2 routes and the v2 forms of tokens, admit and keys.
+func (relay *fakeRelay) handleV2(r *http.Request, rest string, caller *Member, body []byte) (any, *relayError, bool) {
+	roomWide := caller.Role == RoleOwner || (caller.Role == RoleAdmin && caller.Sites == "*")
+	isAdmin := caller.Role == RoleOwner || caller.Role == RoleAdmin
+	switch {
+	case rest == "keybackup" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		if caller.Kid != relay.ownerKid {
+			return nil, fail(403, "forbidden"), true
+		}
+		if r.Method == http.MethodDelete {
+			relay.keyBackup = nil
+			return map[string]any{"deleted": true}, nil, true
+		}
+		if len(body) > 16<<10 {
+			return nil, fail(413, "too_large"), true
+		}
+		relay.keyBackup = slices.Clone(body)
+		return map[string]any{"stored": true}, nil, true
+	case rest == "tokens" && r.Method == http.MethodPost:
+		var token TokenInfo
+		_ = json.Unmarshal(body, &token)
+		isOwner := caller.Kid == relay.ownerKid
+		if !isAdmin || !CanGrantKind(caller.Role, caller.Sites, isOwner, token.Role, token.Sites, token.Kind) {
+			return nil, fail(403, "forbidden_grant"), true
+		}
+		if token.MaxUses == 0 {
+			token.MaxUses = 3
+		}
+		relay.tokens[token.ID] = &token
+		return token, nil, true
+	case rest == "wraps" && r.Method == http.MethodPost:
+		if !roomWide {
+			return nil, fail(403, "forbidden"), true
+		}
+		if relay.failWraps > 0 {
+			relay.failWraps--
+			return nil, fail(503, "unavailable"), true
+		}
+		var req struct {
+			Wraps []KeyWrap `json:"wraps"`
+		}
+		_ = json.Unmarshal(body, &req)
+		for _, wrap := range req.Wraps {
+			target := relay.members[wrap.Kid]
+			if target == nil || target.Status != StatusActive || wrap.Epoch > relay.epoch || wrap.Epoch < 1 {
+				return nil, fail(409, "not_active"), true
+			}
+			if !ClaimCoversDomain(target.Sites, wrap.Domain) {
+				return nil, fail(403, "domain_not_covered"), true
+			}
+			if !relay.verifyWrapV2(caller, wrap.Kid, wrap) {
+				return nil, fail(400, "bad_wrap"), true
+			}
+		}
+		for _, wrap := range req.Wraps {
+			wrap.By = caller.Kid
+			relay.putWrap(wrap.Kid, wrap)
+		}
+		relay.wrapPosts++
+		if relay.loseWraps > 0 {
+			relay.loseWraps--
+			return nil, fail(503, "unavailable"), true
+		}
+		return map[string]any{"count": len(req.Wraps)}, nil, true
+	case rest == "keys" && r.Method == http.MethodPost:
+		var req struct {
+			Epoch int64     `json:"epoch"`
+			Wraps []KeyWrap `json:"wraps"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if relay.failRekeys > 0 {
+			relay.failRekeys--
+			return nil, fail(503, "unavailable"), true
+		}
+		if !roomWide || req.Epoch != relay.epoch+1 {
+			return nil, fail(409, "epoch_conflict"), true
+		}
+		domains := map[string]bool{DomainCommon: true}
+		for _, wrap := range req.Wraps {
+			domains[wrap.Domain] = true
+		}
+		for _, member := range relay.members {
+			if member.Status == StatusActive && member.Sites != "*" {
+				for _, site := range strings.Split(member.Sites, ",") {
+					domains[site] = true
+				}
+			}
+		}
+		var expected, given []string
+		for domain := range domains {
+			for _, member := range relay.members {
+				if member.Status == StatusActive && ClaimCoversDomain(member.Sites, domain) {
+					expected = append(expected, domain+"/"+member.Kid)
+				}
+			}
+		}
+		for _, wrap := range req.Wraps {
+			given = append(given, wrap.Domain+"/"+wrap.Kid)
+		}
+		slices.Sort(expected)
+		slices.Sort(given)
+		if !slices.Equal(expected, given) {
+			return nil, fail(409, "members_changed"), true
+		}
+		for _, wrap := range req.Wraps {
+			kid := wrap.Kid
+			wrap.Epoch, wrap.By = req.Epoch, caller.Kid
+			relay.putWrap(kid, wrap)
+		}
+		relay.epoch = req.Epoch
+		relay.broadcast(Message{T: "rekey", Epoch: req.Epoch})
+		return map[string]any{"epoch": req.Epoch}, nil, true
+	}
+	m := regexp.MustCompile(`^members/([0-9a-f]{32})/(admit|regrant)$`).FindStringSubmatch(rest)
+	if m == nil {
+		return nil, nil, false
+	}
+	if !isAdmin {
+		return nil, fail(403, "forbidden"), true
+	}
+	if relay.ownerOnlyAdmit() && caller.Kid != relay.ownerKid && !relay.ignoreOwnerOnly {
+		return nil, fail(403, "owner_only_admission"), true
+	}
+	target := relay.members[m[1]]
+	isOwner := caller.Kid == relay.ownerKid
+	if m[2] == "regrant" {
+		var req RegrantRequest
+		_ = json.Unmarshal(body, &req)
+		if relay.regrantErr != "" {
+			return nil, fail(409, relay.regrantErr), true
+		}
+		if target == nil || target.Status != StatusActive {
+			return nil, fail(409, "not_active"), true
+		}
+		if !CanRevoke(caller.Role, caller.Sites, target.Role, target.Sites) || (target.Kind == InstallBranch && !isOwner) ||
+			!CanGrantKind(caller.Role, caller.Sites, isOwner, req.Role, req.Sites, req.Kind) {
+			return nil, fail(403, "forbidden_grant"), true
+		}
+		if req.IAT <= target.IAT {
+			return nil, fail(409, "stale_claim"), true
+		}
+		if err := relay.checkLimits(target.Kid, req.Sites, req.Kind); err != nil {
+			return nil, err, true
+		}
+		target.Role, target.Sites, target.Kind, target.Issuer, target.IAT, target.ClaimSig = req.Role, req.Sites, req.Kind, caller.Kid, req.IAT, req.ClaimSig
+		relay.broadcast(Message{T: "member", Kid: target.Kid, Status: StatusActive})
+		return map[string]any{"status": "active"}, nil, true
+	}
+	var req AdmitRequest
+	_ = json.Unmarshal(body, &req)
+	if target == nil || target.Status != StatusPending {
+		return nil, fail(409, "not_pending"), true
+	}
+	if req.Role != target.Role || req.Sites != target.Sites || req.Kind != target.Kind ||
+		!CanGrantKind(caller.Role, caller.Sites, isOwner, req.Role, req.Sites, req.Kind) {
+		return nil, fail(403, "grant_mismatch"), true
+	}
+	common := 0
+	for _, wrap := range req.Wraps {
+		if wrap.Epoch > relay.epoch || !ClaimCoversDomain(req.Sites, wrap.Domain) || !relay.verifyWrapV2(caller, target.Kid, wrap) {
+			return nil, fail(400, "bad_wrap"), true
+		}
+		if wrap.Domain == DomainCommon {
+			common++
+		}
+	}
+	if common != int(relay.epoch) {
+		return nil, fail(400, "bad_request"), true
+	}
+	if err := relay.checkLimits(target.Kid, req.Sites, req.Kind); err != nil {
+		return nil, err, true
+	}
+	target.Status, target.Issuer, target.IAT, target.ClaimSig = StatusActive, caller.Kid, req.IAT, req.ClaimSig
+	for _, wrap := range req.Wraps {
+		wrap.By = caller.Kid
+		relay.putWrap(target.Kid, wrap)
+	}
+	relay.broadcast(Message{T: "member", Kid: target.Kid, Status: StatusActive})
+	return map[string]any{"status": "active"}, nil, true
 }

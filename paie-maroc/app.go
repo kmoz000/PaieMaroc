@@ -325,6 +325,10 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 	}
 	// The person identity is server-owned: the store keeps the stored one.
 	employee.PersonUID = ""
+	previousSite := ""
+	if before, err := app.store.GetEmployee(app.ctx, employee.ID); err == nil {
+		previousSite = before.SiteID
+	}
 	if err := app.store.Upsert(app.actorContext(user), employee); err != nil {
 		return err
 	}
@@ -332,6 +336,11 @@ func (app *App) SaveEmployee(employee payroll.Employee) error {
 		employee.PersonUID = stored.PersonUID
 	}
 	app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
+	// Moved to another site: the old site's branch drops its copy (it cannot
+	// read the new site's domain, so it would otherwise keep a stale one).
+	if previousSite != "" && !strings.EqualFold(normalizedSiteID(previousSite), normalizedSiteID(employee.SiteID)) {
+		app.relayEmit(relaysync.KindEmployeeDelete, previousSite, relaysync.EmployeeDelete{ID: employee.ID})
+	}
 	return nil
 }
 
@@ -1557,6 +1566,9 @@ func (app *App) SaveSite(site store.Site) (store.Site, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.Site{}, err
 	}
+	if err := app.relayAllowSite(site.ID); err != nil {
+		return store.Site{}, err
+	}
 	if err := app.relayAllow(relaysync.KindSiteSave, site.ID); err != nil {
 		return store.Site{}, err
 	}
@@ -1702,4 +1714,13 @@ func checkEmployeeForSave(period string, employee payroll.Employee) error {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
 	return nil
+}
+
+// normalizedSiteID is a site id as compared by the sync ("" = SITE-01).
+func normalizedSiteID(site string) string {
+	site = strings.ToUpper(strings.TrimSpace(site))
+	if site == "" {
+		return "SITE-01"
+	}
+	return site
 }

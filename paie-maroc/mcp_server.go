@@ -76,6 +76,8 @@ var mcpMethodScopes = map[string]string{
 	"DismissDatabaseNotice": mcpExcluded, "DismissUpgradeBackupNotice": mcpExcluded,
 	"GetMCPStatus": mcpExcluded, "SetMCPServer": mcpExcluded, "ListMCPKeys": mcpExcluded, "CreateMCPKey": mcpExcluded,
 	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
+	// Owner key backup (passphrase-sealed sync identity): never over MCP.
+	"RelayKeyBackupUpload": mcpExcluded, "RelayKeyBackupDelete": mcpExcluded, "RelayKeyBackupRestore": mcpExcluded,
 
 	// Read.
 	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
@@ -116,7 +118,7 @@ var mcpMethodScopes = map[string]string{
 	"PrintHRDocument": mcpManage, "PrintLivre": mcpManage, "PrintPayslips": mcpManage, "PrintSignedDocument": mcpManage,
 	"RelayBackupDelete": mcpManage, "RelayBackupRestore": mcpManage, "RelayBackupUpload": mcpManage,
 	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayReset": mcpManage,
-	"RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
+	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
 	"RelaySetOwnerOnlyAdmit": mcpManage, "RelayUserCommand": mcpManage, "ReopenPeriod": mcpManage,
 	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
 	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnnualSummary": mcpManage,

@@ -182,6 +182,14 @@ func (engine *Engine) backupContext(write bool) (room string, key []byte, epoch 
 		return "", nil, 0, ErrBackupDisabled
 	}
 	epoch = engine.cfg.maxEpoch()
+	if engine.cfg.v2() {
+		// v2: full-database backups use the @all key, held by all-sites
+		// members only (a branch site never gets it).
+		if engine.cfg.Sites != "*" {
+			return "", nil, 0, errors.New("les sauvegardes complètes sont réservées aux installations du site principal")
+		}
+		return engine.cfg.Room, engine.cfg.domainKey(epoch, DomainAll), epoch, nil
+	}
 	return engine.cfg.Room, engine.cfg.key(epoch), epoch, nil
 }
 
@@ -196,6 +204,16 @@ func (engine *Engine) UploadBackup(ctx context.Context, name string, plaintext [
 	if !backupNamePattern.MatchString(name) {
 		return errors.New("nom de sauvegarde invalide")
 	}
+	// v2: the @all key is created by the owner on first use (ensureDomainKey
+	// runs under engine.mu, like every v2 key operation).
+	engine.mu.Lock()
+	if engine.cfg.v2() {
+		if _, err := engine.ensureDomainKey(ctx, DomainAll); err != nil {
+			engine.mu.Unlock()
+			return err
+		}
+	}
+	engine.mu.Unlock()
 	room, key, epoch, err := engine.backupContext(true)
 	if err != nil {
 		return err
@@ -258,6 +276,9 @@ func (engine *Engine) DownloadBackup(ctx context.Context, name string) ([]byte, 
 	}
 	engine.mu.Lock()
 	key := engine.cfg.key(epoch)
+	if engine.cfg.v2() {
+		key = engine.cfg.domainKey(epoch, DomainAll)
+	}
 	engine.mu.Unlock()
 	if key == nil {
 		return nil, fmt.Errorf("clé de l'époque %d indisponible : sauvegarde illisible sur cette instance", epoch)

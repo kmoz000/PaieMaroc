@@ -154,6 +154,9 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 	if err := store.requireAdmin(ctx, tx, actorID); err != nil {
 		return auth.User{}, err
 	}
+	if err := store.checkUserLimit(ctx, tx); err != nil {
+		return auth.User{}, err
+	}
 	mods := input.AllowedModules
 	if len(mods) == 0 {
 		mods = []string{"*"}
@@ -201,6 +204,11 @@ func (store *Store) SetUserEnabled(ctx context.Context, actorID, targetID int64,
 	target, err := store.userByID(ctx, tx, targetID)
 	if err != nil {
 		return err
+	}
+	if enabled && !target.Enabled {
+		if err := store.checkUserLimit(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if !enabled && target.Role == auth.RoleAdmin && target.Enabled {
 		var activeAdmins int

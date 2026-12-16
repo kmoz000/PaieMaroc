@@ -84,3 +84,64 @@ func PunchChanges(punches []store.PunchSync) ([]Change, error) {
 	}
 	return changes, nil
 }
+
+// PeriodCloseChangesV2 builds a month close for a v2 room (V2.4): the
+// staged snapshots are split by the employee's site (one key domain each)
+// and the close marker carries, per site, the count and digest of its
+// snapshots, so an instance covering only some sites closes the month for
+// those sites.
+func PeriodCloseChangesV2(data store.PeriodCloseData) ([]Change, error) {
+	closeID := B64(randomBytes(12))
+	bySite := map[string]map[string]string{}
+	for id, snapshot := range data.Snapshots {
+		site := normalizeSite(store.SnapshotSite(snapshot))
+		if bySite[site] == nil {
+			bySite[site] = map[string]string{}
+		}
+		bySite[site][id] = snapshot
+	}
+	sites := make([]string, 0, len(bySite))
+	for site := range bySite {
+		sites = append(sites, site)
+	}
+	sort.Strings(sites)
+	var changes []Change
+	manifest := map[string]store.SiteCloseDigest{}
+	for _, site := range sites {
+		snapshots := bySite[site]
+		ids := make([]string, 0, len(snapshots))
+		for id := range snapshots {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		chunk, size := map[string]string{}, 0
+		flush := func() error {
+			if len(chunk) == 0 {
+				return nil
+			}
+			change, err := NewChange(KindPeriodSnapshots, site, PeriodSnapshots{CloseID: closeID, Period: data.Period, Snapshots: chunk})
+			changes = append(changes, change)
+			chunk, size = map[string]string{}, 0
+			return err
+		}
+		for _, id := range ids {
+			snapshot := snapshots[id]
+			if size > 0 && size+len(snapshot)+len(id) > snapshotChunk {
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			}
+			chunk[id] = snapshot
+			size += len(snapshot) + len(id) + 8
+		}
+		if err := flush(); err != nil {
+			return nil, err
+		}
+		manifest[site] = store.SiteCloseDigest{Count: len(snapshots), Digest: store.SnapshotDigest(snapshots)}
+	}
+	marker, err := NewChange(KindPeriodClose, "*", PeriodCloseV2{CloseID: closeID, Period: data.Period, ClosedAt: data.ClosedAt, Sites: manifest})
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, marker), nil
+}

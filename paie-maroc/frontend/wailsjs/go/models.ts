@@ -1787,6 +1787,114 @@ export namespace main {
 	        this.zip = source["zip"];
 	    }
 	}
+	export class PeriodPayrollIssue {
+	    employeeId: string;
+	    field: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodPayrollIssue(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.field = source["field"];
+	        this.message = source["message"];
+	    }
+	}
+	export class PeriodPayrollLine {
+	    employeeId: string;
+	    name: string;
+	    siteId: string;
+	    paymentMethod: string;
+	    daysWorked: number;
+	    gross: number;
+	    employeeCnss: number;
+	    employeeAmo: number;
+	    incomeTax: number;
+	    advance: number;
+	    netPay: number;
+	    employerCost: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodPayrollLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.name = source["name"];
+	        this.siteId = source["siteId"];
+	        this.paymentMethod = source["paymentMethod"];
+	        this.daysWorked = source["daysWorked"];
+	        this.gross = source["gross"];
+	        this.employeeCnss = source["employeeCnss"];
+	        this.employeeAmo = source["employeeAmo"];
+	        this.incomeTax = source["incomeTax"];
+	        this.advance = source["advance"];
+	        this.netPay = source["netPay"];
+	        this.employerCost = source["employerCost"];
+	    }
+	}
+	export class PeriodPayroll {
+	    period: string;
+	    siteId: string;
+	    employeeCount: number;
+	    grossTotal: number;
+	    netTotal: number;
+	    employeeSocialTotal: number;
+	    incomeTaxTotal: number;
+	    employerChargesTotal: number;
+	    employerCostTotal: number;
+	    transferNetTotal: number;
+	    cashNetTotal: number;
+	    rulesVersion: string;
+	    lines: PeriodPayrollLine[];
+	    issues: PeriodPayrollIssue[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodPayroll(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.period = source["period"];
+	        this.siteId = source["siteId"];
+	        this.employeeCount = source["employeeCount"];
+	        this.grossTotal = source["grossTotal"];
+	        this.netTotal = source["netTotal"];
+	        this.employeeSocialTotal = source["employeeSocialTotal"];
+	        this.incomeTaxTotal = source["incomeTaxTotal"];
+	        this.employerChargesTotal = source["employerChargesTotal"];
+	        this.employerCostTotal = source["employerCostTotal"];
+	        this.transferNetTotal = source["transferNetTotal"];
+	        this.cashNetTotal = source["cashNetTotal"];
+	        this.rulesVersion = source["rulesVersion"];
+	        this.lines = this.convertValues(source["lines"], PeriodPayrollLine);
+	        this.issues = this.convertValues(source["issues"], PeriodPayrollIssue);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class PrintOptions {
 	    printer: string;
 	    copies: number;
@@ -1911,6 +2019,7 @@ export namespace main {
 	}
 	export class RelayInvite {
 	    token: string;
+	    kind: string;
 	    role: string;
 	    sites: string;
 	    maxUses: number;
@@ -1923,6 +2032,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.token = source["token"];
+	        this.kind = source["kind"];
 	        this.role = source["role"];
 	        this.sites = source["sites"];
 	        this.maxUses = source["maxUses"];
@@ -1930,6 +2040,7 @@ export namespace main {
 	    }
 	}
 	export class RelayInviteInput {
+	    kind: string;
 	    role: string;
 	    sites: string[];
 	    maxUses: number;
@@ -1941,6 +2052,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
 	        this.role = source["role"];
 	        this.sites = source["sites"];
 	        this.maxUses = source["maxUses"];
@@ -1961,12 +2073,29 @@ export namespace main {
 	        this.instanceLabel = source["instanceLabel"];
 	    }
 	}
+	export class RelayKeyRestoreInput {
+	    relayUrl: string;
+	    room: string;
+	    passphrase: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayKeyRestoreInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relayUrl = source["relayUrl"];
+	        this.room = source["room"];
+	        this.passphrase = source["passphrase"];
+	    }
+	}
 	export class RelayMemberView {
 	    kid: string;
 	    label: string;
 	    role: string;
 	    sites: string;
 	    status: string;
+	    kind: string;
 	    joinedAt: number;
 	    lastSeenAt: number;
 	    isSelf: boolean;
@@ -1982,9 +2111,24 @@ export namespace main {
 	        this.role = source["role"];
 	        this.sites = source["sites"];
 	        this.status = source["status"];
+	        this.kind = source["kind"];
 	        this.joinedAt = source["joinedAt"];
 	        this.lastSeenAt = source["lastSeenAt"];
 	        this.isSelf = source["isSelf"];
+	    }
+	}
+	export class RelayRegrantInput {
+	    kid: string;
+	    sites: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayRegrantInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kid = source["kid"];
+	        this.sites = source["sites"];
 	    }
 	}
 	export class RelayRestoreResult {
@@ -2029,6 +2173,14 @@ export namespace main {
 	    ownerOnlyAdmit: boolean;
 	    dailyBackup: boolean;
 	    lastBackupAt: string;
+	    protocol: number;
+	    kind: string;
+	    // Go type: relaysync
+	    limits: any;
+	    // Go type: relaysync
+	    usage: any;
+	    backfilling: boolean;
+	    lastKeyBackupAt: string;
 	    defaultRelayUrl: string;
 	    contactEmail: string;
 	
@@ -2065,9 +2217,33 @@ export namespace main {
 	        this.ownerOnlyAdmit = source["ownerOnlyAdmit"];
 	        this.dailyBackup = source["dailyBackup"];
 	        this.lastBackupAt = source["lastBackupAt"];
+	        this.protocol = source["protocol"];
+	        this.kind = source["kind"];
+	        this.limits = this.convertValues(source["limits"], null);
+	        this.usage = this.convertValues(source["usage"], null);
+	        this.backfilling = source["backfilling"];
+	        this.lastKeyBackupAt = source["lastKeyBackupAt"];
 	        this.defaultRelayUrl = source["defaultRelayUrl"];
 	        this.contactEmail = source["contactEmail"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class RemoteUserInput {
 	    targetKid: string;

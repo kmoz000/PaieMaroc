@@ -10,6 +10,9 @@ export const GLOBAL_DEFAULTS = {
   max_rooms: 10000,
   register_per_ip_day: 5,
   join_per_ip_hour: 60,
+  default_max_clones_per_site: 5,
+  default_max_branch_sites: 3,
+  default_max_users_per_installation: 10,
 } as const;
 export type GlobalKey = keyof typeof GLOBAL_DEFAULTS;
 
@@ -18,6 +21,9 @@ export const GLOBAL_RANGES: Record<GlobalKey, [number, number]> = {
   max_rooms: [0, 10_000_000],
   register_per_ip_day: [1, 10_000],
   join_per_ip_hour: [1, 100_000],
+  default_max_clones_per_site: [1, 1000],
+  default_max_branch_sites: [0, 1000],
+  default_max_users_per_installation: [1, 10_000],
 };
 
 export async function globalSettings(env: Env): Promise<Record<GlobalKey, number>> {
@@ -52,9 +58,16 @@ async function ipHash(request: Request, env: Env): Promise<string> {
 
 /** Counts one request for this IP in the current window; 429 above limit. */
 export async function throttleIP(request: Request, env: Env, bucket: string, limit: number, windowMs: number): Promise<void> {
+  await throttleKey(env, bucket, await ipHash(request, env), limit, windowMs);
+}
+
+/** Counts one request for an opaque key (salted IP hash, room id) in the current window; 429 above limit. */
+export async function throttleKey(
+  env: Env, bucket: string, hash: string, limit: number, windowMs: number,
+  code = "ip_rate_limited", message = "trop de requêtes depuis cette adresse, réessayez plus tard",
+): Promise<void> {
   const now = Date.now();
   const window = Math.floor(now / windowMs);
-  const hash = await ipHash(request, env);
   const row = await env.DB.prepare(
     `INSERT INTO ip_counters (bucket, ip_hash, window, count) VALUES (?, ?, ?, 1)
      ON CONFLICT (bucket, ip_hash, window) DO UPDATE SET count = count + 1 RETURNING count`,
@@ -64,8 +77,7 @@ export async function throttleIP(request: Request, env: Env, bucket: string, lim
   }
   if ((row?.count ?? 0) > limit) {
     const retry = Math.max(1, Math.ceil(((window + 1) * windowMs - now) / 1000));
-    throw new HttpError(429, "ip_rate_limited", "trop de requêtes depuis cette adresse, réessayez plus tard",
-      { retryAfter: retry }, { "retry-after": String(retry) });
+    throw new HttpError(429, code, message, { retryAfter: retry }, { "retry-after": String(retry) });
   }
 }
 

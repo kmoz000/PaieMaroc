@@ -169,7 +169,10 @@ func (store *Store) ApplyUserCommand(ctx context.Context, cmd UserCommand, autho
 	case verr != nil:
 		err = refusal(verr.Error())
 	default:
-		err = applyUserCommandTx(ctx, tx, validated, authorKid)
+		err = store.checkCommandUserLimit(ctx, tx, validated)
+		if err == nil {
+			err = applyUserCommandTx(ctx, tx, validated, authorKid)
+		}
 	}
 	var refused refusal
 	switch {
@@ -480,4 +483,27 @@ func (store *Store) PublishedUserDirectory(ctx context.Context) (string, error) 
 // SetPublishedUserDirectory records the fingerprint just published.
 func (store *Store) SetPublishedUserDirectory(ctx context.Context, fingerprint string) error {
 	return store.setSetting(ctx, userDirectoryHashKey, fingerprint)
+}
+
+// checkCommandUserLimit refuses (audited) an upsert that would create an
+// enabled account or enable a disabled one beyond the users limit.
+func (store *Store) checkCommandUserLimit(ctx context.Context, tx *sql.Tx, cmd UserCommand) error {
+	if cmd.Op != UserOpUpsert || !cmd.Enabled {
+		return nil
+	}
+	var enabled int
+	err := tx.QueryRowContext(ctx, `SELECT enabled FROM users WHERE lower(username) = lower(?)`, cmd.Username).Scan(&enabled)
+	if err == nil && enabled == 1 {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lecture du compte: %w", err)
+	}
+	var limit UserLimitError
+	if err := store.checkUserLimit(ctx, tx); errors.As(err, &limit) {
+		return refusal("refusé : " + limit.Error())
+	} else if err != nil {
+		return err
+	}
+	return nil
 }

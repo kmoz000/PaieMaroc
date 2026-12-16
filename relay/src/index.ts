@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "./crypto";
-import { globalSettings, guardRoomRequest, updateGlobalSettings } from "./limits";
+import { globalSettings, guardRoomRequest, throttleIP, throttleKey, updateGlobalSettings } from "./limits";
 import { operatorPage } from "./operator-page";
-import { HttpError, ROOM_RE, errorResponse, isInt, isObject, json, parseJSON } from "./rules";
+import { HttpError, LIMIT_RANGES, ROOM_RE, errorResponse, isInt, isObject, json, parseJSON } from "./rules";
 import type { Env } from "./types";
 
 export { RoomDO } from "./room";
@@ -26,7 +26,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "OPTIONS") throw new HttpError(405, "method_not_allowed", "CORS désactivé");
-  if (path === "/v1/health") return json({ ok: true, protocol: 1 });
+  if (path === "/v1/health") return json({ ok: true, protocol: 1, protocols: [1, 2] });
   if (path === "/operator" && request.method === "GET") return operatorPage();
   const room = /^\/v1\/rooms\/([^/]+)\/([a-z].*)$/.exec(path);
   if (room) {
@@ -35,8 +35,27 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room[1]!));
     return stub.fetch(request);
   }
+  const backup = /^\/v1\/keybackup\/([^/]+)$/.exec(path);
+  if (backup && request.method === "GET") return keyBackup(request, env, backup[1]!);
   if (path.startsWith("/v1/operator/")) return operator(request, env, url);
   throw new HttpError(404, "not_found", "route inconnue");
+}
+
+/**
+ * V2.6: the owner's sealed identity for a device restoring without one, so no
+ * member authentication. Throttled per client IP (5 / hour) and per room
+ * (20 / day); every attempt counts, found or not.
+ */
+async function keyBackup(request: Request, env: Env, room: string): Promise<Response> {
+  if (!ROOM_RE.test(room)) throw new HttpError(400, "bad_room", "identifiant de salle invalide");
+  await throttleIP(request, env, "keybackup", 5, 3_600_000);
+  await throttleKey(env, "keybackup_room", room, 20, 86_400_000, "room_rate_limited",
+    "trop de tentatives de restauration pour ce groupe aujourd'hui, réessayez plus tard");
+  const row = await env.DB.prepare("SELECT blob FROM key_backups WHERE room_id = ?").bind(room).first<{ blob: string }>();
+  if (!row) throw new HttpError(404, "not_found", "aucune sauvegarde de clés pour ce groupe");
+  return new Response(row.blob, {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+  });
 }
 
 function requireOperator(request: Request, env: Env): void {
@@ -50,7 +69,9 @@ function requireOperator(request: Request, env: Env): void {
 const ROOM_COLUMNS = `r.id, r.owner_kid AS ownerKid, r.label, r.created_at AS createdAt, r.epoch, r.head_seq AS headSeq,
   r.event_count AS eventCount, r.event_bytes AS eventBytes, r.last_event_at AS lastEventAt,
   r.rate_limit_bps AS rateLimitBps, r.token_max_uses AS tokenMaxUses, r.backup_enabled AS backupEnabled,
-  r.backup_quota_bytes AS backupQuotaBytes, r.backup_used_bytes AS backupUsedBytes, r.suspended,
+  r.backup_quota_bytes AS backupQuotaBytes, r.backup_used_bytes AS backupUsedBytes, r.suspended, r.protocol,
+  r.max_clones_per_site AS maxClonesPerSite, r.max_branch_sites AS maxBranchSites,
+  r.max_users_per_installation AS maxUsersPerInstallation,
   (SELECT count(*) FROM members m WHERE m.room_id = r.id AND m.status = 'active') AS activeMembers,
   (SELECT count(*) FROM members m WHERE m.room_id = r.id AND m.status = 'pending') AS pendingMembers,
   (SELECT count(*) FROM members m WHERE m.room_id = r.id AND m.status = 'revoked') AS revokedMembers,
@@ -100,7 +121,7 @@ async function operator(request: Request, env: Env, url: URL): Promise<Response>
       const room = await env.DB.prepare(`SELECT ${ROOM_COLUMNS} FROM rooms r WHERE r.id = ?`).bind(id).first();
       if (!room) throw new HttpError(404, "room_not_found", "salle inconnue");
       const { results } = await env.DB.prepare(
-        `SELECT kid, label, role, sites, status, joined_at AS joinedAt, last_seen_at AS lastSeenAt, events,
+        `SELECT kid, label, role, sites, kind, status, joined_at AS joinedAt, last_seen_at AS lastSeenAt, events,
                 bytes_in AS bytesIn, bytes_out AS bytesOut FROM members WHERE room_id = ? ORDER BY joined_at`,
       ).bind(id).all();
       return json({ room: roomView(room), members: results });
@@ -113,6 +134,7 @@ async function operator(request: Request, env: Env, url: URL): Promise<Response>
         ["rateLimitBps", 1024, 100 * 1024 * 1024],
         ["tokenMaxUses", 1, 100],
         ["backupQuotaBytes", 0, 1024 ** 4],
+        ...(Object.entries(LIMIT_RANGES) as [string, [number, number]][]).map(([key, [min, max]]): [string, number, number] => [key, min, max]),
       ];
       for (const [key, min, max] of ints) {
         if (input[key] === undefined) continue;

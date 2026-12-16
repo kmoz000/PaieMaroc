@@ -25,7 +25,10 @@ async function load() {
       "<input data-k='tokenMaxUses' data-r='" + esc(r.id) + "' value='" + r.tokenMaxUses + "' size='3'> util./jeton</td><td><label><input type='checkbox' data-k='backupEnabled' data-r='" +
       esc(r.id) + "'" + (r.backupEnabled ? " checked" : "") + "> activée</label><br><input data-k='backupQuotaBytes' data-r='" + esc(r.id) + "' value='" +
       r.backupQuotaBytes + "' size='10'> o (" + fmtBytes(r.backupUsedBytes) + " utilisés)</td><td><label><input type='checkbox' data-k='suspended' data-r='" +
-      esc(r.id) + "'" + (r.suspended ? " checked" : "") + "> suspendue</label></td></tr>").join("");
+      esc(r.id) + "'" + (r.suspended ? " checked" : "") + "> suspendue</label></td><td>v" + esc(r.protocol) + "<br>" +
+      "<input data-k='maxClonesPerSite' data-r='" + esc(r.id) + "' value='" + esc(r.maxClonesPerSite) + "' size='3'> install./site<br>" +
+      "<input data-k='maxBranchSites' data-r='" + esc(r.id) + "' value='" + esc(r.maxBranchSites) + "' size='3'> sites annexes<br>" +
+      "<input data-k='maxUsersPerInstallation' data-r='" + esc(r.id) + "' value='" + esc(r.maxUsersPerInstallation) + "' size='3'> util./install.</td></tr>").join("");
     $("#error").textContent = "";
   } catch (e) { $("#error").textContent = e.message; }
 }
@@ -47,7 +50,7 @@ export function operatorPage(): Response {
 td,th{border-bottom:1px solid #e4e7eb;padding:6px;text-align:left;vertical-align:top}#error{color:#b42318}code{font-size:12px}</style></head>
 <body><h1>Relais Radex Paie &amp; RH</h1><form id="login"><input id="token" type="password" placeholder="Jeton opérateur" autocomplete="off">
 <button>Connexion</button></form><p id="stats"></p><p id="error"></p>
-<table><thead><tr><th>Salle</th><th>Actifs / attente / révoqués</th><th>Vu</th><th>Volume</th><th>Débit &amp; jetons</th><th>Sauvegarde premium</th><th>État</th></tr></thead>
+<table><thead><tr><th>Salle</th><th>Actifs / attente / révoqués</th><th>Vu</th><th>Volume</th><th>Débit &amp; jetons</th><th>Sauvegarde premium</th><th>État</th><th>Protocole &amp; limites</th></tr></thead>
 <tbody id="rooms"></tbody></table><script nonce="${nonce}">${SCRIPT}</script></body></html>`;
   return new Response(html, {
     headers: {

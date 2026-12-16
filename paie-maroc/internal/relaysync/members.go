@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Member statuses.
@@ -35,6 +36,8 @@ type Member struct {
 	RevokeAfter int64  `json:"revokeAfter,omitempty"`
 	RevokeTS    int64  `json:"revokeTs,omitempty"`
 	RevokeSig   string `json:"revokeSig,omitempty"`
+	// Kind is the installation kind of a v2 claim (main, clone, branch).
+	Kind string `json:"kind,omitempty"`
 }
 
 // Keys decodes the member's public keys.
@@ -71,6 +74,30 @@ func CanGrant(issuerRole, issuerSites, role, sites string) bool {
 	}
 	return SitesSubset(sites, issuerSites)
 }
+
+// CanGrantKind applies the v2 grant rules (V2.1): the v1 rules, a kind of
+// clone or branch, and a branch only from the owner, with explicit sites
+// other than the main site.
+func CanGrantKind(issuerRole, issuerSites string, issuerIsOwner bool, role, sites, kind string) bool {
+	if !CanGrant(issuerRole, issuerSites, role, sites) {
+		return false
+	}
+	switch kind {
+	case InstallClone:
+		return true
+	case InstallBranch:
+		return issuerIsOwner && validBranchSites(sites)
+	}
+	return false
+}
+
+// validBranchSites: a branch names its sites, never "*" nor SITE-01.
+func validBranchSites(sites string) bool {
+	return sites != "*" && sites != "" && !slices.Contains(strings.Split(sites, ","), MainSite)
+}
+
+// AllSites reports whether a member covers every site (owner or "*" claim).
+func (member Member) AllSites() bool { return member.Sites == "*" }
 
 // Roster is the verified view of a room's members.
 type Roster struct {
@@ -187,6 +214,16 @@ func VerifyRosterWithPolicy(room, salt, ownerKid string, members []Member, windo
 // claims breaking the owner-only admission policy, so a relay (or a stolen
 // admin key) cannot bring a member in while only the owner admits.
 func VerifyRosterWithAdmission(room, salt, ownerKid string, members []Member, policy AdmissionPolicy) (Roster, error) {
+	return verifyRoster(room, salt, ownerKid, members, policy, 1)
+}
+
+// VerifyRosterV2 verifies the claim2 chain of a v2 room (kinds included).
+func VerifyRosterV2(room, salt, ownerKid string, members []Member, policy AdmissionPolicy) (Roster, error) {
+	return verifyRoster(room, salt, ownerKid, members, policy, ProtocolV2)
+}
+
+func verifyRoster(room, salt, ownerKid string, members []Member, policy AdmissionPolicy, protocol int) (Roster, error) {
+	v2 := protocol == ProtocolV2
 	saltBytes, err := UnB64(salt)
 	if err != nil {
 		return Roster{}, errors.New("relaysync: sel de salle invalide")
@@ -209,7 +246,8 @@ func VerifyRosterWithAdmission(room, salt, ownerKid string, members []Member, po
 	if RoomID(ownerKeys.Sig, saltBytes) != room {
 		return Roster{}, errors.New("relaysync: la salle n'appartient pas à ce propriétaire")
 	}
-	if owner.Role != RoleOwner || owner.Sites != "*" || owner.Issuer != ownerKid || !verifyClaim(room, owner, ownerKeys, ownerKeys.Sig) {
+	if owner.Role != RoleOwner || owner.Sites != "*" || owner.Issuer != ownerKid || (v2 && owner.Kind != InstallMain) ||
+		!verifyClaimP(room, protocol, owner, ownerKeys, ownerKeys.Sig) {
 		return Roster{}, errors.New("relaysync: revendication du propriétaire invalide")
 	}
 	roster.Members[ownerKid] = owner
@@ -223,8 +261,12 @@ func VerifyRosterWithAdmission(room, salt, ownerKid string, members []Member, po
 				continue
 			}
 			keys, err := member.Keys()
-			if err != nil || refusedByOwnerOnly(member, ownerKid, policy) || !CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites) ||
-				!verifyClaim(room, member, keys, roster.keys[member.Issuer].Sig) {
+			granted := CanGrant(issuer.Role, issuer.Sites, member.Role, member.Sites)
+			if v2 {
+				granted = CanGrantKind(issuer.Role, issuer.Sites, issuer.Kid == ownerKid, member.Role, member.Sites, member.Kind)
+			}
+			if err != nil || refusedByOwnerOnly(member, ownerKid, policy) || !granted ||
+				!verifyClaimP(room, protocol, member, keys, roster.keys[member.Issuer].Sig) {
 				delete(pending, kid)
 				continue
 			}
@@ -252,12 +294,49 @@ func VerifyRosterWithAdmission(room, salt, ownerKid string, members []Member, po
 }
 
 func verifyClaim(room string, member Member, keys PublicKeys, issuerSigPub []byte) bool {
+	return verifyClaimP(room, 1, member, keys, issuerSigPub)
+}
+
+func verifyClaimP(room string, protocol int, member Member, keys PublicKeys, issuerSigPub []byte) bool {
 	sig, err := UnB64(member.ClaimSig)
 	if err != nil {
 		return false
 	}
 	canonical := CanonicalClaim(room, member.Kid, member.Role, member.Sites, KeysHash(keys), member.Issuer, member.IAT)
+	if protocol == ProtocolV2 {
+		canonical = CanonicalClaimV2(room, member.Kid, member.Role, member.Sites, KeysHash(keys), member.Issuer, member.IAT, member.Kind)
+	}
 	return Verify(issuerSigPub, canonical, sig)
+}
+
+// SignClaimV2 issues a v2 claim (with the installation kind).
+func SignClaimV2(issuer *Identity, room, kid, role, sites string, keys PublicKeys, iat int64, kind string) []byte {
+	return issuer.Sign(CanonicalClaimV2(room, kid, role, sites, KeysHash(keys), issuer.Kid(), iat, kind))
+}
+
+// WrapForV2 wraps the key of (epoch, domain) and signs the wrap.
+func WrapForV2(wrapper *Identity, recipient PublicKeys, room string, epoch int64, domain string, key []byte) (wrap, sig string, err error) {
+	kid := KidOf(recipient.Sig)
+	raw, err := WrapKeyV2(recipient, room, epoch, domain, kid, key)
+	if err != nil {
+		return "", "", err
+	}
+	return B64(raw), B64(wrapper.Sign(CanonicalWrapSigV2(room, epoch, domain, kid, raw))), nil
+}
+
+// VerifyWrapV2 checks a v2 wrap signature: only the owner or an all-sites
+// admin generates and wraps domain keys (V2.3).
+func VerifyWrapV2(roster Roster, by, room string, epoch int64, domain, recipient string, wrap []byte, sig string) error {
+	member, ok := roster.Members[by]
+	_, revoked := roster.Revoked[by]
+	if !ok || revoked || member.Status != StatusActive || !(member.Role == RoleOwner || (member.Role == RoleAdmin && member.AllSites())) {
+		return fmt.Errorf("relaysync: clé emballée par un membre non autorisé (%s)", by)
+	}
+	signature, err := UnB64(sig)
+	if err != nil || !Verify(roster.keys[by].Sig, CanonicalWrapSigV2(room, epoch, domain, recipient, wrap), signature) {
+		return errors.New("relaysync: signature de clé invalide")
+	}
+	return nil
 }
 
 // SignClaim issues a claim for a member.

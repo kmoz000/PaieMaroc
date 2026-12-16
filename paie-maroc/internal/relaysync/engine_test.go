@@ -125,6 +125,7 @@ func nodeOptions(t *testing.T) (Options, *memState, *recorder, string) {
 
 func newOwner(t *testing.T, relay *fakeRelay) *node {
 	options, state, rec, dir := nodeOptions(t)
+	options.Protocol = 1 // the legacy suite runs on protocol v1 rooms
 	engine, err := CreateGroup(context.Background(), options, relay.server.URL, "Société", "Siège")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +134,7 @@ func newOwner(t *testing.T, relay *fakeRelay) *node {
 }
 
 func (n *node) invite(t *testing.T, role string, sites ...string) string {
-	token, _, err := n.engine.IssueToken(context.Background(), role, sites, 0, time.Hour)
+	token, _, err := n.engine.IssueToken(context.Background(), "", role, sites, 0, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

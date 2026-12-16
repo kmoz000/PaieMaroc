@@ -144,3 +144,24 @@ export function canonicalPolicy(room: string, name: string, value: string, ts: n
 export function canonicalWrapSig(room: string, epoch: number, recipient: string, wrapHash: string): string {
   return ["PAIE-WRAPSIG-v1", room, String(epoch), recipient, wrapHash].join("\n");
 }
+
+// ------------------------------------------------------------ protocol v2
+
+/** PROTOCOL.md V2.1: claim2 adds the installation kind after iat. */
+export function canonicalClaim2(
+  room: string, kid: string, role: string, sites: string, keysHashHex: string, issuer: string, iat: number, kind: string,
+): string {
+  return ["PAIE-CLAIM-v2", room, kid, role, sites, keysHashHex, issuer, String(iat), kind].join("\n");
+}
+
+/** PROTOCOL.md V2.4: canonicalEvent2 adds the key domain before the ciphertext hash. */
+export function canonicalEvent2(
+  room: string, seq: number, prev: string, author: string, ts: number, epoch: number, scope: string, domain: string, ctHash: string,
+): string {
+  return ["PAIE-EVENT-v2", room, String(seq), prev, author, String(ts), String(epoch), scope, domain, ctHash].join("\n");
+}
+
+/** PROTOCOL.md V2.3: wrapSig2 adds the key domain after the epoch. */
+export function canonicalWrapSig2(room: string, epoch: number, domain: string, recipient: string, wrapHash: string): string {
+  return ["PAIE-WRAPSIG-v2", room, String(epoch), domain, recipient, wrapHash].join("\n");
+}

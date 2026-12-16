@@ -12,6 +12,7 @@ import {
   ListSites,
   LoadDemoData,
   RelayJoin,
+  RelayKeyBackupRestore,
   RestoreDatabase,
   SaveCompanySettings,
   SaveSite,
@@ -29,12 +30,13 @@ import { PrivacyChoices } from "./privacy-settings";
 import type { TelemetryChoice } from "./privacy-settings";
 import { t, type MessageKey } from "./i18n";
 import { translateKnown } from "./i18n/errors";
+import { relayErrorText } from "./relay-sync";
 import type { RuleId } from "./rules/legal-catalog";
 import { LegalTip } from "./rules/legal-tip";
 import { EmptyBaseSnapshotOffer } from "./snapshot-recovery";
 
-export type StartPath = "new" | "restore" | "join";
-type StepId = "welcome" | "company" | "site" | "admin" | "join" | "summary" | "restore";
+export type StartPath = "new" | "restore" | "join" | "recover";
+type StepId = "welcome" | "company" | "site" | "admin" | "join" | "summary" | "restore" | "recover";
 
 // i18n keys, resolved at render.
 const STEP_LABELS: Record<StepId, MessageKey> = {
@@ -45,13 +47,19 @@ const STEP_LABELS: Record<StepId, MessageKey> = {
   join: "wizard.step.join",
   summary: "wizard.step.summary",
   restore: "wizard.step.restore",
+  recover: "wizard.step.recover",
 };
 
 export const STEPS: Record<StartPath, StepId[]> = {
   new: ["welcome", "company", "site", "admin", "summary"],
   restore: ["welcome", "admin", "restore"],
   join: ["welcome", "join", "admin", "summary"],
+  // Owner restore (protocol v2 key backup): like join, the admin is created first.
+  recover: ["welcome", "recover", "admin", "summary"],
 };
+
+/** Hosted relay (Go DefaultRelayURL); RelayStatus needs an admin session, unavailable here. */
+export const DEFAULT_RELAY_URL = "https://paie-relay.radex.ma";
 
 /** Demo company size, as the Paramètres › Données de démonstration default. */
 export const DEMO_EMPLOYEES = 60;
@@ -163,6 +171,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     [admin, setAdmin] = useState<Admin>({ displayName: "", username: "", password: "", confirmation: "" }),
     [token, setToken] = useState(""),
     [instanceLabel, setInstanceLabel] = useState(""),
+    [recovery, setRecovery] = useState({ relayUrl: DEFAULT_RELAY_URL, room: "", passphrase: "" }),
     [demo, setDemo] = useState(false),
     // Opt-in diagnostics: both off until the administrator ticks them.
     [privacy, setPrivacy] = useState<TelemetryChoice>({ crashReports: false, usageStats: false }),
@@ -195,6 +204,12 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
       const problem = validateJoinToken(token);
       return problem ? { token: problem } : {};
     }
+    if (id === "recover") {
+      const found: Errors = {};
+      if (!/^[0-9a-f]{32}$/i.test(recovery.room.trim())) found.room = t("wizard.err.recoverRoom");
+      if (recovery.passphrase.length < 12) found.passphrase = t("wizard.err.recoverPassphrase");
+      return found;
+    }
     return {};
   }
 
@@ -225,14 +240,14 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
   }
 
   /** Runs a post-creation step once; returns its error message (or ""). */
-  async function once(key: string, label: string, action: () => Promise<unknown>): Promise<string> {
+  async function once(key: string, label: string, action: () => Promise<unknown>, describe: (reason: unknown) => string = friendlyError): Promise<string> {
     if (done.current.has(key)) return "";
     try {
       await action();
       done.current.add(key);
       return "";
     } catch (reason) {
-      return `${label} : ${friendlyError(reason)}`;
+      return `${label} : ${describe(reason)}`;
     }
   }
 
@@ -263,6 +278,21 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
         const messages = failures.filter(Boolean);
         if (messages.length) setOutcome({ kind: "partial", messages });
         else onSuccess(state);
+        return;
+      }
+      if (path === "recover") {
+        const privacyFailure = await savePrivacy();
+        const failure = await once(
+          "recover",
+          t("wizard.task.recover"),
+          () => RelayKeyBackupRestore({ relayUrl: recovery.relayUrl.trim(), room: recovery.room.trim().toLowerCase(), passphrase: recovery.passphrase }),
+          relayErrorText,
+        );
+        setOutcome(
+          failure || privacyFailure
+            ? { kind: "partial", messages: [failure, failure && t("wizard.recoverLater"), privacyFailure].filter(Boolean) }
+            : { kind: "joined", messages: [t("wizard.recoverDone")] },
+        );
         return;
       }
       if (path === "join") {
@@ -356,6 +386,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             ["new", t("wizard.path.new"), t("wizard.path.newText")],
             ["restore", t("wizard.path.restore"), t("wizard.path.restoreText")],
             ["join", t("wizard.path.join"), t("wizard.path.joinText")],
+            ["recover", t("wizard.path.recover"), t("wizard.path.recoverText")],
           ] as const
         ).map(([value, title, text]) => (
           <label key={value} className={`rx-choice ${path === value ? "selected" : ""}`}>
@@ -417,7 +448,9 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
           <p className="rx-note">
             {path === "restore"
               ? t("wizard.adminRestoreNote")
-              : t("wizard.adminJoinNote")}
+              : path === "recover"
+                ? t("wizard.adminRecoverNote")
+                : t("wizard.adminJoinNote")}
           </p>
         )}
         <Field label={t("wizard.fullName")} value={admin.displayName} onChange={set("displayName")} error={errors.displayName} autoComplete="name" placeholder="Karim Benali" />
@@ -449,6 +482,19 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
         <Field label={t("wizard.instanceName")} optional value={instanceLabel} onChange={setInstanceLabel} placeholder={t("wizard.instancePlaceholder")} />
       </>
     );
+  } else if (step === "recover") {
+    const set = (key: keyof typeof recovery) => (value: string) => setRecovery((r) => ({ ...r, [key]: value }));
+    body = (
+      <>
+        <p className="rx-note">{t("wizard.recoverNote")}</p>
+        <Field label={t("wizard.recoverRelay")} value={recovery.relayUrl} onChange={set("relayUrl")} autoComplete="url" />
+        <Field label={t("wizard.recoverRoom")} value={recovery.room} onChange={set("room")} error={errors.room} maxLength={32} hint={t("wizard.recoverRoomHint")} />
+        <PasswordField label={t("wizard.recoverPassphrase")} value={recovery.passphrase} onChange={set("passphrase")} autoComplete="off" invalid={Boolean(errors.passphrase)}>
+          {errors.passphrase && <small className="rx-field-error">{errors.passphrase}</small>}
+        </PasswordField>
+        <p className="rx-alert warning" role="note">{t("wizard.recoverWarning")}</p>
+      </>
+    );
   } else if (step === "summary") {
     body = (
       <>
@@ -459,6 +505,11 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
               <dd>{[company.name, company.city].filter(Boolean).join(" · ")}{company.ice && <> — ICE <bdi>{company.ice}</bdi></>}</dd>
               <dt>{t("wizard.sum.site")}</dt>
               <dd>{siteName} ({siteColorName(siteColor)})</dd>
+            </>
+          ) : path === "recover" ? (
+            <>
+              <dt>{t("wizard.sum.group")}</dt>
+              <dd>{t("wizard.sum.recover")} <code>{recovery.room.trim().toLowerCase()}</code></dd>
             </>
           ) : (
             <>
@@ -552,7 +603,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
                 )}
                 {step !== "restore" && (
                   <button type="submit" className="button primary" disabled={busy} aria-busy={busy || undefined}>
-                    {last ? (busy ? t("wizard.creating") : path === "join" ? t("wizard.createAndJoin") : t("wizard.createSpace")) : t("common.next")}
+                    {last ? (busy ? t("wizard.creating") : path === "join" ? t("wizard.createAndJoin") : path === "recover" ? t("wizard.createAndRecover") : t("wizard.createSpace")) : t("common.next")}
                   </button>
                 )}
               </div>

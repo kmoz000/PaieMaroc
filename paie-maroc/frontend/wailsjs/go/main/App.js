@@ -26,6 +26,10 @@ export function CalculatePayroll(arg1) {
   return window['go']['main']['App']['CalculatePayroll'](arg1);
 }
 
+export function CalculatePeriod(arg1, arg2) {
+  return window['go']['main']['App']['CalculatePeriod'](arg1, arg2);
+}
+
 export function ChangeOwnPassword(arg1, arg2) {
   return window['go']['main']['App']['ChangeOwnPassword'](arg1, arg2);
 }
@@ -458,8 +462,24 @@ export function RelayJoin(arg1) {
   return window['go']['main']['App']['RelayJoin'](arg1);
 }
 
+export function RelayKeyBackupDelete() {
+  return window['go']['main']['App']['RelayKeyBackupDelete']();
+}
+
+export function RelayKeyBackupRestore(arg1) {
+  return window['go']['main']['App']['RelayKeyBackupRestore'](arg1);
+}
+
+export function RelayKeyBackupUpload(arg1) {
+  return window['go']['main']['App']['RelayKeyBackupUpload'](arg1);
+}
+
 export function RelayMembers() {
   return window['go']['main']['App']['RelayMembers']();
+}
+
+export function RelayRegrantMember(arg1) {
+  return window['go']['main']['App']['RelayRegrantMember'](arg1);
 }
 
 export function RelayReset() {

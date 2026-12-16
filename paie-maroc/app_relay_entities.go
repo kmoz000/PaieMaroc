@@ -19,7 +19,11 @@ func (app *App) relayEmitPeriodClose(ctx context.Context, engine *relaysync.Engi
 	if err != nil {
 		return err
 	}
-	changes, err := relaysync.PeriodCloseChanges(data)
+	build := relaysync.PeriodCloseChanges
+	if engine.Status(ctx).Protocol == relaysync.ProtocolV2 {
+		build = relaysync.PeriodCloseChangesV2 // snapshots split by site (V2.4)
+	}
+	changes, err := build(data)
 	if err != nil {
 		return err
 	}

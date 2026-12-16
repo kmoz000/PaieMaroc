@@ -31,6 +31,10 @@ export const LIMITS = {
   minTokenTtlS: 60,
   minBucketBytes: 1024 * 1024,
   minCost: 1024,
+  /** V2.6: owner key backup blob. */
+  keyBackupBytes: 16 * 1024,
+  /** v2 wrap lists (members × domains × epochs; the 512 KiB body bounds it first). */
+  wraps2: 1000,
 } as const;
 
 export const DEFAULT_SETTINGS = {
@@ -57,7 +61,7 @@ export function roleAllows(role: string, scope: string): boolean {
 
 export const isAdminRole = (role: string) => role === "owner" || role === "admin";
 
-const SITE_RE = /^[A-Z0-9][A-Z0-9_-]{0,31}$/;
+export const SITE_RE = /^[A-Z0-9][A-Z0-9_-]{0,31}$/;
 
 /** "*" or a sorted, comma-joined list of unique site ids. */
 export function isSites(value: unknown): value is string {
@@ -90,6 +94,42 @@ export function canGrant(issuerRole: string, issuerSites: string, role: string, 
   }
   return sitesSubset(sites, issuerSites);
 }
+
+// ------------------------------------------------------------ protocol v2
+
+/** Kinds a v2 token / admitted claim may carry ("main" is the owner's only). */
+export const GRANT_KINDS = ["clone", "branch"] as const;
+export const MAIN_SITE = "SITE-01";
+
+export function isGrantKind(value: unknown): value is (typeof GRANT_KINDS)[number] {
+  return typeof value === "string" && (GRANT_KINDS as readonly string[]).includes(value);
+}
+
+/** A key domain: "*" (common data) or one site id. */
+export function isDomain(value: unknown): value is string {
+  return value === "*" || value === "@all" || (typeof value === "string" && SITE_RE.test(value));
+}
+
+/** Whether a claim's sites cover a key domain ("*" is covered by everyone). */
+export function coversDomain(sites: string, domain: string): boolean {
+  // "@all": the backup domain, held by all-sites members only (V2.10).
+  if (domain === "@all") return sites === "*";
+  if (domain === "*" || sites === "*") return true;
+  return sites.split(",").includes(domain);
+}
+
+/** V2.1: a branch names explicit sites, never "*" nor the main site. */
+export function isBranchSites(sites: string): boolean {
+  return sites !== "*" && !sites.split(",").includes(MAIN_SITE);
+}
+
+/** V2.2 per-room limits (defaults for new rooms come from the operator settings). */
+export const DEFAULT_LIMITS = { maxClonesPerSite: 5, maxBranchSites: 3, maxUsersPerInstallation: 10 };
+export const LIMIT_RANGES: Record<keyof typeof DEFAULT_LIMITS, [number, number]> = {
+  maxClonesPerSite: [1, 1000],
+  maxBranchSites: [0, 1000],
+  maxUsersPerInstallation: [1, 10_000],
+};
 
 export const ROOM_RE = /^[0-9a-f]{32}$/;
 export const KID_RE = /^[0-9a-f]{32}$/;
