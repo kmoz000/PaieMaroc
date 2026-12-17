@@ -90,11 +90,10 @@ func NewService(cfg Config) *Service {
 		s.status.Enabled, s.status.Mode, s.status.Reason = false, ModeDisabled, reason
 		return s
 	}
-	if cfg.Layout.Mode == ModeManaged {
-		// Windows App Installer updates the package: never download or swap.
-		s.status.Reason = cfg.Layout.Reason
-		return s
-	}
+	// ModeManaged (MSIX): Windows App Installer updates the package. The
+	// service still reads the signed manifest to say a version is available,
+	// but the "Mode != ModeSwap" branch of check() means it never downloads,
+	// stages or swaps anything.
 	if cfg.Version == DevVersion || cfg.Version == "" {
 		return disable("Version de développement : mises à jour désactivées.")
 	}

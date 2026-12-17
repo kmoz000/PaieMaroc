@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -125,8 +126,19 @@ func TestManagedLayoutNeverSwaps(t *testing.T) {
 	if exit, err := h.swapper("1.0.0").Bootstrap(); exit || err != nil {
 		t.Fatalf("%v %v", exit, err)
 	}
+	h.publish("1.1.0", PlatformWindows, KindExe, []byte("next"))
 	st := h.service("1.0.0").Check(context.Background())
-	if st.Enabled || st.Mode != ModeManaged || len(h.server.requests) != 0 {
-		t.Fatalf("managed install contacted the server: %+v (%d requests)", st, len(h.server.requests))
+	// The new version is announced (App Installer installs it), but only the
+	// manifest is fetched: no payload download, nothing staged.
+	if st.State != "available" || st.AvailableVersion != "1.1.0" || st.Mode != ModeManaged {
+		t.Fatalf("managed check: %+v", st)
+	}
+	for _, r := range h.server.requests {
+		if !strings.Contains(r.URL.Path, "manifest") {
+			t.Fatalf("managed install downloaded %s", r.URL.Path)
+		}
+	}
+	if state, _ := LoadState(h.stateDir); state.Pending != nil {
+		t.Fatalf("managed install staged an update: %+v", state.Pending)
 	}
 }

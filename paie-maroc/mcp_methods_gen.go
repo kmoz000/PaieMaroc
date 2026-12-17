@@ -82,6 +82,7 @@ var mcpMethodInfo = map[string]mcpMethodMeta{
 	"ImportEmployeesCSVToPeriod":       {Params: []string{"period"}, Doc: "ImportEmployeesCSVToPeriod imports employees from a CSV file (openPaths) and adds them to the pay month period."},
 	"ImportNavetteCSV":                 {Params: []string{"siteID", "month", "content"}, Doc: "ImportNavetteCSV imports CSV text into the month."},
 	"ImportRemoteSyncSnapshot":         {Params: []string{"snap"}, Doc: "ImportRemoteSyncSnapshot merges another site's sync snapshot into this installation."},
+	"InstallWindowsUpdate":             {Params: []string(nil), Doc: "InstallWindowsUpdate (MSIX installs only) downloads the .appinstaller file and opens it in Windows App Installer, which shows \"Mettre à jour\" and replaces the package; the data folders are not touched. Single-flight: a second click while one is running is refused."},
 	"LinkAttendanceEmployee":           {Params: []string{"deviceID", "employeeID", "deviceUserID"}, Doc: "LinkAttendanceEmployee links a time-clock user id (deviceUserID on deviceID) to an employee."},
 	"ListAttendanceDevices":            {Params: []string(nil), Doc: "ListAttendanceDevices lists the configured time clocks (pointeuses) and their last sync."},
 	"ListAttendanceHolidays":           {Params: []string{"month"}, Doc: "ListAttendanceHolidays lists the public holidays of a month (AAAA-MM)."},

@@ -100,8 +100,20 @@ describe("silent updates and MSIX", () => {
     render(<UpdatesPanelView status={managed} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} />);
     expect(screen.getByText(/gérées par Windows/)).toBeTruthy();
     expect(screen.getByText("1.2.3")).toBeTruthy();
-    expect(screen.queryByText("Rechercher maintenant")).toBeNull();
+    // The check button stays: a double-clicked .msix has no App Installer
+    // source, so the user must be able to find and trigger the update.
+    expect(screen.getByText("Rechercher maintenant")).toBeTruthy();
+    expect(screen.queryByText("Installer avec Windows")).toBeNull();
     expect(screen.queryByLabelText("Installer les mises à jour automatiquement")).toBeNull();
+  });
+
+  it("offers App Installer when a newer MSIX version exists", () => {
+    const onInstallWindows = vi.fn();
+    const available: UpdateStatus = { ...base, enabled: true, mode: "managed", state: "available", availableVersion: "1.3.0", currentVersion: "1.2.3" };
+    render(<UpdatesPanelView status={available} busy={false} message="" onCheck={noop} onSilent={noop} onRestart={noop} onInstallWindows={onInstallWindows} />);
+    expect(screen.getByText(/Version 1.3.0 disponible/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Installer avec Windows"));
+    expect(onInstallWindows).toHaveBeenCalled();
   });
 });
 

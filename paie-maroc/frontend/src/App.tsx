@@ -666,7 +666,9 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     ),
     logout: (
       <>
-        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+        {/* Radex exit: an open doorway with the arrow stepping out of it. */}
+        <path d="M13 4.5H8.5A2.5 2.5 0 0 0 6 7v10a2.5 2.5 0 0 0 2.5 2.5H13" />
+        <path d="M11 12h9M16.5 8.5 20 12l-3.5 3.5" />
       </>
     ),
     key: (

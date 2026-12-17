@@ -314,6 +314,10 @@ export function ImportRemoteSyncSnapshot(arg1) {
   return window['go']['main']['App']['ImportRemoteSyncSnapshot'](arg1);
 }
 
+export function InstallWindowsUpdate() {
+  return window['go']['main']['App']['InstallWindowsUpdate']();
+}
+
 export function LinkAttendanceEmployee(arg1, arg2, arg3) {
   return window['go']['main']['App']['LinkAttendanceEmployee'](arg1, arg2, arg3);
 }

@@ -69,7 +69,7 @@ var mcpMethodScopes = map[string]string{
 	"AnswerSnapshotWarning": mcpExcluded, "ChangeOwnPassword": mcpExcluded, "CreateInitialAdmin": mcpExcluded,
 	"GetAuthState": mcpExcluded, "Login": mcpExcluded, "Logout": mcpExcluded, "ResetUserPassword": mcpExcluded,
 	"SetMyLanguage": mcpExcluded, "CheckForUpdates": mcpExcluded, "DismissUpdateNotice": mcpExcluded,
-	"GetUpdateJournal": mcpExcluded, "GetUpdateStatus": mcpExcluded, "RestartToUpdate": mcpExcluded,
+	"GetUpdateJournal": mcpExcluded, "GetUpdateStatus": mcpExcluded, "RestartToUpdate": mcpExcluded, "InstallWindowsUpdate": mcpExcluded,
 	"SetSilentUpdates": mcpExcluded, "RepairDatabase": mcpExcluded, "RescueDatabaseFromSnapshot": mcpExcluded,
 	"RetryStartup": mcpExcluded, "RemoveLegacyDatabaseServices": mcpExcluded, "RequestSystemPermission": mcpExcluded,
 	"ReportFrontendError": mcpExcluded, "TrackFeature": mcpExcluded, "TrackTiming": mcpExcluded,

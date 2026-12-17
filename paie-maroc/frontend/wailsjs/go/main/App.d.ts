@@ -172,6 +172,8 @@ export function ImportNavetteCSV(arg1:string,arg2:string,arg3:string):Promise<st
 
 export function ImportRemoteSyncSnapshot(arg1:store.SyncSnapshot):Promise<number>;
 
+export function InstallWindowsUpdate():Promise<void>;
+
 export function LinkAttendanceEmployee(arg1:number,arg2:string,arg3:string):Promise<void>;
 
 export function ListAttendanceDevices():Promise<Array<attendance.Device>>;

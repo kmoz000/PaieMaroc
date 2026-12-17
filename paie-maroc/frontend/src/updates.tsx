@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateJournal, GetUpdateStatus, GetUpgradeBackupNotice, RestartToUpdate,
-  SetSilentUpdates,
+  CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateJournal, GetUpdateStatus, GetUpgradeBackupNotice, InstallWindowsUpdate,
+  RestartToUpdate, SetSilentUpdates,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
 import { t } from "./i18n";
@@ -54,7 +54,12 @@ const megabytes = (bytes?: number) =>
 
 /** Human-readable state line for the settings section: every state ends in a clear French sentence. */
 export function describeUpdate(status: UpdateStatus): string {
-  if (isManagedByWindows(status)) return status.reason || "Mises à jour gérées par Windows (App Installer).";
+  if (isManagedByWindows(status)) {
+    if (status.state === "available")
+      return `Version ${status.availableVersion} disponible. « Installer avec Windows » ouvre App Installer, qui remplace l’application ; vos données restent en place.`;
+    if (status.state !== "uptodate" && status.state !== "error" && status.state !== "stale" && status.state !== "checking")
+      return status.reason || "Mises à jour gérées par Windows (App Installer).";
+  }
   if (!status.enabled) return status.reason || "Mises à jour automatiques désactivées.";
   switch (status.state) {
     case "checking":
@@ -298,7 +303,20 @@ export function UpdatesPanel() {
       setBusy(false);
     }
   }, [setStatus]);
+  const installWindows = useCallback(async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      await InstallWindowsUpdate();
+      setMessage("App Installer est ouvert : cliquez sur « Mettre à jour ». L’application se fermera puis se relancera.");
+    } catch (reason) {
+      setMessage(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
   return <UpdatesPanelView status={status} busy={busy} message={message} onCheck={() => void check()}
+    onInstallWindows={() => void installWindows()}
     onSilent={(enabled) => void setSilent(enabled)}
     onRestart={() => { setBusy(true); RestartToUpdate().catch((reason) => { setMessage(errorText(reason)); setBusy(false); }); }} />;
 }
@@ -310,6 +328,7 @@ export function UpdatesPanelView({
   onCheck,
   onSilent,
   onRestart,
+  onInstallWindows,
 }: {
   status: UpdateStatus | null;
   busy: boolean;
@@ -317,6 +336,7 @@ export function UpdatesPanelView({
   onCheck: () => void;
   onSilent: (enabled: boolean) => void;
   onRestart: () => void;
+  onInstallWindows?: () => void;
 }) {
   const managed = status ? isManagedByWindows(status) : false;
   return (
@@ -326,7 +346,7 @@ export function UpdatesPanelView({
           <h3 id="updates-title">{t("upd.misesAJour")}</h3>
           <p>
             Version installée : <strong>{status?.currentVersion ?? "—"}</strong>
-            {!managed && <> · Dernière recherche : {formatCheckDate(status?.lastCheck)}</>}
+            {<> · Dernière recherche : {formatCheckDate(status?.lastCheck)}</>}
           </p>
           <p>
             <small>
@@ -348,13 +368,16 @@ export function UpdatesPanelView({
             {t("upd.redemarrerMaintenant")}
           </button>
         )}
-        {!managed && (
-          // Only the local call disables the button: a background state
-          // (checking, downloading) never leaves it stuck.
-          <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
-            {t("upd.rechercherMaintenant")}
+        {managed && status?.state === "available" && onInstallWindows && (
+          <button type="button" className="button primary" disabled={busy} onClick={onInstallWindows}>
+            Installer avec Windows
           </button>
         )}
+        {/* Only the local call disables the button: a background state
+            (checking, downloading) never leaves it stuck. */}
+        <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
+          {t("upd.rechercherMaintenant")}
+        </button>
       </div>
       {status?.state === "downloading" && (
         <progress className="update-progress" max={100} value={status.progress ?? 0} aria-label={t("upd.telechargementDeLaMiseA")} />

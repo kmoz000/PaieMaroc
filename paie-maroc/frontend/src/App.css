@@ -1289,6 +1289,55 @@ button:disabled {
   margin-top: auto;
   padding-top: var(--space-2);
   border-top: 1px solid var(--sb-line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sidebar-bottom .account {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+}
+/* Sign out: a round, quiet button beside the profile. Rose only on hover,
+   so it never shouts in the sidebar. */
+.sidebar-bottom .account-logout {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--sb-line);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--sb-muted);
+  background: #ffffff08;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+.sidebar-bottom .account-logout svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.sidebar-bottom .account-logout:hover {
+  color: #ffd7de;
+  border-color: #ff8fa055;
+  background: #ff8fa01f;
+}
+.sidebar-bottom .account-logout:active {
+  transform: scale(0.92);
+}
+.sidebar-bottom .account-logout:focus-visible {
+  outline: 2px solid #9ff0b8;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-bottom .account-logout {
+    transition: none;
+  }
+  .sidebar-bottom .account-logout:active {
+    transform: none;
+  }
 }
 .local-pill {
   margin: 0 3px 10px;
