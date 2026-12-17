@@ -62,18 +62,23 @@
   border-radius: var(--radius-md, 8px);
   background: var(--surface-muted);
 }
+.letterhead-designer > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
 .letterhead-designer p {
   margin: 2px 0 0;
   color: var(--text-secondary);
   font-size: var(--fs-sm, 12px);
 }
 .letterhead-designer-actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
 }
 .letterhead-designer .status {
+  white-space: nowrap;
   font-size: var(--fs-2xs, 11px);
   padding: 2px 8px;
   border-radius: 999px;

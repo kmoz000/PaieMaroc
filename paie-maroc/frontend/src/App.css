@@ -374,6 +374,10 @@ button:disabled {
   letter-spacing: 0.01em;
   cursor: pointer;
   user-select: none;
+  /* A button label stays on one line: its container gives way, not the
+     label (a two-line « Ouvrir / l’éditeur… » reads as two buttons). */
+  white-space: nowrap;
+  flex-shrink: 0;
   /* Paint-only properties: a state change never animates size or spacing. */
   transition: background-color 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s, opacity 0.16s, transform 0.16s;
 }
