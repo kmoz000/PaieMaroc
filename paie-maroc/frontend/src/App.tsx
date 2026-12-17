@@ -1,6 +1,7 @@
 import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StartupScreen } from "./startup-screen";
-import type { FormEvent, ReactElement, ReactNode } from "react";
+import type { FormEvent, MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from "react";
+import { enableTitleBarDoubleClick } from "./titlebar";
 import {
   ExportEmployeesCSV,
   RemoveEmployeeFromPeriod,
@@ -920,8 +921,12 @@ export default function App() {
 }
 
 function DesktopFrame({ children }: { children: ReactNode }) {
-  const toggleMaximise = () => {
-    if (isNative && !isMac) WindowToggleMaximise();
+  useEffect(() => enableTitleBarDoubleClick(), []);
+  const toggleMaximise = (event: ReactMouseEvent<HTMLElement>) => {
+    // Double-clicking a window button (minimise, close…) is not a title-bar
+    // double-click.
+    if ((event.target as HTMLElement).closest("button")) return;
+    if (isNative) WindowToggleMaximise();
   };
 
   return (
