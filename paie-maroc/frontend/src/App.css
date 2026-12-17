@@ -1730,6 +1730,12 @@ button:disabled {
   .workspace-title > small {
     display: none;
   }
+  /* The page name matters more than its RX/nn code or the site code: give
+     their room to the names (both stay in the sidebar / picker list). */
+  .workspace-title > span,
+  .site-picker-trigger .site-picker-code {
+    display: none;
+  }
   /* the check icon stays, "Enregistré" is for screen readers */
   .save-status-text {
     width: 1px;

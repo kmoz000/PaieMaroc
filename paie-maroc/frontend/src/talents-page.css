@@ -3,6 +3,8 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
+  /* Same gap under the page header as the payroll metrics. */
+  margin-top: var(--space-4);
   margin-bottom: var(--space-4);
 }
 .talents-soon ul {
