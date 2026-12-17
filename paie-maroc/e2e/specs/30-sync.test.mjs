@@ -96,7 +96,8 @@ describe("sync: two instances through the local relay", () => {
     await page.waitForSelector(".sidebar nav button");
     await ua.nav("Paramètres société");
     await page.getByRole("tab", { name: "Synchronisation" }).click();
-    await page.getByText("Agence B").first().waitFor();
+    // A member row cell: site pickers also hold (hidden) « Agence B » options.
+    await page.getByRole("cell", { name: /Agence B/ }).first().waitFor();
     assert.deepEqual(ua.errors(), []);
   }));
 

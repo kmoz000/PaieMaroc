@@ -152,8 +152,13 @@ describe("core: one instance, demo company", () => {
     const base = { ...created };
     assert.match(await ui.callError("SaveEmployee", { ...base, id: "E2E-002", cin: "12345" }), /^cin:/);
     assert.match(await ui.callError("SaveEmployee", { ...base, id: "E2E-002", cin: "BK999999", cnss: "12345678" }), /^cnss:/);
-    assert.match(await ui.callError("SaveEmployee", { ...base, id: "E2E-002", cin: "BK999999", cnss: "123456789" }), /^cnss:.*clé/);
-    assert.match(await ui.callError("SaveEmployee", { ...base, id: "E2E-002", cin: "BK999999", cnss: "", rib: ribWithBadKey("0117800000999999999999") }), /clé du RIB/);
+    // No CNSS check digit since 0a5d384 (the weighted key rejected genuine
+    // numbers): any 9 digits pass the CNSS check (here the duplicate RIB refuses).
+    assert.doesNotMatch(await ui.callError("SaveEmployee", { ...base, id: "E2E-002", cin: "BK999999", cnss: "123456789" }), /^cnss:/);
+    // A wrong RIB key warns, never blocks (239d123): saved with a « rib » warning.
+    const badRib = await ui.call("SaveEmployee", { ...base, id: "E2E-002", cin: "BK999999", cnss: "", rib: ribWithBadKey("0117800000999999999999") });
+    assert.ok(badRib.warnings.some((w) => w.field === "rib" && /clé du RIB/.test(w.message)), JSON.stringify(badRib.warnings));
+    await ui.call("DeleteEmployee", "E2E-002");
   }));
 
   it("2b an employee is edited and deleted", withShots("employee-edit", async () => {

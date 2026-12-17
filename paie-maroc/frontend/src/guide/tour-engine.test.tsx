@@ -133,7 +133,11 @@ describe("guide provider", () => {
         vi.advanceTimersByTime(2000);
       });
       expect(screen.queryByRole("dialog")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Guide de cet écran" }));
+      // The word sits in its own span: narrow top bars hide it (display: none),
+      // never shrink it to font-size 0 (layout audit: zero-size visible text).
+      const guideButton = screen.getByRole("button", { name: "Guide de cet écran" });
+      expect(guideButton.querySelector(".guide-button-text")?.textContent).toBe("Guide");
+      fireEvent.click(guideButton);
       expect(await screen.findByRole("dialog", { name: "Établissements" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

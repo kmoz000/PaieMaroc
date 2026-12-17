@@ -578,10 +578,15 @@ function OnboardingPanel({
       ...onboarding,
       steps: onboarding.steps.map((s, i) => (i === index ? { ...s, done, doneAt: done ? today() : "" } : s)),
     };
+    // Optimistic: the box shows the click at once (a controlled checkbox would
+    // otherwise spring back until the save answers); rolled back on failure.
+    const previous = onboarding;
+    setOnboarding(next);
     try {
       const saved = (await SaveTalentOnboarding(next as never)) as unknown as Onboarding;
       setOnboarding(saved);
     } catch (e) {
+      setOnboarding(previous);
       notify(friendlyError(e));
     } finally {
       busy.current = false;

@@ -124,7 +124,7 @@ export function GuideButton() {
       title={t("guide.visiteGuideeDeCetEcran")}
       onClick={() => startTour(page)}
     >
-      <span aria-hidden="true">?</span> {t("guide.button")}
+      <span aria-hidden="true">?</span> <span className="guide-button-text">{t("guide.button")}</span>
     </button>
   );
 }

@@ -1745,13 +1745,13 @@ button:disabled {
     position: absolute;
     clip: rect(0 0 0 0);
   }
-  /* « ? Guide » → « ? » (the button keeps its aria-label) */
+  /* « ? Guide » → « ? » (the button keeps its aria-label). The word is
+     removed, not shrunk to font-size 0 (zero-size visible text). */
   .topbar-guide-slot .guide-button {
     padding: 0;
-    font-size: 0;
   }
-  .topbar-guide-slot .guide-button > [aria-hidden] {
-    font-size: var(--fs-base);
+  .topbar-guide-slot .guide-button-text {
+    display: none;
   }
 }
 @media (max-width: 1359px) {

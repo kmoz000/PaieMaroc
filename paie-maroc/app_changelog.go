@@ -132,7 +132,9 @@ func (app *App) ListChangeLog(filter ChangeLogFilter) ([]ChangeLogRow, error) {
 	sort.SliceStable(extra, func(i, j int) bool {
 		return changeLogAfter(extra[i].At, extra[j].At)
 	})
-	rows := append(extra, logged...)
+	// Non-nil: an empty log is [] for the UI and MCP, never null.
+	rows := append(make([]ChangeLogRow, 0, len(extra)+len(logged)), extra...)
+	rows = append(rows, logged...)
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}

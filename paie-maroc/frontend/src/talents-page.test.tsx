@@ -198,4 +198,25 @@ describe("TalentsPage", () => {
     );
     expect(await within(dialog).findByRole("button", { name: "Enregistrer en PDF" })).toBeTruthy();
   });
+
+  it("ticks an onboarding step at once and rolls it back when the save fails", async () => {
+    const steps = [
+      { key: "contrat", label: "Contrat signé", done: false, doneAt: "" },
+      { key: "badge", label: "Badge remis", done: false, doneAt: "" },
+    ];
+    api.GetTalentOnboarding.mockResolvedValue({ talentId: "T1", steps });
+    let fail: (e: Error) => void = () => {};
+    api.SaveTalentOnboarding.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const notify = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Alaoui Salma" }));
+    const side = await screen.findByRole("complementary", { name: "Intégration" });
+    const box = (await within(side).findAllByRole("checkbox"))[0] as HTMLInputElement;
+    fireEvent.click(box);
+    // Shown before the save answers (a controlled box would spring back).
+    expect(box.checked).toBe(true);
+    expect(within(side).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
+    fail(new Error("hors ligne"));
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(notify).toHaveBeenCalled();
+  });
 });

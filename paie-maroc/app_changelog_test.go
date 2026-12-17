@@ -42,6 +42,10 @@ func TestListChangeLogReadsDecodedLogWithCursor(t *testing.T) {
 	if err != nil || len(local) != 1 || local[0].Source != "local" || local[0].Kind != "employee.save" {
 		t.Fatalf("site filter: %+v %v", local, err)
 	}
+	// Nothing matches: an empty list, never nil (JSON null broke callers).
+	if none, err := app.ListChangeLog(ChangeLogFilter{Kind: "aucun-type"}); err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("empty result: %#v %v", none, err)
+	}
 	if _, err := app.ListChangeLog(ChangeLogFilter{Cursor: "abc"}); err == nil {
 		t.Fatal("invalid cursor accepted")
 	}

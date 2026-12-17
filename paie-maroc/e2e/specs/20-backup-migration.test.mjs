@@ -142,9 +142,9 @@ describe("backup & migration: instance started from a legacy SQLite base", () =>
     const settings = await ui.call("GetCompanySettings");
     await ui.call("SaveCompanySettings", { ...settings, name: "Après sauvegarde SARL" });
     const amine = (await ui.call("ListEmployees", "", "EMP-001", 1)).items[0];
-    // The legacy base holds a CNSS number with a wrong key (168764721): it still
-    // lists and calculates, but saving the employee asks to correct it.
-    assert.match(await ui.callError("SaveEmployee", { ...amine, jobTitle: "Après sauvegarde" }), /^cnss:.*clé/);
+    // The legacy base holds a CNSS number that failed the old weighted key
+    // (168764721): since 0a5d384 the CNSS number has no check digit, so it saves.
+    await ui.call("SaveEmployee", { ...amine, jobTitle: "Après sauvegarde" });
     await ui.call("SaveEmployee", { ...amine, cnss: "168764720", jobTitle: "Après sauvegarde" });
     app.answerOpen(app.backup);
     await page.getByRole("button", { name: "Restaurer une sauvegarde…" }).click();
