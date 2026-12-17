@@ -909,11 +909,11 @@ func (store *Store) prepare() error {
 	// IF NOT EXISTS statements lock their tables (CREATE INDEX takes SHARE,
 	// ALTER TABLE takes ACCESS EXCLUSIVE), which would block a routine start
 	// behind any open write transaction.
-	statements = append(statements, profileSchemaStatements...)      // profile merge, exit month (store.go)
-	statements = append(statements, syncConflictSchemaStatements...) // relay identity conflicts (sync_conflicts.go)
-	statements = append(statements, searchSchemaStatements...)       // global search (search.go)
-	statements = append(statements, mcpSchemaStatements...)          // MCP keys and audit (mcp_keys.go)
-	statements = append(statements, talentSchemaStatements...)          // talents & stagiaires (talents.go)
+	statements = append(statements, profileSchemaStatements...)          // profile merge, exit month (store.go)
+	statements = append(statements, syncConflictSchemaStatements...)     // relay identity conflicts (sync_conflicts.go)
+	statements = append(statements, searchSchemaStatements...)           // global search (search.go)
+	statements = append(statements, mcpSchemaStatements...)              // MCP keys and audit (mcp_keys.go)
+	statements = append(statements, talentSchemaStatements...)           // talents & stagiaires (talents.go)
 	statements = append(statements, talentOnboardingSchemaStatements...) // talent onboarding (talent_onboarding.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
