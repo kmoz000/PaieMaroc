@@ -16,6 +16,8 @@ import { LanguageSwitcher } from "./i18n/language-switcher";
 import { focusFieldWhenReady, onNoticeTarget } from "./notifications/data-notices";
 import { Select } from "./ds-select";
 import { McpSettingsPanel } from "./mcp-settings";
+import { ModificationsTab } from "./modifications-tab";
+import { ListChangeLog } from "../wailsjs/go/main/App";
 
 // Labels are i18n keys, resolved at render (the language can change at runtime).
 const tabs = [
@@ -25,6 +27,7 @@ const tabs = [
   ["data", "settings.tab.data"],
   ["sync", "settings.tab.sync"],
   ["mcp", "settings.tab.mcp"],
+  ["modifications", "settings.tab.modifications"],
   ["setup", "settings.tab.setup"],
   ["privacy", "settings.tab.privacy"],
   ["diagnostic", "settings.tab.diagnostic"],
@@ -75,7 +78,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
     [],
   );
   // The checklist is admin only (GetSetupChecklist refuses other roles).
-  const visibleTabs = tabs.filter(([id]) => (id !== "setup" && id !== "mcp") || isAdmin);
+  const visibleTabs = tabs.filter(([id]) => (id !== "setup" && id !== "mcp" && id !== "modifications") || isAdmin);
   return (
     <div className="settings-hub">
       <div className="settings-hub-bar folder-bar">
@@ -108,6 +111,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         )}
         {tab === "setup" && isAdmin && <SetupChecklistPanel placement="settings" />}
         {tab === "mcp" && isAdmin && <McpSettingsPanel isAdmin={isAdmin} />}
+        {tab === "modifications" && isAdmin && <ModificationsTab load={ListChangeLog} />}
         {tab === "help" && <HelpCenter />}
         {tab === "privacy" && <PrivacyPanel />}
         {tab === "diagnostic" && <DiagnosticPanel isAdmin={isAdmin} />}

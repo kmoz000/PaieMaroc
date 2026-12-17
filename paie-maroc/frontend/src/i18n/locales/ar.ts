@@ -939,7 +939,7 @@ export const ar: Record<MessageKey, Message> = {
   "hr.joursDePreavisPayes": "أيام الإخطار المؤدى عنها",
   "hr.apercuDuDocument": "معاينة الوثيقة",
   "hr.enregistrerEnPdf": "حفظ بصيغة PDF",
-  "hr.renseignezLeFormulairePuisCliquez": "املأ الاستمارة ثم انقر على «إنشاء» لعرض معاينة A4.",
+  "hr.renseignezLeFormulairePuisCliquez": "اختر موظفًا — تُبنى المعاينة هنا أثناء الكتابة.",
 
   // --- privacy-settings.tsx ---
   "priv.seulUnAdministrateurPeutModifier": "لا يمكن تغيير هذا الاختيار إلا من طرف مسؤول النظام.",
@@ -1905,6 +1905,7 @@ export const ar: Record<MessageKey, Message> = {
   "cs.sectionByCostCenter": "القسم التحليلي حسب مركز التكلفة",
   "cs.sectionByCostCenterHint": "يُستعمل مركز تكلفة الأجير (وإلا موقعه) كقسم تحليلي.",
   "settings.tab.mcp": "MCP والذكاء الاصطناعي",
+  "settings.tab.modifications": "التعديلات",
   "mcp.adminOnly": "مخصص للمسؤولين.",
   "mcp.serverTitle": "خادم MCP المحلي",
   "mcp.serverIntro": "يتيح لمساعد ذكاء اصطناعي (Claude وCodex وGemini وAntigravity) استعمال التطبيق على هذا الحاسوب بواسطة مفتاح. يستمع الخادم على هذا الحاسوب فقط (127.0.0.1)؛ ويُتحقق في كل طلب من المفتاح وصلاحياته ومواقعه، ويُسجَّل.",

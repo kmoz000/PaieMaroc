@@ -101,6 +101,7 @@ const (
 	CategoryContract = "Contrat"
 	CategoryPay      = "Paie"
 	CategorySTC      = "STC"
+	CategoryStage    = "Stage"
 	CategoryDocument = "Document"
 )
 
@@ -145,6 +146,14 @@ func Placeholders() []Placeholder {
 		p(CategorySTC, "stc.motif", "Motif de la rupture", "licenciement"),
 		blockP(CategorySTC, "tableau_stc", "Tableau du solde de tout compte"),
 		blockP(CategorySTC, "bloc_signature_salarie", "Signatures salarié et employeur"),
+		p(CategoryStage, "stage.mission", "Mission / poste du stage", "Développement web"),
+		p(CategoryStage, "stage.etablissement", "Établissement de formation", "ENSA Agadir"),
+		p(CategoryStage, "stage.diplome", "Diplôme préparé ou obtenu", "Master en informatique"),
+		p(CategoryStage, "stage.debut", "Date de début du stage", "1 février 2026"),
+		p(CategoryStage, "stage.fin", "Date de fin du stage", "31 juillet 2026"),
+		p(CategoryStage, "stage.duree", "Durée du stage", "6 mois"),
+		p(CategoryStage, "stage.tuteur", "Tuteur / encadrant", "Karim Benali"),
+		p(CategoryStage, "stage.appreciation", "Appréciation / recommandation", "a fait preuve de rigueur et d'autonomie"),
 		p(CategoryDocument, "date_document", "Date du document", "11 décembre 2026"),
 		p(CategoryDocument, "lieu_date", "Lieu et date", "Fait à Casablanca, le 11 décembre 2026"),
 		p(CategoryDocument, "signataire", "Signataire (nom, qualité)", "Karim Benali, DRH"),
@@ -183,6 +192,16 @@ func employeeIdentity() string {
 		`<li><p>Carte d'identité nationale n° : <strong>` + ph("salarie.cin") + `</strong></p></li>` +
 		`<li><p>Immatriculation CNSS n° : <strong>` + ph("salarie.cnss") + `</strong></p></li>` +
 		`<li><p>Matricule : ` + ph("salarie.matricule") + `</p></li>` +
+		`</ul>`
+}
+
+// stagiaireIdentity is the identity block for a talent/stagiaire: name and CIN
+// only (unlike employeeIdentity it never prints a CNSS number or a matricule,
+// which a stagiaire usually has none of).
+func stagiaireIdentity() string {
+	return `<ul>` +
+		`<li><p>Nom et prénom : <strong>` + ph("civilite") + ` ` + ph("salarie.nom") + ` ` + ph("salarie.prenom") + `</strong></p></li>` +
+		`<li><p>Carte d'identité nationale n° : <strong>` + ph("salarie.cin") + `</strong></p></li>` +
 		`</ul>`
 }
 
@@ -232,6 +251,25 @@ func DefaultTemplates() []Template {
 				justified + `<strong>Délai de forclusion : conformément aux articles 74 et 75 de la loi n° 65-99 relative au Code du travail, le présent reçu peut être dénoncé dans les soixante (60) jours suivant la date de sa signature, soit par lettre recommandée avec accusé de réception adressée à l'employeur, soit par assignation devant le tribunal. La dénonciation n'est valable qu'à condition de préciser les divers droits dont le salarié entend se prévaloir.</strong></p>` +
 				justified + `Le présent reçu est établi en deux exemplaires, dont l'un m'a été remis.</p>` +
 				closing("bloc_signature_salarie")},
+		{ID: KindAttestationFinStage, Title: "Attestation de fin de stage", Builtin: true, Format: FormatHTML,
+			Body: alignCenter + `ATTESTATION DE FIN DE STAGE</h1>` +
+				companyIntro("attestons") + stagiaireIdentity() +
+				justified + `a effectué un stage au sein de notre société en qualité de <strong>` + ph("stage.mission") +
+				`</strong>, du <strong>` + ph("stage.debut") + `</strong> au <strong>` + ph("stage.fin") +
+				`</strong> (durée : ` + ph("stage.duree") + `), dans le cadre de sa formation à <strong>` + ph("stage.etablissement") +
+				`</strong> (diplôme préparé : ` + ph("stage.diplome") + `), sous l'encadrement de <strong>` + ph("stage.tuteur") + `</strong>.</p>` +
+				closingPurpose + closing("bloc_signature")},
+		{ID: KindLettreRecommandation, Title: "Lettre de recommandation", Builtin: true, Format: FormatHTML,
+			Body: alignCenter + `LETTRE DE RECOMMANDATION</h1>` +
+				companyIntro("attestons") +
+				justified + ph("civilite") + ` <strong>` + ph("salarie.nom") + ` ` + ph("salarie.prenom") +
+				`</strong> a effectué un stage au sein de notre société en qualité de <strong>` + ph("stage.mission") +
+				`</strong>, du <strong>` + ph("stage.debut") + `</strong> au <strong>` + ph("stage.fin") +
+				`</strong> (durée : ` + ph("stage.duree") + `).</p>` +
+				justified + ph("stage.appreciation") + `</p>` +
+				justified + `Pour ces raisons, nous recommandons ` + ph("civilite") + ` ` + ph("salarie.nom") +
+				` et appuyons sa candidature pour toute opportunité en adéquation avec son profil et ses compétences.</p>` +
+				closing("bloc_signature")},
 	}
 }
 

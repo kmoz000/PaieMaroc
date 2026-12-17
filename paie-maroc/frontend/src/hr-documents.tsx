@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ComputeSTC,
+  GenerateHRDocument,
   GetLeaveBalance,
   ListDocumentPrinters,
   ListEmployees,
@@ -134,6 +135,17 @@ const today = () => new Date().toISOString().slice(0, 10);
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const friendly = friendlyError;
 
+/**
+ * The document HTML carries its page margins in `@page`, which only applies when
+ * printing. For the on-screen iframe we mirror those margins as body padding so
+ * the live draft matches the printed A4 instead of sitting flush to the edge.
+ */
+export function screenReadyHTML(html: string): string {
+  const margin = html.match(/@page\{[^}]*margin:\s*([^;}]+)/)?.[1]?.trim() || "20mm";
+  const style = `<style>@media screen{html,body{margin:0}body{box-sizing:border-box;padding:${margin}}}</style>`;
+  return html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : style + html;
+}
+
 type STCResult = {
   seniorityYears: number;
   seniorityMonths: number;
@@ -174,11 +186,27 @@ export default function HRDocumentsPage({
   const [preview, setPreview] = useState<STCResult | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [leaveAuto, setLeaveAuto] = useState<number | null>(null);
-  const [doc, setDoc] = useState<PDFFile | null>(null);
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState("");
   const [printing, setPrinting] = useState(false);
   const [roster, setRoster] = useState<Employee[] | null>(null);
+  // The committed, pixel-accurate PDF (pdf.js, true A4 scale) from « Générer ».
+  // docKey records the input it was rendered from, so we know when it's stale.
+  const [doc, setDoc] = useState<PDFFile | null>(null);
+  const [docKey, setDocKey] = useState("");
+  // Live A4 draft rendered as HTML straight from the form, with no backend side
+  // effect. The journaled PDF (RecordHRDocument) is produced only by Générer /
+  // Enregistrer / Imprimer — never while the user types.
+  const [docHtml, setDocHtml] = useState("");
+  const [docHtmlTitle, setDocHtmlTitle] = useState("");
+  const [docHtmlError, setDocHtmlError] = useState("");
+  const [previewStale, setPreviewStale] = useState(false);
+  const latestKey = useRef("");
+  const renderedKey = useRef("");
+  const erroredKey = useRef("");
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => void (mounted.current = false), []);
 
   // Full employee master list (the workspace list is scoped to the active period).
   useEffect(() => {
@@ -206,6 +234,12 @@ export default function HRDocumentsPage({
   const errors = validateHRForm(form);
   const kind = documentKinds.find((k) => k.value === form.kind)!;
   const isSTC = form.kind === "solde_tout_compte";
+  const formValid = Object.keys(errors).length === 0;
+  // The exact input the live preview should reflect ("" = nothing to render yet).
+  const docInputKey = useMemo(() => (formValid ? JSON.stringify(toHRDocumentInput(form)) : ""), [formValid, form]);
+  // The committed PDF matches what's on screen; the live HTML draft matches it.
+  const pdfFresh = Boolean(doc) && Boolean(docInputKey) && docKey === docInputKey;
+  const draftFresh = Boolean(docInputKey) && renderedKey.current === docInputKey;
 
   // A leaver opened from « Préparer la paie »: solde de tout compte for them.
   useEffect(() => {
@@ -261,6 +295,50 @@ export default function HRDocumentsPage({
     };
   }, [isSTC, employee, form.exitDate, form.stc, leaveAuto]);
 
+  // Render the live A4 preview for the newest input. One request at a time: a
+  // change while a render is running waits, then the latest input is rendered
+  // (older responses are dropped); a failed input is not retried on its own.
+  const pumpPreview = useCallback(() => {
+    const key = latestKey.current;
+    if (!isNative() || !key || inFlight.current || key === renderedKey.current || key === erroredKey.current) return;
+    inFlight.current = true;
+    Promise.resolve()
+      .then(() => GenerateHRDocument(JSON.parse(key) as never))
+      .then((out) => {
+        if (!mounted.current || key !== latestKey.current) return; // a newer edit won
+        const rendered = out as unknown as { title: string; html: string };
+        renderedKey.current = key;
+        setDocHtml(screenReadyHTML(rendered.html ?? ""));
+        setDocHtmlTitle(rendered.title ?? "");
+        setDocHtmlError("");
+      })
+      .catch((error) => {
+        if (!mounted.current || key !== latestKey.current) return;
+        erroredKey.current = key;
+        setDocHtmlError(friendly(error));
+      })
+      .finally(() => {
+        inFlight.current = false;
+        if (!mounted.current) return;
+        const next = latestKey.current;
+        if (next && next !== renderedKey.current && next !== erroredKey.current) pumpPreview();
+        else setPreviewStale(false);
+      });
+  }, []);
+
+  // Live document preview, debounced: every edit re-renders the A4, cancelling
+  // the pending render on the next change so we never hammer the backend.
+  useEffect(() => {
+    latestKey.current = docInputKey;
+    if (!isNative() || !docInputKey || docInputKey === renderedKey.current) {
+      setPreviewStale(false);
+      return;
+    }
+    setPreviewStale(true);
+    const timer = window.setTimeout(pumpPreview, 350);
+    return () => window.clearTimeout(timer);
+  }, [docInputKey, pumpPreview]);
+
   async function generate() {
     if (Object.keys(errors).length) {
       notify(Object.values(errors)[0] ?? t("hr.formulaireIncomplet"));
@@ -274,6 +352,7 @@ export default function HRDocumentsPage({
     try {
       const result = (await RenderHRDocumentPDF(toHRDocumentInput(form) as never)) as PDFFile;
       setDoc(result);
+      setDocKey(docInputKey);
       notify(t("hr.genere", { title: result.title }));
     } catch (error) {
       notify(friendly(error));
@@ -299,7 +378,11 @@ export default function HRDocumentsPage({
     setWorking("Envoi à l’imprimante…");
     try {
       const input = toHRDocumentInput(form);
-      const options = await printOptionsFor(printer, copies, async () => doc ?? ((await RenderHRDocumentPDF(input as never)) as PDFFile));
+      // Reuse the committed PDF when it still matches the form, so a Windows
+      // print doesn't write an extra "generate" row to the document journal.
+      const options = await printOptionsFor(printer, copies, async () =>
+        pdfFresh && doc ? doc : ((await RenderHRDocumentPDF(input as never)) as PDFFile),
+      );
       await PrintHRDocument(input as never, options as never);
       notify(t("doc.sentToPrinter", { printer, count: copies }));
     } catch (error) {
@@ -322,59 +405,64 @@ export default function HRDocumentsPage({
       </div>
 
       <div className="hrdocs-layout">
-        <section className="panel hrdocs-form">
-          <h2>{t("hr.document")}</h2>
-          <div className="hrdocs-kinds" role="radiogroup" aria-label={t("hr.typeDeDocument")}>
-            {documentKinds.map((k) => (
-              <button
-                key={k.value}
-                type="button"
-                role="radio"
-                aria-checked={form.kind === k.value}
-                className={form.kind === k.value ? "selected" : ""}
-                onClick={() => {
-                  update("kind", k.value);
-                  setDoc(null);
-                }}
-              >
-                {k.label}
-              </button>
-            ))}
+        <section className="panel hrdocs-form" aria-label={t("hr.document")}>
+          <div className="hrdocs-group">
+            <h2 className="hrdocs-group-title">{t("hr.typeDeDocument")}</h2>
+            <div className="hrdocs-kinds" role="radiogroup" aria-label={t("hr.typeDeDocument")}>
+              {documentKinds.map((k) => (
+                <button
+                  key={k.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.kind === k.value}
+                  className={form.kind === k.value ? "hrdocs-kind selected" : "hrdocs-kind"}
+                  onClick={() => update("kind", k.value)}
+                >
+                  {k.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <Input label={t("hr.rechercherUnCollaborateur")} hint={t("hr.nomMatriculeCinCnss")} value={query} set={setQuery} />
-          <Select label={`Collaborateur (${matches.length})`} value={form.employeeId} set={(v) => { update("employeeId", v); setDoc(null); }}>
-            <option value="">{t("hr.choisir")}</option>
-            {matches.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.lastName} {e.firstName} · {e.id}
-              </option>
-            ))}
-          </Select>
-          {errors.employeeId && form.employeeId === "" && <small className="field-hint">{errors.employeeId}</small>}
-          {employee && (
-            <p className="hrdocs-employee">
-              Embauche : <b>{employee.hireDate || t("hr.nonRenseignee")}</b> {t("hr.brut")} <b>{formatMAD(employee.grossCentimes)}</b>
-              {employee.contractType ? ` · ${employee.contractType}` : ""}
-            </p>
-          )}
-
-          <div className="hrdocs-row">
-            {/* The app's JJ/MM/AAAA picker, as on every other page (not the OS date control). */}
-            <div>
-              <DateField label={t("hr.dateDemission")} value={form.issueDate} set={(v) => update("issueDate", v)} />
-              {errors.issueDate && <small className="field-error">{errors.issueDate}</small>}
-            </div>
-            {kind.needsExit && (
-              <div>
-                <DateField label={t("hr.dateDeSortie")} value={form.exitDate} set={(v) => update("exitDate", v)} required={false} />
-                {form.exitDate && errors.exitDate && <small className="field-error">{errors.exitDate}</small>}
-              </div>
+          <div className="hrdocs-group">
+            <h2 className="hrdocs-group-title">Collaborateur</h2>
+            <Input label={t("hr.rechercherUnCollaborateur")} hint={t("hr.nomMatriculeCinCnss")} value={query} set={setQuery} />
+            <Select label={`Collaborateur (${matches.length})`} value={form.employeeId} set={(v) => update("employeeId", v)}>
+              <option value="">{t("hr.choisir")}</option>
+              {matches.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.lastName} {e.firstName} · {e.id}
+                </option>
+              ))}
+            </Select>
+            {errors.employeeId && form.employeeId === "" && <small className="field-hint">{errors.employeeId}</small>}
+            {employee && (
+              <p className="hrdocs-employee">
+                Embauche : <b>{employee.hireDate || t("hr.nonRenseignee")}</b> {t("hr.brut")} <b>{formatMAD(employee.grossCentimes)}</b>
+                {employee.contractType ? ` · ${employee.contractType}` : ""}
+              </p>
             )}
           </div>
-          <div className="hrdocs-row">
-            <Combobox kind="signatoryName" label={t("hr.signataire")} value={form.signatoryName} set={(v) => update("signatoryName", v)} placeholder={t("hr.nomEtPrenom")} />
-            <Combobox kind="signatoryTitle" label={t("hr.qualite")} value={form.signatoryTitle} set={(v) => update("signatoryTitle", v)} />
+
+          <div className="hrdocs-group">
+            <h2 className="hrdocs-group-title">Dates et signature</h2>
+            <div className="hrdocs-row">
+              {/* The app's JJ/MM/AAAA picker, as on every other page (not the OS date control). */}
+              <div>
+                <DateField label={t("hr.dateDemission")} value={form.issueDate} set={(v) => update("issueDate", v)} />
+                {errors.issueDate && <small className="field-error">{errors.issueDate}</small>}
+              </div>
+              {kind.needsExit && (
+                <div>
+                  <DateField label={t("hr.dateDeSortie")} value={form.exitDate} set={(v) => update("exitDate", v)} required={false} />
+                  {form.exitDate && errors.exitDate && <small className="field-error">{errors.exitDate}</small>}
+                </div>
+              )}
+            </div>
+            <div className="hrdocs-row">
+              <Combobox kind="signatoryName" label={t("hr.signataire")} value={form.signatoryName} set={(v) => update("signatoryName", v)} placeholder={t("hr.nomEtPrenom")} />
+              <Combobox kind="signatoryTitle" label={t("hr.qualite")} value={form.signatoryTitle} set={(v) => update("signatoryTitle", v)} />
+            </div>
           </div>
 
           {isSTC && (
@@ -419,41 +507,57 @@ export default function HRDocumentsPage({
           )}
 
           <div className="hrdocs-actions">
-            <button type="button" className="button primary" onClick={generate} disabled={busy || Object.keys(errors).length > 0}>
+            <button type="button" className="button primary" onClick={generate} disabled={busy || !formValid}>
               {busy ? t("hr.generation") : t("hr.generer")}
             </button>
           </div>
         </section>
 
         <section className="panel hrdocs-preview" aria-label={t("hr.apercuDuDocument")}>
-          {doc ? (
-            <>
-              <header>
-                <h2>
-                  {doc.title}
-                  <small>
-                    {" "}· {doc.pages} page{doc.pages > 1 ? "s" : ""} · A4
-                  </small>
-                </h2>
-                <div className="docout-actions">
-                  <button type="button" className="button secondary" onClick={savePDF} disabled={Boolean(working)}>
-                    {t("hr.enregistrerEnPdf")}
-                  </button>
-                  <button type="button" className="button primary" onClick={() => setPrinting(true)} disabled={Boolean(working)}>
-                    Imprimer…
-                  </button>
-                </div>
-              </header>
-              {working && <p className="docout-muted" role="status">{working}</p>}
-              <PDFPages file={doc} label={doc.title} />
-            </>
+          <header className="hrdocs-preview-head">
+            <div className="hrdocs-preview-id">
+              <h2>{pdfFresh && doc ? doc.title : draftFresh || previewStale ? docHtmlTitle || kind.label : kind.label}</h2>
+              <p className="hrdocs-preview-status" role="status" aria-live="polite">
+                {!isNative()
+                  ? "Aperçu disponible dans l’application."
+                  : pdfFresh && doc
+                    ? `Document généré · ${doc.pages} page${doc.pages > 1 ? "s" : ""} · A4`
+                    : previewStale
+                      ? "Brouillon · mise à jour…"
+                      : draftFresh
+                        ? "Brouillon · A4"
+                        : "A4"}
+              </p>
+            </div>
+            {pdfFresh && (
+              <div className="docout-actions">
+                <button type="button" className="button secondary" onClick={savePDF} disabled={Boolean(working)}>
+                  {t("hr.enregistrerEnPdf")}
+                </button>
+                <button type="button" className="button primary" onClick={() => setPrinting(true)} disabled={Boolean(working)}>
+                  Imprimer…
+                </button>
+              </div>
+            )}
+          </header>
+          {working && <p className="docout-muted" role="status">{working}</p>}
+          {docHtmlError && !pdfFresh && <p className="field-error" role="alert">{docHtmlError}</p>}
+          {pdfFresh && doc ? (
+            <PDFPages file={doc} label={doc.title} />
+          ) : isNative() && docHtml && (draftFresh || previewStale) ? (
+            <iframe
+              className={previewStale ? "hrdocs-paper is-updating" : "hrdocs-paper"}
+              title={docHtmlTitle || kind.label}
+              srcDoc={docHtml}
+              sandbox=""
+            />
           ) : (
             <p className="hrdocs-placeholder">{t("hr.renseignezLeFormulairePuisCliquez")}</p>
           )}
         </section>
       </div>
       {printing && (
-        <PrintDialog title={`Imprimer · ${doc?.title ?? "document"}`} load={loadPrinters} close={() => setPrinting(false)} confirm={printDocument} />
+        <PrintDialog title={`Imprimer · ${docHtmlTitle || kind.label}`} load={loadPrinters} close={() => setPrinting(false)} confirm={printDocument} />
       )}
     </div>
   );

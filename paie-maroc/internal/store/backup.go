@@ -51,6 +51,10 @@ var appTables = []string{
 	// of produced HR documents. No foreign keys; older backups have neither.
 	"employee_changes",
 	"hr_document_log",
+	// Talents & stagiaires and their onboarding (talents.go, talent_onboarding.go).
+	// Parent before child. No foreign keys; older backups have neither.
+	"talents",
+	"talent_onboarding",
 	"app_settings",
 	// Cross-site user administration (user_admin.go): the directory the
 	// group's instances publish and the audit of user commands (which also
@@ -72,7 +76,7 @@ var appTables = []string{
 // sites (seeded), holidays and the work policy (filled with defaults) are not.
 var dataTables = []string{
 	"users", "employees", "payroll_periods", "payroll_entries", "attendance_devices",
-	"attendance_punches", "employee_leaves", "navette_entries", "app_settings",
+	"attendance_punches", "employee_leaves", "navette_entries", "talents", "app_settings",
 }
 
 type backupHeader struct {

@@ -100,12 +100,15 @@ var mcpMethodScopes = map[string]string{
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
 	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead,
 	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead,
+	"RenderTalentDocumentPDF": mcpRead, "PreviewTalentDocumentPDF": mcpRead, "ListTalents": mcpRead, "GetTalent": mcpRead,
+	"TalentReport": mcpRead, "GetTalentOnboarding": mcpRead, "ListChangeLog": mcpRead,
 	"SearchEmployees": mcpRead, "SuggestValues": mcpRead, "SummarizeAttendancePeriod": mcpRead,
 	"TestAttendanceDevice": mcpRead, "TestPointerWireGuard": mcpRead, "ValidatePayroll": mcpRead,
 
 	// Write (create / update / compute; no month closing, export or delete).
 	"AddEmployeesToPeriod": mcpWrite, "ApplyNavetteToPeriod": mcpWrite, "CreateEmployee": mcpWrite, "CreatePeriod": mcpWrite,
 	"FillNavetteDefaults": mcpWrite, "GenerateHRDocument": mcpWrite, "ImportNavetteCSV": mcpWrite,
+	"SaveTalent": mcpWrite, "DeleteTalent": mcpWrite, "SaveTalentOnboarding": mcpWrite, "DeleteTalentOnboarding": mcpWrite, "UpgradeTalentToEmployee": mcpWrite,
 	"LinkAttendanceEmployee": mcpWrite, "RemoveEmployeeFromPeriod": mcpWrite, "SaveAttendancePunch": mcpWrite,
 	"SaveEmployee": mcpWrite, "SaveEmployeeLeave": mcpWrite, "SaveNavetteBulk": mcpWrite, "SaveNavetteEntry": mcpWrite,
 	"SavePeriodEmployee": mcpWrite, "SaveSetupChecklist": mcpWrite, "SyncAttendanceDevice": mcpWrite, "TakeSnapshotNow": mcpWrite,
@@ -119,6 +122,7 @@ var mcpMethodScopes = map[string]string{
 	"GenerateSiteSyncToken": mcpManage, "ImportEmployeesCSV": mcpManage, "ImportEmployeesCSVToPeriod": mcpManage,
 	"ImportRemoteSyncSnapshot": mcpManage, "LoadDemoData": mcpManage, "OpenNavetteCSVFile": mcpManage,
 	"PrintHRDocument": mcpManage, "PrintLivre": mcpManage, "PrintPayslips": mcpManage, "PrintSignedDocument": mcpManage,
+	"PrintTalentDocument": mcpManage, "SaveTalentDocumentPDF": mcpManage,
 	"RelayBackupDelete": mcpManage, "RelayBackupRestore": mcpManage, "RelayBackupUpload": mcpManage,
 	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayReset": mcpManage,
 	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
@@ -145,6 +149,7 @@ var mcpFileMethods = map[string]bool{
 	"SaveExport": true, "SaveAllEmployeesExport": true, "GenerateCNSSBDS": true, "SaveAttendanceExport": true,
 	"SaveSignedDocument": true, "SaveHRDocumentPDF": true, "SaveLivrePDF": true, "SavePayslipsPDF": true,
 	"SaveTemplatePreviewPDF": true, "SaveMultiPeriodExport": true, "SaveAnalyticsExport": true,
+	"SaveTalentDocumentPDF": true,
 }
 
 // mcpFilePlan: the paths an MCP call gives in place of the file dialogs.

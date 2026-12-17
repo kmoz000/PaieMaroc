@@ -399,17 +399,17 @@ export namespace auth {
 }
 
 export namespace exporter {
-
+	
 	export class BundleEntry {
 	    period: string;
 	    name: string;
 	    recordCount: number;
 	    totalCentimes: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new BundleEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.period = source["period"];
@@ -941,38 +941,36 @@ export namespace hrdocs {
 }
 
 export namespace main {
-
-	export class EmployeeSaveResult {
-	    employee: payroll.Employee;
-	    warnings: payroll.ValidationIssue[];
-
+	
+	export class AnalyticsExportInput {
+	    periods: string[];
+	    siteId: string;
+	
 	    static createFrom(source: any = {}) {
-	        return new EmployeeSaveResult(source);
+	        return new AnalyticsExportInput(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.employee = this.convertValues(source["employee"], payroll.Employee);
-	        this.warnings = this.convertValues(source["warnings"], payroll.ValidationIssue);
+	        this.periods = source["periods"];
+	        this.siteId = source["siteId"];
 	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
+	}
+	export class AnalyticsExportResult {
+	    path: string;
+	    rowCount: number;
+	    periodCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AnalyticsExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.rowCount = source["rowCount"];
+	        this.periodCount = source["periodCount"];
+	    }
 	}
 	export class AttendanceExportInput {
 	    filter: attendance.PunchFilter;
@@ -1110,6 +1108,52 @@ export namespace main {
 	        this.cappedCentimes = source["cappedCentimes"];
 	    }
 	}
+	export class ChangeLogFilter {
+	    kind: string;
+	    site: string;
+	    author: string;
+	    limit: number;
+	    cursor: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChangeLogFilter(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.site = source["site"];
+	        this.author = source["author"];
+	        this.limit = source["limit"];
+	        this.cursor = source["cursor"];
+	    }
+	}
+	export class ChangeLogRow {
+	    seq: number;
+	    source: string;
+	    kind: string;
+	    site: string;
+	    author: string;
+	    authorLabel: string;
+	    at: string;
+	    summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChangeLogRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seq = source["seq"];
+	        this.source = source["source"];
+	        this.kind = source["kind"];
+	        this.site = source["site"];
+	        this.author = source["author"];
+	        this.authorLabel = source["authorLabel"];
+	        this.at = source["at"];
+	        this.summary = source["summary"];
+	    }
+	}
 	export class CreatedMCPKey {
 	    key: store.MCPKey;
 	    secret: string;
@@ -1222,6 +1266,38 @@ export namespace main {
 	        this.templates = this.convertValues(source["templates"], hrdocs.Template);
 	        this.placeholders = this.convertValues(source["placeholders"], hrdocs.Placeholder);
 	        this.fonts = source["fonts"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class EmployeeSaveResult {
+	    employee: payroll.Employee;
+	    warnings: payroll.ValidationIssue[];
+	
+	    static createFrom(source: any = {}) {
+	        return new EmployeeSaveResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employee = this.convertValues(source["employee"], payroll.Employee);
+	        this.warnings = this.convertValues(source["warnings"], payroll.ValidationIssue);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1665,114 +1741,6 @@ export namespace main {
 	    }
 	}
 	
-	export class AnalyticsExportInput {
-	    periods: string[];
-	    siteId: string;
-
-	    static createFrom(source: any = {}) {
-	        return new AnalyticsExportInput(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.periods = source["periods"];
-	        this.siteId = source["siteId"];
-	    }
-	}
-	export class AnalyticsExportResult {
-	    path: string;
-	    rowCount: number;
-	    periodCount: number;
-
-	    static createFrom(source: any = {}) {
-	        return new AnalyticsExportResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.path = source["path"];
-	        this.rowCount = source["rowCount"];
-	        this.periodCount = source["periodCount"];
-	    }
-	}
-	export class MultiPeriodExportInput {
-	    format: string;
-	    company: exporter.Company;
-	    periods: string[];
-	    batchNumber: number;
-	    siteId: string;
-
-	    static createFrom(source: any = {}) {
-	        return new MultiPeriodExportInput(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.format = source["format"];
-	        this.company = this.convertValues(source["company"], exporter.Company);
-	        this.periods = source["periods"];
-	        this.batchNumber = source["batchNumber"];
-	        this.siteId = source["siteId"];
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class MultiPeriodExportResult {
-	    path: string;
-	    recordCount: number;
-	    totalCentimes: number;
-	    fileCount: number;
-	    contract: string;
-	    entries: exporter.BundleEntry[];
-
-	    static createFrom(source: any = {}) {
-	        return new MultiPeriodExportResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.path = source["path"];
-	        this.recordCount = source["recordCount"];
-	        this.totalCentimes = source["totalCentimes"];
-	        this.fileCount = source["fileCount"];
-	        this.contract = source["contract"];
-	        this.entries = this.convertValues(source["entries"], exporter.BundleEntry);
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class LargeExportInput {
 	    format: string;
 	    company: exporter.Company;
@@ -1891,6 +1859,84 @@ export namespace main {
 	        this.sharedLocked = source["sharedLocked"];
 	        this.proposedCode = source["proposedCode"];
 	        this.codeConflict = source["codeConflict"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MultiPeriodExportInput {
+	    format: string;
+	    company: exporter.Company;
+	    periods: string[];
+	    batchNumber: number;
+	    siteId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MultiPeriodExportInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.format = source["format"];
+	        this.company = this.convertValues(source["company"], exporter.Company);
+	        this.periods = source["periods"];
+	        this.batchNumber = source["batchNumber"];
+	        this.siteId = source["siteId"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MultiPeriodExportResult {
+	    path: string;
+	    recordCount: number;
+	    totalCentimes: number;
+	    fileCount: number;
+	    contract: string;
+	    entries: exporter.BundleEntry[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MultiPeriodExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.recordCount = source["recordCount"];
+	        this.totalCentimes = source["totalCentimes"];
+	        this.fileCount = source["fileCount"];
+	        this.contract = source["contract"];
+	        this.entries = this.convertValues(source["entries"], exporter.BundleEntry);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2053,6 +2099,96 @@ export namespace main {
 	}
 	
 	
+	export class QuinzaineLine {
+	    employeeId: string;
+	    name: string;
+	    siteId: string;
+	    paymentMethod: string;
+	    firstActive: boolean;
+	    firstIsAcompte: boolean;
+	    firstNet: number;
+	    secondActive: boolean;
+	    secondNet: number;
+	    monthlyNet: number;
+	    employeeCnss: number;
+	    employeeAmo: number;
+	    incomeTax: number;
+	    gross: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new QuinzaineLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.name = source["name"];
+	        this.siteId = source["siteId"];
+	        this.paymentMethod = source["paymentMethod"];
+	        this.firstActive = source["firstActive"];
+	        this.firstIsAcompte = source["firstIsAcompte"];
+	        this.firstNet = source["firstNet"];
+	        this.secondActive = source["secondActive"];
+	        this.secondNet = source["secondNet"];
+	        this.monthlyNet = source["monthlyNet"];
+	        this.employeeCnss = source["employeeCnss"];
+	        this.employeeAmo = source["employeeAmo"];
+	        this.incomeTax = source["incomeTax"];
+	        this.gross = source["gross"];
+	    }
+	}
+	export class PeriodQuinzaine {
+	    period: string;
+	    siteId: string;
+	    scheme: string;
+	    employeeCount: number;
+	    firstNetTotal: number;
+	    secondNetTotal: number;
+	    monthlyNetTotal: number;
+	    grossTotal: number;
+	    incomeTaxTotal: number;
+	    rulesVersion: string;
+	    lines: QuinzaineLine[];
+	    issues: PeriodPayrollIssue[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PeriodQuinzaine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.period = source["period"];
+	        this.siteId = source["siteId"];
+	        this.scheme = source["scheme"];
+	        this.employeeCount = source["employeeCount"];
+	        this.firstNetTotal = source["firstNetTotal"];
+	        this.secondNetTotal = source["secondNetTotal"];
+	        this.monthlyNetTotal = source["monthlyNetTotal"];
+	        this.grossTotal = source["grossTotal"];
+	        this.incomeTaxTotal = source["incomeTaxTotal"];
+	        this.rulesVersion = source["rulesVersion"];
+	        this.lines = this.convertValues(source["lines"], QuinzaineLine);
+	        this.issues = this.convertValues(source["issues"], PeriodPayrollIssue);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PrintOptions {
 	    printer: string;
 	    copies: number;
@@ -2103,6 +2239,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class RelayBackupItem {
 	    name: string;
 	    size: number;
@@ -2738,6 +2875,94 @@ export namespace main {
 	        this.attempt = source["attempt"];
 	    }
 	}
+	export class TalentDocumentInput {
+	    kind: string;
+	    talentId: string;
+	    issueDate: string;
+	    signatoryName: string;
+	    signatoryTitle: string;
+	    appreciation: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TalentDocumentInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.talentId = source["talentId"];
+	        this.issueDate = source["issueDate"];
+	        this.signatoryName = source["signatoryName"];
+	        this.signatoryTitle = source["signatoryTitle"];
+	        this.appreciation = source["appreciation"];
+	    }
+	}
+	export class TalentSaveResult {
+	    talent: talents.Talent;
+	    warnings: payroll.ValidationIssue[];
+	
+	    static createFrom(source: any = {}) {
+	        return new TalentSaveResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.talent = this.convertValues(source["talent"], talents.Talent);
+	        this.warnings = this.convertValues(source["warnings"], payroll.ValidationIssue);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TalentUpgradeResult {
+	    employee: payroll.Employee;
+	    warnings: payroll.ValidationIssue[];
+	    talent: talents.Talent;
+	
+	    static createFrom(source: any = {}) {
+	        return new TalentUpgradeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employee = this.convertValues(source["employee"], payroll.Employee);
+	        this.warnings = this.convertValues(source["warnings"], payroll.ValidationIssue);
+	        this.talent = this.convertValues(source["talent"], talents.Talent);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class TelemetryChoice {
 	    crashReports: boolean;
 	    usageStats: boolean;
@@ -3109,11 +3334,11 @@ export namespace payroll {
 	    field: string;
 	    message: string;
 	    severity: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ValidationIssue(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.employeeId = source["employeeId"];
@@ -3598,6 +3823,7 @@ export namespace store {
 	    bankName: string;
 	    participant: string;
 	    sage: exporter.SageConfig;
+	    payFrequency?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new CompanySettings(source);
@@ -3617,6 +3843,7 @@ export namespace store {
 	        this.bankName = source["bankName"];
 	        this.participant = source["participant"];
 	        this.sage = this.convertValues(source["sage"], exporter.SageConfig);
+	        this.payFrequency = source["payFrequency"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3954,11 +4181,11 @@ export namespace store {
 	    errors: string[];
 	    warnings: string[];
 	    durationMs: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ImportStats(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.imported = source["imported"];
@@ -4629,6 +4856,40 @@ export namespace store {
 		    return a;
 		}
 	}
+	export class TalentPage {
+	    items: talents.Talent[];
+	    nextCursor: string;
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TalentPage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], talents.Talent);
+	        this.nextCursor = source["nextCursor"];
+	        this.total = source["total"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class TemplateVersion {
 	    savedAt: string;
 	    author: string;
@@ -4699,6 +4960,273 @@ export namespace store {
 	        this.detail = source["detail"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+
+}
+
+export namespace talents {
+	
+	export class OnboardingStep {
+	    key: string;
+	    label: string;
+	    done: boolean;
+	    doneAt?: string;
+	    doneBy?: string;
+	    notes?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new OnboardingStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.label = source["label"];
+	        this.done = source["done"];
+	        this.doneAt = source["doneAt"];
+	        this.doneBy = source["doneBy"];
+	        this.notes = source["notes"];
+	    }
+	}
+	export class Onboarding {
+	    talentId: string;
+	    steps: OnboardingStep[];
+	    notes?: string;
+	    updatedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Onboarding(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.talentId = source["talentId"];
+	        this.steps = this.convertValues(source["steps"], OnboardingStep);
+	        this.notes = source["notes"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class StageEndingSoon {
+	    talentId: string;
+	    firstName: string;
+	    lastName: string;
+	    siteId?: string;
+	    endDate: string;
+	    daysLeft: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StageEndingSoon(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.talentId = source["talentId"];
+	        this.firstName = source["firstName"];
+	        this.lastName = source["lastName"];
+	        this.siteId = source["siteId"];
+	        this.endDate = source["endDate"];
+	        this.daysLeft = source["daysLeft"];
+	    }
+	}
+	export class Report {
+	    generatedAt: string;
+	    withinDays: number;
+	    total: number;
+	    byKind: Record<string, number>;
+	    byStatus: Record<string, number>;
+	    bySite: Record<string, number>;
+	    activeStagiaires: number;
+	    converted: number;
+	    stagesEndingSoon: StageEndingSoon[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Report(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.generatedAt = source["generatedAt"];
+	        this.withinDays = source["withinDays"];
+	        this.total = source["total"];
+	        this.byKind = source["byKind"];
+	        this.byStatus = source["byStatus"];
+	        this.bySite = source["bySite"];
+	        this.activeStagiaires = source["activeStagiaires"];
+	        this.converted = source["converted"];
+	        this.stagesEndingSoon = this.convertValues(source["stagesEndingSoon"], StageEndingSoon);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class StageConvention {
+	    regime: string;
+	    startDate?: string;
+	    endDate?: string;
+	    etablissement?: string;
+	    diploma?: string;
+	    anapecNumber?: string;
+	    tuteurName?: string;
+	    tuteurEmail?: string;
+	    indemniteMonthlyCentimes?: number;
+	    conventionRef?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StageConvention(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.regime = source["regime"];
+	        this.startDate = source["startDate"];
+	        this.endDate = source["endDate"];
+	        this.etablissement = source["etablissement"];
+	        this.diploma = source["diploma"];
+	        this.anapecNumber = source["anapecNumber"];
+	        this.tuteurName = source["tuteurName"];
+	        this.tuteurEmail = source["tuteurEmail"];
+	        this.indemniteMonthlyCentimes = source["indemniteMonthlyCentimes"];
+	        this.conventionRef = source["conventionRef"];
+	    }
+	}
+	
+	export class Talent {
+	    id: string;
+	    kind: string;
+	    status: string;
+	    firstName: string;
+	    lastName: string;
+	    cin?: string;
+	    cnss?: string;
+	    nationality?: string;
+	    idDocType?: string;
+	    idDocNumber?: string;
+	    idDocExpiry?: string;
+	    birthDate?: string;
+	    gender?: string;
+	    email?: string;
+	    phone?: string;
+	    address?: string;
+	    city?: string;
+	    siteId?: string;
+	    jobTitle?: string;
+	    department?: string;
+	    stage?: StageConvention;
+	    skills?: string[];
+	    source?: string;
+	    notes?: string;
+	    convertedEmployeeId?: string;
+	    personUid?: string;
+	    updatedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Talent(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.status = source["status"];
+	        this.firstName = source["firstName"];
+	        this.lastName = source["lastName"];
+	        this.cin = source["cin"];
+	        this.cnss = source["cnss"];
+	        this.nationality = source["nationality"];
+	        this.idDocType = source["idDocType"];
+	        this.idDocNumber = source["idDocNumber"];
+	        this.idDocExpiry = source["idDocExpiry"];
+	        this.birthDate = source["birthDate"];
+	        this.gender = source["gender"];
+	        this.email = source["email"];
+	        this.phone = source["phone"];
+	        this.address = source["address"];
+	        this.city = source["city"];
+	        this.siteId = source["siteId"];
+	        this.jobTitle = source["jobTitle"];
+	        this.department = source["department"];
+	        this.stage = this.convertValues(source["stage"], StageConvention);
+	        this.skills = source["skills"];
+	        this.source = source["source"];
+	        this.notes = source["notes"];
+	        this.convertedEmployeeId = source["convertedEmployeeId"];
+	        this.personUid = source["personUid"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class UpgradeInput {
+	    Matricule: string;
+	    HireDate: string;
+	    ContractType: string;
+	    GrossCentimes: number;
+	    BaseSalaryCentimes: number;
+	    Period: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpgradeInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Matricule = source["Matricule"];
+	        this.HireDate = source["HireDate"];
+	        this.ContractType = source["ContractType"];
+	        this.GrossCentimes = source["GrossCentimes"];
+	        this.BaseSalaryCentimes = source["BaseSalaryCentimes"];
+	        this.Period = source["Period"];
 	    }
 	}
 

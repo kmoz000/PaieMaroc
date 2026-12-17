@@ -945,7 +945,7 @@ export const fr = {
   "hr.joursDePreavisPayes": "Jours de préavis payés",
   "hr.apercuDuDocument": "Aperçu du document",
   "hr.enregistrerEnPdf": "Enregistrer en PDF",
-  "hr.renseignezLeFormulairePuisCliquez": "Renseignez le formulaire puis cliquez sur « Générer » pour afficher l’aperçu A4.",
+  "hr.renseignezLeFormulairePuisCliquez": "Choisissez un collaborateur — l’aperçu se compose ici pendant que vous saisissez.",
 
   // --- privacy-settings.tsx ---
   "priv.seulUnAdministrateurPeutModifier": "Seul un administrateur peut modifier ce choix.",
@@ -1912,6 +1912,7 @@ export const fr = {
   "cs.sectionByCostCenter": "Section analytique par centre de coût",
   "cs.sectionByCostCenterHint": "Le centre de coût du salarié (sinon son site) sert de section analytique.",
   "settings.tab.mcp": "MCP & IA",
+  "settings.tab.modifications": "Modifications",
   "mcp.adminOnly": "Réservé aux administrateurs.",
   "mcp.serverTitle": "Serveur MCP local",
   "mcp.serverIntro": "Permet à un assistant IA (Claude, Codex, Gemini, Antigravity) d’utiliser l’application sur ce poste, avec une clé. Le serveur écoute uniquement sur ce PC (127.0.0.1) ; chaque appel vérifie la clé, ses permissions et ses sites, et il est journalisé.",

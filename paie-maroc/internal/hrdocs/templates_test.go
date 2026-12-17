@@ -52,14 +52,14 @@ func TestMergeTemplatesOverridesBuiltinsAndAppendsCustom(t *testing.T) {
 		{ID: hrdocs.KindAttestationTravail, Title: "Attestation de travail (modèle maison)", Body: "Texte {{salarie.nom}}"},
 		{ID: "avertissement", Title: "Avertissement", Body: "Avertissement à {{salarie.nom}}"},
 	})
-	if len(merged) != 5 {
+	if len(merged) != 7 {
 		t.Fatalf("merged = %d", len(merged))
 	}
 	if !merged[0].Modified || merged[0].Title != "Attestation de travail (modèle maison)" || !merged[0].Builtin {
 		t.Fatalf("override = %+v", merged[0])
 	}
-	if merged[4].ID != "avertissement" || merged[4].Builtin {
-		t.Fatalf("custom = %+v", merged[4])
+	if merged[6].ID != "avertissement" || merged[6].Builtin {
+		t.Fatalf("custom = %+v", merged[6])
 	}
 }
 

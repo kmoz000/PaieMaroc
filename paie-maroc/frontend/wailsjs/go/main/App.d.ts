@@ -11,6 +11,7 @@ import {exporter} from '../models';
 import {pointerservice} from '../models';
 import {pgserver} from '../models';
 import {osperm} from '../models';
+import {talents} from '../models';
 import {telemetry} from '../models';
 import {signing} from '../models';
 import {printing} from '../models';
@@ -28,6 +29,8 @@ export function BackupDatabase():Promise<string>;
 export function CalculatePayroll(arg1:Array<payroll.Employee>):Promise<payroll.BatchResult>;
 
 export function CalculatePeriod(arg1:string,arg2:string):Promise<main.PeriodPayroll>;
+
+export function CalculateQuinzainePeriod(arg1:string,arg2:string):Promise<main.PeriodQuinzaine>;
 
 export function ChangeOwnPassword(arg1:string,arg2:string):Promise<main.AuthState>;
 
@@ -70,6 +73,10 @@ export function DeletePeriod(arg1:string):Promise<void>;
 export function DeleteSignatureTemplate(arg1:string):Promise<void>;
 
 export function DeleteSite(arg1:string):Promise<void>;
+
+export function DeleteTalent(arg1:string):Promise<void>;
+
+export function DeleteTalentOnboarding(arg1:string):Promise<void>;
 
 export function DismissDatabaseNotice():Promise<void>;
 
@@ -145,6 +152,10 @@ export function GetStartupStatus():Promise<main.StartupStatus>;
 
 export function GetSystemPermissions():Promise<Array<osperm.Check>>;
 
+export function GetTalent(arg1:string):Promise<talents.Talent>;
+
+export function GetTalentOnboarding(arg1:string):Promise<talents.Onboarding>;
+
 export function GetTelemetrySettings():Promise<main.TelemetrySettings>;
 
 export function GetUpdateJournal():Promise<Array<updater.JournalEntry>>;
@@ -170,6 +181,8 @@ export function ListAttendanceHolidays(arg1:string):Promise<Array<attendance.Hol
 export function ListAttendancePunchChanges(arg1:number):Promise<Array<attendance.PunchChange>>;
 
 export function ListAttendancePunches(arg1:attendance.PunchFilter):Promise<attendance.PunchPage>;
+
+export function ListChangeLog(arg1:main.ChangeLogFilter):Promise<Array<main.ChangeLogRow>>;
 
 export function ListCrashReports():Promise<Array<telemetry.LocalCrash>>;
 
@@ -197,6 +210,8 @@ export function ListSignatureTemplates():Promise<Array<signing.Template>>;
 
 export function ListSites():Promise<Array<store.Site>>;
 
+export function ListTalents(arg1:string,arg2:string,arg3:string,arg4:string,arg5:number):Promise<store.TalentPage>;
+
 export function ListUsers():Promise<Array<auth.User>>;
 
 export function LoadDemoData(arg1:number):Promise<store.DemoSeedResult>;
@@ -223,6 +238,8 @@ export function PreviewHRDocumentPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Templ
 
 export function PreviewLetterheadPDF(arg1:hrdocs.Letterhead):Promise<main.PDFFile>;
 
+export function PreviewTalentDocumentPDF(arg1:main.TalentDocumentInput,arg2:hrdocs.Template):Promise<main.PDFFile>;
+
 export function PrintHRDocument(arg1:main.HRDocumentInput,arg2:main.PrintOptions):Promise<void>;
 
 export function PrintLivre(arg1:string,arg2:main.PrintOptions):Promise<void>;
@@ -230,6 +247,8 @@ export function PrintLivre(arg1:string,arg2:main.PrintOptions):Promise<void>;
 export function PrintPayslips(arg1:main.PayslipExportRequest,arg2:main.PrintOptions):Promise<void>;
 
 export function PrintSignedDocument(arg1:printing.Request):Promise<void>;
+
+export function PrintTalentDocument(arg1:main.TalentDocumentInput,arg2:main.PrintOptions):Promise<void>;
 
 export function RelayBackupDelete(arg1:string):Promise<void>;
 
@@ -289,6 +308,8 @@ export function RenderLivrePDF(arg1:string):Promise<main.PDFFile>;
 
 export function RenderPayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.PDFFile>;
 
+export function RenderTalentDocumentPDF(arg1:main.TalentDocumentInput):Promise<main.PDFFile>;
+
 export function ReopenPeriod(arg1:string):Promise<void>;
 
 export function RepairDatabase():Promise<main.StartupStatus>;
@@ -318,8 +339,6 @@ export function RevokeMCPKey(arg1:number):Promise<void>;
 export function SaveAllEmployeesExport(arg1:main.LargeExportInput):Promise<exporter.StreamResult>;
 
 export function SaveAnalyticsExport(arg1:main.AnalyticsExportInput):Promise<main.AnalyticsExportResult>;
-
-export function SaveMultiPeriodExport(arg1:main.MultiPeriodExportInput):Promise<main.MultiPeriodExportResult>;
 
 export function SaveAnnualSummary(arg1:string):Promise<string>;
 
@@ -353,6 +372,8 @@ export function SaveLivrePDF(arg1:string):Promise<main.SavedFile>;
 
 export function SaveMatriculeScheme(arg1:store.MatriculeScheme):Promise<store.MatriculeScheme>;
 
+export function SaveMultiPeriodExport(arg1:main.MultiPeriodExportInput):Promise<main.MultiPeriodExportResult>;
+
 export function SaveNavetteBulk(arg1:string,arg2:string,arg3:Array<store.NavetteEntry>):Promise<number>;
 
 export function SaveNavetteCSVFile(arg1:string,arg2:string):Promise<string>;
@@ -374,6 +395,12 @@ export function SaveSignedDocument(arg1:string,arg2:string):Promise<main.SignedD
 export function SaveSite(arg1:store.Site):Promise<store.Site>;
 
 export function SaveSiteIdentity(arg1:string,arg2:store.SiteIdentity):Promise<store.SiteIdentity>;
+
+export function SaveTalent(arg1:talents.Talent):Promise<main.TalentSaveResult>;
+
+export function SaveTalentDocumentPDF(arg1:main.TalentDocumentInput):Promise<main.SavedFile>;
+
+export function SaveTalentOnboarding(arg1:talents.Onboarding):Promise<talents.Onboarding>;
 
 export function SaveTelemetrySettings(arg1:main.TelemetryChoice):Promise<main.TelemetrySettings>;
 
@@ -409,6 +436,8 @@ export function SyncWithRemoteSite(arg1:string):Promise<string>;
 
 export function TakeSnapshotNow():Promise<store.Snapshot>;
 
+export function TalentReport(arg1:number):Promise<talents.Report>;
+
 export function TestAttendanceDevice(arg1:attendance.Device):Promise<attendance.ProbeResult>;
 
 export function TestPointerWireGuard(arg1:string):Promise<pointerservice.ConnectivityTestResult>;
@@ -416,6 +445,8 @@ export function TestPointerWireGuard(arg1:string):Promise<pointerservice.Connect
 export function TrackFeature(arg1:string):Promise<void>;
 
 export function TrackTiming(arg1:string,arg2:number):Promise<void>;
+
+export function UpgradeTalentToEmployee(arg1:string,arg2:talents.UpgradeInput):Promise<main.TalentUpgradeResult>;
 
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
 

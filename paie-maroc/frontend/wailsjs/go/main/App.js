@@ -30,6 +30,10 @@ export function CalculatePeriod(arg1, arg2) {
   return window['go']['main']['App']['CalculatePeriod'](arg1, arg2);
 }
 
+export function CalculateQuinzainePeriod(arg1, arg2) {
+  return window['go']['main']['App']['CalculateQuinzainePeriod'](arg1, arg2);
+}
+
 export function ChangeOwnPassword(arg1, arg2) {
   return window['go']['main']['App']['ChangeOwnPassword'](arg1, arg2);
 }
@@ -112,6 +116,14 @@ export function DeleteSignatureTemplate(arg1) {
 
 export function DeleteSite(arg1) {
   return window['go']['main']['App']['DeleteSite'](arg1);
+}
+
+export function DeleteTalent(arg1) {
+  return window['go']['main']['App']['DeleteTalent'](arg1);
+}
+
+export function DeleteTalentOnboarding(arg1) {
+  return window['go']['main']['App']['DeleteTalentOnboarding'](arg1);
 }
 
 export function DismissDatabaseNotice() {
@@ -262,6 +274,14 @@ export function GetSystemPermissions() {
   return window['go']['main']['App']['GetSystemPermissions']();
 }
 
+export function GetTalent(arg1) {
+  return window['go']['main']['App']['GetTalent'](arg1);
+}
+
+export function GetTalentOnboarding(arg1) {
+  return window['go']['main']['App']['GetTalentOnboarding'](arg1);
+}
+
 export function GetTelemetrySettings() {
   return window['go']['main']['App']['GetTelemetrySettings']();
 }
@@ -312,6 +332,10 @@ export function ListAttendancePunchChanges(arg1) {
 
 export function ListAttendancePunches(arg1) {
   return window['go']['main']['App']['ListAttendancePunches'](arg1);
+}
+
+export function ListChangeLog(arg1) {
+  return window['go']['main']['App']['ListChangeLog'](arg1);
 }
 
 export function ListCrashReports() {
@@ -366,6 +390,10 @@ export function ListSites() {
   return window['go']['main']['App']['ListSites']();
 }
 
+export function ListTalents(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ListTalents'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function ListUsers() {
   return window['go']['main']['App']['ListUsers']();
 }
@@ -418,6 +446,10 @@ export function PreviewLetterheadPDF(arg1) {
   return window['go']['main']['App']['PreviewLetterheadPDF'](arg1);
 }
 
+export function PreviewTalentDocumentPDF(arg1, arg2) {
+  return window['go']['main']['App']['PreviewTalentDocumentPDF'](arg1, arg2);
+}
+
 export function PrintHRDocument(arg1, arg2) {
   return window['go']['main']['App']['PrintHRDocument'](arg1, arg2);
 }
@@ -432,6 +464,10 @@ export function PrintPayslips(arg1, arg2) {
 
 export function PrintSignedDocument(arg1) {
   return window['go']['main']['App']['PrintSignedDocument'](arg1);
+}
+
+export function PrintTalentDocument(arg1, arg2) {
+  return window['go']['main']['App']['PrintTalentDocument'](arg1, arg2);
 }
 
 export function RelayBackupDelete(arg1) {
@@ -550,6 +586,10 @@ export function RenderPayslipsPDF(arg1) {
   return window['go']['main']['App']['RenderPayslipsPDF'](arg1);
 }
 
+export function RenderTalentDocumentPDF(arg1) {
+  return window['go']['main']['App']['RenderTalentDocumentPDF'](arg1);
+}
+
 export function ReopenPeriod(arg1) {
   return window['go']['main']['App']['ReopenPeriod'](arg1);
 }
@@ -608,10 +648,6 @@ export function SaveAllEmployeesExport(arg1) {
 
 export function SaveAnalyticsExport(arg1) {
   return window['go']['main']['App']['SaveAnalyticsExport'](arg1);
-}
-
-export function SaveMultiPeriodExport(arg1) {
-  return window['go']['main']['App']['SaveMultiPeriodExport'](arg1);
 }
 
 export function SaveAnnualSummary(arg1) {
@@ -678,6 +714,10 @@ export function SaveMatriculeScheme(arg1) {
   return window['go']['main']['App']['SaveMatriculeScheme'](arg1);
 }
 
+export function SaveMultiPeriodExport(arg1) {
+  return window['go']['main']['App']['SaveMultiPeriodExport'](arg1);
+}
+
 export function SaveNavetteBulk(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveNavetteBulk'](arg1, arg2, arg3);
 }
@@ -720,6 +760,18 @@ export function SaveSite(arg1) {
 
 export function SaveSiteIdentity(arg1, arg2) {
   return window['go']['main']['App']['SaveSiteIdentity'](arg1, arg2);
+}
+
+export function SaveTalent(arg1) {
+  return window['go']['main']['App']['SaveTalent'](arg1);
+}
+
+export function SaveTalentDocumentPDF(arg1) {
+  return window['go']['main']['App']['SaveTalentDocumentPDF'](arg1);
+}
+
+export function SaveTalentOnboarding(arg1) {
+  return window['go']['main']['App']['SaveTalentOnboarding'](arg1);
 }
 
 export function SaveTelemetrySettings(arg1) {
@@ -790,6 +842,10 @@ export function TakeSnapshotNow() {
   return window['go']['main']['App']['TakeSnapshotNow']();
 }
 
+export function TalentReport(arg1) {
+  return window['go']['main']['App']['TalentReport'](arg1);
+}
+
 export function TestAttendanceDevice(arg1) {
   return window['go']['main']['App']['TestAttendanceDevice'](arg1);
 }
@@ -804,6 +860,10 @@ export function TrackFeature(arg1) {
 
 export function TrackTiming(arg1, arg2) {
   return window['go']['main']['App']['TrackTiming'](arg1, arg2);
+}
+
+export function UpgradeTalentToEmployee(arg1, arg2) {
+  return window['go']['main']['App']['UpgradeTalentToEmployee'](arg1, arg2);
 }
 
 export function ValidatePayroll(arg1) {

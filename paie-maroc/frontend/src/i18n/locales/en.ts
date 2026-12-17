@@ -930,7 +930,7 @@ export const en: Record<MessageKey, Message> = {
   "hr.joursDePreavisPayes": "Paid notice days",
   "hr.apercuDuDocument": "Document preview",
   "hr.enregistrerEnPdf": "Save as PDF",
-  "hr.renseignezLeFormulairePuisCliquez": "Fill in the form, then click “Generate” to show the A4 preview.",
+  "hr.renseignezLeFormulairePuisCliquez": "Pick an employee — the preview builds here as you type.",
 
   // --- privacy-settings.tsx ---
   "priv.seulUnAdministrateurPeutModifier": "Only an administrator can change this choice.",
@@ -1896,6 +1896,7 @@ export const en: Record<MessageKey, Message> = {
   "cs.sectionByCostCenter": "Analytic section by cost centre",
   "cs.sectionByCostCenterHint": "The employee's cost centre (else their site) is used as the analytic section.",
   "settings.tab.mcp": "MCP & AI",
+  "settings.tab.modifications": "Changes",
   "mcp.adminOnly": "Administrators only.",
   "mcp.serverTitle": "Local MCP server",
   "mcp.serverIntro": "Lets an AI assistant (Claude, Codex, Gemini, Antigravity) use the app on this PC, with a key. The server listens on this PC only (127.0.0.1); every call checks the key, its permissions and sites, and is logged.",

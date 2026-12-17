@@ -7,6 +7,7 @@ import {initTheme} from './theme'
 import {initLocale} from './i18n'
 import {installDialogManager} from './dialog-manager'
 import {ErrorBoundary} from './error-boundary'
+import {UndoRedoProvider} from './undo-redo'
 import {DialogHost} from './ui-dialogs'
 import {installErrorReporting} from './telemetry'
 
@@ -30,8 +31,10 @@ const root = createRoot(container!)
 root.render(
     <React.StrictMode>
         <ErrorBoundary>
-            <App/>
-            <DialogHost/>
+            <UndoRedoProvider>
+                <App/>
+                <DialogHost/>
+            </UndoRedoProvider>
         </ErrorBoundary>
     </React.StrictMode>
 )

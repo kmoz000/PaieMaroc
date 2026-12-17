@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({
   RenderHRDocumentPDF: vi.fn(),
+  GenerateHRDocument: vi.fn(),
   SaveHRDocumentPDF: vi.fn(),
   PrintHRDocument: vi.fn(),
   ListDocumentPrinters: vi.fn(),
@@ -34,6 +35,7 @@ beforeEach(() => {
   (window as unknown as { go: unknown }).go = {};
   api.ListEmployees.mockResolvedValue({ items: [employee], nextCursor: "" });
   api.RenderHRDocumentPDF.mockResolvedValue(pdf);
+  api.GenerateHRDocument.mockResolvedValue({ title: "Attestation de travail", html: "<!doctype html><html><head></head><body>ok</body></html>" });
   api.SaveHRDocumentPDF.mockResolvedValue({ path: "/tmp/a.pdf" });
   api.PrintHRDocument.mockResolvedValue(undefined);
   api.ListDocumentPrinters.mockResolvedValue({ printers: [{ name: "Bureau", systemDefault: true, storedDefault: false }], defaultPrinter: "", configured: false });

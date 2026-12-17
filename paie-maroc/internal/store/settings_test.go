@@ -46,7 +46,7 @@ func TestDocumentTemplatesLifecycle(t *testing.T) {
 	database := openStore(t)
 	ctx := context.Background()
 	list, err := database.ListDocumentTemplates(ctx)
-	if err != nil || len(list) != 4 {
+	if err != nil || len(list) != 6 {
 		t.Fatalf("defaults = %d / %v", len(list), err)
 	}
 	override := list[0]
@@ -64,7 +64,7 @@ func TestDocumentTemplatesLifecycle(t *testing.T) {
 		t.Fatal("unknown placeholder accepted")
 	}
 	list, _ = database.ListDocumentTemplates(ctx)
-	if len(list) != 5 || !list[0].Modified {
+	if len(list) != 7 || !list[0].Modified {
 		t.Fatalf("after save = %+v", list)
 	}
 	if err := database.DeleteDocumentTemplate(ctx, list[0].ID); err != nil {
