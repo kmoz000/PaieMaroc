@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { GetMatriculeNumbering, ListSites, SaveMatriculeScheme } from "../wailsjs/go/main/App";
-import { Input, Select, Toggle } from "./form-controls";
+import { BusyButton, Input, Select, Toggle } from "./form-controls";
 import {
   defaultMatriculeScheme,
   matriculeSeparators,
@@ -192,9 +192,9 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
           </div>
         </div>
         <div className="dialog-actions">
-          <button className="button primary" type="submit" disabled={ro || saving || hasErrors}>
-            {saving ? t("common.saving") : t("mat.enregistrerLaNumerotation")}
-          </button>
+          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+            {t("mat.enregistrerLaNumerotation")}
+          </BusyButton>
         </div>
       </div>
     </form>

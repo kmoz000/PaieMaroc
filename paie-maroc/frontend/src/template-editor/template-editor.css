@@ -252,13 +252,14 @@
   color: var(--text-secondary);
   padding: 5px 12px;
   font-size: var(--fs-sm);
+  /* Same weight in every state: selecting a tab never resizes its neighbours. */
+  font-weight: var(--fw-semibold);
   border-bottom: 2px solid transparent;
   cursor: pointer;
 }
 .wd-tabs [role="tab"].active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: var(--fw-semibold);
 }
 .wd-panel {
   display: flex;

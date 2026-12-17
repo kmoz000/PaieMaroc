@@ -1,11 +1,104 @@
 import { useId } from "react";
-import type { ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { t } from "./i18n";
 import { translateKnown } from "./i18n/errors";
 import type { RuleId } from "./rules/legal-catalog";
 import { FieldLabel, FieldRoot } from "./rules/rule-field";
 import { Select as DsSelect } from "./ds-select";
 
 // Lightweight field wrappers sharing App.tsx's `.field.pm-control` markup.
+//
+// Label rule (design system):
+// - search / filter text fields: NO visible label. Magnifier icon + placeholder;
+//   the label is kept for assistive tech only (visually-hidden <label>).
+// - regular form fields: a visible label; the placeholder never repeats it —
+//   only a format example ("ex. 6389408") or nothing.
+
+/**
+ * Button whose width never changes while an action runs: the idle label stays
+ * in the layout (visibility: hidden) and a centred spinner overlays it. The
+ * busy text is announced through a visually hidden span, so the accessible
+ * name while busy is `busyText` (e.g. « Enregistrement… »).
+ */
+export function BusyButton({
+  busy,
+  busyText,
+  disabled,
+  className = "button",
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  busy: boolean;
+  /** Announced to assistive tech while busy; never shown visually. */
+  busyText: string;
+}) {
+  return (
+    <button
+      {...rest}
+      className={busy ? `${className} is-busy` : className}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+    >
+      <span className="busy-content" aria-hidden={busy || undefined}>
+        {children}
+      </span>
+      {busy && (
+        <span className="visually-hidden" role="status">
+          {busyText}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** Search / filter text field: icon + placeholder, hidden label, clear button. */
+export function SearchInput({
+  label,
+  value,
+  set,
+  placeholder,
+  autoFocus,
+  className = "",
+}: {
+  /** Accessible name (visually hidden). */
+  label: string;
+  value: string;
+  set: (value: string) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+  className?: string;
+}) {
+  const id = useId();
+  return (
+    <div className={`search-control ${className}`.trim()} role="search">
+      <label className="visually-hidden" htmlFor={id}>
+        {label}
+      </label>
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+      <input
+        id={id}
+        type="search"
+        value={value}
+        onChange={(event) => set(event.target.value)}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+      />
+      {/* The clear button's slot is always reserved: typing never shifts the field. */}
+      <button
+        type="button"
+        className="search-clear"
+        onClick={() => set("")}
+        aria-label={t("app.effacerLaRecherche")}
+        disabled={!value}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
 
 export function Input({
   label,

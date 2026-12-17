@@ -44,6 +44,10 @@ type Request struct {
 	ExecutionAt time.Time           `json:"executionAt"`
 	BatchNumber int                 `json:"batchNumber"`
 	Sage        SageConfig          `json:"sage"`
+	// StartDay / EndDay (1-31) restrict a bank transfer file to part of the pay
+	// month (dayslice.go); 0/0 = the whole month.
+	StartDay int `json:"startDay,omitempty"`
+	EndDay   int `json:"endDay,omitempty"`
 }
 
 // File is the generated artifact and its control metadata.
@@ -58,8 +62,17 @@ type File struct {
 
 // Generate validates common data and dispatches to the selected format.
 func Generate(request Request) (File, error) {
+	if err := ValidateDaySlice(request.Format, request.Period, request.StartDay, request.EndDay); err != nil {
+		return File{}, err
+	}
 	if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
 		request = transferRowsOnly(request)
+	}
+	if request.partialSlice() && len(request.Payroll.Rows) > 0 {
+		var err error
+		if request, err = applyDaySlice(request); err != nil {
+			return File{}, err
+		}
 	}
 	if err := validateRequest(request); err != nil {
 		return File{}, err
@@ -169,6 +182,7 @@ func generateSIMT500(request Request) (File, error) {
 		participant = issuerRIB[:3]
 	}
 	date := request.ExecutionAt.Format("20060102")
+	sliceLabel, sliceRef := request.sliceTag()
 	timeValue := request.ExecutionAt.Format("150405")
 
 	header := strings.Join([]string{
@@ -191,7 +205,7 @@ func generateSIMT500(request Request) (File, error) {
 		if err != nil {
 			return File{}, err
 		}
-		reference := fmt.Sprintf("%s-%04d", request.Period, index+1)
+		reference := fmt.Sprintf("%s%s-%04d", request.Period, sliceRef, index+1)
 		line := strings.Join([]string{
 			"04",
 			"020",
@@ -211,8 +225,8 @@ func generateSIMT500(request Request) (File, error) {
 			issuerRIB,
 			beneficiaryRIB,
 			"00000000",
-			fixedText("SALAIRE "+request.Period, 35),
-			fixedText("PAIE "+request.Period, 35),
+			fixedText("SALAIRE "+request.Period+sliceLabel, 35),
+			fixedText("PAIE "+request.Period+sliceLabel, 35),
 			strings.Repeat(" ", 140),
 			fixedText(reference, 24),
 			"MA",
@@ -232,7 +246,7 @@ func generateSIMT500(request Request) (File, error) {
 
 	content := []byte(strings.Join(lines, "\r\n") + "\r\n")
 	return File{
-		Name:          "PAIE_SIMT500_" + request.Period + ".txt",
+		Name:          "PAIE_SIMT500_" + request.Period + sliceRef + ".txt",
 		MediaType:     "text/plain; charset=us-ascii",
 		Content:       content,
 		RecordCount:   len(request.Payroll.Rows),
@@ -350,18 +364,19 @@ type isoPaymentID struct {
 
 func generateISO20022(request Request) (File, error) {
 	total := formatMAD(request.Payroll.NetTotalCentimes)
+	sliceLabel, sliceRef := request.sliceTag()
 	document := isoDocument{
 		Xmlns: "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03",
 		CustomerCreditTransfer: isoCustomerCreditTransfer{
 			GroupHeader: isoGroupHeader{
-				MessageID:       "PAIE-" + request.Period + "-" + strconv.Itoa(request.BatchNumber),
+				MessageID:       "PAIE-" + request.Period + sliceRef + "-" + strconv.Itoa(request.BatchNumber),
 				CreatedAt:       request.ExecutionAt.Format("2006-01-02T15:04:05"),
 				Transactions:    len(request.Payroll.Rows),
 				ControlSum:      total,
 				InitiatingParty: isoName{Name: truncateRunes(request.Company.Name, 70)},
 			},
 			PaymentInfo: isoPaymentInfo{
-				PaymentInfoID: "LOT-" + request.Period,
+				PaymentInfoID: "LOT-" + request.Period + sliceRef,
 				PaymentMethod: "TRF",
 				BatchBooking:  true,
 				Transactions:  len(request.Payroll.Rows),
@@ -379,12 +394,12 @@ func generateISO20022(request Request) (File, error) {
 		document.CustomerCreditTransfer.PaymentInfo.Transfers = append(
 			document.CustomerCreditTransfer.PaymentInfo.Transfers,
 			isoTransfer{
-				PaymentID:       isoPaymentID{EndToEndID: fmt.Sprintf("%s-%04d", request.Period, index+1)},
+				PaymentID:       isoPaymentID{EndToEndID: fmt.Sprintf("%s%s-%04d", request.Period, sliceRef, index+1)},
 				Amount:          isoAmount{Currency: "MAD", Value: formatMAD(row.NetPay)},
 				CreditorAgent:   bankAgent(row.Employee.RIB),
 				Creditor:        isoName{Name: truncateRunes(row.Employee.FirstName+" "+row.Employee.LastName, 70)},
 				CreditorAccount: account(row.Employee.RIB),
-				Remittance:      "SALAIRE " + request.Period,
+				Remittance:      "SALAIRE " + request.Period + sliceLabel,
 			},
 		)
 	}
@@ -396,7 +411,7 @@ func generateISO20022(request Request) (File, error) {
 	content := append([]byte(xml.Header), encoded...)
 	content = append(content, '\n')
 	return File{
-		Name:          "PAIE_ISO20022_" + request.Period + ".xml",
+		Name:          "PAIE_ISO20022_" + request.Period + sliceRef + ".xml",
 		MediaType:     "application/xml; charset=utf-8",
 		Content:       content,
 		RecordCount:   len(request.Payroll.Rows),

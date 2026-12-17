@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { GetRestorableSnapshot, RestoreSnapshot } from "../wailsjs/go/main/App";
 import { formatWhen } from "./snapshots-panel";
 import { t } from "./i18n";
+import { BusyButton } from "./form-controls";
 
 // The latest verified snapshot, offered instead of starting empty:
 //   - the database opened empty although a snapshot holds data (first-run
@@ -64,7 +65,7 @@ export function EmptyBaseSnapshotOffer({
       </p>
       {error && <p>{error}</p>}
       <div className="rx-wizard-actions">
-        <button
+        <BusyButton busy={busy} busyText={t("wizard.restoring")}
           type="button"
           className="button primary"
           disabled={busy}
@@ -80,8 +81,8 @@ export function EmptyBaseSnapshotOffer({
             }
           }}
         >
-          {busy ? t("wizard.restoring") : t("snap.restaurerCeSnapshot")}
-        </button>
+          {t("snap.restaurerCeSnapshot")}
+        </BusyButton>
       </div>
     </div>
   );

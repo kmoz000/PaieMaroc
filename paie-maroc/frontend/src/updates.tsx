@@ -14,6 +14,8 @@ export type UpdateStatus = {
   currentVersion: string;
   mode: string;
   reason?: string;
+  /** Microsoft Store package: the Store installs updates. */
+  store?: boolean;
   state: string;
   availableVersion?: string;
   notes?: string;
@@ -368,16 +370,18 @@ export function UpdatesPanelView({
             {t("upd.redemarrerMaintenant")}
           </button>
         )}
-        {managed && status?.state === "available" && onInstallWindows && (
+        {managed && !status?.store && status?.state === "available" && onInstallWindows && (
           <button type="button" className="button primary" disabled={busy} onClick={onInstallWindows}>
             Installer avec Windows
           </button>
         )}
         {/* Only the local call disables the button: a background state
             (checking, downloading) never leaves it stuck. */}
-        <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
-          {t("upd.rechercherMaintenant")}
-        </button>
+        {!status?.store && (
+          <button type="button" className="button secondary" disabled={busy || !status?.enabled} onClick={onCheck}>
+            {t("upd.rechercherMaintenant")}
+          </button>
+        )}
       </div>
       {status?.state === "downloading" && (
         <progress className="update-progress" max={100} value={status.progress ?? 0} aria-label={t("upd.telechargementDeLaMiseA")} />

@@ -43,7 +43,8 @@ type Status struct {
 	CurrentVersion   string `json:"currentVersion"`
 	Mode             Mode   `json:"mode"`
 	Reason           string `json:"reason,omitempty"`
-	State            string `json:"state"` // disabled, idle, checking, downloading, ready, available, uptodate, stale, error
+	Store            bool   `json:"store,omitempty"` // Microsoft Store package: the Store updates it
+	State            string `json:"state"`           // disabled, idle, checking, downloading, ready, available, uptodate, stale, error
 	AvailableVersion string `json:"availableVersion,omitempty"`
 	Notes            string `json:"notes,omitempty"`
 	ReleaseDate      string `json:"releaseDate,omitempty"`
@@ -88,6 +89,11 @@ func NewService(cfg Config) *Service {
 	setSilent(&s.status, s.resolveSilent())
 	disable := func(reason string) *Service {
 		s.status.Enabled, s.status.Mode, s.status.Reason = false, ModeDisabled, reason
+		return s
+	}
+	if cfg.Layout.Store {
+		// The Microsoft Store updates its package: nothing to check here.
+		s.status.Store = true
 		return s
 	}
 	// ModeManaged (MSIX): Windows App Installer updates the package. The

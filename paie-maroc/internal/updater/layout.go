@@ -27,6 +27,16 @@ func ManagedLayout(platformKey string) Layout {
 	return Layout{Mode: ModeManaged, Reason: ManagedReason, PlatformKey: platformKey}
 }
 
+// StoreReason is shown in Paramètres for the Microsoft Store package.
+const StoreReason = "Mises à jour installées par le Microsoft Store."
+
+// StoreLayout is the Microsoft Store MSIX: the Store updates it, under its
+// own package identity. The updater never checks or points it at the
+// direct-download package (signed under another identity).
+func StoreLayout(platformKey string) Layout {
+	return Layout{Mode: ModeManaged, Reason: StoreReason, PlatformKey: platformKey, Store: true}
+}
+
 // Layout describes the installed application.
 type Layout struct {
 	Mode        Mode   `json:"mode"`
@@ -36,6 +46,8 @@ type Layout struct {
 	// Target is what an update replaces: the .exe on Windows, the .app
 	// bundle on macOS.
 	Target string `json:"target,omitempty"`
+	// Store: installed from the Microsoft Store (see StoreLayout).
+	Store bool `json:"store,omitempty"`
 }
 
 // Staged, Old and Failed sit next to Target, on the same volume, so that

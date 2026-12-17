@@ -4,13 +4,14 @@
 // - Collaborateurs (EmployeesDirectory) creates, imports and edits the fiches;
 // - Préparer la paie (AddToPeriodDialog) only picks existing collaborateurs
 //   for the month, it never creates an employee.
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { exitMonth, type Employee } from "./employee-validation";
 import { VirtualTable } from "./virtual-rows";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { siteColorOf, siteStyle } from "./site-colors";
 import { t } from "./i18n";
 import { Select } from "./ds-select";
+import { BusyButton, SearchInput } from "./form-controls";
 
 export type RosterSite = { id: string; name: string; color?: string };
 
@@ -82,7 +83,6 @@ export function AddToPeriodDialog({
     [selected, setSelected] = useState<Set<string>>(() => new Set()),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const searchId = useId();
   useEffect(() => {
     let alive = true;
     load()
@@ -144,18 +144,14 @@ export function AddToPeriodDialog({
           </button>
         </div>
         <div className="roster-filters">
-          <label className="field pm-control compact-control" htmlFor={searchId}>
-            <span className="control-label">{t("common.search")}</span>
-            <span className="control-shell">
-              <input
-                id={searchId}
-                value={filter.query}
-                onChange={(e) => setFilter({ ...filter, query: e.target.value })}
-                placeholder={t("pr.nomMatriculeCinOuCnss")}
-                autoFocus
-              />
-            </span>
-          </label>
+          <SearchInput
+            className="compact"
+            label={t("common.search")}
+            value={filter.query}
+            set={(query) => setFilter({ ...filter, query })}
+            placeholder={t("pr.nomMatriculeCinOuCnss")}
+            autoFocus
+          />
           <label className="field pm-control compact-control">
             <span className="control-label">{t("field.siteId")}</span>
             <span className="control-shell">
@@ -242,9 +238,9 @@ export function AddToPeriodDialog({
           <button type="button" className="button secondary" onClick={close}>
             {t("common.cancel")}
           </button>
-          <button type="button" className="button primary" disabled={busy || !selected.size} onClick={() => void submit()}>
-            {busy ? t("pr.ajout") : t("pr.ajouterALaPaie", { size: selected.size || "", period }).replace("  ", " ")}
-          </button>
+          <BusyButton busy={busy} busyText={t("pr.ajout")} type="button" className="button primary" disabled={busy || !selected.size} onClick={() => void submit()}>
+            {t("pr.ajouterALaPaie", { size: selected.size || "", period }).replace("  ", " ")}
+          </BusyButton>
         </div>
       </div>
     </div>
@@ -307,13 +303,7 @@ export function EmployeesDirectory({
           <p>{t("pr.identiteContratEtSalaireDe")}</p>
         </div>
         <div className="table-actions" data-tour="payroll-add">
-          <label className="search-control" role="search">
-            <span className="visually-hidden">{t("app.rechercherUnSalarie")}</span>
-            <span>
-              <small>{t("app.recherche2")}</small>
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("pr.nomMatriculeCinOuCnss")} />
-            </span>
-          </label>
+          <SearchInput label={t("app.rechercherUnSalarie")} value={query} set={setQuery} placeholder={t("pr.nomMatriculeCinOuCnss")} />
           <button className="button secondary" onClick={onImport} disabled={!canEdit}>
             {t("ng.importerCsv")}
           </button>

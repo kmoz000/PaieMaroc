@@ -136,6 +136,7 @@ import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
 import { SiteIdentityPanel } from "./site-identity";
 import { CnssExportOptions } from "./cnss-export-options";
+import { TransferSliceControl, WHOLE_MONTH, transferSliceDays, type TransferSlice } from "./transfer-slice";
 import { LoginScreen } from "./login-screen";
 import { FirstRunWizard } from "./first-run-wizard";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
@@ -153,6 +154,7 @@ import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
 import { Select } from "./ds-select";
+import { BusyButton, SearchInput } from "./form-controls";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
@@ -662,6 +664,13 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <rect x="5" y="2" width="14" height="20" rx="2" />
         <circle cx="12" cy="17" r="2" />
         <path d="M9 6h6" />
+      </>
+    ),
+    // Solde de tout compte: a closing receipt (torn edge) with a settled tick.
+    stc: (
+      <>
+        <path d="M6 3h12v17l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 20z" />
+        <path d="M9 7.5h6M9 10.5h3.5M9.5 14.5l1.8 1.8 3.4-3.6" />
       </>
     ),
     logout: (
@@ -1621,7 +1630,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             {sites.length > 0 && (
               <SitePicker sites={sites} value={activeSiteId} onChange={setActiveSiteId} />
             )}
-            <div className="tour-anchor" data-tour="period-select">
+            <div className="tour-anchor topbar-period" data-tour="period-select">
             <SelectField
               label={t("shell.activePeriod")}
               value={activePeriod}
@@ -1639,14 +1648,18 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             </SelectField>
             </div>
             <NotificationBell activeSiteId={activeSiteId} onComplete={(target) => void completeNotice(target)} />
-            <GuideButton />
+            {/* Fixed slot: the guide button exists on some pages only, the bar must not move. */}
+            <span className="topbar-guide-slot">
+              <GuideButton />
+            </span>
             <button
-              className="button primary"
+              className="button primary topbar-new-month"
               data-tour="new-month"
+              title={t("shell.newMonth")}
               onClick={() => setPeriodDialog(true)}
             >
               <Icon name="plus" />
-              {t("shell.newMonth")}
+              <span className="topbar-button-text">{t("shell.newMonth")}</span>
             </button>
           </div>
         </header>
@@ -1789,7 +1802,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   />
                 )}
                 {route === "payroll" && lastRemoved && lastRemoved.period === activePeriod && (
-                  <div className="banner" role="status" data-testid="reintegrate-banner">
+                  // Floating undo toast: appearing/disappearing never pushes the payroll table.
+                  <div className="banner action-toast" role="status" data-testid="reintegrate-banner">
                     <div>
                       <strong>
                         {t("roster.removed", {
@@ -1800,6 +1814,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                     </div>
                     <button type="button" className="button secondary small" onClick={() => void reintegrate()}>
                       {t("roster.reintegrate")}
+                    </button>
+                    <button type="button" className="button ghost small icon" aria-label={t("common.close")} onClick={() => setLastRemoved(null)}>
+                      ×
                     </button>
                   </div>
                 )}
@@ -1945,8 +1962,8 @@ export function PayrollEmployeeTable({
               {t("app.retenues")}
             </SortableTh>
             <SortableTh sortKey="net" className="num" sort={sort} onSort={onSort}>{t("app.col.net")}</SortableTh>
-            <SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("app.etat")}</SortableTh>
-            <th><span className="visually-hidden">{t("app.actions")}</span></th>
+            <SortableTh sortKey="status" className="col-status" sort={sort} onSort={onSort}>{t("app.etat")}</SortableTh>
+            <th className="col-actions"><span className="visually-hidden">{t("app.actions")}</span></th>
           </tr>
         </thead>
       }
@@ -2002,7 +2019,7 @@ export function PayrollEmployeeTable({
             <td className="num">
               <strong>{money(row.netPay)}</strong>
             </td>
-            <td>
+            <td className="col-status">
               {(() => {
                 switch (status?.(row.employee.id) ?? "unchecked") {
                   case "closed":
@@ -2016,7 +2033,10 @@ export function PayrollEmployeeTable({
                 }
               })()}
             </td>
-            <td>
+            <td className="col-actions">
+              {/* Fixed slots: secondary actions are icon buttons (label in the
+                  tooltip and accessible name), and an absent one keeps its
+                  place so the column never changes width from row to row. */}
               <div className="row-actions">
                 <button
                   className="button secondary small"
@@ -2033,20 +2053,31 @@ export function PayrollEmployeeTable({
                 >
                   {t("app.variables")}
                 </button>
-                {onSTC && period && exitMonth(row.employee) === period && (
-                  <button className="button secondary small" onClick={() => onSTC(row.employee)}>
-                    {t("roster.prepareStc")}
-                  </button>
-                )}
-                {onRemove && canEdit && (
+                {onSTC && period && exitMonth(row.employee) === period ? (
                   <button
-                    className="button secondary small"
+                    type="button"
+                    className="icon-button"
+                    onClick={() => onSTC(row.employee)}
+                    title={t("roster.prepareStc")}
+                    aria-label={t("roster.prepareStc")}
+                  >
+                    <Icon name="stc" size={15} />
+                  </button>
+                ) : (
+                  <span className="row-action-slot" aria-hidden="true" />
+                )}
+                {onRemove && canEdit ? (
+                  <button
+                    type="button"
+                    className="icon-button"
                     onClick={() => onRemove(row.employee)}
                     title={t("roster.removeTitle")}
+                    aria-label={t("roster.remove")}
                   >
-                    <span className="row-action-icon" aria-hidden="true"><Icon name="trash" size={15} /></span>
-                    <span className="row-action-label">{t("roster.remove")}</span>
+                    <Icon name="trash" size={15} />
                   </button>
+                ) : (
+                  <span className="row-action-slot" aria-hidden="true" />
                 )}
               </div>
             </td>
@@ -2111,7 +2142,10 @@ function PayrollPage({
     [cnssResult, setCNSSResult] = useState<CNSSResult | null>(null),
     [cnssIssue, setCNSSIssue] = useState<CNSSErrorNotice | null>(null),
     [payslipRow, setPayslipRow] = useState<Row | null>(null),
-    [showLivre, setShowLivre] = useState(false);
+    [showLivre, setShowLivre] = useState(false),
+    // « Période du virement » (bank transfers only): back to the whole month for each pay month.
+    [transferSlice, setTransferSlice] = useState<TransferSlice>(WHOLE_MONTH);
+  useEffect(() => setTransferSlice(WHOLE_MONTH), [period?.period]);
   // Typing stays responsive: the 2000-row filter re-runs at lower priority.
   const deferredSearch = useDeferredValue(search);
   const rows = useMemo(() => {
@@ -2215,6 +2249,11 @@ function PayrollPage({
       notify(t("app.aucunSalarieAExporterPour", { scopeLabel: scope.label, period: period.period }));
       return;
     }
+    const slice = transferSliceDays(transferSlice, format);
+    if (slice.error) {
+      notify(slice.error);
+      return;
+    }
     setBusy(true);
     let company;
     try {
@@ -2231,6 +2270,8 @@ function PayrollPage({
       period: period.period,
       executionDate: `${period.period}-28`,
       batchNumber: 1,
+      startDay: slice.startDay,
+      endDay: slice.endDay,
     };
     try {
       if (!isNative) {
@@ -2242,7 +2283,12 @@ function PayrollPage({
       const saved = await SaveExport(input as never);
       notify(exportSavedMessage(format, scope.label, { name: preview.name, ...saved }));
     } catch (error) {
-      notify(isCancelledExport(error) ? t("app.exportAnnuleAucunFichierEnregistre") : friendlyError(error));
+      // Day-slice errors are prefixed by their field (startDay: …).
+      notify(
+        isCancelledExport(error)
+          ? t("app.exportAnnuleAucunFichierEnregistre")
+          : friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""),
+      );
     } finally {
       setBusy(false);
     }
@@ -2430,6 +2476,13 @@ function PayrollPage({
                 </button>
               ))}
             </div>
+            <TransferSliceControl
+              format={format}
+              period={active}
+              value={transferSlice}
+              onChange={setTransferSlice}
+              disabled={busy}
+            />
             <div className="export-actions">
               <button
                 className="button primary"
@@ -2593,35 +2646,6 @@ function PayrollPage({
         </>
       ) : (
         <>
-          {issues && issues.length > 0 && (
-            <section className="panel control-issues" role="region" aria-label={t("app.anomaliesDuControle")}>
-              <div className="panel-head">
-                <div>
-                  <h2>{issues.length} anomalie(s) à corriger</h2>
-                  <p>{t("app.cliquezSurUnCollaborateurPour")}</p>
-                </div>
-              </div>
-              <ul>
-                {issues.slice(0, 50).map((issue, index) => {
-                  const employee = employees.find((e) => e.id === issue.employeeId);
-                  return (
-                    <li key={`${issue.employeeId}-${issue.field}-${index}`}>
-                      <button
-                        type="button"
-                        className="link-button"
-                        disabled={!employee || !canEdit}
-                        onClick={() => employee && edit(employee)}
-                      >
-                        {employee ? `${employee.firstName} ${employee.lastName}` : issue.employeeId} ({issue.employeeId})
-                      </button>{" "}
-                      · {issue.message}
-                      {ruleForIssue(issue.field, issue.message) && <LegalTip rule={ruleForIssue(issue.field, issue.message)!} />}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
           <section className="panel table-panel" data-tour="payroll-table">
             <div className="panel-head">
               <div>
@@ -2668,6 +2692,36 @@ function PayrollPage({
               <span>{issues === null ? t("app.controlezAvantDeCloturer") : issues.length ? `${issues.length} anomalie(s)` : t("app.controleSansAnomalie")}</span>
             </div>
           </section>
+          {/* Below the table: running « Contrôler » never pushes the table down. */}
+          {issues && issues.length > 0 && (
+            <section className="panel control-issues" role="region" aria-label={t("app.anomaliesDuControle")}>
+              <div className="panel-head">
+                <div>
+                  <h2>{issues.length} anomalie(s) à corriger</h2>
+                  <p>{t("app.cliquezSurUnCollaborateurPour")}</p>
+                </div>
+              </div>
+              <ul>
+                {issues.slice(0, 50).map((issue, index) => {
+                  const employee = employees.find((e) => e.id === issue.employeeId);
+                  return (
+                    <li key={`${issue.employeeId}-${issue.field}-${index}`}>
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={!employee || !canEdit}
+                        onClick={() => employee && edit(employee)}
+                      >
+                        {employee ? `${employee.firstName} ${employee.lastName}` : issue.employeeId} ({issue.employeeId})
+                      </button>{" "}
+                      · {issue.message}
+                      {ruleForIssue(issue.field, issue.message) && <LegalTip rule={ruleForIssue(issue.field, issue.message)!} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
           <ol className="payroll-steps" aria-label={t("app.etapesDeLaPaie")}>
             <li className={employees.length ? "done" : ""}>
               <b>{t("app.step.employees")}</b>
@@ -3018,13 +3072,14 @@ export function SitesPage({
                     goes through the self-contained relay group keys (relay-sync). */}
               </span>
               {!s.isLocal && s.syncEndpoint && (
-                <button
+                <BusyButton
+                  busy={syncingId === s.id}
+                  busyText={t("app.synchro")}
                   className="button secondary small"
-                  disabled={syncingId === s.id}
                   onClick={() => syncNow(s.id)}
                 >
-                  {syncingId === s.id ? t("app.synchro") : t("app.synchroniser")}
-                </button>
+                  {t("app.synchroniser")}
+                </BusyButton>
               )}
               <SiteSetupButton siteId={s.id} siteName={s.name} onSaved={reload} />
               <button
@@ -3868,9 +3923,9 @@ function AttendancePage({
               <Icon name="plus" /> Pointage manuel
             </button>
           )}
-          <button className="button primary" onClick={synchronize} disabled={!isAdmin || syncing}>
-            <Icon name="device" /> {syncing ? t("app.synchronisation") : t("app.synchroniser")}
-          </button>
+          <BusyButton busy={syncing} busyText={t("app.synchronisation")} className="button primary" onClick={synchronize} disabled={!isAdmin}>
+            <Icon name="device" /> {t("app.synchroniser")}
+          </BusyButton>
         </div>
       </div>
 
@@ -3939,7 +3994,7 @@ function AttendancePage({
               <option value="0">{t("app.toutesLesPointeuses")}</option>
               {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
             </SelectField>
-            <TextField label={t("app.recherche")} value={filter.query} set={(query) => setFilter({ ...filter, query })} placeholder={t("app.matriculeNomOuIdZk")} compact required={false} />
+            <SearchInput className="compact" label={t("app.recherche")} value={filter.query} set={(query) => setFilter({ ...filter, query })} placeholder={t("app.matriculeNomOuIdZk")} />
             <button className="button secondary" onClick={() => loadJournal()}><Icon name="search" /> {t("app.appliquer")}</button>
           </section>
           <div className="attendance-metrics">
@@ -4457,7 +4512,7 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
           <label key={key}><input type="checkbox" checked={columns.includes(key)} onChange={(event) => setColumns(event.target.checked ? [...columns, key] : columns.filter((column) => column !== key))} /><span>{label}</span></label>
         ))}</div>
         {error && <div className="form-error dialog-error"><Icon name="warning" />{error}</div>}
-        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary" disabled={busy || columns.length === 0}>{busy ? t("app.ecriture") : t("app.enregistrerLeCsv")}</button></div>
+        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><BusyButton busy={busy} busyText={t("app.ecriture")} className="button primary" disabled={columns.length === 0}>{t("app.enregistrerLeCsv")}</BusyButton></div>
       </form>
     </div>
   );
@@ -4734,14 +4789,15 @@ function DevicesPage({
             </span>
           </div>
           <div className="dialog-actions split">
-            <button
+            <BusyButton
               type="button"
+              busy={testing}
+              busyText={t("app.test")}
               className="button secondary"
               onClick={test}
-              disabled={testing}
             >
-              {testing ? t("app.test") : t("app.testerLaConnexion")}
-            </button>
+              {t("app.testerLaConnexion")}
+            </BusyButton>
             <button className="button primary">
               {t("common.save")}
               <Icon name="arrow" />
@@ -5050,9 +5106,9 @@ function PointerConnectivityPanel({
           <small>Endpoint résolu : {status.wireGuardResolvedEndpoint || t("app.enAttente")}</small>
         </div>
         <TextField label={t("app.ipDeLaPointeuseA")} value={testTarget} set={setTestTarget} placeholder="10.255.255.34" inputMode="decimal" />
-        <button type="button" className="button secondary" onClick={testTunnel} disabled={testingTunnel}>
-          <Icon name="send" /> {testingTunnel ? t("app.test") : t("app.testerLePing")}
-        </button>
+        <BusyButton type="button" busy={testingTunnel} busyText={t("app.test")} className="button secondary" onClick={testTunnel}>
+          <Icon name="send" /> {t("app.testerLePing")}
+        </BusyButton>
         {testResult && <div className={testResult.reachable ? "wireguard-test-result success" : "wireguard-test-result failure"} role="status">
           <strong>{testResult.reachable ? `${testResult.latencyMilliseconds} ms` : testResult.handshakeEstablished ? t("app.tunnelOkCibleMuette") : t("app.aucunHandshake")}</strong>
           <small>{testResult.message}</small>
@@ -5112,7 +5168,7 @@ function PointerConnectivityPanel({
           </fieldset>
           <div className="pointer-setup-actions">
             <span><Icon name="lock" /><small>{t("app.laClePriveeNestJamais")}</small></span>
-            <button className="button primary" disabled={saving}>{saving ? t("app.demarrage") : t("app.enregistrerEtAppliquer")}<Icon name="arrow" /></button>
+            <BusyButton busy={saving} busyText={t("app.demarrage")} className="button primary">{t("app.enregistrerEtAppliquer")}<Icon name="arrow" /></BusyButton>
           </div>
         </form>
       )}
@@ -5819,9 +5875,9 @@ function EmployeeDialog({
           <button type="button" className="button secondary" onClick={close}>
             {t("common.cancel")}
           </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? t("common.saving") : t("common.save")}
-          </button>
+          <BusyButton busy={busy} busyText={t("common.saving")} className="button primary">
+            {t("common.save")}
+          </BusyButton>
         </div>
       </form>
     </div>
@@ -6108,33 +6164,8 @@ function SearchField({
   value: string;
   set: (value: string) => void;
 }) {
-  const id = useId();
-
   return (
-    <div className="search-control" role="search">
-      <label className="visually-hidden" htmlFor={id}>
-        {t("app.rechercherUnSalarie")}
-      </label>
-      <Icon name="search" />
-      <span>
-        <small>{t("app.recherche2")}</small>
-        <input
-          id={id}
-          value={value}
-          onChange={(event) => set(event.target.value)}
-          placeholder={t("app.nomCinOuCnss")}
-        />
-      </span>
-      {value && (
-        <button
-          type="button"
-          onClick={() => set("")}
-          aria-label={t("app.effacerLaRecherche")}
-        >
-          ×
-        </button>
-      )}
-    </div>
+    <SearchInput label={t("app.rechercherUnSalarie")} value={value} set={set} placeholder={t("app.nomCinOuCnss")} />
   );
 }
 function DialogHead({

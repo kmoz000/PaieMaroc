@@ -163,8 +163,11 @@ export function LetterheadSection({
               ) : (
                 <span className="letterhead-logo-empty">{t("lh.aucunLogo")}</span>
               )}
-              <label className="button secondary letterhead-upload">
-                {loadingLogo ? t("lh.traitement") : value.logoPng ? t("lh.remplacer") : t("lh.choisirUnLogo")}
+              <label className={`button secondary letterhead-upload${loadingLogo ? " is-busy" : ""}`} aria-busy={loadingLogo || undefined}>
+                <span className="busy-content" aria-hidden={loadingLogo || undefined}>
+                  {value.logoPng ? t("lh.remplacer") : t("lh.choisirUnLogo")}
+                </span>
+                {loadingLogo && <span className="visually-hidden" role="status">{t("lh.traitement")}</span>}
                 <input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={pickLogo} hidden aria-label={t("lh.fichierDuLogo")} />
               </label>
               {value.logoPng && (

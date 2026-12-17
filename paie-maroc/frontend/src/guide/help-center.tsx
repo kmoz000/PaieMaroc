@@ -9,6 +9,7 @@ import { TOURS, isGuidePage } from "./tours";
 import { autoToursEnabled, setAutoToursEnabled } from "./guide-storage";
 import { translateKnown } from "../i18n/errors";
 import { t } from "../i18n";
+import { SearchInput } from "../form-controls";
 
 const raw = import.meta.glob("./articles/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
@@ -89,10 +90,7 @@ export function HelpCenter({ articles = ARTICLES }: { articles?: Article[] }) {
       </div>
       <div className="help-center-body">
         <div className="help-center-index">
-          <label className="help-search">
-            <span>{t("help.rechercherDansLaide")}</span>
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("help.exHeuresSupplementairesSimtRib")} />
-          </label>
+          <SearchInput className="help-search" label={t("help.rechercherDansLaide")} value={query} set={setQuery} placeholder={t("help.exHeuresSupplementairesSimtRib")} />
           <p className="help-count" aria-live="polite">
             {results.length} fiche{results.length > 1 ? "s" : ""}
           </p>

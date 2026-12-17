@@ -52,3 +52,24 @@ func TestMSIXInstallationIsManagedByWindows(t *testing.T) {
 		t.Fatal("managed install must never swap")
 	}
 }
+
+func TestStorePackageIsNeverPointedAtDirectDownload(t *testing.T) {
+	for name, want := range map[string]bool{
+		"radex.ma.RadexPaieRH_ge6at3h6g629r": true,
+		"Radex.Ma.RadexPaieRH_x":             true,
+		"Radex.PaieRH_abc123":                false, // direct-download MSIX
+		"":                                   false,
+		"radex.ma.RadexPaieRH":               false, // not a family name
+	} {
+		if got := isStorePackage(name); got != want {
+			t.Errorf("isStorePackage(%q) = %v, want %v", name, got, want)
+		}
+	}
+	svc := updater.NewService(updater.Config{
+		Version: "1.2.3", Layout: updater.StoreLayout(updater.PlatformWindows), StateDir: t.TempDir(),
+		BaseURL: "http://127.0.0.1:1/", PublicKey: updater.PublicKey,
+	})
+	if st := svc.Check(t.Context()); st.Enabled || !st.Store || st.Mode != updater.ModeManaged || st.Reason != updater.StoreReason {
+		t.Fatalf("store status = %+v", st)
+	}
+}

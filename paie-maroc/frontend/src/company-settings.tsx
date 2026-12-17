@@ -8,7 +8,7 @@ import {
   SaveCompanySettings,
   SaveLetterhead,
 } from "../wailsjs/go/main/App";
-import { Input, Select, Toggle } from "./form-controls";
+import { BusyButton, Input, Select, Toggle } from "./form-controls";
 import { Combobox } from "./combobox";
 import {
   checkCNSSAffiliate,
@@ -280,9 +280,9 @@ export default function CompanySettingsPage({
           <p>{t("cs.identiteLegaleRepriseSurLes")}</p>
         </div>
         <div>
-          <button className="button primary" type="submit" disabled={ro || saving || hasErrors}>
-            {saving ? t("common.saving") : t("common.save")}
-          </button>
+          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+            {t("common.save")}
+          </BusyButton>
         </div>
       </div>
       {ro && (

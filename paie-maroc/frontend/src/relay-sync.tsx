@@ -30,6 +30,7 @@ import { t, type MessageKey } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
+import { BusyButton } from "./form-controls";
 
 export type RelayStatusInfo = {
   configured: boolean;
@@ -474,9 +475,9 @@ export function RelayBackupSectionView({
             <span>{t("relay.envoyerAutomatiquementUneSauvegardeChaqu")}</span>
           </label>
           <div className="settings-actions">
-            <button type="button" className="button primary" disabled={busy !== ""} onClick={onUpload}>
-              {busy === "upload" ? t("priv.envoi") : t("sys.sauvegarderMaintenant")}
-            </button>
+            <BusyButton busy={busy === "upload"} busyText={t("priv.envoi")} type="button" className="button primary" disabled={busy !== ""} onClick={onUpload}>
+              {t("sys.sauvegarderMaintenant")}
+            </BusyButton>
           </div>
         </>
       ) : (
@@ -672,9 +673,9 @@ export function RelayKeyBackupSection({ status, onChanged }: { status: RelayStat
       {errors.passphrase && <p className="form-error" role="alert">{errors.passphrase}</p>}
       {errors.confirmation && <p className="form-error" role="alert">{errors.confirmation}</p>}
       <div className="settings-actions">
-        <button type="button" className="button primary" disabled={busy !== ""} onClick={upload}>
-          {busy === "upload" ? t("relay.v2.kb.uploading") : lastAt ? t("relay.v2.kb.replace") : t("relay.v2.kb.upload")}
-        </button>
+        <BusyButton busy={busy === "upload"} busyText={t("relay.v2.kb.uploading")} type="button" className="button primary" disabled={busy !== ""} onClick={upload}>
+          {lastAt ? t("relay.v2.kb.replace") : t("relay.v2.kb.upload")}
+        </BusyButton>
         {lastAt && (
           <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirmDelete(true)}>
             {t("relay.v2.kb.delete")}
@@ -817,13 +818,13 @@ export function RelaySetupSection({ status, busy, run }: {
           </label>
         </div>
         <div className="settings-actions">
-          <button type="button" className="button primary" disabled={busy !== ""}
+          <BusyButton busy={busy === "create"} busyText={t("wizard.creating")} type="button" className="button primary" disabled={busy !== ""}
             onClick={() => run("create", async () => {
               await RelayCreateGroup({ relayUrl, groupLabel, instanceLabel });
               return "Groupe créé. Les données actuelles sont en cours de publication.";
             })}>
-            {busy === "create" ? t("wizard.creating") : t("relay.creerLeGroupe")}
-          </button>
+            {t("relay.creerLeGroupe")}
+          </BusyButton>
           <DeployOwnRelayButton email={status.contactEmail} />
         </div>
       </section>
@@ -845,7 +846,7 @@ export function RelaySetupSection({ status, busy, run }: {
             <span className="control-label">{t("wizard.instanceName")}</span>
             <span className="control-shell"><input value={joinLabel} maxLength={80} placeholder={t("relay.siteDeTanger")} onChange={(e) => setJoinLabel(e.target.value)} /></span>
           </label>
-          <button type="button" className="button primary" disabled={busy !== "" || !token.trim()}
+          <BusyButton busy={busy === "join"} busyText={t("auth.signingIn")} type="button" className="button primary" disabled={busy !== "" || !token.trim()}
             onClick={() => {
               const issue = validateJoinToken(token);
               if (issue) {
@@ -858,8 +859,8 @@ export function RelaySetupSection({ status, busy, run }: {
               return "Demande envoyée au groupe.";
               });
             }}>
-            {busy === "join" ? t("auth.signingIn") : t("relay.rejoindre")}
-          </button>
+            {t("relay.rejoindre")}
+          </BusyButton>
         </div>
       </section>
       <section className="panel settings-section" aria-labelledby="relay-recover-title">
@@ -888,7 +889,7 @@ export function RelaySetupSection({ status, busy, run }: {
         <p className="rx-alert warning" role="note">{t("wizard.recoverWarning")}</p>
         {recoveryError && <p className="form-error" role="alert">{recoveryError}</p>}
         <div className="settings-actions">
-          <button type="button" className="button primary" disabled={busy !== ""}
+          <BusyButton busy={busy === "recover"} busyText={t("wizard.restoring")} type="button" className="button primary" disabled={busy !== ""}
             onClick={() => {
               const room = recovery.room.trim().toLowerCase();
               const issue = !/^[0-9a-f]{32}$/.test(room)
@@ -902,8 +903,8 @@ export function RelaySetupSection({ status, busy, run }: {
                 return t("wizard.recoverDone");
               });
             }}>
-            {busy === "recover" ? t("wizard.restoring") : t("wizard.restore")}
-          </button>
+            {t("wizard.restore")}
+          </BusyButton>
         </div>
       </section>
     </>
@@ -1022,7 +1023,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
           <span className="control-label">{t("relay.validiteHeures")}</span>
           <span className="control-shell"><input type="number" min={1} max={720} value={ttlHours} onChange={(e) => setTtlHours(Math.max(1, Math.min(720, Number(e.target.value) || 72)))} /></span>
         </label>
-        <button type="button" className="button primary" disabled={busy || blocked}
+        <BusyButton busy={busy} busyText={t("hr.generation")} type="button" className="button primary" disabled={busy || blocked}
           onClick={async () => {
             setBusy(true);
             setError("");
@@ -1043,8 +1044,8 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
               setBusy(false);
             }
           }}>
-          {busy ? t("hr.generation") : t("relay.genererUnJeton")}
-        </button>
+          {t("relay.genererUnJeton")}
+        </BusyButton>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       {issued && (

@@ -24,6 +24,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRegisteredHistories, type HistoryEntry } from "./undo-redo";
 import "./mcp-settings.css";
+import { BusyButton } from "./form-controls";
 
 /** Mirror of main.ChangeLogFilter (app_changelog.go); matches the Wails model. */
 export interface ChangeLogFilter {
@@ -172,9 +173,9 @@ export function ModificationsTab({
               />
             </span>
           </label>
-          <button type="submit" className="button secondary" disabled={loading}>
-            {loading ? "Chargement…" : "Actualiser"}
-          </button>
+          <BusyButton busy={loading} busyText={"Chargement…"} type="submit" className="button secondary" disabled={loading}>
+            Actualiser
+          </BusyButton>
         </form>
 
         {error && (

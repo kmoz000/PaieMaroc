@@ -13,7 +13,7 @@ import { PDFPages, PrintDialog, friendlyError, isCancelled, printOptionsFor } fr
 import type { PDFFile, PrinterState } from "./document-output";
 import type { Employee } from "./employee-validation";
 import { DateField } from "./date-picker";
-import { Input, Select } from "./form-controls";
+import { BusyButton, Input, Select } from "./form-controls";
 import { Combobox } from "./combobox";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
 import { LegalTip } from "./rules/legal-tip";
@@ -507,9 +507,9 @@ export default function HRDocumentsPage({
           )}
 
           <div className="hrdocs-actions">
-            <button type="button" className="button primary" onClick={generate} disabled={busy || !formValid}>
-              {busy ? t("hr.generation") : t("hr.generer")}
-            </button>
+            <BusyButton busy={busy} busyText={t("hr.generation")} type="button" className="button primary" onClick={generate} disabled={busy || !formValid}>
+              {t("hr.generer")}
+            </BusyButton>
           </div>
         </section>
 

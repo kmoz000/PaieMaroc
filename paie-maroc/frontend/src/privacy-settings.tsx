@@ -14,6 +14,7 @@ import {
 } from "../wailsjs/go/main/App";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
+import { BusyButton } from "./form-controls";
 
 export type TelemetrySettings = {
   crashReports: boolean;
@@ -303,9 +304,9 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
           <pre className="diagnostic-payload" tabIndex={0}>{preview.body}</pre>
           <div className="settings-actions">
             <button type="button" className="button secondary" disabled={busy} onClick={() => setPreview(null)}>{t("common.cancel")}</button>
-            <button type="button" className="button primary" disabled={busy} onClick={() => void send()}>
-              {busy ? t("priv.envoi") : t("priv.envoyer")}
-            </button>
+            <BusyButton busy={busy} busyText={t("priv.envoi")} type="button" className="button primary" disabled={busy} onClick={() => void send()}>
+              {t("priv.envoyer")}
+            </BusyButton>
           </div>
         </div>
       )}

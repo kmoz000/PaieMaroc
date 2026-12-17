@@ -34,6 +34,7 @@ import { relayErrorText } from "./relay-sync";
 import type { RuleId } from "./rules/legal-catalog";
 import { LegalTip } from "./rules/legal-tip";
 import { EmptyBaseSnapshotOffer } from "./snapshot-recovery";
+import { BusyButton } from "./form-controls";
 
 export type StartPath = "new" | "restore" | "join" | "recover";
 type StepId = "welcome" | "company" | "site" | "admin" | "join" | "summary" | "restore" | "recover";
@@ -541,9 +542,9 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
         </p>
         <div className="rx-wizard-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={() => setCandidate(null)}>{t("common.cancel")}</button>
-          <button type="button" className="button primary" disabled={busy} onClick={() => void restore()}>
-            {busy ? t("wizard.restoring") : t("wizard.restore")}
-          </button>
+          <BusyButton busy={busy} busyText={t("wizard.restoring")} type="button" className="button primary" disabled={busy} onClick={() => void restore()}>
+            {t("wizard.restore")}
+          </BusyButton>
         </div>
       </div>
     ) : (
@@ -551,9 +552,9 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
         <p className="rx-note">
           {t("wizard.restoreNote")}
         </p>
-        <button type="button" className="button primary" disabled={busy} onClick={() => void chooseBackup()}>
-          {busy ? t("common.opening") : t("wizard.chooseBackup")}
-        </button>
+        <BusyButton busy={busy} busyText={t("common.opening")} type="button" className="button primary" disabled={busy} onClick={() => void chooseBackup()}>
+          {t("wizard.chooseBackup")}
+        </BusyButton>
         {created.current && (
           <button type="button" className="rx-link" onClick={enterApp}>
             {t("wizard.skipRestore")}
@@ -602,9 +603,9 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
                   </button>
                 )}
                 {step !== "restore" && (
-                  <button type="submit" className="button primary" disabled={busy} aria-busy={busy || undefined}>
-                    {last ? (busy ? t("wizard.creating") : path === "join" ? t("wizard.createAndJoin") : path === "recover" ? t("wizard.createAndRecover") : t("wizard.createSpace")) : t("common.next")}
-                  </button>
+                  <BusyButton busy={busy} busyText={t("wizard.creating")} type="submit" className="button primary" disabled={busy}>
+                    {last ? (path === "join" ? t("wizard.createAndJoin") : path === "recover" ? t("wizard.createAndRecover") : t("wizard.createSpace")) : t("common.next")}
+                  </BusyButton>
                 )}
               </div>
             )}

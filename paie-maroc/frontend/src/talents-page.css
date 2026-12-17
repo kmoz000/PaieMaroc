@@ -39,8 +39,16 @@
 .talents-table tr.selected > td {
   background: var(--surface-muted);
 }
+/* One line per row: wrapping actions made row heights jump when the side
+   panel opened. The column is pinned to the end edge (App.css .col-actions). */
 .talents-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.talents-table .col-actions {
+  width: 1%;
+}
+.talents-actions > .talents-delete:hover:not(:disabled) {
+  color: var(--danger-fg);
 }
 .talents-sub {
   display: block;
@@ -152,4 +160,14 @@
   .talents-side {
     position: static;
   }
+}
+/* Failed first load: shown in the table's empty-state slot. */
+.talents-load-failed {
+  color: var(--danger-fg);
+}
+/* Failed refresh: floating alert (App.css .action-toast), danger colours. */
+.banner.talents-load-error {
+  color: var(--danger-fg);
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
 }

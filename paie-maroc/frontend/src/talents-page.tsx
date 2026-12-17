@@ -17,7 +17,7 @@ import {
 import { PDFPages, PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
 import { DateField } from "./date-picker";
-import { Input, Select } from "./form-controls";
+import { BusyButton, Input, SearchInput, Select } from "./form-controls";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import type { Accessor } from "./sortable-table";
 import { confirmDialog } from "./ui-dialogs";
@@ -320,7 +320,7 @@ export default function TalentsPage({
         )}
       </div>
 
-      {report && <ReportStrip report={report} onOpen={(id) => setSelectedId(id)} />}
+      <ReportStrip report={report} loading={loading} onOpen={(id) => setSelectedId(id)} />
 
       <div className="talents-toolbar">
         <div className="segmented" role="tablist" aria-label={t("tal.segments")}>
@@ -338,22 +338,27 @@ export default function TalentsPage({
           ))}
         </div>
         <div className="talents-search">
-          <Input label={t("tal.search")} value={query} set={setQuery} placeholder={t("tal.searchHint")} />
+          <SearchInput label={t("tal.search")} value={query} set={setQuery} placeholder={t("tal.searchHint")} />
         </div>
-        <button type="button" className="button secondary" onClick={() => void reload()} disabled={loading}>
-          {loading ? t("common.loading") : t("tal.refresh")}
+        <button type="button" className="button secondary" onClick={() => void reload()} disabled={loading} aria-busy={loading}>
+          {t("tal.refresh")}
         </button>
       </div>
 
-      {loadError && (
-        <p className="field-error" role="alert">
-          {loadError}
-        </p>
+      {/* A failed refresh floats over the page (the table never moves); a
+          failed first load takes the table's empty-state slot instead. */}
+      {loadError && items && (
+        <div className="banner action-toast talents-load-error" role="alert">
+          <div>{loadError}</div>
+          <button type="button" className="button ghost small icon" aria-label={t("common.close")} onClick={() => setLoadError("")}>
+            ×
+          </button>
+        </div>
       )}
 
       <div className={selected ? "talents-layout with-side" : "talents-layout"}>
         <section className="panel table-panel">
-          <div className="table-scroll">
+          <div className="table-scroll tall">
             <table className="talents-table">
               <thead>
                 <tr>
@@ -363,7 +368,7 @@ export default function TalentsPage({
                   {isStage && <SortableTh sortKey="school" sort={sort} onSort={onSort}>{t("tal.col.school")}</SortableTh>}
                   {isStage && <SortableTh sortKey="end" sort={sort} onSort={onSort}>{t("tal.col.end")}</SortableTh>}
                   <SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("tal.col.status")}</SortableTh>
-                  <th>
+                  <th className="col-actions">
                     <span className="visually-hidden">{t("tal.col.actions")}</span>
                   </th>
                 </tr>
@@ -384,7 +389,7 @@ export default function TalentsPage({
                     <td>
                       <em className={`badge ${statusBadge[x.status] ?? "neutral"}`}>{t(statusKeys[x.status] ?? "tal.status.active")}</em>
                     </td>
-                    <td>
+                    <td className="col-actions">
                       <div className="row-actions talents-actions">
                         {canEdit && (
                           <button type="button" className="button secondary small" onClick={() => setEditing(toForm(x))}>
@@ -396,14 +401,31 @@ export default function TalentsPage({
                             {t("tal.documents")}
                           </button>
                         )}
-                        {canEdit && x.status !== "converted" && !x.convertedEmployeeId && (
-                          <button type="button" className="button secondary small" onClick={() => setUpgrading(x)}>
-                            {t("tal.upgrade")}
-                          </button>
-                        )}
+                        {/* Secondary actions: icon buttons in fixed slots, so a
+                            converted row keeps the same actions width. */}
+                        {canEdit &&
+                          (x.status !== "converted" && !x.convertedEmployeeId ? (
+                            <button
+                              type="button"
+                              className="icon-button"
+                              onClick={() => setUpgrading(x)}
+                              title={t("tal.upgrade")}
+                              aria-label={t("tal.upgrade")}
+                            >
+                              <ActionGlyph d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6" />
+                            </button>
+                          ) : (
+                            <span className="row-action-slot" aria-hidden="true" />
+                          ))}
                         {canEdit && (
-                          <button type="button" className="button danger small" onClick={() => void remove(x)}>
-                            {t("common.delete")}
+                          <button
+                            type="button"
+                            className="icon-button talents-delete"
+                            onClick={() => void remove(x)}
+                            title={t("common.delete")}
+                            aria-label={t("common.delete")}
+                          >
+                            <ActionGlyph d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6" />
                           </button>
                         )}
                       </div>
@@ -412,8 +434,9 @@ export default function TalentsPage({
                 ))}
               </tbody>
             </table>
-            {items && sorted.length === 0 && <p className="talents-empty">{isStage ? t("tal.emptyStagiaires") : t("tal.emptyTalents")}</p>}
-            {!items && !loadError && <p className="talents-empty">{isNative() ? t("common.loading") : t("tal.nativeOnly")}</p>}
+            {items && sorted.length === 0 && <div className="empty-table">{isStage ? t("tal.emptyStagiaires") : t("tal.emptyTalents")}</div>}
+            {!items && !loadError && <div className="empty-table">{isNative() ? t("common.loading") : t("tal.nativeOnly")}</div>}
+            {!items && loadError && <div className="empty-table talents-load-failed" role="alert">{loadError}</div>}
           </div>
         </section>
         {selected && (
@@ -454,37 +477,52 @@ export default function TalentsPage({
 
 // ---------- Report strip ----------
 
-function ReportStrip({ report, onOpen }: { report: Report; onOpen: (id: string) => void }) {
-  const soon = report.stagesEndingSoon ?? [];
+/** 15 px stroke glyph for the compact row actions (same drawing rules as the app icons). */
+function ActionGlyph({ d }: { d: string }) {
   return (
-    <div className="talents-report" aria-label={t("tal.report")}>
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Report cards. Rendered with « — » until the report arrives, so the toolbar
+ *  and the table do not jump down by a whole card row (only the « ending
+ *  soon » list may still add a few lines). */
+function ReportStrip({ report, loading, onOpen }: { report: Report | null; loading: boolean; onOpen: (id: string) => void }) {
+  const soon = report?.stagesEndingSoon ?? [];
+  const blank = " ";
+  return (
+    <div className="talents-report" aria-label={t("tal.report")} aria-busy={loading && !report}>
       <article className="panel metric">
         <div>
           <span>{t("tal.rep.total")}</span>
         </div>
-        <strong>{report.total}</strong>
-        <small>{t("tal.rep.split", { talents: report.byKind?.talent ?? 0, stagiaires: report.byKind?.stagiaire ?? 0 })}</small>
+        <strong>{report ? report.total : "—"}</strong>
+        <small>{report ? t("tal.rep.split", { talents: report.byKind?.talent ?? 0, stagiaires: report.byKind?.stagiaire ?? 0 }) : blank}</small>
       </article>
       <article className="panel metric">
         <div>
           <span>{t("tal.rep.activeStagiaires")}</span>
         </div>
-        <strong>{report.activeStagiaires}</strong>
-        <small>{t("tal.rep.candidates", { count: report.byStatus?.candidate ?? 0 })}</small>
+        <strong>{report ? report.activeStagiaires : "—"}</strong>
+        <small>{report ? t("tal.rep.candidates", { count: report.byStatus?.candidate ?? 0 }) : blank}</small>
       </article>
       <article className="panel metric">
         <div>
           <span>{t("tal.rep.converted")}</span>
         </div>
-        <strong>{report.converted}</strong>
+        <strong>{report ? report.converted : "—"}</strong>
         <small>{t("tal.rep.convertedHint")}</small>
       </article>
       <article className="panel metric talents-soon">
         <div>
-          <span>{t("tal.rep.endingSoon", { days: report.withinDays })}</span>
+          <span>{t("tal.rep.endingSoon", { days: report?.withinDays ?? REPORT_DAYS })}</span>
         </div>
-        <strong>{soon.length}</strong>
-        {soon.length === 0 ? (
+        <strong>{report ? soon.length : "—"}</strong>
+        {!report ? (
+          <small>{blank}</small>
+        ) : soon.length === 0 ? (
           <small>{t("tal.rep.none")}</small>
         ) : (
           <ul>
@@ -748,7 +786,7 @@ function TalentDialog({
         {error && <div className="form-error dialog-error" role="alert">{error}</div>}
         <div className="dialog-actions">
           <button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button>
-          <button type="submit" className="button primary" disabled={busy}>{busy ? t("common.saving") : t("common.save")}</button>
+          <BusyButton type="submit" busy={busy} busyText={t("common.saving")} className="button primary">{t("common.save")}</BusyButton>
         </div>
       </form>
     </div>
@@ -879,7 +917,7 @@ function UpgradeDialog({ talent, close, done }: { talent: Talent; close: () => v
         {error && <div className="form-error dialog-error" role="alert">{error}</div>}
         <div className="dialog-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("common.cancel")}</button>
-          <button type="submit" className="button primary" disabled={busy}>{busy ? t("tal.upgrading") : t("tal.upgradeSubmit")}</button>
+          <BusyButton type="submit" busy={busy} busyText={t("tal.upgrading")} className="button primary">{t("tal.upgradeSubmit")}</BusyButton>
         </div>
       </form>
     </div>
@@ -1001,9 +1039,9 @@ function DocumentDialog({ talent, close, notify }: { talent: Talent; close: () =
               </label>
             )}
             <div className="hrdocs-actions">
-              <button type="button" className="button primary" onClick={() => void generate()} disabled={busy || !valid}>
-                {busy ? t("hr.generation") : t("hr.generer")}
-              </button>
+              <BusyButton busy={busy} busyText={t("hr.generation")} type="button" className="button primary" onClick={() => void generate()} disabled={busy || !valid}>
+                {t("hr.generer")}
+              </BusyButton>
             </div>
           </div>
           <section className="talents-doc-preview" aria-label={t("hr.apercuDuDocument")}>

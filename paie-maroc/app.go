@@ -83,6 +83,10 @@ type ExportInput struct {
 	Period        string             `json:"period"`
 	ExecutionDate string             `json:"executionDate"`
 	BatchNumber   int                `json:"batchNumber"`
+	// StartDay / EndDay pay only part of the month in a bank transfer file
+	// (SIMT 500, ISO 20022), prorated by employment days; 0/0 = whole month.
+	StartDay int `json:"startDay,omitempty"`
+	EndDay   int `json:"endDay,omitempty"`
 }
 
 type ExportPreview struct {
@@ -462,7 +466,7 @@ func (app *App) ValidatePayroll(employees []payroll.Employee) ([]payroll.Validat
 	return issues, nil
 }
 
-// PreviewExport checks a bank, CNSS or accounting export (format, period, employees) and returns its totals and issues without writing a file.
+// PreviewExport checks a bank, CNSS or accounting export (format, period, employees) and returns its totals and issues without writing a file. Bank transfers (simt500, iso20022) accept startDay/endDay to pay part of the month (prorated by employment days; not recorded as paid).
 func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportPreview{}, err
@@ -481,7 +485,7 @@ func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 	}, nil
 }
 
-// SaveExport generates a bank transfer (SIMT 500, ISO 20022), CSV, CNSS control, Sage 100 or livre de paie file and writes it (savePaths). Transfer files only include employees paid by transfer.
+// SaveExport generates a bank transfer (SIMT 500, ISO 20022), CSV, CNSS control, Sage 100 or livre de paie file and writes it (savePaths). Transfer files only include employees paid by transfer; startDay/endDay restrict a transfer to part of the month (an advance, not recorded as paid).
 func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
 		return ExportResult{}, err
@@ -674,6 +678,9 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 	if len(input.Employees) > 10_000 {
 		return exporter.File{}, errors.New("utilisez l'export massif sur disque au-delà de 10 000 salariés")
 	}
+	if err := exporter.ValidateDaySlice(input.Format, input.Period, input.StartDay, input.EndDay); err != nil {
+		return exporter.File{}, err
+	}
 	for i := range input.Employees {
 		if input.Employees[i].Period == "" {
 			input.Employees[i].Period = input.Period
@@ -700,6 +707,8 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 		ExecutionAt: executionAt,
 		BatchNumber: input.BatchNumber,
 		Sage:        app.sageConfig(),
+		StartDay:    input.StartDay,
+		EndDay:      input.EndDay,
 	})
 }
 

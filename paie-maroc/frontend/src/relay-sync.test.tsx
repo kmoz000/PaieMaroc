@@ -221,7 +221,7 @@ describe("protocol v2", () => {
     expect(screen.getByText("Sites succursales : 1 / 3")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Site succursale" }));
     expect(screen.queryByRole("checkbox", { name: "SITE-01" })).toBeNull();
-    const generate = screen.getByText("Générer un jeton");
+    const generate = screen.getByRole("button", { name: "Générer un jeton" });
     expect(generate).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "SITE-02" }));
     expect(generate).toBeEnabled();
@@ -256,11 +256,11 @@ describe("protocol v2", () => {
     const full = { ...v2Status, usage: { clones: { "*": 5 }, branchSites: 3 } };
     render(<RelayInviteSection status={full} siteIds={siteIds} />);
     expect(screen.getByText("Clones du site principal : 5 / 5")).toBeInTheDocument();
-    expect(screen.getByText("Générer un jeton")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Générer un jeton" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("5 postes au plus");
     fireEvent.click(screen.getByRole("tab", { name: "Site succursale" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "SITE-02" }));
-    expect(screen.getByText("Générer un jeton")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Générer un jeton" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("3 sites succursales au plus");
   });
 

@@ -8,6 +8,7 @@ import radexLogo from "./assets/radex-logo.svg";
 import { t } from "./i18n";
 import { rawErrorText } from "./i18n/errors";
 import { LanguageSwitcher } from "./i18n/language-switcher";
+import { BusyButton } from "./form-controls";
 
 export type AuthResult = { setupRequired: boolean; authenticated: boolean; user?: unknown };
 
@@ -235,9 +236,9 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
               </p>
             )}
           </div>
-          <button type="submit" className="button primary wide" disabled={busy} aria-busy={busy || undefined}>
-            {busy ? t("auth.signingIn") : t("common.continue")}
-          </button>
+          <BusyButton busy={busy} busyText={t("auth.signingIn")} type="submit" className="button primary wide" disabled={busy}>
+            {t("common.continue")}
+          </BusyButton>
           <button
             type="button"
             className="rx-link"

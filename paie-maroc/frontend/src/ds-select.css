@@ -47,7 +47,7 @@
 }
 .ds-select-trigger:focus-visible,
 .ds-select.open .ds-select-trigger {
-  border-color: var(--green-500);
+  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
 .ds-select-trigger:disabled {

@@ -105,6 +105,10 @@
   --radius-lg: 10px;
   --radius-xl: 14px;
   --radius-pill: 999px;
+  /* Radius by hierarchy: inner chips (kbd, clear, tags) --radius-sm;
+     controls (buttons, inputs, selects, pickers) --radius-control;
+     tooltips and popovers --radius-md; panels, cards, menus --radius-card;
+     badges, pills, counters --radius-pill. */
   --radius-control: 7px 7px 7px 3px; /* brand cut corner: buttons, inputs */
   --radius-card: 9px 9px 9px 3px; /* brand cut corner: panels, cards */
 
@@ -115,7 +119,9 @@
   --shadow-lg: 0 18px 45px rgba(6, 40, 22, 0.14), 0 3px 9px rgba(6, 40, 22, 0.07);
   --shadow-xl: 0 30px 90px rgba(4, 30, 16, 0.4);
   --shadow-primary: 0 4px 10px rgba(2, 82, 42, 0.2);
-  --focus-ring: 0 0 0 3px rgba(13, 116, 64, 0.18);
+  /* Focus follows the accent (repainted by the active site colour). */
+  --focus-ring-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
   --focus-ring-danger: 0 0 0 3px rgba(206, 14, 24, 0.08);
   --shadow: var(--shadow-xs);
 
@@ -162,9 +168,10 @@
   --fw-bold: 700;
   --fw-heavy: 800;
 
-  /* ---- Controls ---- */
+  /* ---- Controls ---- one height scale: sm 32 / md 36 / lg 40 */
+  --control-h-sm: 32px;
   --control-h: 36px;
-  --control-h-sm: 30px;
+  --control-h-lg: 40px;
   --control-pad-x: var(--space-3);
 }
 /* Printed documents keep their original, print-tuned type scale. */
@@ -260,7 +267,8 @@
     --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 18px 45px rgba(0, 0, 0, 0.5), 0 3px 9px rgba(0, 0, 0, 0.35);
     --shadow-primary: 0 4px 10px rgba(0, 0, 0, 0.35);
-    --focus-ring: 0 0 0 3px rgba(111, 227, 154, 0.28);
+    --focus-ring-color: color-mix(in srgb, var(--accent) 75%, transparent);
+    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
     --focus-ring-danger: 0 0 0 3px rgba(255, 107, 115, 0.25);
   }
 }
@@ -304,6 +312,34 @@ button:disabled {
   background: var(--white);
   box-shadow: var(--shadow-xs);
 }
+/* ---- Element baseline (zero specificity: components refine it) ----
+   - every interactive element shows a focus ring on keyboard focus (text
+     fields, selects and textareas have their own border + ring styles);
+   - checkboxes, radios and range inputs take the accent;
+   - amounts and counters use tabular figures (columns don't jiggle). */
+:where(a, button, summary, input[type="checkbox"], input[type="radio"], input[type="range"], [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="switch"], [role="checkbox"]):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress) {
+  accent-color: var(--accent);
+}
+:where(input[type="checkbox"], input[type="radio"]):disabled {
+  cursor: not-allowed;
+}
+:where(.num, input[type="number"], input[inputmode="decimal"], input[inputmode="numeric"], kbd) {
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 .eyebrow {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
@@ -336,21 +372,24 @@ button:disabled {
   font-size: var(--fs-base);
   font-weight: var(--fw-semibold);
   letter-spacing: 0.01em;
+  cursor: pointer;
+  user-select: none;
   /* Paint-only properties: a state change never animates size or spacing. */
   transition: background-color 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s, opacity 0.16s, transform 0.16s;
 }
-.button:where(:not(.primary, .secondary, .danger)) {
+.button:where(:not(.primary, .secondary, .danger, .ghost)) {
   /* plain .button = secondary look (was an unstyled native button) */
   border-color: var(--border);
   color: var(--text-strong);
   background: var(--gray-0);
 }
-.button:where(:not(.primary, .secondary, .danger)):hover:not(:disabled) {
+.button:where(:not(.primary, .secondary, .danger, .ghost)):hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--gray-25);
 }
 .button:disabled {
   opacity: 0.55;
+  cursor: not-allowed;
 }
 .button.primary:disabled {
   box-shadow: none;
@@ -369,14 +408,14 @@ button:disabled {
 .button:focus-visible {
   outline: 2px solid var(--gray-0);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(13, 116, 64, 0.33);
+  box-shadow: 0 0 0 4px var(--focus-ring-color);
 }
 .button.secondary {
   border-color: var(--border);
   color: var(--text-strong);
   background: var(--gray-0);
 }
-.button.secondary:hover {
+.button.secondary:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--gray-25);
 }
@@ -385,13 +424,23 @@ button:disabled {
   color: var(--danger-fg);
   background: var(--danger-bg);
 }
-.button.danger:hover {
+.button.danger:hover:not(:disabled) {
   border-color: var(--danger-fg);
+}
+/* Ghost: toolbar / low-emphasis action, no border or shadow at rest. */
+.button.ghost {
+  border-color: transparent;
+  color: var(--text-secondary);
+  background: transparent;
+}
+.button.ghost:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--surface-hover);
 }
 /* Stripe-like: a faint resting shadow on light buttons, and a tactile press
    (the button tucks down a hair on click) instead of a floaty hover lift. */
 .button.secondary,
-.button:where(:not(.primary, .secondary, .danger)) {
+.button:where(:not(.primary, .secondary, .danger, .ghost)) {
   box-shadow: var(--shadow-xs);
 }
 .button:active:not(:disabled) {
@@ -401,7 +450,7 @@ button:disabled {
   box-shadow: 0 1px 1px rgba(2, 82, 42, 0.14);
 }
 .button.secondary:active:not(:disabled),
-.button:where(:not(.primary, .secondary, .danger)):active:not(:disabled) {
+.button:where(:not(.primary, .secondary, .danger, .ghost)):active:not(:disabled) {
   box-shadow: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -416,6 +465,54 @@ button:disabled {
   min-height: var(--control-h-sm);
   padding: 0 var(--space-2);
   font-size: var(--fs-sm);
+}
+.button.large {
+  min-height: var(--control-h-lg);
+  padding: 0 var(--space-4);
+}
+/* Square icon button (give it an aria-label); size follows small/large. */
+.button.icon {
+  inline-size: var(--control-h);
+  padding: 0;
+}
+.button.icon.small {
+  inline-size: var(--control-h-sm);
+}
+.button.icon.large {
+  inline-size: var(--control-h-lg);
+}
+/* BusyButton (form-controls.tsx): the label keeps its box, a spinner overlays
+   it — the button never resizes and its neighbours never move. */
+.busy-content {
+  display: contents;
+}
+.is-busy {
+  position: relative;
+  cursor: progress;
+}
+.is-busy:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}
+.is-busy > .busy-content {
+  visibility: hidden;
+}
+.is-busy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-busy::after {
+    animation-duration: 2.4s;
+  }
 }
 .pm-control {
   display: block;
@@ -460,7 +557,7 @@ button:disabled {
   box-shadow: var(--shadow-xs);
 }
 .control-shell textarea:focus {
-  border-color: var(--green-500);
+  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
 .control-shell input,
@@ -482,13 +579,21 @@ button:disabled {
     box-shadow 0.16s,
     background 0.16s;
 }
-.control-shell input:hover,
-.control-shell select:hover {
+.control-shell input:hover:not(:disabled, [readonly]),
+.control-shell select:hover:not(:disabled) {
   border-color: var(--border-strong);
+}
+.control-shell input:disabled,
+.control-shell select:disabled,
+.control-shell textarea:disabled {
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  box-shadow: none;
+  cursor: not-allowed;
 }
 .control-shell input:focus,
 .control-shell select:focus {
-  border-color: var(--green-500);
+  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
 .pm-control.invalid .control-shell input,
@@ -1263,7 +1368,7 @@ button:disabled {
 .sidebar nav button.active {
   color: var(--on-accent);
   background: var(--sidebar-active);
-  font-weight: var(--fw-semibold);
+  /* No weight change: a bolder label could re-wrap or re-ellipsize. */
   box-shadow: 0 6px 14px #00170b2e;
 }
 .sidebar nav button svg {
@@ -1480,15 +1585,23 @@ button:disabled {
     linear-gradient(90deg, var(--gray-100) 1px, transparent 1px), var(--surface-muted);
   background-size: 24px 24px;
 }
+/* Top bar: a fixed grid. Every slot has a width that depends on the WINDOW
+   width only (breakpoints below), never on the selected site, period, page,
+   save state or notification count: switching anything must not move it. */
 .topbar {
+  --tb-title-w: 220px;
+  --tb-site-w: 240px;
+  --tb-period-w: 180px;
+  --tb-save-w: 92px;
+  --tb-guide-w: 84px;
   flex: none;
   min-height: 56px;
   padding: var(--space-2) 28px;
   border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: var(--tb-title-w) minmax(0, 1fr) auto;
+  grid-template-areas: "title search actions";
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
   background: var(--topbar-bg);
   backdrop-filter: blur(16px);
@@ -1497,6 +1610,7 @@ button:disabled {
   z-index: 10;
 }
 .workspace-title {
+  grid-area: title;
   min-width: 0;
   display: grid;
   grid-template-columns: auto minmax(0, auto);
@@ -1532,40 +1646,91 @@ button:disabled {
   font-size: var(--fs-xs);
 }
 .top-actions {
-  /* Its own content width decides when it wraps; then it fills the second row. */
-  flex: 1 0 auto;
+  grid-area: actions;
   min-width: 0;
-  margin-inline-start: auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
 }
-.top-actions .pm-control {
-  flex: 1 1 200px;
-  width: auto;
-  min-width: 140px;
-  max-width: 280px;
+/* Every action is a fixed-size slot; long values truncate inside it. */
+.top-actions > * {
+  flex: none;
 }
-/* Search sits next to the page title and takes the free space of that row. */
+.top-actions .site-picker {
+  flex: none;
+  inline-size: var(--tb-site-w);
+  min-width: 0;
+  max-width: none;
+}
+.top-actions .topbar-period {
+  inline-size: var(--tb-period-w);
+}
+.top-actions .topbar-period .pm-control {
+  width: 100%;
+  min-width: 0;
+}
+.top-actions .ds-select-trigger,
+.top-actions .control-shell select,
+.top-actions .site-picker-trigger,
+.top-actions .button,
+.topbar-search .palette-trigger {
+  block-size: var(--control-h-sm);
+  min-block-size: var(--control-h-sm);
+}
+.top-actions .site-picker-trigger {
+  padding-block: 2px;
+}
+.top-actions .site-picker-trigger .site-avatar {
+  inline-size: 24px;
+  block-size: 24px;
+}
+.topbar-guide-slot {
+  inline-size: var(--tb-guide-w);
+  display: flex;
+  justify-content: flex-end;
+}
+.topbar-guide-slot .guide-button {
+  inline-size: 100%;
+}
+/* Search sits next to the page title and takes the free space of that row,
+   whatever the pickers show. */
 .topbar-search {
-  flex: 1 1 240px;
-  min-width: 200px;
+  grid-area: search;
+  min-width: 0;
   display: flex;
 }
 .topbar-search .palette-trigger {
   flex: 1;
   min-inline-size: 0;
+  max-inline-size: 520px;
+  overflow: hidden;
+}
+.topbar-search .palette-trigger-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .switcher-select {
   min-width: 170px;
 }
-@media (max-width: 1180px) {
-  /* keep the top bar on one row: the check icon stays, "Enregistré" is for screen readers */
-  .save-status {
-    margin-inline-end: 0;
+.top-actions .button {
+  white-space: nowrap;
+}
+/* Window-width steps (never value-driven). */
+@media (max-width: 1599px) {
+  .topbar {
+    --tb-title-w: 170px;
+    --tb-site-w: 220px;
+    --tb-period-w: 170px;
+    --tb-save-w: 18px;
+    --tb-guide-w: var(--control-h-sm);
   }
+  .workspace-title > small {
+    display: none;
+  }
+  /* the check icon stays, "Enregistré" is for screen readers */
   .save-status-text {
     width: 1px;
     height: 1px;
@@ -1574,9 +1739,54 @@ button:disabled {
     position: absolute;
     clip: rect(0 0 0 0);
   }
+  /* « ? Guide » → « ? » (the button keeps its aria-label) */
+  .topbar-guide-slot .guide-button {
+    padding: 0;
+    font-size: 0;
+  }
+  .topbar-guide-slot .guide-button > [aria-hidden] {
+    font-size: var(--fs-base);
+  }
 }
-.top-actions .button {
-  white-space: nowrap;
+@media (max-width: 1359px) {
+  .topbar {
+    --tb-title-w: 150px;
+    --tb-site-w: 200px;
+    --tb-period-w: 160px;
+  }
+  /* « + Nouveau mois » → « + » (text stays for screen readers, title on hover) */
+  .topbar-new-month {
+    inline-size: var(--control-h-sm);
+    padding: 0;
+  }
+  .topbar-new-month .topbar-button-text {
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    position: absolute;
+    clip: rect(0 0 0 0);
+  }
+}
+@media (max-width: 1199px) {
+  .topbar {
+    --tb-title-w: 120px;
+    --tb-site-w: 180px;
+    --tb-period-w: 150px;
+  }
+}
+/* Below the app's minimum window width (large system text / zoom): a fixed
+   second row for the search. */
+@media (max-width: 1100px) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title actions"
+      "search search";
+  }
+  .topbar-search .palette-trigger {
+    max-inline-size: none;
+  }
 }
 .top-actions .control-label {
   width: 1px;
@@ -1588,10 +1798,12 @@ button:disabled {
   clip: rect(0 0 0 0);
 }
 .save-status {
-  margin-inline-end: 5px;
+  inline-size: var(--tb-save-w, auto);
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
@@ -1812,56 +2024,76 @@ button:disabled {
 .table-actions .button {
   white-space: nowrap;
 }
+/* Search / filter field: icon + placeholder, no visible label (the label is
+   visually hidden, see SearchInput in form-controls.tsx). Fixed width; the
+   clear button's slot is always reserved so typing never shifts anything. */
 .search-control {
   width: 205px;
+  max-width: 100%;
   height: var(--control-h);
-  padding: 0 7px 0 10px;
+  padding-inline: var(--space-3) var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   display: flex;
   align-items: center;
-  gap: 7px;
-  color: var(--gray-400);
+  gap: var(--space-2);
+  color: var(--text-muted);
   background: var(--gray-0);
-  /* Paint-only properties: a state change never animates size or spacing. */
-  transition: background-color 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s, opacity 0.16s, transform 0.16s;
+  box-shadow: var(--shadow-xs);
+  transition: background-color 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s;
+}
+.search-control.compact {
+  height: var(--control-h-sm);
+}
+.search-control:hover {
+  border-color: var(--border-strong);
 }
 .search-control:focus-within {
-  border-color: var(--green-500);
+  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
-.search-control > span {
-  min-width: 0;
-  flex: 1;
-}
-.search-control small {
-  margin-bottom: -1px;
-  display: block;
-  color: var(--gray-400);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-heavy);
-  letter-spacing: 0.8px;
+.search-control > svg {
+  flex: none;
 }
 .search-control input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
   outline: 0;
   color: var(--ink);
   background: transparent;
   font-size: var(--fs-sm);
 }
-.search-control button {
-  width: 21px;
-  height: 21px;
+.search-control input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-control input::placeholder {
+  color: var(--text-muted);
+}
+.search-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
   border: 0;
   border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
   color: var(--text-muted);
   background: var(--gray-100);
   line-height: 1;
+  cursor: pointer;
 }
-.search-control button:focus-visible {
-  outline: 2px solid var(--brand-blue);
-  outline-offset: 1px;
+.search-clear:hover {
+  color: var(--text-strong);
+}
+.search-clear:disabled {
+  visibility: hidden;
+}
+.search-clear:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .table-scroll {
   max-width: 100%;
@@ -1885,6 +2117,10 @@ button:disabled {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+/* Corner cell: sticky on both axes, stays above body action cells. */
+.table-scroll.tall thead th.col-actions {
+  z-index: 3;
 }
 /* Virtualised tables (virtual-rows.tsx): offsetTop is measured against the scroll box. */
 .table-scroll.virtual-scroll {
@@ -1964,6 +2200,10 @@ th[aria-sort="descending"] .th-sort {
 }
 .th-sort-ind {
   font-size: 0.85em;
+  /* Reserved on every sortable header: sorting never widens a column. */
+  display: inline-block;
+  width: 1em;
+  text-align: center;
 }
 th.num .th-sort {
   flex-direction: row-reverse;
@@ -1993,17 +2233,32 @@ tbody tr:hover {
 .table-scroll tbody tr:hover > td:has(> .row-actions) {
   background: var(--surface-hover);
 }
+/* Same pinning by class, in its own rules: a webview that cannot parse :has()
+   drops a whole selector list, and must still keep the actions visible. */
+.table-scroll .col-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border);
+}
+[dir="rtl"] .table-scroll .col-actions {
+  box-shadow: inset -1px 0 0 var(--border);
+}
+.table-scroll th.col-actions {
+  z-index: 2;
+  background: var(--surface-muted);
+}
+.table-scroll tbody tr:hover > td.col-actions {
+  background: var(--surface-hover);
+}
 /* Column priorities below 1366 px (minimum window, Windows scaling): tighter
    cells, optional columns (.col-optional) hidden, the meta line under a name
-   may wrap, and secondary row actions show their icon only (the label stays
-   for screen readers and the tooltip). */
+   may wrap. Secondary row actions are icon buttons at every width. */
 /* A header carrying rule tips (« ? ») may wrap them under its label instead
    of widening the column. */
 th:has(.info-tip-button) {
   white-space: normal;
-}
-.row-action-icon {
-  display: none;
 }
 @media (max-width: 1365px) {
   .table-scroll :is(th, td) {
@@ -2020,17 +2275,6 @@ th:has(.info-tip-button) {
   }
   .table-scroll .payroll-table td:first-child {
     min-width: 150px;
-  }
-  .row-actions .row-action-icon {
-    display: inline-flex;
-  }
-  .row-actions .row-action-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 tfoot th {
@@ -2076,6 +2320,7 @@ td span small {
   font-size: var(--fs-2xs);
   font-style: normal;
   font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -2255,6 +2500,24 @@ td span small {
 }
 .payroll-table td {
   vertical-align: middle;
+}
+/* State column: every badge gets the same box, so running « Contrôler » or
+   closing the month never re-measures the column. */
+.payroll-table .col-status .badge {
+  min-width: 92px;
+  justify-content: center;
+}
+/* Actions column: shrink to its content (fixed slots, see PayrollEmployeeTable). */
+.payroll-table .col-actions {
+  width: 1%;
+}
+.row-actions > .row-action-slot {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  flex: none;
+}
+.row-actions > .icon-button {
+  flex: none;
 }
 /* Employee form: fixed head + actions, one scrolling body (no nested scroll) */
 .dialog.employee-dialog {
@@ -4693,7 +4956,8 @@ td span small {
 .hrdocs-kind:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hrdocs-kind.selected {
   border-color: var(--accent); border-inline-start-color: var(--accent);
-  background: var(--green-50); color: var(--green-700); font-weight: var(--fw-semibold);
+  /* No weight change: a bolder label could re-wrap and change the row height. */
+  background: var(--green-50); color: var(--green-700);
 }
 
 .hrdocs-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); }
@@ -6022,22 +6286,21 @@ td.site-framed {
 .help-auto-tours { max-width: 320px; }
 .help-center-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
 @media (max-width: 900px) { .help-center-body { grid-template-columns: 1fr; } }
-.help-search { display: grid; gap: var(--space-1); font-size: var(--fs-label); color: var(--text-secondary); }
-.help-search input {
-  height: var(--control-h);
-  padding: 0 var(--control-pad-x);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--text-body);
+.search-control.help-search { width: 100%; }
+/* In a filter grid the search field fills its cell and sits on the controls' baseline. */
+.attendance-filters > .search-control,
+.roster-filters > .search-control,
+.talents-search > .search-control {
+  width: auto;
+  align-self: end;
 }
-.help-search input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
 .help-count { margin: var(--space-2) 0; font-size: var(--fs-xs); color: var(--text-muted); }
 .help-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .help-list button {
   width: 100%;
   text-align: start;
   border: 0;
+  border-inline-start: 3px solid transparent;
   background: transparent;
   color: var(--text-body);
   padding: var(--space-2) var(--space-3);
@@ -6045,7 +6308,8 @@ td.site-framed {
   cursor: pointer;
 }
 .help-list button:hover { background: var(--surface-hover); }
-.help-list button.active { background: var(--green-50); color: var(--text-strong); font-weight: var(--fw-semibold); }
+/* Active = colour + start-edge indicator, never a weight change (no re-wrap). */
+.help-list button.active { background: var(--green-50); color: var(--text-strong); border-inline-start-color: var(--accent); }
 :root[data-theme="dark"] .help-list button.active { background: var(--surface-muted); }
 .help-list button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .help-article { display: grid; gap: var(--space-3); align-content: start; }
@@ -6160,10 +6424,24 @@ td.site-framed {
 .roster-list small { color: var(--text-muted); font-size: var(--fs-xs); }
 .roster-empty, .roster-note { margin: var(--space-3) 0; }
 /* Contrôler: anomalies of the month, each opening the row's variables. */
-.control-issues { margin-bottom: var(--space-4); }
+.control-issues { margin-block: var(--space-4); }
 .control-issues ul { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
 .control-issues li button { text-align: start; }
-.badge.warning { color: var(--warning-fg, #8a5a00); background: var(--warning-bg); }
+/* Undo toast tied to an action (« Réintégrer »): floats above the status bar
+   so showing or dismissing it never moves the page content. */
+.banner.action-toast {
+  position: fixed;
+  inset-inline-end: var(--space-5);
+  bottom: 44px;
+  z-index: 40;
+  margin: 0;
+  max-width: min(460px, calc(100vw - 2 * var(--space-5)));
+  box-shadow: var(--shadow-lg);
+}
+.banner.action-toast > div {
+  flex: 1;
+  min-width: 0;
+}
 .close-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .payroll-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); list-style: none; padding: 0; margin: var(--space-4) 0 0; }
 .payroll-steps li { border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }

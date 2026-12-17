@@ -2211,6 +2211,17 @@ export const fr = {
   "tal.doc.appreciationHint": "Texte libre repris dans la lettre",
   "tal.doc.print": "Imprimer…",
   "tal.doc.printing": "Envoi à l’imprimante…",
+  "slice.title": "Période du virement",
+  "slice.wholeMonth": "Mois entier",
+  "slice.partOfMonth": "Partie du mois",
+  "slice.from": "du",
+  "slice.to": "au",
+  "slice.startDay": "Jour de début",
+  "slice.endDay": "Jour de fin",
+  "slice.ofPeriod": "{period} (1 à {last})",
+  "slice.warning": "Virement partiel = acompte : l’application ne l’enregistre pas comme payé. Exporter ensuite le mois entier paiera de nouveau ces jours. L’export massif et l’export multi-périodes restent mensuels.",
+  "slice.startRequired": "Jour de début : saisissez un jour du mois",
+  "slice.endRequired": "Jour de fin : saisissez un jour du mois",
 } as const satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof fr;

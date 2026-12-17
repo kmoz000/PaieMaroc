@@ -3,6 +3,7 @@ import { GetDataNotices, ResolveSyncConflict } from "../../wailsjs/go/main/App";
 import "./data-notices.css";
 import { t } from "../i18n";
 import { Select } from "../ds-select";
+import { BusyButton } from "../form-controls";
 
 // Notifications centre: missing or invalid data computed by the backend
 // (GetDataNotices: mavalid + payroll.Validate rules). Nothing is stored: a
@@ -360,9 +361,9 @@ export function NotificationBell({
                 ),
             )}
             {data.nextCursor && (
-              <button type="button" className="button secondary wide" disabled={loadingMore} onClick={() => void more()}>
-                {loadingMore ? t("common.loading") : t("notif.afficherPlusDeSalariesSur", { employeesCount: data.employees.length, employeeMatches: data.employeeMatches })}
-              </button>
+              <BusyButton busy={loadingMore} busyText={t("common.loading")} type="button" className="button secondary wide" disabled={loadingMore} onClick={() => void more()}>
+                {t("notif.afficherPlusDeSalariesSur", { employeesCount: data.employees.length, employeeMatches: data.employeeMatches })}
+              </BusyButton>
             )}
           </div>
         </div>

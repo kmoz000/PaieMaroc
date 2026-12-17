@@ -11,6 +11,7 @@ import { ChangeOwnPassword, RelayUserCommand, RelayUserDirectory } from "../wail
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
+import { BusyButton } from "./form-controls";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -376,9 +377,9 @@ export function ChangePasswordScreen<T>({
           <button type="button" className="button secondary" onClick={onLogout}>
             {t("shell.logout")}
           </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? t("common.saving") : t("ru.enregistrerEtContinuer")}
-          </button>
+          <BusyButton busy={busy} busyText={t("common.saving")} className="button primary" disabled={busy}>
+            {t("ru.enregistrerEtContinuer")}
+          </BusyButton>
         </div>
       </form>
     </main>

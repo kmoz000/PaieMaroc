@@ -32,7 +32,7 @@ var windowsUpdateMu sync.Mutex
 // replaces the package; the data folders are not touched. Single-flight: a
 // second click while one is running is refused.
 func (app *App) InstallWindowsUpdate() error {
-	if app.updateService().Status().Mode != updater.ModeManaged {
+	if status := app.updateService().Status(); status.Mode != updater.ModeManaged || status.Store {
 		return errors.New("disponible uniquement pour la version MSIX de Windows")
 	}
 	if goruntime.GOOS != "windows" {

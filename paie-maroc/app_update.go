@@ -49,13 +49,17 @@ func currentLayout() updater.Layout {
 	if version == updater.DevVersion {
 		return updater.Layout{Mode: updater.ModeDisabled}
 	}
-	return resolveLayout(runningAsPackage, updater.PlatformWindows, func() updater.Layout {
+	layout := resolveLayout(runningAsPackage, updater.PlatformWindows, func() updater.Layout {
 		exe, err := os.Executable()
 		if err != nil {
 			return updater.Layout{Mode: updater.ModeDisabled, Reason: "Exécutable introuvable."}
 		}
 		return updater.DetectLayout(exe, goruntime.GOOS, goruntime.GOARCH)
 	})
+	if layout.Mode == updater.ModeManaged && isStorePackage(packageFamilyName()) {
+		return updater.StoreLayout(updater.PlatformWindows)
+	}
+	return layout
 }
 
 // updaterSystem is the real OS for the updater (process checks included).

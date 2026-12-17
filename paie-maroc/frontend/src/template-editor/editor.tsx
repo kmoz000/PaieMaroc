@@ -42,6 +42,7 @@ import { FrameBandView } from "./frame-view";
 import { fieldValues, normalizeFrames, type Frames } from "./frames";
 import "./template-editor.css";
 import { Select } from "../ds-select";
+import { BusyButton } from "../form-controls";
 
 type Company = { name: string; address: string; city: string; ice: string; if: string; rc: string; patente: string; affiliateCnss: string };
 type Letterhead = {
@@ -1058,9 +1059,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
                     </option>
                   ))}
                 </Select>
-                <button type="button" className="wd-mini" onClick={() => void runPreview()} disabled={previewBusy || !employeeId}>
-                  {previewBusy ? "Génération…" : "Actualiser"}
-                </button>
+                <BusyButton busy={previewBusy} busyText={"Génération…"} type="button" className="wd-mini" onClick={() => void runPreview()} disabled={previewBusy || !employeeId}>
+                  Actualiser
+                </BusyButton>
                 {preview && <span className="wd-muted">{preview.pages} page(s)</span>}
               </div>
               {previewError && (

@@ -1,6 +1,10 @@
 package main
 
-import "github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
+import (
+	"strings"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
+)
 
 // Windows return codes of GetCurrentPackageFullName.
 const (
@@ -14,6 +18,17 @@ const (
 // the name.
 func packagedFromResult(code uintptr) bool {
 	return code == errorSuccess || code == errorInsufficientBuffer
+}
+
+// storeIdentityName is the package identity of the Microsoft Store build
+// (Partner Center); the direct-download MSIX is "Radex.PaieRH".
+const storeIdentityName = "radex.ma.RadexPaieRH"
+
+// isStorePackage reports whether a package family name ("Name_PublisherId")
+// is the Microsoft Store build.
+func isStorePackage(familyName string) bool {
+	name, _, ok := strings.Cut(familyName, "_")
+	return ok && strings.EqualFold(name, storeIdentityName)
 }
 
 // resolveLayout picks how this installation is updated. An MSIX package is

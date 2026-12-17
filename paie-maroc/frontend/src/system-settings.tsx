@@ -17,6 +17,7 @@ import { DatabaseNoticeView, type DatabaseNotice } from "./database-notice";
 import { SnapshotsPanel } from "./snapshots-panel";
 import { intlLocale, t } from "./i18n";
 import { translateError } from "./i18n/errors";
+import { BusyButton } from "./form-controls";
 
 export type PermissionCheck = {
   id: string;
@@ -90,9 +91,9 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
           <h3 id="perm-title">{t("settings.tab.system")}</h3>
           <p>{t("sys.pareFeuReseauLocalImprimantes")}</p>
         </div>
-        <button type="button" className="button secondary" onClick={() => void refresh()} disabled={busy !== ""}>
-          {busy === "refresh" ? t("sst.verification") : t("sys.verifierANouveau")}
-        </button>
+        <BusyButton busy={busy === "refresh"} busyText={t("sst.verification")} type="button" className="button secondary" onClick={() => void refresh()} disabled={busy !== ""}>
+          {t("sys.verifierANouveau")}
+        </BusyButton>
       </header>
       {blocking > 0 && <p className="settings-alert" role="status">{blocking} autorisation(s) requise(s) pour les pointeuses ou l'impression.</p>}
       <ul className="perm-list">
@@ -104,15 +105,15 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
               <small>{check.detail}</small>
             </div>
             {check.canRequest && check.actionLabel && (
-              <button
+              <BusyButton busy={busy === check.id} busyText={t("sys.enAttente")}
                 type="button"
                 className={`button ${check.status === "missing" ? "primary" : "secondary"}`}
                 disabled={!isAdmin || busy !== ""}
                 title={isAdmin ? undefined : t("sys.reserveAuxAdministrateurs")}
                 onClick={() => void request(check)}
               >
-                {busy === check.id ? t("sys.enAttente") : check.actionLabel}
-              </button>
+                {check.actionLabel}
+              </BusyButton>
             )}
           </li>
         ))}
@@ -224,7 +225,7 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
             <input type="number" min={5} max={5000} value={count} disabled={blocked} onChange={(e) => setCount(Math.max(5, Math.min(5000, Number(e.target.value) || 5)))} />
           </span>
         </label>
-        <button type="button" className="button secondary" disabled={!isAdmin || busy || blocked}
+        <BusyButton busy={busy} busyText={t("sys.installation")} type="button" className="button secondary" disabled={!isAdmin || busy || blocked}
           title={blocked ? t("sys.indisponibleLaBaseContientDeja") : undefined}
           onClick={async () => {
             setBusy(true);
@@ -240,8 +241,8 @@ export function DemoDataPanel({ isAdmin, onLoaded }: { isAdmin: boolean; onLoade
               setBusy(false);
             }
           }}>
-          {busy ? t("sys.installation") : t("sys.installerLesDonnees")}
-        </button>
+          {t("sys.installerLesDonnees")}
+        </BusyButton>
       </div>
       {blocked && !message && (
         <p className="settings-message" role="status">

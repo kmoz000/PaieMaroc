@@ -1651,6 +1651,8 @@ export namespace main {
 	    period: string;
 	    executionDate: string;
 	    batchNumber: number;
+	    startDay?: number;
+	    endDay?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExportInput(source);
@@ -1664,6 +1666,8 @@ export namespace main {
 	        this.period = source["period"];
 	        this.executionDate = source["executionDate"];
 	        this.batchNumber = source["batchNumber"];
+	        this.startDay = source["startDay"];
+	        this.endDay = source["endDay"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -5393,6 +5397,7 @@ export namespace updater {
 	    currentVersion: string;
 	    mode: string;
 	    reason?: string;
+	    store?: boolean;
 	    state: string;
 	    availableVersion?: string;
 	    notes?: string;
@@ -5423,6 +5428,7 @@ export namespace updater {
 	        this.currentVersion = source["currentVersion"];
 	        this.mode = source["mode"];
 	        this.reason = source["reason"];
+	        this.store = source["store"];
 	        this.state = source["state"];
 	        this.availableVersion = source["availableVersion"];
 	        this.notes = source["notes"];

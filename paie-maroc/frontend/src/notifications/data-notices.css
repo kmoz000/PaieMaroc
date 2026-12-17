@@ -20,6 +20,7 @@
   font-weight: var(--fw-semibold);
   line-height: 18px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .notice-bell-button.has-blocking .notice-count {
   background: var(--danger-fg);
