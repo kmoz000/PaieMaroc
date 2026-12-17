@@ -926,6 +926,8 @@ export const ar: Record<MessageKey, Message> = {
   "hr.rechercherUnCollaborateur": "البحث عن أجير",
   "hr.nomMatriculeCinCnss": "الاسم، الرقم التسلسلي، CIN، CNSS",
   "hr.choisir": "اختيار…",
+  "picker.aucunCollaborateur": "لا يوجد متعاون مطابق.",
+  "picker.affinez": "{count} آخرون: دقّق البحث.",
   "hr.brut": "· الإجمالي:",
   "hr.dateDemission": "تاريخ الإصدار",
   "hr.dateDeSortie": "تاريخ المغادرة",

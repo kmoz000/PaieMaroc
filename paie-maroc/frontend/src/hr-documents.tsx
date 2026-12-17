@@ -15,6 +15,7 @@ import type { Employee } from "./employee-validation";
 import { DateField } from "./date-picker";
 import { BusyButton, Input, Select } from "./form-controls";
 import { Combobox } from "./combobox";
+import { EmployeePicker } from "./employee-picker";
 import { formatMAD, parseDirhamsToCentimes } from "./format";
 import { LegalTip } from "./rules/legal-tip";
 import { t } from "./i18n";
@@ -426,15 +427,15 @@ export default function HRDocumentsPage({
 
           <div className="hrdocs-group">
             <h2 className="hrdocs-group-title">Collaborateur</h2>
-            <Input label={t("hr.rechercherUnCollaborateur")} hint={t("hr.nomMatriculeCinCnss")} value={query} set={setQuery} />
-            <Select label={`Collaborateur (${matches.length})`} value={form.employeeId} set={(v) => update("employeeId", v)}>
-              <option value="">{t("hr.choisir")}</option>
-              {matches.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.lastName} {e.firstName} · {e.id}
-                </option>
-              ))}
-            </Select>
+            <EmployeePicker
+              label={t("hr.rechercherUnCollaborateur")}
+              placeholder={t("pr.nomMatriculeCinOuCnss")}
+              query={query}
+              setQuery={setQuery}
+              matches={matches}
+              selected={employee}
+              onSelect={(id) => update("employeeId", id)}
+            />
             {errors.employeeId && form.employeeId === "" && <small className="field-hint">{errors.employeeId}</small>}
             {employee && (
               <p className="hrdocs-employee">

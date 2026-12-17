@@ -932,6 +932,8 @@ export const fr = {
   "hr.rechercherUnCollaborateur": "Rechercher un collaborateur",
   "hr.nomMatriculeCinCnss": "nom, matricule, CIN, CNSS",
   "hr.choisir": "Choisir…",
+  "picker.aucunCollaborateur": "Aucun collaborateur ne correspond.",
+  "picker.affinez": "{count} autres : affinez la recherche.",
   "hr.brut": "· Brut :",
   "hr.dateDemission": "Date d’émission",
   "hr.dateDeSortie": "Date de sortie",

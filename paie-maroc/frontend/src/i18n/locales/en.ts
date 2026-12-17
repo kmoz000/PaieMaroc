@@ -917,6 +917,8 @@ export const en: Record<MessageKey, Message> = {
   "hr.rechercherUnCollaborateur": "Search for an employee",
   "hr.nomMatriculeCinCnss": "name, employee ID, CIN, CNSS",
   "hr.choisir": "Choose…",
+  "picker.aucunCollaborateur": "No matching collaborator.",
+  "picker.affinez": "{count} more: refine the search.",
   "hr.brut": "· Gross:",
   "hr.dateDemission": "Issue date",
   "hr.dateDeSortie": "Leaving date",

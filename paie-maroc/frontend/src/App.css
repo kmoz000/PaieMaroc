@@ -6647,3 +6647,143 @@ select:not(.control-shell *):disabled {
   gap: var(--space-2);
   min-height: 24px;
 }
+
+/* EmployeePicker (employee-picker.tsx): one field, matches drop down under it. */
+.employee-picker {
+  position: relative;
+}
+.employee-picker .search-control {
+  width: 100%;
+}
+.employee-picker .search-control input {
+  flex: 1;
+  min-width: 0;
+}
+.employee-picker-list {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.employee-picker-list [role="option"] {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 1px;
+  cursor: pointer;
+}
+.employee-picker-list [role="option"].is-active {
+  background: var(--surface-sunken);
+}
+.employee-picker-list [role="option"][aria-selected="true"] strong {
+  color: var(--accent);
+}
+.employee-picker-list strong {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+.employee-picker-list small,
+.employee-picker-empty,
+.employee-picker-more {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.employee-picker-empty,
+.employee-picker-more {
+  padding: 6px 10px;
+}
+
+/* Paramètres: vertical section list on the left, the section on the right
+   (settings-hub.tsx). Fixed column width: switching section never moves it. */
+.settings-hub.settings-hub-side {
+  grid-template-columns: 216px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+.settings-nav {
+  position: sticky;
+  top: var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+}
+.settings-hub-side .settings-tabs {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.settings-hub-side .settings-tabs > button {
+  position: relative;
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+.settings-hub-side .settings-tabs > button:hover {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+}
+/* Active: tint + a reserved accent bar (same weight: the label never moves). */
+.settings-hub-side .settings-tabs > button.active {
+  color: var(--accent);
+  background: var(--surface-sunken);
+}
+.settings-hub-side .settings-tabs > button::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: transparent;
+}
+.settings-hub-side .settings-tabs > button.active::before {
+  background: var(--accent);
+}
+.settings-hub-side .settings-tabs > button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.settings-nav-prefs {
+  display: grid;
+  gap: var(--space-3);
+  padding-inline: var(--space-2);
+}
+.settings-nav-prefs .theme-switcher,
+.settings-nav-prefs .language-switcher {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.settings-nav-prefs select,
+.settings-nav-prefs .ds-select,
+.settings-nav-prefs .ds-select-trigger {
+  width: 100%;
+}
+.settings-hub-side > .folder-body {
+  border-top: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}

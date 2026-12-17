@@ -80,17 +80,21 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
   // The checklist is admin only (GetSetupChecklist refuses other roles).
   const visibleTabs = tabs.filter(([id]) => (id !== "setup" && id !== "mcp" && id !== "modifications") || isAdmin);
   return (
-    <div className="settings-hub">
-      <div className="settings-hub-bar folder-bar">
-        <div className="folder-tabs settings-tabs" role="tablist" aria-label={t("settings.aria")} data-tour="settings-tabs">
+    <div className="settings-hub settings-hub-side">
+      {/* Eleven sections: a vertical list, as in the OS settings apps. A
+          horizontal bar wrapped onto three rows beside Thème / Langue. */}
+      <div className="settings-nav">
+        <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={t("settings.aria")} data-tour="settings-tabs">
           {visibleTabs.map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} title={t(label)} onClick={() => setTab(id)}>
               {t(label)}
             </button>
           ))}
         </div>
-        <ThemeSwitcher />
-        <LanguageSwitcher />
+        <div className="settings-nav-prefs">
+          <ThemeSwitcher />
+          <LanguageSwitcher />
+        </div>
       </div>
       <div className="folder-body" role="tabpanel">
         {tab === "company" && (
