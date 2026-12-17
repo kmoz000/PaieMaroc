@@ -44,3 +44,40 @@ export function LegalTip({ rule, year }: { rule: RuleId; /** Payroll year; defau
     </InfoTip>
   );
 }
+
+/**
+ * One « ? » for several rules (e.g. the « Retenues » column: CNSS, AMO, IR).
+ * Three icons in a narrow header wrap onto two lines; one icon opening every
+ * rule as a section keeps the header on one line.
+ */
+export function LegalTips({ rules, year }: { rules: RuleId[]; year?: number }) {
+  const locale = useLocale();
+  const activeYear = useSyncExternalStore(onLegalYearChange, getLegalYear, getLegalYear);
+  const contents = rules.map((rule) => ({ rule, ...legalContent(rule, year ?? activeYear, locale) }));
+  const title = contents.map((content) => content.title).join(" · ");
+  const description = contents
+    .map((content) => `${content.title} : ${content.text} ${legalMessage("legal.ui.source", locale)} : ${content.source}`)
+    .join(" ");
+  return (
+    <InfoTip className="legal-tip" label={fill(legalMessage("legal.ui.button", locale), { title })} title={title} description={description}>
+      {contents.map((content) => {
+        const toConfirm = content.status === "toConfirm";
+        const statusText = toConfirm ? legalMessage("legal.ui.toConfirm", locale) : content.status === "app" ? legalMessage("legal.ui.appRule", locale) : "";
+        return (
+          <span className="info-tip-section" key={content.rule}>
+            <strong className="info-tip-subtitle">{content.title}</strong>
+            <span className="info-tip-line" data-rule={content.rule}>
+              {content.text}
+            </span>
+            {content.referenceOnly && <span className="info-tip-line">{legalMessage("legal.ui.referenceOnly", locale)}</span>}
+            <span className="info-tip-source">
+              <span>{legalMessage("legal.ui.source", locale)} :</span>
+              <span>{content.source}</span>
+              {statusText && <em className={`info-tip-badge${toConfirm ? "" : " app"}`}>{statusText}</em>}
+            </span>
+          </span>
+        );
+      })}
+    </InfoTip>
+  );
+}

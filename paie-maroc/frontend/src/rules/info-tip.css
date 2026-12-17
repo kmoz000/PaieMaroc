@@ -86,3 +86,7 @@
 /* First-run wizard fields: the tip sits at the end of the label row. */
 .rx-field { position: relative; }
 .rx-field > .legal-tip { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; }
+/* LegalTips: several rules in one popover, one section each. */
+.info-tip-section { display: grid; gap: var(--space-1, 4px); }
+.info-tip-section + .info-tip-section { padding-block-start: var(--space-3, 12px); }
+.info-tip-subtitle { color: var(--text-strong); font-weight: var(--fw-semibold); }

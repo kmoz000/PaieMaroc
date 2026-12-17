@@ -144,7 +144,7 @@ import { GuideProvider, GuideButton } from "./guide/guide-context";
 import { SetupChecklistPanel, SiteSetupButton } from "./guide/setup-checklist";
 import { BlockingNoticesBanner, NotificationBell, focusFieldWhenReady, notifyDataChanged, onNoticeTarget, sendNoticeTarget } from "./notifications/data-notices";
 import type { NoticeTarget } from "./notifications/data-notices";
-import { LegalTip } from "./rules/legal-tip";
+import { LegalTip, LegalTips } from "./rules/legal-tip";
 import { FieldLabel, FieldRoot } from "./rules/rule-field";
 import { CommandPaletteHost } from "./command-palette/palette-host";
 import { matchScore } from "./command-palette/search-match";
@@ -1962,7 +1962,7 @@ export function PayrollEmployeeTable({
               className="num"
               sort={sort}
               onSort={onSort}
-              after={<><LegalTip rule="cnss" /><LegalTip rule="amo" /><LegalTip rule="irScale" /></>}
+              after={<LegalTips rules={["cnss", "amo", "irScale"]} />}
             >
               {t("app.retenues")}
             </SortableTh>
@@ -2607,7 +2607,7 @@ function PayrollPage({
                       <td><strong>{money(batch.rows.reduce((s, r) => s + (r.professionalExpense ?? 0), 0))}</strong></td>
                     </tr>
                     <tr>
-                      <td>8010 · Prélèvement IGR / IR Net <LegalTip rule="irScale" /> <LegalTip rule="family" /></td>
+                      <td>8010 · Prélèvement IGR / IR Net <LegalTips rules={["irScale", "family"]} /></td>
                       {batch.rows.map((r) => <td key={r.employee.id}>{money(r.incomeTax)}</td>)}
                       <td><strong>{money(batch.incomeTaxTotal)}</strong></td>
                     </tr>

@@ -18,7 +18,7 @@ import {
   type LegalKey,
   type RuleId,
 } from "./legal-catalog";
-import { LegalTip } from "./legal-tip";
+import { LegalTip, LegalTips } from "./legal-tip";
 
 const YEARS = Object.keys(ENGINE_RULES.byYear).map(Number);
 const textKeys = (Object.keys(legalFr) as LegalKey[]).filter((key) => /\.text(\w*)$/.test(key));
@@ -194,5 +194,20 @@ describe("legal tip", () => {
     await user.click(screen.getByRole("button", { name: /Charges de famille/ }));
     expect(screen.getByRole("note")).toHaveTextContent("2024");
     act(() => setLegalPeriod(`${ENGINE_RULES.lastYear}-01`));
+  });
+});
+
+describe("LegalTips", () => {
+  it("shows several rules behind one « ? », one section per rule", async () => {
+    const user = userEvent.setup();
+    render(<LegalTips rules={["cnss", "amo", "irScale"]} year={2026} />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]);
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("Cotisations CNSS");
+    expect(note).toHaveTextContent("Assurance maladie obligatoire (AMO)");
+    expect(note).toHaveTextContent("Barème de l’IR");
+    expect(note.querySelectorAll(".info-tip-section")).toHaveLength(3);
   });
 });
