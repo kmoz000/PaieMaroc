@@ -42,9 +42,9 @@ type Page struct {
 }
 
 type ImportStats struct {
-	Imported   int64    `json:"imported"`
-	Rejected   int64    `json:"rejected"`
-	Errors     []string `json:"errors"`
+	Imported int64    `json:"imported"`
+	Rejected int64    `json:"rejected"`
+	Errors   []string `json:"errors"`
 	// Warnings lists the non-blocking notices of imported rows (odd phone, RIB
 	// key, truncated text…): the row is kept, the notice surfaced.
 	Warnings   []string `json:"warnings"`

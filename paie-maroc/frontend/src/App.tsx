@@ -122,6 +122,7 @@ import { PayItemsEditor } from "./pay-items-editor";
 import { formatMAD } from "./format";
 import { PayslipExportActions, PayslipWithData } from "./payslip";
 import { LivreExportActions } from "./livre-export";
+import { BatchExportActions } from "./multi-period-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
@@ -2460,6 +2461,15 @@ function PayrollPage({
               </p>
             )}
           </section>
+          <BatchExportActions
+            key={active}
+            format={format}
+            siteId={scope.siteId}
+            scopeLabel={scope.label}
+            defaultPeriod={active}
+            resolveCompany={exportCompany}
+            notify={notify}
+          />
           {showLivre && (
             <section className="panel table-panel livre-panel">
               <div className="panel-head">

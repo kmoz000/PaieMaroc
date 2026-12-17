@@ -10,6 +10,7 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
 // CompanySettings is the employer identity printed on payslips and declarations,
@@ -27,6 +28,10 @@ type CompanySettings struct {
 	BankName      string              `json:"bankName"`
 	Participant   string              `json:"participant"`
 	Sage          exporter.SageConfig `json:"sage"`
+	// PayFrequency is the opt-in payroll scheme: "" / "monthly" (default, one
+	// bulletin per calendar month) or "quinzaine" (two 15-day periods, each with
+	// its own bulletin — see payroll.CalculateQuinzaine). Employer-level only.
+	PayFrequency string `json:"payFrequency,omitempty"`
 }
 
 // companyField ties a CompanySettings identifier to its mavalid rule.
@@ -55,6 +60,7 @@ func (settings CompanySettings) Normalize() CompanySettings {
 	settings.City = strings.TrimSpace(settings.City)
 	settings.BankName = strings.TrimSpace(settings.BankName)
 	settings.Participant = strings.TrimSpace(settings.Participant)
+	settings.PayFrequency = payroll.NormalizeScheme(settings.PayFrequency)
 	for _, field := range settings.identifierFields() {
 		if normalized, err := field.validate(*field.value); err == nil {
 			*field.value = normalized
@@ -88,6 +94,10 @@ func (settings CompanySettings) Validate() error {
 	}
 	if settings.Sage.AccountLength < 0 || settings.Sage.AccountLength > 13 {
 		return errors.New("la longueur des comptes Sage doit être comprise entre 0 et 13")
+	}
+	if freq := strings.TrimSpace(settings.PayFrequency); freq != "" &&
+		freq != payroll.SchemeMonthly && freq != payroll.SchemeQuinzaine {
+		return errors.New("la périodicité de paie doit être « monthly » ou « quinzaine »")
 	}
 	return nil
 }

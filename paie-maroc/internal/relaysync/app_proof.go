@@ -35,7 +35,9 @@ func (signer *AppReleaseSigner) proof(method, host, pathAndQuery, ts, nonce stri
 }
 
 // Release key material injected at build time via
-//   -ldflags "-X ...relaysync.releaseKid=<kid> -X ...relaysync.releaseSeed=<b64url 32-byte seed>".
+//
+//	-ldflags "-X ...relaysync.releaseKid=<kid> -X ...relaysync.releaseSeed=<b64url 32-byte seed>".
+//
 // Both empty on a dev build.
 var (
 	releaseKid  string

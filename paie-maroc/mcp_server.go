@@ -83,7 +83,7 @@ var mcpMethodScopes = map[string]string{
 	"RelaySetVerified": mcpExcluded, "RelaySetRotation": mcpExcluded, "RelaySetTestMode": mcpExcluded,
 
 	// Read.
-	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
+	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CalculateQuinzainePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
 	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "ExportNavetteCSV": mcpRead,
 	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetCNSSExportSettings": mcpRead, "GetDashboard": mcpRead,
 	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
@@ -124,7 +124,8 @@ var mcpMethodScopes = map[string]string{
 	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
 	"RelaySetOwnerOnlyAdmit": mcpManage, "RelayUserCommand": mcpManage, "ReopenPeriod": mcpManage,
 	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
-	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnnualSummary": mcpManage,
+	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnalyticsExport": mcpManage,
+	"SaveAnnualSummary": mcpManage, "SaveMultiPeriodExport": mcpManage,
 	"SaveAttendanceDevice": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
 	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveDocumentTemplate": mcpManage,
 	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
@@ -143,7 +144,7 @@ var mcpFileMethods = map[string]bool{
 	"ExportEmployeesCSV": true, "SaveAnnualSummary": true, "ImportEmployeesCSV": true, "ImportEmployeesCSVToPeriod": true,
 	"SaveExport": true, "SaveAllEmployeesExport": true, "GenerateCNSSBDS": true, "SaveAttendanceExport": true,
 	"SaveSignedDocument": true, "SaveHRDocumentPDF": true, "SaveLivrePDF": true, "SavePayslipsPDF": true,
-	"SaveTemplatePreviewPDF": true,
+	"SaveTemplatePreviewPDF": true, "SaveMultiPeriodExport": true, "SaveAnalyticsExport": true,
 }
 
 // mcpFilePlan: the paths an MCP call gives in place of the file dialogs.

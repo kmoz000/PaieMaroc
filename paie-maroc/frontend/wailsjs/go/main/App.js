@@ -606,6 +606,14 @@ export function SaveAllEmployeesExport(arg1) {
   return window['go']['main']['App']['SaveAllEmployeesExport'](arg1);
 }
 
+export function SaveAnalyticsExport(arg1) {
+  return window['go']['main']['App']['SaveAnalyticsExport'](arg1);
+}
+
+export function SaveMultiPeriodExport(arg1) {
+  return window['go']['main']['App']['SaveMultiPeriodExport'](arg1);
+}
+
 export function SaveAnnualSummary(arg1) {
   return window['go']['main']['App']['SaveAnnualSummary'](arg1);
 }

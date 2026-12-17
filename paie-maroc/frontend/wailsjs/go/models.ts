@@ -399,7 +399,25 @@ export namespace auth {
 }
 
 export namespace exporter {
-	
+
+	export class BundleEntry {
+	    period: string;
+	    name: string;
+	    recordCount: number;
+	    totalCentimes: number;
+
+	    static createFrom(source: any = {}) {
+	        return new BundleEntry(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.period = source["period"];
+	        this.name = source["name"];
+	        this.recordCount = source["recordCount"];
+	        this.totalCentimes = source["totalCentimes"];
+	    }
+	}
 	export class Company {
 	    name: string;
 	    affiliateCnss: string;
@@ -1647,6 +1665,114 @@ export namespace main {
 	    }
 	}
 	
+	export class AnalyticsExportInput {
+	    periods: string[];
+	    siteId: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AnalyticsExportInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.periods = source["periods"];
+	        this.siteId = source["siteId"];
+	    }
+	}
+	export class AnalyticsExportResult {
+	    path: string;
+	    rowCount: number;
+	    periodCount: number;
+
+	    static createFrom(source: any = {}) {
+	        return new AnalyticsExportResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.rowCount = source["rowCount"];
+	        this.periodCount = source["periodCount"];
+	    }
+	}
+	export class MultiPeriodExportInput {
+	    format: string;
+	    company: exporter.Company;
+	    periods: string[];
+	    batchNumber: number;
+	    siteId: string;
+
+	    static createFrom(source: any = {}) {
+	        return new MultiPeriodExportInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.format = source["format"];
+	        this.company = this.convertValues(source["company"], exporter.Company);
+	        this.periods = source["periods"];
+	        this.batchNumber = source["batchNumber"];
+	        this.siteId = source["siteId"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MultiPeriodExportResult {
+	    path: string;
+	    recordCount: number;
+	    totalCentimes: number;
+	    fileCount: number;
+	    contract: string;
+	    entries: exporter.BundleEntry[];
+
+	    static createFrom(source: any = {}) {
+	        return new MultiPeriodExportResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.recordCount = source["recordCount"];
+	        this.totalCentimes = source["totalCentimes"];
+	        this.fileCount = source["fileCount"];
+	        this.contract = source["contract"];
+	        this.entries = this.convertValues(source["entries"], exporter.BundleEntry);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class LargeExportInput {
 	    format: string;
 	    company: exporter.Company;

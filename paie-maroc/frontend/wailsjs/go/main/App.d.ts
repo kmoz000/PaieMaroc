@@ -317,6 +317,10 @@ export function RevokeMCPKey(arg1:number):Promise<void>;
 
 export function SaveAllEmployeesExport(arg1:main.LargeExportInput):Promise<exporter.StreamResult>;
 
+export function SaveAnalyticsExport(arg1:main.AnalyticsExportInput):Promise<main.AnalyticsExportResult>;
+
+export function SaveMultiPeriodExport(arg1:main.MultiPeriodExportInput):Promise<main.MultiPeriodExportResult>;
+
 export function SaveAnnualSummary(arg1:string):Promise<string>;
 
 export function SaveAttendanceDevice(arg1:attendance.Device):Promise<attendance.Device>;
