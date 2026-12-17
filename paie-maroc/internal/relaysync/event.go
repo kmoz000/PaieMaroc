@@ -58,6 +58,16 @@ const (
 	KindPeriodEmployeeRemove = "period_employee.remove"
 	KindMatriculeScheme      = "matricule_scheme.save"
 	KindInstallationCode     = "installation.code"
+	// Document models shared by the whole company (one global set each, like
+	// settings.save): the letterhead (antête) and the document templates.
+	// Older clients skip them.
+	KindLetterheadSave   = "letterhead.save"
+	KindDocTemplatesSave = "doc_templates.save"
+	// blob.chunk carries one slice of an over-size global-config change (a
+	// letterhead with a logo, a large template set) that exceeds the per-event
+	// budget; the receiver reassembles the slices into the inner change. Older
+	// clients skip it (they then miss only over-size config, never corrupt).
+	KindBlobChunk = "blob.chunk"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -86,7 +96,21 @@ var kindScope = map[string]string{
 	KindPeriodEmployeeRemove: ScopePayroll,
 	KindMatriculeScheme:      ScopeSettings,
 	KindInstallationCode:     ScopePayroll,
+	KindLetterheadSave:       ScopeSettings,
+	KindDocTemplatesSave:     ScopeSettings,
+	KindBlobChunk:            ScopeSettings,
 }
+
+// globalConfigKinds are company-wide config kinds that any owner/admin may set
+// regardless of their site claim — one shared global set, last save wins. A
+// site-scoped admin may write these even though their claim does not cover "*".
+var globalConfigKinds = map[string]bool{
+	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true,
+}
+
+// IsGlobalConfigKind reports whether a kind is a company-wide config kind a
+// site-scoped admin may still write.
+func IsGlobalConfigKind(kind string) bool { return globalConfigKinds[kind] }
 
 // ScopeOf returns the scope of a change kind ("" when unknown).
 func ScopeOf(kind string) string { return kindScope[kind] }
@@ -133,6 +157,19 @@ type Change struct {
 	Kind string          `json:"kind"`
 	Site string          `json:"site"`
 	Data json.RawMessage `json:"data"`
+}
+
+// BlobChunk is one slice of an over-size global-config change (KindBlobChunk).
+// Slices of one BlobID arrive in chain order (Seq 0..Total-1); the receiver
+// concatenates Data (base64 of the inner change's JSON) and applies the
+// reconstructed Change{Kind: Inner, Site: Site, Data: <joined>}.
+type BlobChunk struct {
+	BlobID string `json:"id"`
+	Inner  string `json:"kind"`
+	Site   string `json:"site"`
+	Seq    int    `json:"seq"`
+	Total  int    `json:"total"`
+	Data   string `json:"data"`
 }
 
 // Payload is the decrypted content of an event.
@@ -184,6 +221,7 @@ const MainSite = "SITE-01"
 var commonKinds = map[string]bool{
 	KindSettingsSave: true, KindMatriculeScheme: true, KindInstallationCode: true, KindPeriodCreate: true,
 	KindPeriodReopen: true, KindPeriodDelete: true, KindPeriodClose: true, KindUserDirectory: true, KindUserCommand: true,
+	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true,
 }
 
 // IsCommonKind reports whether a change kind belongs to the common domain.

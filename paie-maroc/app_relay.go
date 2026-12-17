@@ -170,6 +170,7 @@ func (app *App) relayOptions() relaysync.Options {
 				}
 				return "*"
 			},
+			Blobs: relaysync.NewBlobReassembler(),
 		},
 		Logf:           log.Printf,
 		SignalHandlers: app.relaySignalHandlers(),
@@ -506,6 +507,23 @@ func (app *App) relayEmit(kind, site string, data any) {
 	change, err := relaysync.NewChange(kind, relaySite(site), data)
 	if err == nil {
 		err = engine.Enqueue(app.ctx, change)
+	}
+	if err != nil {
+		log.Printf("relais: %s non synchronisé: %v", kind, err)
+	}
+}
+
+// relayEmitChunked queues one change after a successful local write, splitting
+// it into blob.chunk changes when it exceeds the per-event budget (a letterhead
+// with a logo, a large template set). Used for the company-wide document models.
+func (app *App) relayEmitChunked(kind, site string, data any) {
+	engine := app.relayEngine()
+	if engine == nil {
+		return
+	}
+	changes, err := relaysync.ChunkedChanges(kind, relaySite(site), data)
+	if err == nil {
+		err = engine.Enqueue(app.ctx, changes...)
 	}
 	if err != nil {
 		log.Printf("relais: %s non synchronisé: %v", kind, err)

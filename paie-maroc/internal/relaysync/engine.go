@@ -945,7 +945,10 @@ func CheckWrite(role, sites string, change Change) error {
 	if !RoleAllows(role, scope) {
 		return fmt.Errorf("synchronisation : le rôle « %s » de cette instance ne permet pas de modifier %s", roleLabel(role), scopeLabel(scope))
 	}
-	if !SitesCover(sites, change.Site) {
+	// Company-wide config (letterhead, templates, their chunks) is one shared
+	// global set any owner/admin may set, so a site-scoped admin writes it even
+	// though their claim does not cover "*". Every other kind stays site-gated.
+	if !IsGlobalConfigKind(change.Kind) && !SitesCover(sites, change.Site) {
 		return fmt.Errorf("synchronisation : le site %s n'est pas autorisé pour cette instance", change.Site)
 	}
 	return nil

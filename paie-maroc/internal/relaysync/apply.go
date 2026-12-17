@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
@@ -53,6 +55,16 @@ type IdentityTarget interface {
 // RosterTarget handles period_employee.remove.
 type RosterTarget interface {
 	RemoveEmployeeFromPeriod(ctx context.Context, period, employeeID string) (bool, error)
+}
+
+// DocumentModelTarget handles the company-wide document models: the
+// letterhead (antête, app_settings key "letterhead") and the document
+// templates set (app_settings key "doc_templates"). Both are one shared
+// global set, last-writer-wins by the relay chain order (like settings.save).
+// A Target without it records those changes as not applicable.
+type DocumentModelTarget interface {
+	SaveLetterhead(ctx context.Context, letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error)
+	ApplyDocumentTemplatesSet(ctx context.Context, templates []hrdocs.Template) error
 }
 
 // MatriculeTarget handles matricule_scheme.save and installation.code.
@@ -246,6 +258,54 @@ type StoreApplier struct {
 	// Sites returns this instance's claim sites ("*" or a list); a v2
 	// period.close is applied for those sites only. Nil: all sites.
 	Sites func() string
+	// Blobs reassembles chunked global-config changes (KindBlobChunk). Nil
+	// means over-size config is not accepted (older behaviour).
+	Blobs *BlobReassembler
+}
+
+// BlobReassembler buffers the slices of chunked global-config changes until the
+// whole inner change has arrived. The chain applies one event at a time, but the
+// map is guarded so a concurrent apply can never corrupt a partial.
+type BlobReassembler struct {
+	mu  sync.Mutex
+	acc map[string]*blobAccum
+}
+
+type blobAccum struct {
+	total  int
+	filled int
+	parts  []string
+}
+
+// NewBlobReassembler returns an empty reassembler.
+func NewBlobReassembler() *BlobReassembler { return &BlobReassembler{acc: map[string]*blobAccum{}} }
+
+// add stores one slice and, once all Total slices are present, returns the
+// reassembled inner change; ok is false while slices are still missing.
+func (b *BlobReassembler) add(c BlobChunk) (Change, bool, error) {
+	if c.Total <= 0 || c.Seq < 0 || c.Seq >= c.Total {
+		return Change{}, false, fmt.Errorf("blob.chunk %q invalide (seq %d/%d)", c.BlobID, c.Seq, c.Total)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.acc[c.BlobID]
+	if a == nil {
+		a = &blobAccum{total: c.Total, parts: make([]string, c.Total)}
+		b.acc[c.BlobID] = a
+	}
+	if a.parts[c.Seq] == "" {
+		a.filled++
+	}
+	a.parts[c.Seq] = c.Data
+	if a.filled < a.total {
+		return Change{}, false, nil
+	}
+	delete(b.acc, c.BlobID)
+	raw, err := UnB64(strings.Join(a.parts, ""))
+	if err != nil {
+		return Change{}, false, err
+	}
+	return Change{Kind: c.Inner, Site: normalizeSite(c.Site), Data: raw}, true, nil
 }
 
 // UserAdminTarget is the part of *store.Store used by user.* changes.
@@ -340,6 +400,42 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		}
 		_, err := target.SaveCompanySettings(ctx, settings)
 		return err
+	case KindBlobChunk:
+		// A slice of an over-size global-config change; apply the inner change
+		// once every slice has arrived (write authorisation was checked on emit).
+		if applier.Blobs == nil {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		var chunk BlobChunk
+		if err := json.Unmarshal(change.Data, &chunk); err != nil {
+			return err
+		}
+		inner, ok, err := applier.Blobs.add(chunk)
+		if err != nil || !ok {
+			return err
+		}
+		return applier.Apply(ctx, author, inner)
+	case KindLetterheadSave, KindDocTemplatesSave:
+		// Company-wide document models: one shared global set any owner/admin may
+		// set (site-scoped admins included), whole set overwritten, last applied
+		// on the chain wins. Write authorisation is enforced on emit (CheckWrite).
+		docTarget, ok := target.(DocumentModelTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		if change.Kind == KindLetterheadSave {
+			var letterhead hrdocs.Letterhead
+			if err := json.Unmarshal(change.Data, &letterhead); err != nil {
+				return err
+			}
+			_, err := docTarget.SaveLetterhead(ctx, letterhead)
+			return err
+		}
+		var templates []hrdocs.Template
+		if err := json.Unmarshal(change.Data, &templates); err != nil {
+			return err
+		}
+		return docTarget.ApplyDocumentTemplatesSet(ctx, templates)
 	case KindSiteSave:
 		var data SiteData
 		if err := json.Unmarshal(change.Data, &data); err != nil {

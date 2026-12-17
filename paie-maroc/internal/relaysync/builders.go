@@ -13,6 +13,40 @@ const snapshotChunk = 96 << 10
 // punchChunk is the number of punches per punch.batch change (~150 B each).
 const punchChunk = 400
 
+// blobChunkPayload bounds the inner-JSON bytes (base64) carried by one
+// blob.chunk, so a marshalled chunk change stays under the 160 KiB event budget.
+const blobChunkPayload = 96 << 10
+
+// ChunkedChanges returns (kind, site, data) as a single change when it fits the
+// event budget, or as a sequence of blob.chunk changes (each under budget) that
+// the receiver reassembles into it. This is how a letterhead with a large logo,
+// or a big template set, crosses the relay without hitting the per-event cap.
+func ChunkedChanges(kind, site string, data any) ([]Change, error) {
+	change, err := NewChange(kind, site, data)
+	if err != nil {
+		return nil, err
+	}
+	if len(change.Data) <= blobChunkPayload {
+		return []Change{change}, nil
+	}
+	enc := B64(change.Data)
+	blobID := B64(randomBytes(12))
+	total := (len(enc) + blobChunkPayload - 1) / blobChunkPayload
+	chunks := make([]Change, 0, total)
+	for seq := 0; seq < total; seq++ {
+		start := seq * blobChunkPayload
+		chunk, err := NewChange(KindBlobChunk, site, BlobChunk{
+			BlobID: blobID, Inner: kind, Site: normalizeSite(site),
+			Seq: seq, Total: total, Data: enc[start:min(start+blobChunkPayload, len(enc))],
+		})
+		if err != nil {
+			return nil, err
+		}
+		chunks = append(chunks, chunk)
+	}
+	return chunks, nil
+}
+
 // PeriodCloseChanges builds the staged snapshots and the close marker of a
 // closed month, so every instance freezes exactly the same pays.
 func PeriodCloseChanges(data store.PeriodCloseData) ([]Change, error) {

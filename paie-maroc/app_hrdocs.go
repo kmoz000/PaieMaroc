@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/printing"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -325,13 +327,32 @@ func (app *App) SaveDocumentTemplate(template hrdocs.Template) (hrdocs.Template,
 	if err != nil {
 		return hrdocs.Template{}, err
 	}
+	if err := app.relayAllow(relaysync.KindDocTemplatesSave, "ALL"); err != nil {
+		return hrdocs.Template{}, err
+	}
 	saved, err := app.store.SaveDocumentTemplateVersioned(app.ctx, template, user.DisplayName)
 	if err != nil {
 		return hrdocs.Template{}, err
 	}
+	app.relayEmitDocTemplates()
 	saved = hrdocs.UpgradeTemplate(saved)
 	saved.Body = hrdocs.SanitizeHTML(saved.Body)
 	return saved, nil
+}
+
+// relayEmitDocTemplates publishes the whole document templates set as one
+// company-wide shared change (the overrides and custom templates stored under
+// app_settings key "doc_templates").
+func (app *App) relayEmitDocTemplates() {
+	if app.relayEngine() == nil {
+		return
+	}
+	templates, err := app.store.SyncedDocumentTemplates(app.ctx)
+	if err != nil {
+		log.Printf("relais: modèles de documents non synchronisés: %v", err)
+		return
+	}
+	app.relayEmitChunked(relaysync.KindDocTemplatesSave, "ALL", templates)
 }
 
 // ListDocumentTemplateHistory returns the last ten saves of a template.
@@ -347,7 +368,14 @@ func (app *App) DeleteDocumentTemplate(id string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	return app.store.DeleteDocumentTemplate(app.ctx, id)
+	if err := app.relayAllow(relaysync.KindDocTemplatesSave, "ALL"); err != nil {
+		return err
+	}
+	if err := app.store.DeleteDocumentTemplate(app.ctx, id); err != nil {
+		return err
+	}
+	app.relayEmitDocTemplates()
+	return nil
 }
 
 // ComputeSTC previews the solde de tout compte amounts.
@@ -373,7 +401,14 @@ func (app *App) SaveLetterhead(letterhead hrdocs.Letterhead) (hrdocs.Letterhead,
 	if _, err := app.requireAdmin(); err != nil {
 		return hrdocs.Letterhead{}, err
 	}
-	return app.store.SaveLetterhead(app.ctx, letterhead)
+	if err := app.relayAllow(relaysync.KindLetterheadSave, "ALL"); err != nil {
+		return hrdocs.Letterhead{}, err
+	}
+	saved, err := app.store.SaveLetterhead(app.ctx, letterhead)
+	if err == nil {
+		app.relayEmitChunked(relaysync.KindLetterheadSave, "ALL", saved)
+	}
+	return saved, err
 }
 
 // NormalizeLogo converts an uploaded PNG/JPEG (base64) to the stored PNG form.

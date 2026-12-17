@@ -49,6 +49,25 @@ func (store *Store) savedTemplates(ctx context.Context) ([]hrdocs.Template, erro
 	return saved, nil
 }
 
+// SyncedDocumentTemplates returns the stored template overrides and custom
+// templates (the raw "doc_templates" set, before the built-ins are merged in).
+// This is the exact value shared company-wide by the relay sync.
+func (store *Store) SyncedDocumentTemplates(ctx context.Context) ([]hrdocs.Template, error) {
+	return store.savedTemplates(ctx)
+}
+
+// ApplyDocumentTemplatesSet replaces the whole stored template set with a
+// remote save (company-wide; last-writer-wins by the relay chain order, like
+// SaveCompanySettings). It validates each template and writes no history.
+func (store *Store) ApplyDocumentTemplatesSet(ctx context.Context, templates []hrdocs.Template) error {
+	for _, t := range templates {
+		if err := hrdocs.ValidateTemplate(t); err != nil {
+			return err
+		}
+	}
+	return store.setSetting(ctx, "doc_templates", templates)
+}
+
 // ListDocumentTemplates returns built-in templates (with saved overrides) and custom ones.
 func (store *Store) ListDocumentTemplates(ctx context.Context) ([]hrdocs.Template, error) {
 	saved, err := store.savedTemplates(ctx)
