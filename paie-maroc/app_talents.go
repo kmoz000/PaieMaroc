@@ -10,6 +10,7 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/talents"
 )
@@ -116,10 +117,18 @@ func (app *App) SaveTalent(t talents.Talent) (TalentSaveResult, error) {
 		return TalentSaveResult{}, err
 	}
 	warnings := warningIssues(talents.ValidateForSave(talents.Sanitize(t)))
+	if err := app.relayAllow(relaysync.KindTalentSave, t.SiteID); err != nil {
+		return TalentSaveResult{}, err
+	}
+	previousSite := ""
+	if before, err := app.store.GetTalent(app.ctx, t.ID); err == nil {
+		previousSite = before.SiteID
+	}
 	stored, err := app.store.SaveTalent(app.ctx, t)
 	if err != nil {
 		return TalentSaveResult{}, err
 	}
+	app.relayEmitTalent(stored, previousSite)
 	for i := range warnings {
 		warnings[i].EmployeeID = stored.ID
 	}
@@ -143,9 +152,17 @@ func (app *App) DeleteTalent(id string) error {
 			return errSiteRestricted
 		}
 	}
+	site := ""
+	if existing, err := app.store.GetTalent(app.ctx, id); err == nil {
+		site = existing.SiteID
+	}
+	if err := app.relayAllow(relaysync.KindTalentDelete, site); err != nil {
+		return err
+	}
 	if err := app.store.DeleteTalent(app.ctx, id); err != nil {
 		return err
 	}
+	app.relayEmitTalentDelete(id, site)
 	// The app owns talent/onboarding consistency (the rows are not FK-linked):
 	// drop the orphaned checklist; a missing row is already the desired state.
 	if err := app.store.DeleteTalentOnboarding(app.ctx, id); err != nil && !errors.Is(err, store.ErrOnboardingNotFound) {
@@ -195,7 +212,15 @@ func (app *App) SaveTalentOnboarding(onboarding talents.Onboarding) (talents.Onb
 	if !siteAllowed(user, t.SiteID) {
 		return talents.Onboarding{}, errSiteRestricted
 	}
-	return app.store.SaveTalentOnboarding(app.ctx, onboarding)
+	if err := app.relayAllow(relaysync.KindTalentOnboardingSave, t.SiteID); err != nil {
+		return talents.Onboarding{}, err
+	}
+	stored, err := app.store.SaveTalentOnboarding(app.ctx, onboarding)
+	if err != nil {
+		return talents.Onboarding{}, err
+	}
+	app.relayEmitTalentOnboarding(stored, t.SiteID)
+	return stored, nil
 }
 
 // DeleteTalentOnboarding removes a talent's onboarding checklist.
@@ -215,7 +240,18 @@ func (app *App) DeleteTalentOnboarding(talentID string) error {
 			return errSiteRestricted
 		}
 	}
-	return app.store.DeleteTalentOnboarding(app.ctx, talentID)
+	site := ""
+	if t, err := app.store.GetTalent(app.ctx, talentID); err == nil {
+		site = t.SiteID
+	}
+	if err := app.relayAllow(relaysync.KindTalentOnboardingDelete, site); err != nil {
+		return err
+	}
+	if err := app.store.DeleteTalentOnboarding(app.ctx, talentID); err != nil {
+		return err
+	}
+	app.relayEmitTalentOnboardingDelete(talentID, site)
+	return nil
 }
 
 // TalentReport returns summary statistics over the talents/stagiaires the user may see: counts by kind, status and site, conversions, and stages ending within withinDays (default 30). Read-only.
@@ -306,5 +342,7 @@ func (app *App) UpgradeTalentToEmployee(talentID string, in talents.UpgradeInput
 	}
 
 	log.Printf("conversion talent %q -> collaborateur %q", talentID, created.Employee.ID)
+	// The converted status is a sticky latch on every installation.
+	app.relayEmitTalent(updated, "")
 	return TalentUpgradeResult{Employee: created.Employee, Warnings: created.Warnings, Talent: updated}, nil
 }

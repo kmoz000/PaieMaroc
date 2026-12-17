@@ -68,6 +68,14 @@ const (
 	// budget; the receiver reassembles the slices into the inner change. Older
 	// clients skip it (they then miss only over-size config, never corrupt).
 	KindBlobChunk = "blob.chunk"
+	// Talents & stagiaires and their onboarding checklist, site-scoped by the
+	// talent's site like employee.* (older clients skip them). Conflicts are
+	// resolved by last-writer-wins on the origin UTC updatedAt, rank then kid
+	// on a tie; the conversion is a sticky latch (see store/talent_sync.go).
+	KindTalentSave             = "talent.save"
+	KindTalentDelete           = "talent.delete"
+	KindTalentOnboardingSave   = "talent_onboarding.save"
+	KindTalentOnboardingDelete = "talent_onboarding.delete"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -99,6 +107,11 @@ var kindScope = map[string]string{
 	KindLetterheadSave:       ScopeSettings,
 	KindDocTemplatesSave:     ScopeSettings,
 	KindBlobChunk:            ScopeSettings,
+
+	KindTalentSave:             ScopePayroll,
+	KindTalentDelete:           ScopePayroll,
+	KindTalentOnboardingSave:   ScopePayroll,
+	KindTalentOnboardingDelete: ScopePayroll,
 }
 
 // globalConfigKinds are company-wide config kinds that any owner/admin may set

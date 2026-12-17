@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -65,41 +67,6 @@ func (store *Store) ListPeriods(ctx context.Context) ([]Period, error) {
 		periods[i].GrossCentimes = totals[periods[i].Period]
 	}
 	return periods, nil
-}
-
-// periodGrossTotals returns the masse brute of each period (or of one period)
-// as computed by the payroll engine. The gross_centimes column cannot be summed
-// directly: for gross-entered employees it holds the typed gross, to which the
-// engine adds the month's pay items.
-func (store *Store) periodGrossTotals(ctx context.Context, period string) (map[string]int64, error) {
-	query := `SELECT pe.period, e.id, e.hire_date, pe.days_worked, pe.gross_centimes, pe.exempt_centimes,
-		e.profile_json, pe.variables_json, pe.snapshot_json
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id`
-	args := []any{}
-	if period != "" {
-		query += ` WHERE pe.period = ?`
-		args = append(args, period)
-	}
-	rows, err := store.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
-	}
-	defer rows.Close()
-	totals := map[string]int64{}
-	for rows.Next() {
-		var month, profileJSON, variablesJSON, snapshotJSON string
-		var employee payroll.Employee
-		if err := rows.Scan(&month, &employee.ID, &employee.HireDate, &employee.DaysWorked,
-			&employee.GrossCentimes, &employee.ExemptCentimes, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
-			return nil, fmt.Errorf("calcul de la masse brute: %w", err)
-		}
-		decodePeriodEmployee(&employee, month, profileJSON, variablesJSON, snapshotJSON)
-		totals[month] += engineGross(employee)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
-	}
-	return totals, nil
 }
 
 // engineGross is the gross the payroll engine pays for one period entry. In the
@@ -432,15 +399,37 @@ func (store *Store) AddEmployeesToPeriod(ctx context.Context, period string, emp
 			return nil, err
 		}
 	}
-	for _, id := range added {
-		if err := journalRosterChange(ctx, tx, id, period, false); err != nil {
-			return nil, err
-		}
+	if err := journalRosterAdds(ctx, tx, added, period); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("ajout à la paie: %w", err)
 	}
 	return added, nil
+}
+
+// journalRosterAdds is journalRosterChange(…, removed=false) for many
+// employees at once: one multi-row INSERT per batch, rows in the given order.
+func journalRosterAdds(ctx context.Context, tx *sql.Tx, employeeIDs []string, period string) error {
+	raw, err := json.Marshal([]FieldChange{{Field: "payrollMonth", After: period}})
+	if err != nil {
+		return err
+	}
+	userID, label := actorFrom(ctx)
+	for start := 0; start < len(employeeIDs); start += batchRows {
+		chunk := employeeIDs[start:min(start+batchRows, len(employeeIDs))]
+		values := make([]string, len(chunk))
+		args := make([]any, 0, 4*len(chunk))
+		for i, id := range chunk {
+			values[i] = `(?, 'change', ?, ?, ?)`
+			args = append(args, strings.TrimSpace(id), string(raw), userID, label)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO employee_changes (employee_id, kind, changes_json, changed_by, changed_by_label)
+			VALUES `+strings.Join(values, ", "), args...); err != nil {
+			return fmt.Errorf("journal des modifications: %w", err)
+		}
+	}
+	return nil
 }
 
 // RemoveEmployeeFromPeriod takes an employee out of a draft month
@@ -494,7 +483,11 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 		return fmt.Errorf("contrôle de clôture: %w", err)
 	}
 	count := 0
-	snapshots := map[string]string{}
+	type frozenEntry struct {
+		id, snapshot string
+		calc         entryCalc
+	}
+	var frozenEntries []frozenEntry
 	for rows.Next() {
 		var employee payroll.Employee
 		var profileJSON, variablesJSON, snapshotJSON string
@@ -506,7 +499,8 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 			return fmt.Errorf("lecture de clôture: %w", err)
 		}
 		decodePeriodEmployee(&employee, period, profileJSON, variablesJSON, snapshotJSON)
-		if _, err := payroll.Calculate(employee); err != nil {
+		result, err := payroll.Calculate(employee)
+		if err != nil {
 			rows.Close()
 			return fmt.Errorf("clôture impossible pour %s: %w", employee.ID, err)
 		}
@@ -515,7 +509,21 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 			rows.Close()
 			return fmt.Errorf("instantané de clôture %s: %w", employee.ID, err)
 		}
-		snapshots[employee.ID] = frozen
+		// The cache must describe what later readers decode from the snapshot.
+		entry := frozenEntry{id: employee.ID, snapshot: frozen}
+		if snapshotInUse(employee.ID, frozen) {
+			var decoded payroll.Employee
+			decoded.ID = employee.ID
+			decodePeriodEmployee(&decoded, period, "", "", frozen)
+			if reflect.DeepEqual(decoded, employee) {
+				entry.calc = entryCalc{period: period, employeeID: employee.ID, key: calcKey(period, employee.ID, frozen),
+					engineGross: engineGross(employee)}
+				entry.calc.fill(result)
+			} else {
+				entry.calc = frozenCalc(decoded, period, frozen)
+			}
+		}
+		frozenEntries = append(frozenEntries, entry)
 		count++
 	}
 	if err := rows.Close(); err != nil {
@@ -524,9 +532,27 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 	if count == 0 {
 		return errors.New("une paie vide ne peut pas être clôturée")
 	}
-	for employeeID, frozen := range snapshots {
-		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries SET snapshot_json = ? WHERE period = ? AND employee_id = ?`,
-			frozen, period, employeeID); err != nil {
+	for start := 0; start < len(frozenEntries); start += batchRows {
+		chunk := frozenEntries[start:min(start+batchRows, len(frozenEntries))]
+		values := make([]string, len(chunk))
+		args := make([]any, 0, 13*len(chunk)+2)
+		args = append(args, calcRev)
+		for i, entry := range chunk {
+			values[i] = `(?::text, ?::text, ?::boolean, ` + calcCacheValuePlaceholders + `)`
+			args = append(args, entry.id, entry.snapshot, entry.calc.key != "")
+			args = append(args, entry.calc.args()...)
+		}
+		args = append(args, period)
+		// calc_* stay NULL (no cache) for an entry whose snapshot is not read back.
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET snapshot_json = v.snap,
+			calc_rev = CASE WHEN v.cached THEN ? END,
+			calc_key = CASE WHEN v.cached THEN v.k END, calc_engine_gross = CASE WHEN v.cached THEN v.eg END,
+			calc_ok = CASE WHEN v.cached THEN v.ok END, calc_gross = CASE WHEN v.cached THEN v.g END,
+			calc_net = CASE WHEN v.cached THEN v.n END, calc_income_tax = CASE WHEN v.cached THEN v.it END,
+			calc_employee_social = CASE WHEN v.cached THEN v.es END, calc_employer_cost = CASE WHEN v.cached THEN v.ec END,
+			calc_overtime = CASE WHEN v.cached THEN v.ot END, calc_advance = CASE WHEN v.cached THEN v.adv END
+			FROM (VALUES `+strings.Join(values, ", ")+`) AS v(id, snap, cached, `+calcCacheValueColumns+`)
+			WHERE pe.period = ? AND pe.employee_id = v.id`, args...); err != nil {
 			return fmt.Errorf("instantané de clôture: %w", err)
 		}
 	}
@@ -671,9 +697,19 @@ func refreshPeriodEntries(ctx context.Context, tx *sql.Tx, period string, refree
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, u := range updates {
-		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries SET variables_json = ?, gross_centimes = ?, exempt_centimes = ?
-			WHERE period = ? AND employee_id = ?`, u.variables, u.gross, u.exempt, period, u.id); err != nil {
+	for start := 0; start < len(updates); start += batchRows {
+		chunk := updates[start:min(start+batchRows, len(updates))]
+		values := make([]string, len(chunk))
+		args := make([]any, 0, 4*len(chunk)+1)
+		for i, u := range chunk {
+			values[i] = `(?::text, ?::text, ?::bigint, ?::bigint)`
+			args = append(args, u.id, u.variables, u.gross, u.exempt)
+		}
+		args = append(args, period)
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET variables_json = v.vars, gross_centimes = v.gross,
+			exempt_centimes = v.exempt
+			FROM (VALUES `+strings.Join(values, ", ")+`) AS v(id, vars, gross, exempt)
+			WHERE pe.period = ? AND pe.employee_id = v.id`, args...); err != nil {
 			return fmt.Errorf("mise à jour de la période: %w", err)
 		}
 	}

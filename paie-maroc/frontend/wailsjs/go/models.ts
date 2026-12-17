@@ -1129,10 +1129,12 @@ export namespace main {
 	    }
 	}
 	export class ChangeLogRow {
+	    id: number;
 	    seq: number;
 	    source: string;
 	    kind: string;
 	    site: string;
+	    entityId: string;
 	    author: string;
 	    authorLabel: string;
 	    at: string;
@@ -1144,10 +1146,12 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
 	        this.seq = source["seq"];
 	        this.source = source["source"];
 	        this.kind = source["kind"];
 	        this.site = source["site"];
+	        this.entityId = source["entityId"];
 	        this.author = source["author"];
 	        this.authorLabel = source["authorLabel"];
 	        this.at = source["at"];

@@ -167,10 +167,12 @@ const loadDashboard = preloadable(() => import("./dashboard"));
 const loadSettings = preloadable(() => import("./settings-hub"));
 const loadHRDocuments = preloadable(() => import("./hr-documents"));
 const loadEmployeeFile = preloadable(() => import("./employee-file"));
+const loadTalents = preloadable(() => import("./talents-page"));
 const DashboardScreen = lazy(loadDashboard);
 const CompanySettingsPage = lazy(loadSettings);
 const HRDocumentsPage = lazy(loadHRDocuments);
 const EmployeeFilePage = lazy(loadEmployeeFile);
+const TalentsPage = lazy(loadTalents);
 /** Scrolls the workspace scroll box (scrollTop also works where scrollTo does not). */
 function scrollMainTo(top: number) {
   const main = document.querySelector<HTMLElement>(".app-main");
@@ -450,7 +452,8 @@ type Route =
   | "sites"
   | "access"
   | "settings"
-  | "hrdocs";
+  | "hrdocs"
+  | "talents";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 const isMac = /Mac/i.test(navigator.platform);
@@ -1482,6 +1485,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       items: [
         ["overview", t("nav.overview"), "grid"],
         ["employees", t("nav.employees"), "users"],
+        ["talents", t("nav.talents"), "users"],
         ["payroll", t("nav.payroll"), "calc"],
         ["periods", t("nav.periods"), "calendar"],
       ],
@@ -1506,7 +1510,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     navSections[3].items.push(["access", t("nav.access"), "key"]);
   }
   navSections[3].items.push(["settings", t("nav.settings"), "key"]);
-  const hasModuleAccess = (mod: Route) => userHasModule(user, mod);
+  // Talents has no Go module of its own: gated like employees (modulesEmployeeData).
+  const hasModuleAccess = (mod: Route) => (mod === "talents" ? userHasModule(user, "employees") : userHasModule(user, mod));
   const visibleSections = navSections
     .map((s) => ({ ...s, items: s.items.filter(([v]) => hasModuleAccess(v)) }))
     .filter((s) => s.items.length > 0);
@@ -1674,6 +1679,16 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               }}
               notify={setMessage}
             />
+          ) : route === "talents" ? (
+            <Suspense fallback={<div className="panel loading"><span className="spinner" />{t("common.loading")}</div>}>
+              <TalentsPage
+                sites={sites}
+                activeSiteId={activeSiteId}
+                notify={setMessage}
+                canEdit={userHasModule(user, "employees") || userHasModule(user, "payroll")}
+                canDocs={userHasModule(user, "hrdocs")}
+              />
+            </Suspense>
           ) : route === "overview" || route === "settings" || route === "hrdocs" ? (
             <Suspense fallback={<div className="panel loading"><span className="spinner" />{t("common.loading")}</div>}>
               {route === "overview" ? (

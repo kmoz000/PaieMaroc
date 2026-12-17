@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -229,43 +230,120 @@ func (store *Store) Dashboard(ctx context.Context, months int) (Dashboard, error
 	result.BySeniority = seniority.list(false)
 	result.BySalaryBand = bands.list(false)
 
-	periods, err := store.ListPeriods(ctx)
+	trend, err := store.periodTrends(ctx, months)
 	if err != nil {
 		return Dashboard{}, err
 	}
-	sort.Slice(periods, func(i, j int) bool { return periods[i].Period < periods[j].Period })
-	if len(periods) > months {
-		periods = periods[len(periods)-months:]
-	}
-	for _, period := range periods {
-		trend := PeriodTrend{Period: period.Period, Status: period.Status}
-		err := store.WalkPeriodEmployees(ctx, period.Period, func(e payroll.Employee) error {
-			row, err := payroll.Calculate(e)
-			if err != nil {
-				trend.Errors++
-				return nil
-			}
-			trend.Headcount++
-			trend.Gross += row.Employee.GrossCentimes
-			trend.Net += row.NetPay
-			trend.IncomeTax += row.IncomeTax
-			trend.EmployeeSocial += row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
-			trend.EmployerCharges += row.EmployerCost - row.Employee.GrossCentimes
-			trend.EmployerCost += row.EmployerCost
-			trend.Overtime += row.OvertimePay
-			trend.Advances += row.Employee.AdvanceCentimes
-			return nil
-		})
-		if err != nil {
-			return Dashboard{}, err
-		}
-		result.Trend = append(result.Trend, trend)
-	}
+	result.Trend = trend
 
 	year := now.Format("2006")
 	_ = store.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(days), 0) FROM employee_leaves WHERE substr(start_date, 1, 4) = ?`, year).
 		Scan(&result.LeaveDaysYear)
 	return result, nil
+}
+
+// periodTrends summarizes the last `months` payroll months (oldest first).
+// Frozen entries (closed months) are summed from their calc_* cache in SQL;
+// the others are decoded and calculated as WalkPeriodEmployees would.
+func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT period, status FROM payroll_periods ORDER BY period DESC LIMIT ?`, months)
+	if err != nil {
+		return nil, fmt.Errorf("lecture des périodes: %w", err)
+	}
+	var trends []PeriodTrend
+	for rows.Next() {
+		var trend PeriodTrend
+		if err := rows.Scan(&trend.Period, &trend.Status); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("décodage période: %w", err)
+		}
+		trends = append(trends, trend)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(trends) == 0 {
+		return nil, nil
+	}
+	slices.Reverse(trends)
+	index := make(map[string]*PeriodTrend, len(trends))
+	for i := range trends {
+		index[trends[i].Period] = &trends[i]
+	}
+	first := trends[0].Period
+	cached, err := store.db.QueryContext(ctx, `SELECT pe.period,
+		COUNT(*) FILTER (WHERE pe.calc_ok = 1), COUNT(*) FILTER (WHERE pe.calc_ok <> 1),
+		COALESCE(SUM(pe.calc_gross) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_net) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_income_tax) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_employee_social) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_employer_cost) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_overtime) FILTER (WHERE pe.calc_ok = 1), 0),
+		COALESCE(SUM(pe.calc_advance) FILTER (WHERE pe.calc_ok = 1), 0)
+		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
+		WHERE pe.calc_rev = ? AND pe.period >= ? GROUP BY pe.period`, calcRev, first)
+	if err != nil {
+		return nil, fmt.Errorf("tendances de paie: %w", err)
+	}
+	for cached.Next() {
+		var period string
+		var headcount, errorCount int
+		var gross, net, incomeTax, social, cost, overtime, advances int64
+		if err := cached.Scan(&period, &headcount, &errorCount, &gross, &net, &incomeTax, &social, &cost, &overtime, &advances); err != nil {
+			cached.Close()
+			return nil, fmt.Errorf("tendances de paie: %w", err)
+		}
+		trend := index[period]
+		if trend == nil {
+			continue
+		}
+		trend.Headcount += headcount
+		trend.Errors += errorCount
+		trend.Gross += gross
+		trend.Net += net
+		trend.IncomeTax += incomeTax
+		trend.EmployeeSocial += social
+		trend.EmployerCharges += cost - gross
+		trend.EmployerCost += cost
+		trend.Overtime += overtime
+		trend.Advances += advances
+	}
+	if err := cached.Close(); err != nil {
+		return nil, fmt.Errorf("tendances de paie: %w", err)
+	}
+	var fresh []entryCalc
+	err = store.walkUncachedEntries(ctx, ` AND pe.period >= ?`, []any{calcRev, first},
+		func(period string, e payroll.Employee, snapshotJSON string, frozen bool) {
+			trend := index[period]
+			if trend == nil {
+				return
+			}
+			var calc entryCalc
+			if frozen {
+				calc = frozenCalc(e, period, snapshotJSON)
+				fresh = append(fresh, calc)
+			} else if row, err := payroll.Calculate(e); err == nil {
+				calc.fill(row)
+			}
+			if !calc.ok {
+				trend.Errors++
+				return
+			}
+			trend.Headcount++
+			trend.Gross += calc.gross
+			trend.Net += calc.net
+			trend.IncomeTax += calc.incomeTax
+			trend.EmployeeSocial += calc.employeeSocial
+			trend.EmployerCharges += calc.employerCost - calc.gross
+			trend.EmployerCost += calc.employerCost
+			trend.Overtime += calc.ovt
+			trend.Advances += calc.advance
+		})
+	if err != nil {
+		return nil, fmt.Errorf("tendances de paie: %w", err)
+	}
+	store.storeCalcCache(ctx, fresh)
+	return trends, nil
 }
 
 // Cumuls are the year-to-date totals printed on the payslip ("Année").

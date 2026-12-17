@@ -66,6 +66,9 @@ var appTables = []string{
 	// (sync_conflicts.go). No foreign keys; older backups have neither.
 	"sync_conflicts",
 	"relay_installation_codes",
+	// Decoded change log (change_log.go): metadata only, no foreign keys;
+	// older backups have none.
+	"change_log",
 	// The relay cursor rewinds with the data on restore, so the chain is
 	// re-applied from that point. The outbox is not backed up: unsent local
 	// edits survive a restore and are still sent.

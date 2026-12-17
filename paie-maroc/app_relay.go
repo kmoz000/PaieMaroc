@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/talents"
 )
 
 // DefaultRelayURL is the hosted relay (relay/ in this repository).
@@ -171,9 +173,19 @@ func (app *App) relayOptions() relaysync.Options {
 				return "*"
 			},
 			Blobs: relaysync.NewBlobReassembler(),
+			SelfMember: func() relaysync.Member {
+				if engine := app.relayEngine(); engine != nil {
+					status := engine.Status(app.ctx)
+					return relaysync.Member{Kid: status.Kid, Label: status.Label, Role: status.Role, Kind: status.Kind}
+				}
+				return relaysync.Member{}
+			},
+			Journal: app.store,
 		},
 		Logf:           log.Printf,
 		SignalHandlers: app.relaySignalHandlers(),
+		// Every local emission (whatever the path) lands in the change log.
+		Enqueued: app.relayJournal,
 	}
 }
 
@@ -513,6 +525,56 @@ func (app *App) relayEmit(kind, site string, data any) {
 	}
 }
 
+// relayJournal records this instance's emitted changes in the change log
+// (kind, entity id, summary — never the data). It is the engine's Enqueued
+// callback, so every emission path is covered. Several changes of one kind and
+// site (a bulk emission) become one aggregated row, so an import or a group
+// seed does not flush the bounded log; a chunked change is logged once, under
+// its inner kind; the routine account directory is not logged. A journal
+// failure is only logged.
+func (app *App) relayJournal(ctx context.Context, author relaysync.Member, changes []relaysync.Change) {
+	if len(changes) == 0 {
+		return
+	}
+	at := time.Now().UTC().Format(time.RFC3339)
+	type key struct{ kind, site string }
+	counts := map[key]int{}
+	first := map[key]relaysync.Change{}
+	var order []key
+	for _, change := range changes {
+		if change.Kind == relaysync.KindBlobChunk {
+			var chunk relaysync.BlobChunk
+			if json.Unmarshal(change.Data, &chunk) != nil || chunk.Seq != 0 {
+				continue
+			}
+			change = relaysync.Change{Kind: chunk.Inner, Site: chunk.Site}
+		}
+		if !relaysync.JournaledKind(change.Kind) {
+			continue
+		}
+		k := key{change.Kind, relaysync.ChangeLogSite(change)}
+		if counts[k] == 0 {
+			order = append(order, k)
+			first[k] = change
+		}
+		counts[k]++
+	}
+	entries := make([]store.ChangeLogEntry, 0, len(order))
+	for _, k := range order {
+		entityID, summary := relaysync.DescribeChange(first[k])
+		if counts[k] > 1 {
+			entityID, summary = "", fmt.Sprintf("%d modifications groupées (%s)", counts[k], k.kind)
+		}
+		entries = append(entries, store.ChangeLogEntry{
+			Origin: store.ChangeLogLocal, Kind: k.kind, EntityID: entityID, Site: k.site,
+			AuthorKid: author.Kid, AuthorLabel: author.Label, At: at, Summary: summary,
+		})
+	}
+	if err := app.store.RecordChangeLogBatch(ctx, entries); err != nil {
+		log.Printf("relais: journal des modifications: %v", err)
+	}
+}
+
 // relayEmitChunked queues one change after a successful local write, splitting
 // it into blob.chunk changes when it exceeds the per-event budget (a letterhead
 // with a logo, a large template set). Used for the company-wide document models.
@@ -707,6 +769,9 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	if err := app.relayEmitAllEmployees(ctx, engine); err != nil {
 		return err
 	}
+	if err := app.relayEmitAllTalents(ctx, engine); err != nil {
+		return err
+	}
 	periods, err := app.store.ListPeriods(ctx)
 	if err != nil {
 		return err
@@ -748,4 +813,84 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 
 func siteData(site store.Site) relaysync.SiteData {
 	return relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled, Color: site.Color}
+}
+
+// ---------------------------------------------------------------- talents
+
+// talentChangeTime is the origin UTC time of a talent deletion.
+func talentChangeTime() string { return time.Now().UTC().Format("2006-01-02 15:04:05") }
+
+// relayEmitTalent publishes a saved talent (the stored row, which carries the
+// origin updatedAt). previousSite, when different, also publishes a
+// talent.delete on the old site so a branch holding only that site drops it.
+func (app *App) relayEmitTalent(stored talents.Talent, previousSite string) {
+	app.relayEmit(relaysync.KindTalentSave, stored.SiteID, stored)
+	if previousSite != "" && relaySite(previousSite) != relaySite(stored.SiteID) {
+		app.relayEmit(relaysync.KindTalentDelete, previousSite, relaysync.TalentDelete{ID: stored.ID, At: stored.UpdatedAt})
+	}
+}
+
+// relayEmitTalentDelete publishes a talent deletion on the talent's site.
+func (app *App) relayEmitTalentDelete(id, site string) {
+	app.relayEmit(relaysync.KindTalentDelete, site, relaysync.TalentDelete{ID: id, At: talentChangeTime()})
+}
+
+// relayEmitTalentOnboarding publishes a saved checklist on its talent's site.
+func (app *App) relayEmitTalentOnboarding(onboarding talents.Onboarding, site string) {
+	app.relayEmit(relaysync.KindTalentOnboardingSave, site, onboarding)
+}
+
+// relayEmitTalentOnboardingDelete publishes a checklist deletion.
+func (app *App) relayEmitTalentOnboardingDelete(talentID, site string) {
+	app.relayEmit(relaysync.KindTalentOnboardingDelete, site, relaysync.TalentDelete{ID: talentID, At: talentChangeTime()})
+}
+
+// relayEmitAllTalents republishes every talent and onboarding checklist (group
+// seed). Each carries its stored updatedAt, so a receiver keeps a newer copy.
+func (app *App) relayEmitAllTalents(ctx context.Context, engine *relaysync.Engine) error {
+	if engine == nil {
+		return nil
+	}
+	var changes []relaysync.Change
+	siteOf := map[string]string{}
+	for cursor := ""; ; {
+		page, err := app.store.ListTalents(ctx, cursor, 200, store.TalentFilter{})
+		if err != nil {
+			return err
+		}
+		for _, talent := range page.Items {
+			change, err := relaysync.NewChange(relaysync.KindTalentSave, relaySite(talent.SiteID), talent)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, change)
+			siteOf[talent.ID] = talent.SiteID
+		}
+		if page.NextCursor == "" || len(page.Items) == 0 {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	for cursor := ""; ; {
+		page, err := app.store.ListTalentOnboarding(ctx, cursor, 200)
+		if err != nil {
+			return err
+		}
+		for _, onboarding := range page.Items {
+			site, ok := siteOf[onboarding.TalentID]
+			if !ok {
+				continue // orphaned checklist: stays local
+			}
+			change, err := relaysync.NewChange(relaysync.KindTalentOnboardingSave, relaySite(site), onboarding)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, change)
+		}
+		if page.NextCursor == "" || len(page.Items) == 0 {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return app.relayEmitMany(ctx, engine, changes)
 }

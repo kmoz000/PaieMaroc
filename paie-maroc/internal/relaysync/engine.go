@@ -94,6 +94,7 @@ type Engine struct {
 	httpc    *http.Client
 	now      func() time.Time
 	logf     func(format string, args ...any)
+	enqueued func(ctx context.Context, author Member, changes []Change)
 	maxBatch int
 
 	mu       sync.Mutex // serialises network rounds and config changes
@@ -140,6 +141,10 @@ type Options struct {
 	Protocol int
 	// SignalHandlers are registered on the engine (V3.1 signals, by kind).
 	SignalHandlers map[string]SignalHandler
+	// Enqueued is called after local changes were stored for sending, with
+	// this instance as author (kid, label) — the app's change log. It must not
+	// block nor call back into the engine; nil: nothing.
+	Enqueued func(ctx context.Context, author Member, changes []Change)
 }
 
 var (
@@ -164,7 +169,7 @@ func newEngine(options Options, cfg *Config) (*Engine, error) {
 	}
 	engine := &Engine{
 		cfgPath: options.ConfigPath, state: options.State, applier: options.Applier, httpc: options.HTTP,
-		now: options.Now, logf: options.Logf, maxBatch: 160 << 10,
+		now: options.Now, logf: options.Logf, maxBatch: 160 << 10, enqueued: options.Enqueued,
 		cfg: cfg, identity: identity, kick: make(chan struct{}, 1),
 	}
 	if engine.now == nil {
@@ -867,7 +872,7 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 		case !SitesCover(author.Sites, change.Site):
 			engine.recordError(fmt.Errorf("événement %d: site %s non autorisé pour %s", event.Seq, change.Site, author.Label))
 		case engine.applier != nil:
-			if err := engine.applier.Apply(ctx, author, change); err != nil {
+			if err := engine.applier.Apply(withEventMeta(ctx, event), author, change); err != nil {
 				engine.recordError(fmt.Errorf("événement %d (%s): %w", event.Seq, change.Kind, err))
 			}
 		}
@@ -905,6 +910,7 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 	}
 	engine.statusMu.RLock()
 	role, sites, room, enabled := engine.status.Role, engine.status.Sites, engine.status.Room, engine.status.Enabled
+	self := Member{Kid: engine.status.Kid, Label: engine.status.Label, Role: engine.status.Role, Sites: engine.status.Sites}
 	v2 := engine.status.Protocol == ProtocolV2
 	engine.statusMu.RUnlock()
 	if !enabled {
@@ -933,6 +939,9 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 	}
 	if err := engine.state.EnqueueRelayChanges(ctx, room, items); err != nil {
 		return err
+	}
+	if engine.enqueued != nil {
+		engine.enqueued(ctx, self, changes)
 	}
 	engine.Kick()
 	return nil

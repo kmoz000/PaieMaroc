@@ -915,6 +915,7 @@ func (store *Store) prepare() error {
 	statements = append(statements, mcpSchemaStatements...)              // MCP keys and audit (mcp_keys.go)
 	statements = append(statements, talentSchemaStatements...)           // talents & stagiaires (talents.go)
 	statements = append(statements, talentOnboardingSchemaStatements...) // talent onboarding (talent_onboarding.go)
+	statements = append(statements, changeLogSchemaStatements...)        // decoded cross-clone change log (change_log.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {

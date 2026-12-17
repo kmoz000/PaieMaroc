@@ -1,0 +1,155 @@
+/* Talents & stagiaires page (talents-page.tsx). Shared tokens from App.css. */
+.talents-report {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.talents-soon ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  font-size: var(--fs-sm);
+}
+.talents-soon li small {
+  color: var(--text-muted);
+}
+.talents-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.talents-search {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.talents-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.talents-layout.with-side {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+}
+.talents-table tr.selected > td {
+  background: var(--surface-muted);
+}
+.talents-actions {
+  flex-wrap: wrap;
+}
+.talents-sub {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+.talents-empty {
+  margin: 0;
+  padding: var(--space-6);
+  color: var(--text-muted);
+  text-align: center;
+}
+.talents-side {
+  padding: var(--space-4);
+  position: sticky;
+  top: var(--space-4);
+}
+.talents-side-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.talents-side-head h2 {
+  margin: 4px 0 0;
+  font-size: var(--fs-lg);
+  color: var(--navy);
+}
+.talents-progress {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.talents-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--green-700);
+  transition: width 0.2s ease;
+}
+.talents-steps {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-2);
+}
+.talents-steps small {
+  color: var(--text-muted);
+}
+.talents-facts {
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+}
+.talents-facts dt {
+  color: var(--text-muted);
+}
+.talents-facts dd {
+  margin: 0;
+}
+.dialog.talents-dialog {
+  width: min(760px, 94vw);
+}
+.talents-dialog .pm-form-section:first-child {
+  margin-top: 0;
+}
+.talents-upgrade > .field,
+.talents-upgrade > .date-field {
+  margin-top: var(--space-3);
+}
+.talents-matricule {
+  font-size: var(--fs-lg);
+}
+.dialog.talents-doc-dialog {
+  width: min(1080px, 96vw);
+}
+.talents-doc-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.talents-doc-form {
+  display: grid;
+  gap: var(--space-3);
+}
+.talents-doc-form textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+.talents-doc-preview {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .talents-report {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .talents-layout.with-side,
+  .talents-doc-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .talents-side {
+    position: static;
+  }
+}

@@ -261,6 +261,13 @@ type StoreApplier struct {
 	// Blobs reassembles chunked global-config changes (KindBlobChunk). Nil
 	// means over-size config is not accepted (older behaviour).
 	Blobs *BlobReassembler
+	// SelfMember returns this instance's member claim (kid, role, kind): the
+	// default writer of rows last saved locally, for the talent conflict
+	// tie-break. Nil: Self() with an unknown rank.
+	SelfMember func() Member
+	// Journal records the decoded metadata (kind, entity id, summary — never
+	// the data) of every remote change applied here. Nil: no change log.
+	Journal ChangeJournal
 }
 
 // BlobReassembler buffers the slices of chunked global-config changes until the
@@ -373,8 +380,17 @@ func (applier StoreApplier) notifyUserCommand() {
 
 var errOutsideSites = errors.New("site hors du périmètre de l'auteur")
 
-// Apply implements Applier.
+// Apply implements Applier. A successfully applied change is recorded in the
+// change log (metadata only).
 func (applier StoreApplier) Apply(ctx context.Context, author Member, change Change) error {
+	if err := applier.apply(ctx, author, change); err != nil {
+		return err
+	}
+	applier.recordApplied(ctx, author, change)
+	return nil
+}
+
+func (applier StoreApplier) apply(ctx context.Context, author Member, change Change) error {
 	target := applier.Target
 	covers := func(site string) error {
 		if !SitesCover(author.Sites, normalizeSite(site)) {
@@ -536,6 +552,9 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		}
 		_, err := target.SaveNavetteBulk(ctx, data.SiteID, data.Month, data.Entries)
 		return err
+	}
+	if isTalentKind(change.Kind) {
+		return applier.applyTalent(ctx, author, change)
 	}
 	if change.Kind == KindUserDirectory || change.Kind == KindUserCommand {
 		return applier.applyUser(ctx, author, change)

@@ -59,6 +59,8 @@ function formatAt(at: string): string {
 function sourceLabel(source: string): string {
   if (source === "pending") return "En attente";
   if (source === "account") return "Comptes";
+  if (source === "remote") return "Autre installation";
+  if (source === "local") return "Cette installation";
   return source || "—";
 }
 
