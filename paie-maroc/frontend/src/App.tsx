@@ -2639,7 +2639,6 @@ function PayrollPage({
                 disabled={busy}
               >
                 {t("app.controlerEtExporter")}
-                <Icon name="arrow" />
               </button>
               <button
                 className="button secondary export-stream"
@@ -3494,7 +3493,6 @@ function AccessPage({
           </SelectField>
           <button className="button primary wide">
             {t("app.creerLeCompte")}
-            <Icon name="arrow" />
           </button>
         </form>
       </div>
@@ -4938,7 +4936,6 @@ function DevicesPage({
             </BusyButton>
             <button className="button primary">
               {t("common.save")}
-              <Icon name="arrow" />
             </button>
           </div>
           {editing.id > 0 && (
@@ -5305,7 +5302,7 @@ function PointerConnectivityPanel({
           </fieldset>
           <div className="pointer-setup-actions">
             <span><Icon name="lock" /><small>{t("app.laClePriveeNestJamais")}</small></span>
-            <BusyButton busy={saving} busyText={t("app.demarrage")} className="button primary">{t("app.enregistrerEtAppliquer")}<Icon name="arrow" /></BusyButton>
+            <BusyButton busy={saving} busyText={t("app.demarrage")} className="button primary">{t("app.enregistrerEtAppliquer")}</BusyButton>
           </div>
         </form>
       )}
@@ -6436,7 +6433,6 @@ function CNSSWorkbench({
                 : completed
                   ? t("app.genererANouveau")
                   : t("app.choisirEtGenerer")}
-              <Icon name="arrow" />
             </button>
           </div>
         </div>
@@ -6505,7 +6501,6 @@ function EmptyState() {
         }
       >
         {t("app.creerUnMois")}
-        <Icon name="arrow" />
       </button>
     </section>
   );

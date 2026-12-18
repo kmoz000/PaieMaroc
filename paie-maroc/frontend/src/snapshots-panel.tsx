@@ -176,19 +176,23 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
           <p className="settings-hint">
             {t("snap.usage", { used: formatSize(status.totalSize), limit: formatSize(status.limitBytes), days: status.daysKept ?? 0 })}
           </p>
-          <label className="field pm-control">
-            <span>{t("snap.limitLabel")}</span>
-            <input
-              name="snapshotLimit"
-              inputMode="decimal"
-              value={limitGB}
-              disabled={busy}
-              onChange={(event) => setLimitGB(event.target.value)}
-            />
-          </label>
-          <button type="button" className="button secondary" disabled={busy} onClick={() => void saveLimit()}>
-            {t("snap.limitSave")}
-          </button>
+          <div className="snapshots-limit-row">
+            <label className="control">
+              <span className="control-label">{t("snap.limitLabel")}</span>
+              <span className="control-shell">
+                <input
+                  name="snapshotLimit"
+                  inputMode="decimal"
+                  value={limitGB}
+                  disabled={busy}
+                  onChange={(event) => setLimitGB(event.target.value)}
+                />
+              </span>
+            </label>
+            <button type="button" className="button secondary" disabled={busy} onClick={() => void saveLimit()}>
+              {t("snap.limitSave")}
+            </button>
+          </div>
           <p className="settings-hint">
             {t("snap.limitHint", { min: formatSize(status.minLimit ?? 0), default: formatSize(status.defaultLimit ?? 0) })}
           </p>
@@ -204,6 +208,7 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
         </button>
       </div>
       {status && status.snapshots.length > 0 && (
+        <div className="table-scroll">
         <table className="snapshots-table">
           <thead>
             <tr>
@@ -236,6 +241,7 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {confirm && (
         <div className="settings-confirm" role="alertdialog" aria-label={t("snap.confirmerLaRestaurationDuSnapshot")}>

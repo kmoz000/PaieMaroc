@@ -328,3 +328,23 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Paramètres › Modifications: three filters and « Actualiser » on one row,
+   the button at its own size, aligned with the fields. */
+.modifications-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-3);
+}
+@media (max-width: 1100px) {
+  .modifications-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .modifications-filters > .button {
+    justify-self: start;
+  }
+}
+.modifications-table td:first-child {
+  white-space: nowrap;
+}

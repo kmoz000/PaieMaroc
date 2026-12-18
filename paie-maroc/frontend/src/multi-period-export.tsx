@@ -125,7 +125,7 @@ export function BatchExportActions({
 
   return (
     <>
-      <button type="button" className="button secondary" disabled={disabled} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="button secondary multi-period-toggle" disabled={disabled} onClick={() => setOpen((v) => !v)}>
         {open ? "Masquer les exports multi-périodes" : "Exports multi-périodes et synthèse"}
       </button>
       {open && (

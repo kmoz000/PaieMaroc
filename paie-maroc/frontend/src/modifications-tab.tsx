@@ -139,7 +139,7 @@ export function ModificationsTab({
       </header>
 
       <div className="settings-body">
-        <form className="settings-grid" aria-label="Filtres" onSubmit={onSubmit}>
+        <form className="modifications-filters" aria-label="Filtres" onSubmit={onSubmit}>
           <label className="control">
             <span className="control-label">Type</span>
             <span className="control-shell">
@@ -193,6 +193,7 @@ export function ModificationsTab({
             disponibles ici.
           </p>
         ) : (
+          <div className="table-scroll">
           <table className="mcp-table modifications-table">
             <thead>
               <tr>
@@ -219,6 +220,7 @@ export function ModificationsTab({
               ))}
             </tbody>
           </table>
+          </div>
         )}
 
         <h3>Mes modifications (cette session)</h3>
@@ -234,6 +236,7 @@ export function ModificationsTab({
             .map((history) => (
               <div key={history.id}>
                 <h4>{history.id}</h4>
+                <div className="table-scroll">
                 <table className="mcp-table modifications-table">
                   <thead>
                     <tr>
@@ -256,7 +259,7 @@ export function ModificationsTab({
                             ) : (
                               <button
                                 type="button"
-                                className="button secondary"
+                                className="button secondary small"
                                 onClick={() => history.jumpTo(entry.id)}
                               >
                                 Aller à
@@ -267,6 +270,7 @@ export function ModificationsTab({
                       ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ))
         )}

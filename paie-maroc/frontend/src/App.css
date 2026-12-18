@@ -2311,7 +2311,9 @@ tfoot th {
   text-transform: none;
 }
 /* :where keeps specificity at (0,1,1) so `.x td:first-child` overrides still win */
-td:first-child:where(:not([colspan])) {
+/* Only a cell that holds an avatar directly lays out as a row; any other first
+   cell stays a real table cell (flex broke its height, border and background). */
+td:first-child:where(:not([colspan])):has(> .avatar) {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -5529,11 +5531,14 @@ td span small {
 .settings-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 6px 16px;
+  gap: 4px 16px;
   margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
 }
 .settings-facts dt { color: var(--muted, #63706a); font-weight: var(--fw-medium); }
-.settings-facts dd { margin: 0; overflow-wrap: anywhere; }
+.settings-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--text-body); }
+.settings-facts code { font-size: var(--fs-xs); word-break: break-all; }
 .settings-section .muted { color: var(--muted, #63706a); }
 
 /* Updater: "Mise à jour prête" banner and Paramètres section */
@@ -6476,9 +6481,17 @@ td.site-framed {
 
 /* « Accès & utilisateurs › Comptes des autres sites » (remote-users.tsx). */
 .remote-users { margin-top: var(--space-4); }
-.remote-site { border-top: 1px solid var(--line); padding: var(--space-3) 0; }
-.remote-site header { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-.remote-site header small { color: var(--text-muted); flex: 1 1 auto; }
+.remote-site { border-top: 1px solid var(--line); padding: var(--space-3) 0 0; }
+.remote-site:first-of-type { border-top: 0; }
+/* Same inset as the panel head above, so the site title lines up with it. */
+.remote-site header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: 0 var(--space-4); }
+.remote-site header strong { font-size: var(--fs-md); }
+.remote-site header small { color: var(--text-muted); font-size: var(--fs-sm); flex: 1 1 auto; }
+.remote-site > .muted { padding: 0 var(--space-4); }
+.remote-site .user-row { padding-inline: var(--space-4); }
+/* Status and the on/off button keep one width so the other actions never move. */
+.remote-site .pm-row-actions .badge { min-width: 6.5rem; justify-content: center; text-align: center; }
+.remote-site .pm-row-actions .remote-toggle { min-width: 7rem; }
 .remote-site ul { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .remote-secret { display: block; margin-top: var(--space-2); font-size: var(--fs-lg, 1.1rem); letter-spacing: .08em; user-select: all; }
 .remote-user-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); margin-top: var(--space-3); }
@@ -6802,3 +6815,6 @@ select:not(.control-shell *):disabled {
   border-top: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
+
+/* Exports: the multi-period toggle keeps its own width in the page column. */
+.multi-period-toggle { align-self: flex-start; }

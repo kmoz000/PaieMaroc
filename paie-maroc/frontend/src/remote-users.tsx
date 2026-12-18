@@ -182,7 +182,7 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
           <header>
             <strong>{site.label}</strong>
             <small>
-              Sites {site.sites || "—"} · rôle {site.role}
+              {!site.sites || site.sites === "*" ? t("app.tousLesSites") : site.sites} · {site.role === "admin" ? t("role.admin") : site.role}
               {site.published ? t("ru.comptesPubliesLe", { replace: site.publishedAt.slice(0, 16).replace("T", " ") }) : t("ru.comptesPasEncorePublies")}
             </small>
             <button type="button" className="button secondary small" disabled={busy || !site.published} onClick={() => openEditor(site)}>
@@ -220,7 +220,7 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
                   </button>
                   <button
                     type="button"
-                    className="button secondary small"
+                    className="button secondary small remote-toggle"
                     disabled={busy}
                     onClick={() => void send(site, { ...base(site, user), enabled: !user.enabled })}
                   >
