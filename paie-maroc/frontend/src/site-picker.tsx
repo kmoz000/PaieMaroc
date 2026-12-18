@@ -7,6 +7,12 @@ export type SitePickerSite = { id: string; name: string; color?: string; logo?: 
 
 type Option = { value: string; name: string; code?: string; color?: string; logo?: string };
 
+/** Image source of a stored site logo (base64 PNG, or already a URL); undefined when none. */
+export function siteLogoSrc(logo?: string): string | undefined {
+  if (!logo) return undefined;
+  return /^(data:|blob:|https?:)/.test(logo) ? logo : `data:image/png;base64,${logo}`;
+}
+
 /** Two letters of the site name ("Siège principal" → "SP"); the placeholder when a site has no logo. */
 export function siteInitials(name: string): string {
   const words = name
@@ -62,7 +68,7 @@ export function SitePicker({
 }) {
   const options: Option[] = [
     { value: "ALL", name: t("shell.allSites", { count: sites.length }) },
-    ...sites.map((s) => ({ value: s.id, name: s.name, code: s.id, color: s.color, logo: s.logo })),
+    ...sites.map((s) => ({ value: s.id, name: s.name, code: s.id, color: s.color, logo: siteLogoSrc(s.logo) })),
   ];
   const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
   const selected = options[selectedIndex];

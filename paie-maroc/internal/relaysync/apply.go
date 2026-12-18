@@ -208,6 +208,24 @@ type SiteData struct {
 	// Color is the site frame colour. Older clients neither send nor read it
 	// (unknown JSON fields are ignored); empty or unknown keeps the local one.
 	Color string `json:"color,omitempty"`
+	// Logo is the picker logo (base64 PNG): nil (older clients, ordinary
+	// saves of a site without one) keeps the local logo, "" removes it.
+	Logo *string `json:"logo,omitempty"`
+}
+
+// EmployeeSaveData is the data of employee.save: the record plus, when the
+// photo changed (or on a group seed), the photo. Older clients ignore the
+// extra field; nil keeps the local photo, "" removes it.
+type EmployeeSaveData struct {
+	payroll.Employee
+	Photo *string `json:"photo,omitempty"`
+}
+
+// PictureTarget stores the optional pictures carried by site.save and
+// employee.save. A Target without it ignores them.
+type PictureTarget interface {
+	SetSiteLogo(ctx context.Context, siteID, logo string) (store.Site, error)
+	SetEmployeePhoto(ctx context.Context, employeeID, photo string) error
 }
 
 // EmployeeDelete is the data of employee.delete.
@@ -469,7 +487,12 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if store.ValidSiteColor(data.Color) {
 			site.Color = data.Color
 		}
-		_, err = target.SaveSite(ctx, site)
+		if _, err = target.SaveSite(ctx, site); err != nil {
+			return err
+		}
+		if pictures, ok := target.(PictureTarget); ok && data.Logo != nil {
+			_, err = pictures.SetSiteLogo(ctx, data.ID, *data.Logo)
+		}
 		return err
 	case KindEmployeeSave:
 		var employee payroll.Employee
@@ -482,10 +505,25 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if err := existing(employee.ID); err != nil {
 			return err
 		}
-		if identity, ok := target.(IdentityTarget); ok {
-			return identity.ApplyRemoteEmployee(ctx, employee, author.Label)
+		var picture struct {
+			Photo *string `json:"photo"`
 		}
-		return target.Upsert(ctx, employee)
+		_ = json.Unmarshal(change.Data, &picture)
+		var err error
+		if identity, ok := target.(IdentityTarget); ok {
+			err = identity.ApplyRemoteEmployee(ctx, employee, author.Label)
+		} else {
+			err = target.Upsert(ctx, employee)
+		}
+		if err != nil {
+			return err
+		}
+		if pictures, ok := target.(PictureTarget); ok && picture.Photo != nil {
+			if _, getErr := target.GetEmployee(ctx, employee.ID); getErr == nil {
+				return pictures.SetEmployeePhoto(ctx, employee.ID, *picture.Photo)
+			}
+		}
+		return nil
 	case KindEmployeeDelete:
 		var data EmployeeDelete
 		if err := json.Unmarshal(change.Data, &data); err != nil {
@@ -555,6 +593,9 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 	}
 	if isTalentKind(change.Kind) {
 		return applier.applyTalent(ctx, author, change)
+	}
+	if change.Kind == KindReminderMarkSave {
+		return applier.applyReminderMark(ctx, author, change)
 	}
 	if change.Kind == KindUserDirectory || change.Kind == KindUserCommand {
 		return applier.applyUser(ctx, author, change)

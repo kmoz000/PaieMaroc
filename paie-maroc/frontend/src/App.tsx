@@ -57,9 +57,12 @@ import {
   SaveAnnualSummary,
   SavePointerConnectivity,
   SaveSite,
+  SetSiteLogo,
+  SetEmployeePhoto,
   SetUserEnabled,
   SetUserPaused,
   SetUserPermissions,
+  DeleteUser,
   SummarizeAttendancePeriod,
   SyncAttendanceDevice,
   SyncWithRemoteSite,
@@ -77,7 +80,9 @@ import {
   WindowMinimise,
   WindowToggleMaximise,
 } from "../wailsjs/runtime/runtime";
-import { SitePicker } from "./site-picker";
+import { SitePicker, siteLogoSrc } from "./site-picker";
+import { PersonAvatar, PhotoLightbox, PictureField, photoSrc } from "./picture";
+import { fetchEmployeePhoto, forgetEmployeeThumb, useEmployeeThumbLookup } from "./employee-photos";
 import brandLogo from "./assets/radex-paierh-logo.png";
 import whiteBrandLogo from "./assets/radex-paierh-logo-white.png";
 import {
@@ -131,6 +136,7 @@ import { fetchEmployeeById, patchPeriodRow, removePeriodRow, replaceEmployee } f
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { applySiteTheme, defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
 import { confirmDialog } from "./ui-dialogs";
+import { removeUserState } from "./user-actions";
 import { SiteChip, SiteColorPicker, firstSiteDefaults } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
 import { DatabaseNoticeBanner } from "./database-notice";
@@ -222,6 +228,8 @@ type Site = {
   tokenCheckedAt?: string;
   tokenCheckStatus?: string;
   hasSyncToken?: boolean;
+  /** Picker logo (base64 PNG, 128 px square); set with SetSiteLogo, never by SaveSite. */
+  logo?: string;
 };
 type NavetteRow = {
   employeeId: string;
@@ -2083,7 +2091,18 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
     net: (r) => r.netPay,
     status: (r) => status?.(r.employee.id) ?? "unchecked",
   });
+  // Photos: list thumbnails by id; the zoom view lives here, outside the
+  // virtual rows, and loads the full-size photo.
+  const thumbOf = useEmployeeThumbLookup();
+  const [zoom, setZoom] = useState<{ id: string; name: string; src: string } | null>(null);
+  const openZoom = (id: string, name: string) => {
+    setZoom({ id, name, src: photoSrc(thumbOf(id)) ?? "" });
+    void fetchEmployeePhoto(id)
+      .then((photo) => photo && setZoom((current) => (current?.id === id ? { ...current, src: photoSrc(photo) ?? current.src } : current)))
+      .catch(() => undefined);
+  };
   return (
+    <>
     <VirtualTable
       scrollClassName="table-scroll tall"
       tableClassName="payroll-table"
@@ -2117,11 +2136,11 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
           <tr key={row.employee.id} {...rowProps}>
             <td>
               <div className="person-cell site-framed" style={siteStyle(siteColorOf(sites, row.employee.siteId))}>
-                <b className="avatar">
-                  {initials(
-                    `${row.employee.firstName} ${row.employee.lastName}`,
-                  )}
-                </b>
+                <PersonAvatar
+                  name={`${row.employee.firstName} ${row.employee.lastName}`}
+                  src={photoSrc(thumbOf(row.employee.id))}
+                  onZoom={() => openZoom(row.employee.id, `${row.employee.firstName} ${row.employee.lastName}`)}
+                />
                 <span>
                   {onOpen ? (
                     <button
@@ -2234,6 +2253,8 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
         )
       }
     />
+    {zoom && zoom.src && <PhotoLightbox src={zoom.src} name={zoom.name} onClose={() => setZoom(null)} />}
+    </>
   );
 });
 
@@ -3193,6 +3214,16 @@ export function SitesPage({
     }
   }
 
+  // The logo is stored at once (not with « Enregistrer le site »): the
+  // picture field is only offered for a site that already exists.
+  async function setLogo(dataURL: string) {
+    if (isNative) {
+      await SetSiteLogo(draft.id, dataURL);
+      await reload();
+    }
+    notify(dataURL ? t("pic.siteLogoSaved") : t("pic.siteLogoRemoved"));
+  }
+
   async function syncNow(siteId: string) {
     setSyncingId(siteId);
     try {
@@ -3242,7 +3273,13 @@ export function SitesPage({
           </div>
           {sites.map((s) => (
             <div className="user-row site-row" key={s.id} style={siteStyle(siteColorOf(sites, s.id))}>
-              <b className="avatar large site-avatar">{s.id.slice(0, 2)}</b>
+              {s.logo ? (
+                <b className="avatar large site-avatar site-avatar-logo">
+                  <img src={siteLogoSrc(s.logo)} alt="" />
+                </b>
+              ) : (
+                <b className="avatar large site-avatar">{s.id.slice(0, 2)}</b>
+              )}
               <span>
                 <strong>{s.name} {s.isLocal && <em>{t("app.local")}</em>}</strong>
                 <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || t("app.localUniquement")}</small>
@@ -3282,6 +3319,14 @@ export function SitesPage({
           <TextField label={t("app.codeSite")} value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder={t("app.odysseePark")} />
           <TextField label={t("wizard.siteName")} value={draft.name} set={(name) => setSiteField("name", name)} placeholder={t("app.odysseeParkArtus")} error={siteErrors.name} maxLength={maLimits.name} />
           <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
+          <PictureField
+            label={t("pic.siteLogo")}
+            hint={t("pic.siteLogoHint")}
+            src={siteLogoSrc(editing ? sites.find((s) => s.id === draft.id)?.logo : undefined)}
+            disabledReason={editing ? undefined : t("pic.siteLogoSaveFirst")}
+            onPick={(dataURL) => setLogo(dataURL)}
+            onRemove={() => setLogo("")}
+          />
           <h3 className="pm-form-section">{t("app.coordonnees")}</h3>
           {prefill && (
             <div className="pm-prefill">
@@ -3381,6 +3426,23 @@ function AccessPage({
       if (isNative) await SetUserEnabled(user.id, !user.enabled);
       await load();
       notify(`${user.displayName} ${user.enabled ? t("app.desactive") : t("app.reactive")}`);
+    } catch (error) {
+      notify(friendlyError(error));
+    }
+  }
+  async function remove(user: User) {
+    const ok = await confirmDialog({
+      title: t("app.supprimerUnCompte"),
+      message: t("app.supprimerLeCompteConfirm", { displayName: user.displayName, username: user.username }),
+      confirmLabel: t("common.delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      if (isNative) await DeleteUser(user.id);
+      else setUsers((cur) => cur.filter((u) => u.id !== user.id));
+      await load();
+      notify(t("app.compteSupprime", { displayName: user.displayName }));
     } catch (error) {
       notify(friendlyError(error));
     }
@@ -3497,6 +3559,15 @@ function AccessPage({
               >
                 {user.enabled ? t("app.desactiver") : t("app.reactiver")}
               </button>
+              {removeUserState(current, user, users) !== "hidden" && (
+                <button
+                  className="button danger small user-remove"
+                  disabled={removeUserState(current, user, users) === "disabled"}
+                  onClick={() => remove(user)}
+                >
+                  {t("common.delete")}
+                </button>
+              )}
               </div>
             </div>
           ))}
@@ -5378,6 +5449,25 @@ function EmployeeDialog({
   // Matricule of a new employee: proposed by the numbering scheme (not
   // reserved); left untouched, the server attributes the next free one.
   const isNew = !value.firstName;
+  // Optional photo (fiche only): stored at once by SetEmployeePhoto, not with
+  // « Enregistrer », so it needs an existing record.
+  const [photo, setPhoto] = useState("");
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    if (!fiche || isNew || !value.id) return;
+    let live = true;
+    fetchEmployeePhoto(value.id)
+      .then((stored) => live && setPhoto(stored))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [fiche, isNew, value.id]);
+  const changePhoto = async (dataURL: string) => {
+    const stored = isNative ? ((await SetEmployeePhoto(value.id, dataURL)) as string) : dataURL;
+    setPhoto(stored);
+    forgetEmployeeThumb(value.id);
+  };
   const [matricule, setMatricule] = useState<{ proposed: string; auto: boolean; editable: boolean }>({ proposed: "", auto: false, editable: true });
   const idTouched = useRef(false);
   const peekSite = employee.siteId || "SITE-01",
@@ -5503,11 +5593,21 @@ function EmployeeDialog({
         }}
       >
         <DialogHead
-          eyebrow={fiche ? t("app.ficheSalarieCompleteSage100") : t("app.variablesDuMoisPaie", { period })}
+          eyebrow={fiche ? undefined : t("app.variablesDuMoisPaie", { period })}
           title={
             employee.firstName
               ? `${employee.firstName} ${employee.lastName}`
               : t("app.nouveauCollaborateur")
+          }
+          media={
+            fiche && !isNew ? (
+              <PersonAvatar
+                size="lg"
+                name={`${employee.firstName} ${employee.lastName}`}
+                src={photoSrc(photo)}
+                onZoom={() => setZoomed(true)}
+              />
+            ) : undefined
           }
           close={close}
         />
@@ -5526,6 +5626,17 @@ function EmployeeDialog({
             </p>
           )}
           {fiche && (<>
+          <div className="span-two">
+            <PictureField
+              label={t("pic.photo")}
+              hint={t("pic.photoHint")}
+              shape="round"
+              src={photoSrc(photo)}
+              disabledReason={isNew ? t("pic.photoSaveFirst") : undefined}
+              onPick={changePhoto}
+              onRemove={() => changePhoto("")}
+            />
+          </div>
           <TextField
             name="firstName"
             label={t("field.firstName")}
@@ -5798,6 +5909,14 @@ function EmployeeDialog({
           {(errors.exitDate || errors.exitReason) && (
             <p className="form-error span-two" role="alert">{errors.exitDate || errors.exitReason}</p>
           )}
+          {/* Rappels annuels: the medical visit is due 12 months after this date. */}
+          <DateField
+            name="lastMedicalVisit"
+            label={t("field.lastMedicalVisit")}
+            value={employee.lastMedicalVisit || ""}
+            set={(lastMedicalVisit) => update({ ...employee, lastMedicalVisit }, "lastMedicalVisit")}
+            required={false}
+          />
           <SearchSelect
             label={t("app.siteEtablissement")}
             value={employee.siteId || "SITE-01"}
@@ -6048,6 +6167,13 @@ function EmployeeDialog({
             {t("common.save")}
           </BusyButton>
         </div>
+        {zoomed && photo && (
+          <PhotoLightbox
+            src={photoSrc(photo) ?? ""}
+            name={`${employee.firstName} ${employee.lastName}`}
+            onClose={() => setZoomed(false)}
+          />
+        )}
       </form>
     </div>
   );
@@ -6315,17 +6441,24 @@ function DialogHead({
   eyebrow,
   title,
   close,
+  media,
 }: {
-  eyebrow: string;
+  /** Optional line above the title (left out when the title says it all). */
+  eyebrow?: string;
   title: string;
   close: () => void;
+  /** Optional picture before the title (employee photo). */
+  media?: ReactNode;
 }) {
 
   return (
     <div className="dialog-head">
-      <div>
-        <span className="eyebrow">{eyebrow}</span>
-        <h2>{title}</h2>
+      <div className={media ? "dialog-head-media" : undefined}>
+        {media}
+        <div>
+          {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+          <h2>{title}</h2>
+        </div>
       </div>
       <button type="button" onClick={close} aria-label={t("common.closeWindow")} data-dialog-close>
         ×

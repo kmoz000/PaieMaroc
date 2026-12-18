@@ -1,14 +1,19 @@
 package relaysync
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/attendance"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
@@ -178,6 +183,41 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if site, err := twinDB.SiteByID(ctx, "SITE-03"); err != nil || site.Color != "#5B3FA6" || site.Name != "Agadir Port" {
 		t.Fatalf("old-client site save: %+v %v", site, err)
 	}
+	// Pictures ride on site.save / employee.save: a pointer sets ("" removes),
+	// no field (older clients, ordinary saves) keeps the twin's picture.
+	logo, photo := testLogoAndPhoto(t)
+	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir Port", Enabled: true, Logo: &logo})
+	sync()
+	if site, _ := twinDB.SiteByID(ctx, "SITE-03"); site.Logo != logo {
+		t.Fatal("site logo not synced")
+	}
+	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir", Enabled: true})
+	sync()
+	if site, _ := twinDB.SiteByID(ctx, "SITE-03"); site.Logo != logo || site.Name != "Agadir" {
+		t.Fatal("site save without logo dropped it")
+	}
+	none := ""
+	enqueue(KindSiteSave, "SITE-03", SiteData{ID: "SITE-03", Name: "Agadir", Enabled: true, Logo: &none})
+	sync()
+	if site, _ := twinDB.SiteByID(ctx, "SITE-03"); site.Logo != "" {
+		t.Fatal("site logo not removed")
+	}
+	nadia := employees[0]
+	enqueue(KindEmployeeSave, nadia.SiteID, EmployeeSaveData{Employee: nadia, Photo: &photo})
+	sync()
+	if got, _ := twinDB.GetEmployeePhoto(ctx, "EMP-0001"); got != photo {
+		t.Fatal("employee photo not synced")
+	}
+	enqueue(KindEmployeeSave, nadia.SiteID, nadia)
+	sync()
+	if got, _ := twinDB.GetEmployeePhoto(ctx, "EMP-0001"); got != photo {
+		t.Fatal("employee save without photo dropped it")
+	}
+	enqueue(KindEmployeeSave, nadia.SiteID, EmployeeSaveData{Employee: nadia, Photo: &none})
+	sync()
+	if got, _ := twinDB.GetEmployeePhoto(ctx, "EMP-0001"); got != "" {
+		t.Fatal("employee photo not removed")
+	}
 	if err := ownerDB.DeleteSite(ctx, "SITE-03"); err != nil {
 		t.Fatal(err)
 	}
@@ -325,4 +365,25 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if got, err := twinDB.GetEmployee(ctx, "EMP-0040"); err != nil || got.SiteID != "SITE-04" {
 		t.Fatalf("twin employee %+v %v", got, err)
 	}
+}
+
+func testLogoAndPhoto(t *testing.T) (string, string) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 300, 300))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i * 13)
+	}
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, img); err != nil {
+		t.Fatal(err)
+	}
+	logo, err := imgasset.SiteLogo(raw.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	photo, err := imgasset.EmployeePhoto(raw.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(logo), base64.StdEncoding.EncodeToString(photo)
 }

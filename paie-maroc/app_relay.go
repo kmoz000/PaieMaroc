@@ -697,12 +697,29 @@ func employeeChange(employee payroll.Employee) (relaysync.Change, error) {
 
 // relayEmitAllEmployees republishes every employee master record (after a CSV import).
 func (app *App) relayEmitAllEmployees(ctx context.Context, engine *relaysync.Engine) error {
+	return app.relayEmitEmployees(ctx, engine, false)
+}
+
+// relayEmitEmployees publishes every employee master record; withPhotos adds
+// the stored photos (group seed only: an import does not change them).
+func (app *App) relayEmitEmployees(ctx context.Context, engine *relaysync.Engine, withPhotos bool) error {
 	if engine == nil {
 		return nil
+	}
+	photos := map[string]string{}
+	if withPhotos {
+		var err error
+		if photos, err = app.store.EmployeePhotos(ctx); err != nil {
+			return err
+		}
 	}
 	var changes []relaysync.Change
 	if err := app.store.WalkPayroll(ctx, func(result payroll.Result) error {
 		change, err := employeeChange(result.Employee)
+		if photo, ok := photos[result.Employee.ID]; ok && err == nil {
+			change, err = relaysync.NewChange(relaysync.KindEmployeeSave, result.Employee.SiteID,
+				relaysync.EmployeeSaveData{Employee: result.Employee, Photo: &photo})
+		}
 		changes = append(changes, change)
 		return err
 	}); err != nil {
@@ -766,10 +783,15 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	if err := app.relayEmitMany(ctx, engine, changes); err != nil {
 		return err
 	}
-	if err := app.relayEmitAllEmployees(ctx, engine); err != nil {
+	if err := app.relayEmitEmployees(ctx, engine, true); err != nil {
 		return err
 	}
 	if err := app.relayEmitAllTalents(ctx, engine); err != nil {
+		return err
+	}
+	if reminderMarks, err := app.relayReminderMarkChanges(); err != nil {
+		return err
+	} else if err := app.relayEmitMany(ctx, engine, reminderMarks); err != nil {
 		return err
 	}
 	periods, err := app.store.ListPeriods(ctx)
@@ -812,7 +834,12 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 }
 
 func siteData(site store.Site) relaysync.SiteData {
-	return relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled, Color: site.Color}
+	data := relaysync.SiteData{ID: site.ID, Name: site.Name, Address: site.Address, CNSSAffiliate: site.CNSSAffiliate, RIB: site.RIB, Enabled: site.Enabled, Color: site.Color}
+	if site.Logo != "" {
+		logo := site.Logo
+		data.Logo = &logo // a site without a logo sends none: the peers keep theirs
+	}
+	return data
 }
 
 // ---------------------------------------------------------------- talents

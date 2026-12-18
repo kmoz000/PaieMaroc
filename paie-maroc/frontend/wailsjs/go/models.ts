@@ -1129,6 +1129,72 @@ export namespace main {
 	        this.periodCount = source["periodCount"];
 	    }
 	}
+	export class AnnualReminder {
+	    employeeId: string;
+	    firstName: string;
+	    lastName: string;
+	    siteId: string;
+	    kind: string;
+	    year: number;
+	    dueDate: string;
+	    daysLeft: number;
+	    years?: number;
+	    rateBp?: number;
+	    prevRateBp?: number;
+	    snoozedUntil?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AnnualReminder(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.firstName = source["firstName"];
+	        this.lastName = source["lastName"];
+	        this.siteId = source["siteId"];
+	        this.kind = source["kind"];
+	        this.year = source["year"];
+	        this.dueDate = source["dueDate"];
+	        this.daysLeft = source["daysLeft"];
+	        this.years = source["years"];
+	        this.rateBp = source["rateBp"];
+	        this.prevRateBp = source["prevRateBp"];
+	        this.snoozedUntil = source["snoozedUntil"];
+	    }
+	}
+	export class AnnualReminderList {
+	    today: string;
+	    items: AnnualReminder[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AnnualReminderList(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.today = source["today"];
+	        this.items = this.convertValues(source["items"], AnnualReminder);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class AttendanceExportInput {
 	    filter: attendance.PunchFilter;
 	    columns: string[];
@@ -3286,6 +3352,7 @@ export namespace payroll {
 	    idDocExpiry?: string;
 	    exitDate?: string;
 	    exitReason?: string;
+	    lastMedicalVisit?: string;
 	    personUid?: string;
 	    period?: string;
 	    baseSalaryCentimes?: number;
@@ -3341,6 +3408,7 @@ export namespace payroll {
 	        this.idDocExpiry = source["idDocExpiry"];
 	        this.exitDate = source["exitDate"];
 	        this.exitReason = source["exitReason"];
+	        this.lastMedicalVisit = source["lastMedicalVisit"];
 	        this.personUid = source["personUid"];
 	        this.period = source["period"];
 	        this.baseSalaryCentimes = source["baseSalaryCentimes"];
@@ -4888,6 +4956,7 @@ export namespace store {
 	    tokenCheckedAt: string;
 	    tokenCheckStatus: string;
 	    hasSyncToken: boolean;
+	    logo: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Site(source);
@@ -4911,6 +4980,7 @@ export namespace store {
 	        this.tokenCheckedAt = source["tokenCheckedAt"];
 	        this.tokenCheckStatus = source["tokenCheckStatus"];
 	        this.hasSyncToken = source["hasSyncToken"];
+	        this.logo = source["logo"];
 	    }
 	}
 	export class SiteIdentity {

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { computeSetupSteps, emptyFacts, plural, siteComplete, siteSetupItems, SetupChecklistPanel } from "./setup-checklist";
+import { computeSetupSteps, emptyFacts, plural, setupChecklistOpenKey, siteComplete, siteSetupItems, SetupChecklistPanel } from "./setup-checklist";
 import type { SetupChecklist, SetupSiteFacts } from "./setup-checklist";
 
 const site: SetupSiteFacts = {
@@ -77,10 +77,33 @@ describe("setup checklist panel", () => {
     render(<SetupChecklistPanel placement="settings" />);
     const panel = await screen.findByRole("region", { name: "Configuration de l’entreprise" });
     expect(panel).toHaveTextContent("0/12");
+    await user.click(within(panel).getByRole("button", { name: "Afficher les étapes" }));
     await user.click(within(panel).getByRole("button", { name: "Marquer comme fait : Utilisateurs & droits" }));
     await waitFor(() => expect(panel).toHaveTextContent("1/12"));
     expect(within(panel).getByRole("button", { name: "Rouvrir l’étape Utilisateurs & droits" })).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: /Marquer comme fait : Salariés/ })).toBeNull();
+  });
+
+  it("is a dropdown: closed by default to its header row, open/closed remembered", async () => {
+    window.localStorage.removeItem(setupChecklistOpenKey("overview"));
+    const user = userEvent.setup();
+    const first = render(<SetupChecklistPanel placement="overview" />);
+    const panel = await screen.findByRole("region", { name: "Configuration de l’entreprise" });
+    const toggle = within(panel).getByRole("button", { name: "Afficher les étapes" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(panel).toHaveTextContent("0/12");
+    expect(within(panel).queryByRole("button", { name: /^Ouvrir l/ })).toBeNull();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel).getAllByRole("button", { name: /^Ouvrir l/ })).toHaveLength(12);
+    expect(window.localStorage.getItem(setupChecklistOpenKey("overview"))).toBe("1");
+    first.unmount();
+    render(<SetupChecklistPanel placement="overview" />);
+    const again = await screen.findByRole("region", { name: "Configuration de l’entreprise" });
+    expect(within(again).getByRole("button", { name: "Replier les étapes" })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(again).getByRole("button", { name: "Replier les étapes" }));
+    expect(window.localStorage.getItem(setupChecklistOpenKey("overview"))).toBe("0");
+    expect(within(again).queryByRole("button", { name: /^Ouvrir l/ })).toBeNull();
   });
 
   it("can be hidden from the overview", async () => {

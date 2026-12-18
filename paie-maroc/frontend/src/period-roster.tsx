@@ -12,6 +12,9 @@ import { siteColorOf, siteStyle } from "./site-colors";
 import { t } from "./i18n";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
+import { reminderStatus, useAnnualReminders, type AnnualReminder } from "./notifications/annual-reminders";
+import { PersonAvatar, PhotoLightbox, photoSrc } from "./picture";
+import { fetchEmployeePhoto, useEmployeeThumbLookup } from "./employee-photos";
 
 export type RosterSite = { id: string; name: string; color?: string };
 
@@ -248,15 +251,6 @@ export function AddToPeriodDialog({
   );
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
-}
-
 /** Collaborateurs: the master list (fiches), whatever the month. */
 export function EmployeesDirectory({
   employees,
@@ -288,7 +282,19 @@ export function EmployeesDirectory({
   const [query, setQuery] = useState("");
   // Typing stays responsive: the filter + sort of thousands of fiches re-runs at lower priority.
   const deferredQuery = useDeferredValue(query);
-  const filtered = useMemo(() => rosterCandidates(employees, new Set(), { query: deferredQuery, siteId: "ALL", department: "" }), [employees, deferredQuery]);
+  // « Rappels annuels »: reminders by employee; the filter keeps only those.
+  const [remindersOnly, setRemindersOnly] = useState(false);
+  const reminderList = useAnnualReminders(true, "ALL", "radex:data-changed");
+  const remindersOf = useMemo(() => {
+    const map = new Map<string, AnnualReminder[]>();
+    for (const reminder of reminderList.items) map.set(reminder.employeeId, [...(map.get(reminder.employeeId) ?? []), reminder]);
+    return map;
+  }, [reminderList]);
+  const reminderCount = useMemo(() => employees.filter((e) => remindersOf.has(e.id)).length, [employees, remindersOf]);
+  const filtered = useMemo(() => {
+    const matches = rosterCandidates(employees, new Set(), { query: deferredQuery, siteId: "ALL", department: "" });
+    return remindersOnly ? matches.filter((e) => remindersOf.has(e.id)) : matches;
+  }, [employees, deferredQuery, remindersOnly, remindersOf]);
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name || id;
   const { sort, onSort } = useSort();
   const rows = useSortedRows(filtered, sort, {
@@ -298,6 +304,16 @@ export function EmployeesDirectory({
     hire: (e) => e.hireDate,
     payroll: (e) => (rosterIds.has(e.id) ? 0 : 1),
   });
+  // Photos: thumbnails of the rendered rows; the zoom view (full photo) lives
+  // here, outside the virtual rows.
+  const thumbOf = useEmployeeThumbLookup();
+  const [zoom, setZoom] = useState<{ id: string; name: string; src: string } | null>(null);
+  const openZoom = (id: string, name: string) => {
+    setZoom({ id, name, src: photoSrc(thumbOf(id)) ?? "" });
+    void fetchEmployeePhoto(id)
+      .then((photo) => photo && setZoom((current) => (current?.id === id ? { ...current, src: photoSrc(photo) ?? current.src } : current)))
+      .catch(() => undefined);
+  };
   return (
     <section className="panel table-panel" data-tour="payroll-table">
       <div className="panel-head">
@@ -306,6 +322,15 @@ export function EmployeesDirectory({
         </div>
         <div className="table-actions" data-tour="payroll-add">
           <SearchInput label={t("app.rechercherUnSalarie")} value={query} set={setQuery} placeholder={t("pr.nomMatriculeCinOuCnss")} />
+          <button
+            type="button"
+            className={`button secondary reminder-filter${remindersOnly ? " active" : ""}`}
+            aria-pressed={remindersOnly}
+            data-testid="reminder-filter"
+            onClick={() => setRemindersOnly(!remindersOnly)}
+          >
+            {t("reminder.filter", { count: reminderCount })}
+          </button>
           <button className="button secondary" onClick={onImport} disabled={!canEdit}>
             {t("ng.importerCsv")}
           </button>
@@ -344,7 +369,7 @@ export function EmployeesDirectory({
             <tr key={employee.id} {...rowProps}>
               <td>
                 <div className="person-cell site-framed" style={siteStyle(siteColorOf(sites, siteOf(employee)))}>
-                  <b className="avatar">{initials(name)}</b>
+                  <PersonAvatar name={name} src={photoSrc(thumbOf(employee.id))} onZoom={() => openZoom(employee.id, name)} />
                   <span>
                     {onOpen ? (
                       <button type="button" className="person-open" onClick={() => onOpen(employee)} title={t("app.ouvrirLaFicheEtLhistorique")}>
@@ -355,6 +380,12 @@ export function EmployeesDirectory({
                     )}
                     <small>
                       <bdi>{employee.id}</bdi> {t("app.cnss")} <bdi>{employee.cnss || "—"}</bdi>
+                      {remindersOnly && remindersOf.has(employee.id) && (
+                        <span className="reminder-status" data-testid="reminder-status" title={(remindersOf.get(employee.id) ?? []).map(reminderStatus).join("\n")}>
+                          {" · "}
+                          {(remindersOf.get(employee.id) ?? []).map(reminderStatus).join(" · ")}
+                        </span>
+                      )}
                     </small>
                   </span>
                 </div>
@@ -395,6 +426,7 @@ export function EmployeesDirectory({
         </span>
         {period && <span>{t("app.inPayroll", { count: employees.filter((e) => rosterIds.has(e.id)).length, period })}</span>}
       </div>
+      {zoom && zoom.src && <PhotoLightbox src={zoom.src} name={zoom.name} onClose={() => setZoom(null)} />}
     </section>
   );
 }

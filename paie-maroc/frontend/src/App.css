@@ -4203,8 +4203,20 @@ td span small {
 .signature-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 10px 16px;
   flex-wrap: wrap;
+}
+.signature-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.signature-toolbar-group .button {
+  white-space: nowrap;
+}
+.signature-print-group {
+  margin-left: auto;
 }
 .signature-toolbar-space {
   flex: 1;
@@ -4220,9 +4232,10 @@ td span small {
   cursor: pointer;
 }
 .signature-file-name {
+  flex: 1 1 0;
+  min-width: 0;
   color: var(--muted);
   font-size: var(--fs-base);
-  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4231,18 +4244,20 @@ td span small {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-label, 13px);
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 .signature-copies input {
-  width: 60px;
-  height: var(--control-h-sm);
+  width: 56px;
+  height: var(--control-h);
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   color: var(--ink);
   background: var(--gray-0);
   font-size: var(--fs-base);
+  text-align: center;
 }
 .signature-working {
   margin: 0;
@@ -4252,13 +4267,15 @@ td span small {
 .signature-empty {
   border: 1px dashed var(--line);
   border-radius: var(--radius-md);
-  padding: 60px 20px;
+  min-height: 200px;
+  padding: 24px 20px;
   text-align: center;
   color: var(--muted);
   display: flex;
   flex-direction: column;
   gap: 8px;
   align-items: center;
+  justify-content: center;
 }
 .signature-page-frame {
   position: relative;
@@ -6334,7 +6351,6 @@ td.site-framed {
 }
 .help-tip-popover strong { color: var(--text-strong); }
 .help-tip-line { display: block; color: var(--text-secondary); }
-.pay-help { display: flex; gap: var(--space-1); }
 .settings-help-line { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--fs-sm); }
 
 .help-center .panel-head { align-items: flex-start; gap: var(--space-4); }
@@ -6403,7 +6419,16 @@ td.site-framed {
 .setup-text em { color: var(--text-muted); font-style: normal; font-weight: var(--fw-regular); }
 .setup-text small { color: var(--text-muted); }
 .setup-steps li.done .setup-text strong { color: var(--text-secondary); }
-.setup-actions { display: flex; gap: var(--space-2); align-items: center; }
+.setup-actions { display: flex; gap: var(--space-2); align-items: center; justify-content: flex-end; }
+.setup-actions .button { white-space: nowrap; }
+/* Dropdown: the header row never changes; the steps open below it. */
+.setup-checklist:not(.open) > .setup-head { border-bottom: 0; }
+.setup-toggle { white-space: nowrap; }
+.setup-intro { margin: 0; padding: var(--space-3) var(--space-4) 0; color: var(--text-secondary); font-size: var(--fs-sm); }
+/* Two labels in one cell: the wider one sets the width, so toggling never shifts. */
+.stable-label { display: inline-grid; }
+.stable-label > span { grid-area: 1 / 1; text-align: center; }
+.stable-label > .off { visibility: hidden; }
 .setup-sites { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
 .setup-site {
   display: inline-flex;

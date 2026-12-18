@@ -300,6 +300,14 @@ func (w *writer) ensure(height float64) {
 	}
 }
 
+// letterheadRow places the logo and the company block of the classic header
+// on one row: the taller of the two starts at the top line, the other is
+// centred on it. It returns both offsets from the top and the row height.
+func letterheadRow(logoH, textH float64) (logoDY, textDY, rowH float64) {
+	rowH = math.Max(logoH, textH)
+	return (rowH - logoH) / 2, (rowH - textH) / 2, rowH
+}
+
 // header draws the company letterhead and returns the y where content starts.
 func (w *writer) header() float64 {
 	if w.frames != nil {
@@ -311,42 +319,63 @@ func (w *writer) header() float64 {
 	y := math.Max(8, w.page.MarginTop-8)
 	center := l.LogoPosition == "center"
 	textX, textW := w.left, w.right-w.left
-	if w.logoName != "" {
-		if center {
-			w.f.ImageOptions(w.logoName, (w.pageW-w.logoW)/2, y, w.logoW, w.logoH, false, fpdf.ImageOptions{}, 0, "")
-			y += w.logoH + 2.5
-		} else {
-			w.f.ImageOptions(w.logoName, w.left, y, w.logoW, w.logoH, false, fpdf.ImageOptions{}, 0, "")
-			textX = w.left + w.logoW + 5
-			textW = w.right - textX
-		}
+	if w.logoName != "" && !center {
+		textX = w.left + w.logoW + 5
+		textW = w.right - textX
 	}
 	align := "L"
 	if center {
 		align = "C"
 	}
-	textY := y
-	if w.logoName != "" && !center {
-		textY = y + 0.5
+	type headerLine struct {
+		text  string
+		style resolvedStyle
+		color [3]int
 	}
-	line := func(text string, style resolvedStyle, color [3]int) {
-		if strings.TrimSpace(text) == "" {
-			return
+	var lines []headerLine
+	for _, item := range []headerLine{
+		{c.Name, resolvedStyle{family: "Helvetica", size: 14, bold: true}, colorNavy},
+		{l.Tagline, resolvedStyle{family: "Helvetica", size: 9, italic: true}, colorMuted},
+		{addressLine(c), resolvedStyle{family: "Helvetica", size: 8.5}, colorMuted},
+		{contactLine(l), resolvedStyle{family: "Helvetica", size: 8.5}, colorMuted},
+	} {
+		if strings.TrimSpace(item.text) != "" {
+			item.text = w.text(item.text)
+			lines = append(lines, item)
 		}
-		w.setFont(style)
-		w.setTextColor(color)
-		h := style.size * ptToMM * 1.3
-		w.f.SetXY(textX, textY)
-		w.f.MultiCell(textW, h, w.text(text), "", align, false)
-		textY = w.f.GetY()
 	}
-	line(c.Name, resolvedStyle{family: "Helvetica", size: 14, bold: true}, colorNavy)
-	line(l.Tagline, resolvedStyle{family: "Helvetica", size: 9, italic: true}, colorMuted)
-	line(addressLine(c), resolvedStyle{family: "Helvetica", size: 8.5}, colorMuted)
-	line(contactLine(l), resolvedStyle{family: "Helvetica", size: 8.5}, colorMuted)
-	bottom := textY
-	if w.logoName != "" && !center {
-		bottom = math.Max(bottom, y+w.logoH)
+	lineH := func(style resolvedStyle) float64 { return style.size * ptToMM * 1.3 }
+	// Measure the company block first so it can sit vertically centred on
+	// the logo (or the logo on it when the block is the taller one).
+	textH := 0.0
+	for _, item := range lines {
+		w.setFont(item.style)
+		textH += float64(len(w.f.SplitLines([]byte(item.text), textW))) * lineH(item.style)
+	}
+	logoH := 0.0
+	if w.logoName != "" {
+		logoH = w.logoH
+	}
+	var textY, bottom float64
+	if center {
+		if w.logoName != "" {
+			w.f.ImageOptions(w.logoName, (w.pageW-w.logoW)/2, y, w.logoW, w.logoH, false, fpdf.ImageOptions{}, 0, "")
+			y += w.logoH + 2.5
+		}
+		textY, bottom = y, y+textH
+	} else {
+		logoDY, textDY, rowH := letterheadRow(logoH, textH)
+		if w.logoName != "" {
+			w.f.ImageOptions(w.logoName, w.left, y+logoDY, w.logoW, w.logoH, false, fpdf.ImageOptions{}, 0, "")
+		}
+		textY, bottom = y+textDY, y+rowH
+	}
+	for _, item := range lines {
+		w.setFont(item.style)
+		w.setTextColor(item.color)
+		w.f.SetXY(textX, textY)
+		w.f.MultiCell(textW, lineH(item.style), item.text, "", align, false)
+		textY = w.f.GetY()
 	}
 	bottom += 2.5
 	w.setDrawColor(colorBrand)

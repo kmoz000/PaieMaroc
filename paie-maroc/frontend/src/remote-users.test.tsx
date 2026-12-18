@@ -8,8 +8,10 @@ const api = vi.hoisted(() => ({
   ChangeOwnPassword: vi.fn(),
 }));
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
+const dialogs = vi.hoisted(() => ({ confirmDialog: vi.fn() }));
+vi.mock("./ui-dialogs", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dialogs }));
 
-import { ChangePasswordScreen, RemoteUsersPanel, auditStatusLabel, parseList } from "./remote-users";
+import { ChangePasswordScreen, RemoteUsersPanel, auditStatusLabel, parseList, siteRoleLabel } from "./remote-users";
 
 const view = {
   isMain: true,
@@ -41,10 +43,35 @@ describe("Comptes des autres sites", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("is hidden when no other site is listed (this installation and its clones excluded)", async () => {
+    api.RelayUserDirectory.mockResolvedValue({ isMain: true, sites: [], audit: [] });
+    const { container } = render(<RemoteUsersPanel notify={vi.fn()} />);
+    await waitFor(() => expect(api.RelayUserDirectory).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("translates the site role and deletes through the in-app confirmation", async () => {
+    api.RelayUserDirectory.mockResolvedValue({ ...view, sites: [{ ...view.sites[0], role: "paie" }] });
+    api.RelayUserCommand.mockResolvedValue({ commandId: "c3" });
+    dialogs.confirmDialog.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const user = userEvent.setup();
+    render(<RemoteUsersPanel notify={vi.fn()} />);
+    const row = (await screen.findByText("Paie Casa")).closest("li")!;
+    expect(screen.getByText(/gestionnaire de paie/)).toBeInTheDocument();
+    expect(screen.queryByText(/· paie/)).toBeNull();
+    await user.click(within(row).getByRole("button", { name: "Supprimer" }));
+    expect(dialogs.confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ danger: true, message: expect.stringContaining("paie.casa") }));
+    expect(api.RelayUserCommand).not.toHaveBeenCalled();
+    await user.click(within(row).getByRole("button", { name: "Supprimer" }));
+    expect(api.RelayUserCommand).toHaveBeenCalledWith(expect.objectContaining({ targetKid: "kid-casa", op: "delete", username: "paie.casa" }));
+    expect(siteRoleLabel("member")).toBe("membre");
+    expect(siteRoleLabel("owner")).toBe("principal");
+  });
+
   it("resets a password: shows the temporary password once, never sends it", async () => {
     api.RelayUserDirectory.mockResolvedValue(view);
     api.RelayUserCommand.mockResolvedValue({ commandId: "c2", temporaryPassword: "abcd-efgh-jkmn-pqrs" });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    dialogs.confirmDialog.mockResolvedValue(true);
     const user = userEvent.setup();
     render(<RemoteUsersPanel notify={vi.fn()} />);
     const row = (await screen.findByText("Paie Casa")).closest("li")!;

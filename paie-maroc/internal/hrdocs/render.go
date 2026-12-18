@@ -365,8 +365,10 @@ func Render(request Request) (Document, error) {
 	page.WriteString(`p{margin:0 0 6pt}h1{font-size:15pt;margin:10pt 0 14pt;letter-spacing:.5pt}h2{font-size:13pt;margin:10pt 0 4pt}h3{font-size:11.5pt;margin:8pt 0 3pt}` +
 		`table{width:100%;border-collapse:collapse;margin:4pt 0 8pt}td,th{border:.2mm solid #c9cfdb;padding:1.5mm 2mm;font-size:.92em}th{background:#eef1f6;text-align:left}` +
 		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}table.sign td:has(.signoff){padding-bottom:2mm}table.layout td{border:0}` +
-		`.signoff{margin:2mm 0 6pt}.letterhead{border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:3mm}` +
-		`.letterhead strong{font-size:14pt}.letterhead small,.foot{display:block;font-size:8pt;color:#55607a}.foot{margin-top:10mm;text-align:center;border-top:.2mm solid #c9cfdb;padding-top:2mm}` +
+		`.signoff{margin:2mm 0 6pt}.letterhead{display:flex;align-items:center;gap:5mm;border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:2.5mm;line-height:1.3}` +
+		`.letterhead.is-center{flex-direction:column;gap:2.5mm;text-align:center}.letterhead img{flex:none;display:block;max-height:18mm;max-width:48mm;width:auto;height:auto}.lh-text{min-width:0}` +
+		`.letterhead strong{display:block;font-size:14pt;color:#1f2421}.letterhead em{display:block;font-size:9pt;color:#55607a}.letterhead small{display:block;font-size:8.5pt;color:#55607a}` +
+		`.foot{display:block;font-size:8pt;color:#55607a;margin-top:10mm;text-align:center;border-top:.2mm solid #c9cfdb;padding-top:2mm}` +
 		`</style></head><body>`)
 	letterhead := p.request.Letterhead.Sanitized()
 	if frames := letterhead.Layout; frames.Active() {

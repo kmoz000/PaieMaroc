@@ -122,6 +122,9 @@ describe("legal catalog", () => {
     walk(root);
     const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
     const literal = new Set([...source.matchAll(/rule="(\w+)"/g)].map((m) => m[1]));
+    // <LegalTips rules={["a", "b"]} /> groups several rules in one « ? ».
+    for (const group of source.matchAll(/rules=\{\[([^\]]*)\]\}/g))
+      for (const id of group[1].matchAll(/"(\w+)"/g)) literal.add(id[1]);
     const viaIssue = new Set(["id", "rib", "cin", "cnss", "daysWorked", "dependants", "grossCentimes", "exemptCentimes", "advanceCentimes", "hireDate", "birthDate", "cimrRateBp", "cimrNumber", "mutuelleNumber", "overtimeHours25", "items", "targetNetCentimes", "firstName"].map((f) => ruleForIssue(f)));
     viaIssue.add("checkDuplicateId").add("checkDuplicateRib");
     const viaExport = new Set(["simt500", "iso20022", "cnss-control", "sage100"].map(ruleForExportFormat));

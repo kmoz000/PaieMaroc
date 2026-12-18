@@ -33,6 +33,9 @@ type Site struct {
 	TokenCheckStatus string `json:"tokenCheckStatus"`
 	// HasSyncToken tells the UI a token is stored without revealing it.
 	HasSyncToken bool `json:"hasSyncToken"`
+	// Logo is the optional picker logo (base64 PNG, 128 px square; "" =
+	// initials). SaveSite never changes it: see SetSiteLogo.
+	Logo string `json:"logo"`
 }
 
 type SyncSnapshot struct {
@@ -53,7 +56,7 @@ func decodeJSONString(raw string, target any) error {
 func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 	rows, err := store.db.QueryContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
 		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
-		color, token_checked_at, token_check_status
+		color, token_checked_at, token_check_status, logo
 		FROM sites ORDER BY is_local DESC, id`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des sites: %w", err)
@@ -67,7 +70,7 @@ func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 		if err := rows.Scan(
 			&s.ID, &s.Name, &s.Address, &s.CNSSAffiliate, &s.RIB,
 			&isLocal, &s.SyncEndpoint, &s.SyncToken, &useWG, &enabled,
-			&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus,
+			&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus, &s.Logo,
 		); err != nil {
 			return nil, fmt.Errorf("décodage site: %w", err)
 		}
@@ -99,11 +102,11 @@ func (store *Store) SiteByID(ctx context.Context, id string) (Site, error) {
 	var isLocal, useWG, enabled int
 	err := store.db.QueryRowContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
 		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
-		color, token_checked_at, token_check_status
+		color, token_checked_at, token_check_status, logo
 		FROM sites WHERE id = ?`, strings.TrimSpace(id)).Scan(
 		&s.ID, &s.Name, &s.Address, &s.CNSSAffiliate, &s.RIB,
 		&isLocal, &s.SyncEndpoint, &s.SyncToken, &useWG, &enabled,
-		&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus,
+		&s.LastSyncAt, &s.LastSyncStatus, &s.Color, &s.TokenCheckedAt, &s.TokenCheckStatus, &s.Logo,
 	)
 	if err != nil {
 		return Site{}, fmt.Errorf("site introuvable: %w", err)

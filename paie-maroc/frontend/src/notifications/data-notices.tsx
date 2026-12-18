@@ -4,6 +4,7 @@ import "./data-notices.css";
 import { t } from "../i18n";
 import { Select } from "../ds-select";
 import { BusyButton } from "../form-controls";
+import { ReminderSection, emptyReminders, loadReminders, type AnnualReminderList } from "./annual-reminders";
 
 // Notifications centre: missing or invalid data computed by the backend
 // (GetDataNotices: mavalid + payroll.Validate rules). Nothing is stored: a
@@ -115,6 +116,7 @@ export function notifyDataChanged() {
 
 function useThrottledNotices(siteId: string) {
   const [data, setData] = useState<DataNotices>(empty);
+  const [reminders, setReminders] = useState<AnnualReminderList>(emptyReminders);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const last = useRef(0);
@@ -126,9 +128,11 @@ function useThrottledNotices(siteId: string) {
       inFlight.current = true;
       last.current = Date.now();
       try {
-        const next = await loadNotices(siteId, "", false);
+        // Same request cycle: the yearly reminders never add a second poller.
+        const [next, nextReminders] = await Promise.all([loadNotices(siteId, "", false), loadReminders(siteId)]);
         if (alive.current) {
           setData(next);
+          setReminders(nextReminders);
           setError("");
         }
       } catch (reason) {
@@ -153,7 +157,7 @@ function useThrottledNotices(siteId: string) {
       window.removeEventListener(DATA_CHANGED_EVENT, onFocus);
     };
   }, [refresh]);
-  return { data, setData, error, refresh };
+  return { data, setData, reminders, error, refresh };
 }
 
 // ---- Bell and panel --------------------------------------------------------------
@@ -244,12 +248,12 @@ export function NotificationBell({
 }) {
   const [siteFilter, setSiteFilter] = useState(activeSiteId || "ALL");
   useEffect(() => setSiteFilter(activeSiteId || "ALL"), [activeSiteId]);
-  const { data, setData, error, refresh } = useThrottledNotices(siteFilter);
+  const { data, setData, reminders, error, refresh } = useThrottledNotices(siteFilter);
   const [open, setOpen] = useState(false);
   const [blockingOnly, setBlockingOnly] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const total = data.blocking + data.todo;
+  const total = data.blocking + data.todo + reminders.items.length;
 
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -345,7 +349,7 @@ export function NotificationBell({
             </label>
           </div>
           {error && <p className="rx-alert">{error}</p>}
-          {total === 0 && !error && <p className="notice-empty">{t("notif.aucuneDonneeManquanteToutEst")}</p>}
+          {data.blocking + data.todo === 0 && !error && <p className="notice-empty">{t("notif.aucuneDonneeManquanteToutEst")}</p>}
           <div className="notice-scroll">
             {sections.map(
               ({ severity, items }) =>
@@ -359,6 +363,15 @@ export function NotificationBell({
                     </ul>
                   </section>
                 ),
+            )}
+            {!blockingOnly && (
+              <ReminderSection
+                reminders={reminders.items}
+                onChanged={() => {
+                  void refresh(true);
+                  notifyDataChanged();
+                }}
+              />
             )}
             {data.nextCursor && (
               <BusyButton busy={loadingMore} busyText={t("common.loading")} type="button" className="button secondary wide" disabled={loadingMore} onClick={() => void more()}>

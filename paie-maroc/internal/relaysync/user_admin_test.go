@@ -135,3 +135,191 @@ func TestUserCommandsTravelThroughTheChain(t *testing.T) {
 		t.Fatalf("refusal not audited: %+v", audit[0])
 	}
 }
+
+// Protocol v2 (the default for new groups): the owner administers a branch
+// site's accounts end to end — create, update (disable), reset, delete —
+// and each order is applied there and acknowledged back.
+func TestUserCommandsV2BranchEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	relay := newFakeRelay(t)
+	mainDB, siteDB := openStore(t), openStore(t)
+	for _, db := range []*store.Store{mainDB, siteDB} {
+		if _, err := db.CreateInitialAdmin(ctx, auth.CreateInput{Username: "admin", DisplayName: "Admin", Password: "correct horse battery"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engines := map[*store.Store]*Engine{}
+	options := func(db *store.Store) Options {
+		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
+			Target: db,
+			Self:   func() string { return engines[db].Status(ctx).Kid },
+		}}
+	}
+	main, err := CreateGroup(ctx, options(mainDB), relay.server.URL, "Société", "Siège")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines[mainDB] = main
+	token, _, err := main.IssueToken(ctx, InstallBranch, RoleAdmin, []string{"SITE-02"}, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err := JoinGroup(ctx, options(siteDB), token, "Agence Casa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines[siteDB] = site
+	_ = site.SyncOnce(ctx) // pending until admitted
+	if err := main.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := site.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	siteKid := site.Status(ctx).Kid
+	if main.Status(ctx).Role != RoleOwner {
+		t.Fatalf("main role %q", main.Status(ctx).Role)
+	}
+	send := func(cmd store.UserCommand) {
+		t.Helper()
+		cmd.TargetKid = siteKid
+		change, err := NewChange(KindUserCommand, "SITE-02", cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := main.Enqueue(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+		if err := main.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := site.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(username string) (store.DirectoryUser, bool) {
+		users, _ := siteDB.LocalUserDirectory(ctx)
+		for _, user := range users {
+			if user.Username == username {
+				return user, true
+			}
+		}
+		return store.DirectoryUser{}, false
+	}
+	_, hash := func() (string, string) {
+		p, _ := auth.GenerateTemporaryPassword()
+		h, _ := auth.HashPassword(p)
+		return p, h
+	}()
+	send(store.UserCommand{CommandID: "v2-1", Op: store.UserOpUpsert, Username: "paie.casa", DisplayName: "Paie Casa",
+		Role: auth.RoleManager, Enabled: true, SiteIDs: []string{"SITE-02"}, PasswordHash: hash})
+	if user, ok := find("paie.casa"); !ok || !user.Enabled || !user.ManagedByMain {
+		t.Fatalf("create not applied: %+v %v", user, ok)
+	}
+	send(store.UserCommand{CommandID: "v2-2", Op: store.UserOpUpsert, Username: "paie.casa", DisplayName: "Paie Casa",
+		Role: auth.RoleManager, Enabled: false, SiteIDs: []string{"SITE-02"}})
+	if user, _ := find("paie.casa"); user.Enabled {
+		t.Fatal("disable not applied")
+	}
+	password, _ := auth.GenerateTemporaryPassword()
+	newHash, _ := auth.HashPassword(password)
+	send(store.UserCommand{CommandID: "v2-3", Op: store.UserOpReset, Username: "paie.casa", PasswordHash: newHash})
+	if user, _ := find("paie.casa"); !user.MustChangePassword {
+		t.Fatal("reset not applied")
+	}
+	send(store.UserCommand{CommandID: "v2-4", Op: store.UserOpDelete, Username: "paie.casa"})
+	if _, ok := find("paie.casa"); ok {
+		t.Fatal("delete not applied")
+	}
+	acks, _ := siteDB.RecentUserCommandAcks(ctx, 10)
+	if len(acks) != 4 {
+		t.Fatalf("acks = %+v", acks)
+	}
+	for _, ack := range acks {
+		if ack.Status != store.UserCmdApplied {
+			t.Fatalf("ack = %+v", ack)
+		}
+	}
+}
+
+// The reported set-up: an all-sites clone (role admin, sites "*") of a v2
+// group. A command from the owner is applied there, acknowledged in the
+// clone's published directory, and the owner's audit line settles.
+func TestUserCommandsV2AllSitesCloneAcknowledged(t *testing.T) {
+	ctx := context.Background()
+	relay := newFakeRelay(t)
+	mainDB, cloneDB := openStore(t), openStore(t)
+	for _, db := range []*store.Store{mainDB, cloneDB} {
+		if _, err := db.CreateInitialAdmin(ctx, auth.CreateInput{Username: "admin", DisplayName: "Admin", Password: "correct horse battery"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engines := map[*store.Store]*Engine{}
+	options := func(db *store.Store) Options {
+		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
+			Target: db,
+			Self:   func() string { return engines[db].Status(ctx).Kid },
+		}}
+	}
+	main, err := CreateGroup(ctx, options(mainDB), relay.server.URL, "Société", "Siège")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines[mainDB] = main
+	token, _, err := main.IssueToken(ctx, InstallClone, RoleAdmin, nil, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, err := JoinGroup(ctx, options(cloneDB), token, "Site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines[cloneDB] = clone
+	_ = clone.SyncOnce(ctx)
+	for _, engine := range []*Engine{main, clone} {
+		if err := engine.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := clone.Status(ctx)
+	if status.Sites != "*" || status.Kind != InstallClone {
+		t.Fatalf("clone status %+v", status)
+	}
+	_, hash := func() (string, string) {
+		p, _ := auth.GenerateTemporaryPassword()
+		h, _ := auth.HashPassword(p)
+		return p, h
+	}()
+	cmd := store.UserCommand{CommandID: "cl-1", TargetKid: status.Kid, Op: store.UserOpUpsert, Username: "paie.clone",
+		DisplayName: "Paie", Role: auth.RoleManager, Enabled: true, PasswordHash: hash}
+	change, _ := NewChange(KindUserCommand, "SITE-01", cmd)
+	if err := mainDB.RecordUserCommandIssued(ctx, cmd, "Site", main.Status(ctx).Kid, "Admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := main.Enqueue(ctx, change); err != nil {
+		t.Fatal(err)
+	}
+	for _, engine := range []*Engine{main, clone} {
+		if err := engine.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	users, _ := cloneDB.LocalUserDirectory(ctx)
+	acks, _ := cloneDB.RecentUserCommandAcks(ctx, 10)
+	if len(users) != 2 || len(acks) != 1 || acks[0].Status != store.UserCmdApplied {
+		t.Fatalf("clone users %+v acks %+v", users, acks)
+	}
+	publish, _ := NewChange(KindUserDirectory, "SITE-01", UserDirectory{PublishedAt: "2026-12-18T10:00:00Z", Users: users, Acks: acks})
+	if err := clone.Enqueue(ctx, publish); err != nil {
+		t.Fatal(err)
+	}
+	for _, engine := range []*Engine{clone, main} {
+		if err := engine.SyncOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit, _ := mainDB.ListUserAdminAudit(ctx, 5)
+	if len(audit) != 1 || audit[0].Status != store.UserCmdApplied {
+		t.Fatalf("main audit = %+v", audit)
+	}
+}

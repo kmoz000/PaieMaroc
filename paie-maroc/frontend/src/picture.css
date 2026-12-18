@@ -1,0 +1,158 @@
+/* Optional pictures: person avatars (photo or initials), the photo zoom view
+   and the picture field of the site and employee forms (picture.tsx). */
+
+.person-avatar {
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--green-700) 16%, transparent);
+  border-radius: 50%;
+  color: var(--green-700);
+  background: var(--green-100);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.person-avatar.lg {
+  inline-size: 44px;
+  block-size: 44px;
+  font-size: var(--fs-sm);
+}
+.person-avatar.photo {
+  border-color: var(--border);
+  background: var(--surface-muted);
+}
+.person-avatar img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+button.person-avatar {
+  cursor: zoom-in;
+}
+button.person-avatar:hover {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--green-700)) 35%, transparent);
+}
+button.person-avatar:focus-visible {
+  outline: 2px solid var(--accent, var(--green-700));
+  outline-offset: 2px;
+}
+
+/* Zoom view: the picture at up to 4× its list size, never larger than the window. */
+.photo-lightbox-frame {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--gray-0);
+  box-shadow: var(--shadow-xl);
+}
+.photo-lightbox-frame img {
+  display: block;
+  inline-size: min(256px, 80vw);
+  block-size: min(256px, 80vw);
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+.photo-lightbox-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.photo-lightbox-foot span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-semibold);
+}
+
+/* Picture field: label above, preview, then the two actions on one line. */
+.picture-field {
+  display: grid;
+  gap: 6px;
+}
+.picture-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.picture-preview {
+  flex: none;
+  inline-size: 48px;
+  block-size: 48px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.picture-preview.round {
+  border-radius: 50%;
+}
+.picture-preview.empty {
+  border-style: dashed;
+}
+.picture-preview img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.picture-field-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+.picture-field-actions .button {
+  white-space: nowrap;
+}
+.picture-field-hint,
+.picture-field-error {
+  min-block-size: 1.4em; /* hint and error share the line: no shift */
+  font-size: var(--fs-2xs);
+}
+.picture-field-hint {
+  color: var(--text-muted);
+}
+.picture-field-error {
+  color: var(--danger-fg);
+}
+
+/* Employee dialog header: photo (or initials) beside the name. */
+.dialog-head-media {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+/* Site cards (Multi-Sites): the logo replaces the coloured code square. */
+.site-row .site-avatar.site-avatar-logo {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+.site-avatar-logo img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+/* Lists: the avatar sits on the name's line, after the site stripe. */
+.person-cell > .person-avatar {
+  align-self: center;
+}
+@media (max-width: 1365px) {
+  .table-scroll .person-cell > .person-avatar:not(.photo) {
+    display: none; /* decorative initials, as before: a photo stays (it opens the zoom) */
+  }
+}

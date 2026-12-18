@@ -838,6 +838,13 @@ func (store *Store) prepare() error {
 		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS token_checked_at TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS token_check_status TEXT NOT NULL DEFAULT ''`,
+		// Optional pictures (imgasset): the site's logo in the top-bar picker
+		// (base64 PNG, 128 px square) and the employee's photo (base64 JPEG,
+		// 256 px square) with its 64 px list thumbnail. Kept out of the
+		// payroll.Employee record so snapshots and lists stay small.
+		`ALTER TABLE sites ADD COLUMN IF NOT EXISTS logo TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS photo TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE employees ADD COLUMN IF NOT EXISTS photo_thumb TEXT NOT NULL DEFAULT ''`,
 		// SQLite used COLLATE NOCASE for these two unique keys.
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS attendance_devices_serial_idx
@@ -918,6 +925,7 @@ func (store *Store) prepare() error {
 	statements = append(statements, talentSchemaStatements...)           // talents & stagiaires (talents.go)
 	statements = append(statements, talentOnboardingSchemaStatements...) // talent onboarding (talent_onboarding.go)
 	statements = append(statements, changeLogSchemaStatements...)        // decoded cross-clone change log (change_log.go)
+	statements = append(statements, reminderMarkSchemaStatements...)     // annual reminders done/snooze (reminder_marks.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
@@ -1232,6 +1240,8 @@ type employeeProfile struct {
 	ExitDate       string `json:"exitDate,omitempty"`
 	ExitReason     string `json:"exitReason,omitempty"`
 	PersonUID      string `json:"personUid,omitempty"`
+	// LastMedicalVisit: dernière visite médicale (AAAA-MM-JJ, optional).
+	LastMedicalVisit string `json:"lastMedicalVisit,omitempty"`
 
 	BaseSalaryCentimes       int64 `json:"baseSalaryCentimes,omitempty"`
 	MutuelleEmployeeCentimes int64 `json:"mutuelleEmployeeCentimes,omitempty"`
@@ -1266,6 +1276,8 @@ func encodeProfileJSON(e payroll.Employee) string {
 		ExitDate:       strings.TrimSpace(e.ExitDate),
 		ExitReason:     strings.TrimSpace(e.ExitReason),
 		PersonUID:      strings.TrimSpace(e.PersonUID),
+
+		LastMedicalVisit: strings.TrimSpace(e.LastMedicalVisit),
 
 		BaseSalaryCentimes:       e.BaseSalaryCentimes,
 		MutuelleEmployeeCentimes: e.MutuelleEmployeeCentimes,
@@ -1305,6 +1317,7 @@ func applyProfileJSON(e *payroll.Employee, raw string) {
 	e.City, e.Category, e.CostCenter = p.City, p.Category, p.CostCenter
 	e.Nationality, e.IDDocType, e.IDDocNumber, e.IDDocExpiry = p.Nationality, p.IDDocType, p.IDDocNumber, p.IDDocExpiry
 	e.ExitDate, e.ExitReason, e.PersonUID = p.ExitDate, p.ExitReason, p.PersonUID
+	e.LastMedicalVisit = p.LastMedicalVisit
 	e.BaseSalaryCentimes = p.BaseSalaryCentimes
 	e.MutuelleEmployeeCentimes = p.MutuelleEmployeeCentimes
 	e.MutuelleEmployerCentimes = p.MutuelleEmployerCentimes

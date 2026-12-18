@@ -87,7 +87,7 @@ var mcpMethodScopes = map[string]string{
 	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "ExportNavetteCSV": mcpRead,
 	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetCNSSExportSettings": mcpRead, "GetDashboard": mcpRead,
 	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
-	"GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
+	"GetEmployeePhoto": mcpRead, "GetEmployeePhotoThumbs": mcpRead, "GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
 	"GetMatriculeNumbering": mcpRead, "GetMatriculeScheme": mcpRead, "GetPointerConnectivity": mcpRead,
 	"GetPrinterState": mcpRead, "GetRestorableSnapshot": mcpRead, "GetSetupChecklist": mcpRead, "GetSiteIdentities": mcpRead, "GetSnapshotStatus": mcpRead,
 	"GetStartupDiagnostic": mcpRead, "GetStartupStatus": mcpRead, "GetSystemPermissions": mcpRead,
@@ -104,6 +104,7 @@ var mcpMethodScopes = map[string]string{
 	"TalentReport": mcpRead, "GetTalentOnboarding": mcpRead, "ListChangeLog": mcpRead,
 	"SearchEmployees": mcpRead, "SuggestValues": mcpRead, "SummarizeAttendancePeriod": mcpRead,
 	"TestAttendanceDevice": mcpRead, "TestPointerWireGuard": mcpRead, "ValidatePayroll": mcpRead,
+	"ListAnnualReminders": mcpRead,
 
 	// Write (create / update / compute; no month closing, export or delete).
 	"AddEmployeesToPeriod": mcpWrite, "ApplyNavetteToPeriod": mcpWrite, "CreateEmployee": mcpWrite, "CreatePeriod": mcpWrite,
@@ -117,7 +118,7 @@ var mcpMethodScopes = map[string]string{
 	"BackupDatabase": mcpManage, "ChooseBackupToRestore": mcpManage, "ClearCrashReports": mcpManage, "ClosePeriod": mcpManage,
 	"CreateUser": mcpManage, "DeleteAttendanceHoliday": mcpManage, "DeleteDocumentTemplate": mcpManage,
 	"DeleteEmployee": mcpManage, "DeleteEmployeeLeave": mcpManage, "DeletePeriod": mcpManage,
-	"DeleteSignatureTemplate": mcpManage, "DeleteSite": mcpManage, "ExportEmployeesCSV": mcpManage,
+	"DeleteSignatureTemplate": mcpManage, "DeleteSite": mcpManage, "DeleteUser": mcpManage, "ExportEmployeesCSV": mcpManage,
 	"ExportLocalSyncSnapshot": mcpManage, "GenerateCNSSBDS": mcpManage, "GeneratePointerWireGuardIdentity": mcpManage,
 	"GenerateSiteSyncToken": mcpManage, "ImportEmployeesCSV": mcpManage, "ImportEmployeesCSVToPeriod": mcpManage,
 	"ImportRemoteSyncSnapshot": mcpManage, "LoadDemoData": mcpManage, "OpenNavetteCSVFile": mcpManage,
@@ -135,8 +136,9 @@ var mcpMethodScopes = map[string]string{
 	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
 	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,
 	"SavePointerConnectivity": mcpManage, "SaveSignatureTemplate": mcpManage, "SaveSignedDocument": mcpManage,
-	"SaveSite": mcpManage, "SaveSiteIdentity": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
+	"SaveSite": mcpManage, "SaveSiteIdentity": mcpManage, "SetSiteLogo": mcpManage, "SetEmployeePhoto": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
 	"SendCrashReport": mcpManage, "SetDefaultPrinter": mcpManage, "SetSnapshotLimit": mcpManage,
+	"MarkAnnualReminderDone": mcpManage, "SnoozeAnnualReminder": mcpManage,
 	"SetUserEnabled": mcpManage, "SetUserPaused": mcpManage, "SetUserPermissions": mcpManage,
 	"SyncWithRemoteSite": mcpManage, "VerifySiteSyncToken": mcpManage,
 }

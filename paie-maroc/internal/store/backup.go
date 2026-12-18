@@ -55,6 +55,9 @@ var appTables = []string{
 	// Parent before child. No foreign keys; older backups have neither.
 	"talents",
 	"talent_onboarding",
+	// Annual reminders « Fait » / « Reporter » (reminder_marks.go). No
+	// foreign keys; older backups have none.
+	"annual_reminder_marks",
 	"app_settings",
 	// Cross-site user administration (user_admin.go): the directory the
 	// group's instances publish and the audit of user commands (which also

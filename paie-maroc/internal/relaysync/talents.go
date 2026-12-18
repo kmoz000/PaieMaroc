@@ -253,6 +253,8 @@ func DescribeChange(change Change) (entityID, summary string) {
 		return clean(ids.TalentID), "Onboarding du talent " + clean(ids.TalentID) + " modifié"
 	case KindTalentOnboardingDelete:
 		return clean(ids.ID), "Onboarding du talent " + clean(ids.ID) + " supprimé"
+	case KindReminderMarkSave:
+		return clean(ids.EmployeeID), "Rappel annuel du salarié " + clean(ids.EmployeeID) + " mis à jour"
 	}
 	return "", "Modification " + change.Kind
 }

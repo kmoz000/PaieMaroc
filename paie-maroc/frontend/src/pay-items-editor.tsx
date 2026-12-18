@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { Employee, PayItem } from "./employee-validation";
-import { LegalTip } from "./rules/legal-tip";
+import { LegalTip, LegalTips } from "./rules/legal-tip";
+import type { ReactNode } from "react";
 import { Combobox } from "./combobox";
 import { t } from "./i18n";
 import { Select } from "./ds-select";
@@ -67,12 +68,13 @@ export const toHours = (value: string) => {
 
 const madInput = (centimes = 0) => (centimes ? String(centimes / 100) : "");
 
-function Amount({ label, value, onChange, hint }: { label: string; value?: number; onChange: (c: number) => void; hint?: string }) {
+function Amount({ label, value, onChange, hint, tip }: { label: string; value?: number; onChange: (c: number) => void; hint?: string; /** Legal help beside the label. */ tip?: ReactNode }) {
   const id = useId();
   return (
     <label className="field pm-control" htmlFor={id}>
       <span className="control-label">
         {label}
+        {tip}
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
@@ -108,7 +110,9 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
 
   return (
     <fieldset className="pay-items-editor" disabled={disabled}>
-      <legend>{t("pie.compositionDeLaPaie")}</legend>
+      <legend>
+        {t("pie.compositionDeLaPaie")} <LegalTips rules={["irScale", "professionalExpense"]} />
+      </legend>
       <div className="pay-mode" role="radiogroup" aria-label={t("pie.modeDeCalculDuSalaire")}>
         {([
           ["gross", "Brut saisi"],
@@ -120,18 +124,11 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
           </button>
         ))}
       </div>
-      <div className="pay-help">
-        <LegalTip rule="irScale" />
-        <LegalTip rule="professionalExpense" />
-        {mode === "base" && <LegalTip rule="seniority" />}
-        {mode === "base" && <LegalTip rule="minimumWage" />}
-        {mode === "net" && <LegalTip rule="netToGross" />}
-      </div>
       {mode === "base" && (
-        <Amount label={t("pie.salaireDeBaseMensuelMad")} hint={t("pie.proratiseSur26JoursAnciennete")} value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
+        <Amount label={t("pie.salaireDeBaseMensuelMad")} tip={<LegalTips rules={["minimumWage", "seniority"]} />} hint={t("pie.proratiseSur26JoursAnciennete")} value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
       )}
       {mode === "net" && (
-        <Amount label={t("pie.netAPayerCibleMad")} hint={t("pie.avantAvancesEtRetenuesLe")} value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
+        <Amount label={t("pie.netAPayerCibleMad")} tip={<LegalTip rule="netToGross" />} hint={t("pie.avantAvancesEtRetenuesLe")} value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
       )}
       {mode !== "gross" && (
         <div className="pay-overtime">

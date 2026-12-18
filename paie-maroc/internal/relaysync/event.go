@@ -76,6 +76,10 @@ const (
 	KindTalentDelete           = "talent.delete"
 	KindTalentOnboardingSave   = "talent_onboarding.save"
 	KindTalentOnboardingDelete = "talent_onboarding.delete"
+	// Annual reminders « Fait » / « Reporter » of one occurrence, site-scoped
+	// by the employee's site (older clients skip it). Last-writer-wins on the
+	// origin UTC updatedAt, rank then kid on a tie (store/reminder_marks.go).
+	KindReminderMarkSave = "reminder_mark.save"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -112,6 +116,8 @@ var kindScope = map[string]string{
 	KindTalentDelete:           ScopePayroll,
 	KindTalentOnboardingSave:   ScopePayroll,
 	KindTalentOnboardingDelete: ScopePayroll,
+
+	KindReminderMarkSave: ScopePayroll,
 }
 
 // globalConfigKinds are company-wide config kinds that any owner/admin may set

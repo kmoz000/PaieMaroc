@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,7 +108,7 @@ func (app *App) RelayUserDirectory() (RemoteUsersView, error) {
 	members, merr := engine.Members(ctx)
 	seen := map[string]bool{status.Kid: true}
 	for _, member := range members {
-		if seen[member.Kid] || member.Status == relaysync.StatusRevoked {
+		if seen[member.Kid] || member.Status == relaysync.StatusRevoked || sameSiteSet(member.Sites, status.Sites) {
 			continue
 		}
 		seen[member.Kid] = true
@@ -120,7 +121,7 @@ func (app *App) RelayUserDirectory() (RemoteUsersView, error) {
 	// Relay unreachable: still show what was received.
 	if merr != nil {
 		for _, dir := range dirs {
-			if !seen[dir.MemberKid] {
+			if !seen[dir.MemberKid] && !sameSiteSet(dir.Sites, status.Sites) {
 				seen[dir.MemberKid] = true
 				view.Sites = append(view.Sites, RemoteUserSite{Kid: dir.MemberKid, Label: dir.Label, Sites: dir.Sites,
 					Status: "inconnu", Published: true, PublishedAt: dir.PublishedAt, Users: dir.Users})
@@ -131,6 +132,27 @@ func (app *App) RelayUserDirectory() (RemoteUsersView, error) {
 		return RemoteUsersView{}, err
 	}
 	return view, nil
+}
+
+// sameSiteSet reports a member covering this installation's own site set
+// (an all-sites or same-sites claim, typically a clone of this site that
+// restored its backup, users table included): its accounts are this site's,
+// already listed above, not another site's. A clone of a branch is kept.
+func sameSiteSet(sites, ownSites string) bool {
+	norm := func(value string) string {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return "*"
+		}
+		parts := strings.Split(value, ",")
+		for i := range parts {
+			parts[i] = strings.ToUpper(strings.TrimSpace(parts[i]))
+		}
+		slices.Sort(parts)
+		return strings.Join(parts, ",")
+	}
+	sites = norm(sites)
+	return sites == "*" || sites == norm(ownSites)
 }
 
 func newCommandID() (string, error) {
@@ -338,4 +360,21 @@ func (app *App) afterUserChange(err error) error {
 		go app.relayPublishUserDirectory()
 	}
 	return err
+}
+
+// DeleteUser removes a local account (administrators only). The store
+// re-checks every rule (never oneself, never the last enabled administrator,
+// never an account managed by the main instance) and writes the audit row;
+// the change reaches the group through the republished account directory,
+// like an enable/disable.
+func (app *App) DeleteUser(id int64) error {
+	actor, err := app.requireAdmin()
+	if err != nil {
+		return err
+	}
+	if _, err := app.store.DeleteUser(app.ctx, actor.ID, id, actor.DisplayName); err != nil {
+		log.Printf("comptes: suppression du compte %d refusée ou échouée (%s): %v", id, actor.Username, err)
+		return err
+	}
+	return app.afterUserChange(nil)
 }

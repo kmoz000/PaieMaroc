@@ -344,10 +344,16 @@ func (app *App) SaveEmployee(employee payroll.Employee) (EmployeeSaveResult, err
 	if stored, err := app.store.GetEmployee(app.ctx, employee.ID); err == nil {
 		employee.PersonUID = stored.PersonUID
 	}
-	app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
+	moved := previousSite != "" && !strings.EqualFold(normalizedSiteID(previousSite), normalizedSiteID(employee.SiteID))
+	if photo, _ := app.store.GetEmployeePhoto(app.ctx, employee.ID); moved && photo != "" {
+		// A branch of the new site has never seen the photo: it travels along.
+		app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, relaysync.EmployeeSaveData{Employee: employee, Photo: &photo})
+	} else {
+		app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
+	}
 	// Moved to another site: the old site's branch drops its copy (it cannot
 	// read the new site's domain, so it would otherwise keep a stale one).
-	if previousSite != "" && !strings.EqualFold(normalizedSiteID(previousSite), normalizedSiteID(employee.SiteID)) {
+	if moved {
 		app.relayEmit(relaysync.KindEmployeeDelete, previousSite, relaysync.EmployeeDelete{ID: employee.ID})
 	}
 	return EmployeeSaveResult{Employee: employee, Warnings: warnings}, nil

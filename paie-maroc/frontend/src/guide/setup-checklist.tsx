@@ -258,10 +258,43 @@ export function useSetupChecklist() {
   return { checklist, updates, error, reload: load, save };
 }
 
+/** localStorage key of the open/closed state of the steps (one per placement). */
+export const setupChecklistOpenKey = (placement: string) => `paiemaroc.setupChecklist.open.${placement}`;
+
+function readOpen(placement: string): boolean {
+  try {
+    return window.localStorage.getItem(setupChecklistOpenKey(placement)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Both labels share one grid cell: the button keeps the width of the longer one. */
+function StableLabel({ on, whenOn, whenOff }: { on: boolean; whenOn: string; whenOff: string }) {
+  return (
+    <span className="stable-label">
+      <span className={on ? undefined : "off"} aria-hidden={on ? undefined : true}>{whenOn}</span>
+      <span className={on ? "off" : undefined} aria-hidden={on ? true : undefined}>{whenOff}</span>
+    </span>
+  );
+}
+
 export function SetupChecklistPanel({ placement }: { placement: "overview" | "settings" }) {
   const guide = useGuide();
   const { checklist, updates, error, reload, save } = useSetupChecklist();
   const [siteId, setSiteId] = useState("");
+  // A dropdown: closed by default to its header row, the choice remembered.
+  const [open, setOpen] = useState(() => readOpen(placement));
+  const toggleOpen = () => {
+    setOpen((current) => {
+      try {
+        window.localStorage.setItem(setupChecklistOpenKey(placement), current ? "0" : "1");
+      } catch {
+        // storage unavailable: the choice lasts for this session only
+      }
+      return !current;
+    });
+  };
   if (!checklist) return null;
   if (placement === "overview" && checklist.dismissed) return null;
   const steps = computeSetupSteps(checklist, updates);
@@ -271,18 +304,27 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
     save({ dismissed: checklist.dismissed, confirmed: on ? [...confirmed, id] : confirmed.filter((value) => value !== id) });
 
   return (
-    <section className="panel setup-checklist" data-tour="setup-checklist" aria-labelledby={`setup-title-${placement}`}>
-      <div className="panel-head">
+    <section className={`panel setup-checklist${open ? " open" : ""}`} data-tour="setup-checklist" aria-labelledby={`setup-title-${placement}`}>
+      <div className="panel-head setup-head">
         <div>
           <span className="eyebrow">{t("setup.premiersPas")}</span>
           <h2 id={`setup-title-${placement}`}>{t("settings.tab.setup")}</h2>
-          <p>{t("setup.lesEtapesSeCochentSeules")}</p>
         </div>
         <div className="setup-progress-box">
           <span className="setup-progress-label" aria-live="polite">
-            <strong>{done}/{steps.length}</strong> étapes
+            {t("setup.stepsDone", { done, total: steps.length })}
           </span>
           <progress className="setup-progress" max={steps.length} value={done} aria-label={`Progression : ${done} sur ${steps.length}`} />
+          <button
+            type="button"
+            className="button secondary small setup-toggle"
+            aria-expanded={open}
+            aria-controls={`setup-steps-${placement}`}
+            aria-label={open ? t("setup.hideSteps") : t("setup.showSteps")}
+            onClick={toggleOpen}
+          >
+            <StableLabel on={open} whenOn={t("setup.hideSteps")} whenOff={t("setup.showSteps")} />
+          </button>
           {placement === "overview" ? (
             <button type="button" className="button secondary small" onClick={() => save({ confirmed, dismissed: true })}>
               {t("setup.masquerLaListe")}
@@ -297,6 +339,8 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
         </div>
       </div>
       {error && <p className="setup-error" role="alert">{error}</p>}
+      <div className="setup-body" id={`setup-steps-${placement}`} hidden={!open}>
+      <p className="setup-intro">{t("setup.lesEtapesSeCochentSeules")}</p>
       <ol className="setup-steps">
         {steps.map((step) => (
           <li key={step.id} className={step.done ? "done" : ""} data-step={step.id}>
@@ -327,23 +371,28 @@ export function SetupChecklistPanel({ placement }: { placement: "overview" | "se
               )}
             </span>
             <span className="setup-actions">
+              {step.manual && !step.auto && (
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => toggle(step.id, !step.done)}
+                  aria-label={
+                    step.done
+                      ? t("setup.rouvrirLetape", { title: translateKnown(step.title) })
+                      : t("setup.marquerCommeFait2", { title: translateKnown(step.title) })
+                  }
+                >
+                  <StableLabel on={step.done} whenOn={t("setup.rouvrir")} whenOff={t("setup.marquerCommeFait")} />
+                </button>
+              )}
               <button type="button" className="button secondary small" aria-label={t("setup.ouvrirLetape", { title: translateKnown(step.title) })} onClick={() => guide.open(step.page, step.tab)}>
                 {t("ef.open")}
               </button>
-              {step.manual && !step.auto && !step.done && (
-                <button type="button" className="button secondary small" onClick={() => toggle(step.id, true)} aria-label={t("setup.marquerCommeFait2", { title: translateKnown(step.title) })}>
-                  {t("setup.marquerCommeFait")}
-                </button>
-              )}
-              {step.manual && !step.auto && step.done && (
-                <button type="button" className="link-button" onClick={() => toggle(step.id, false)} aria-label={t("setup.rouvrirLetape", { title: translateKnown(step.title) })}>
-                  {t("setup.rouvrir")}
-                </button>
-              )}
             </span>
           </li>
         ))}
       </ol>
+      </div>
       {siteId && (
         <SiteSetupDialog
           siteId={siteId}

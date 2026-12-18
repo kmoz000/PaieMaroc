@@ -78,6 +78,8 @@ export function DeleteTalent(arg1:string):Promise<void>;
 
 export function DeleteTalentOnboarding(arg1:string):Promise<void>;
 
+export function DeleteUser(arg1:number):Promise<void>;
+
 export function DismissDatabaseNotice():Promise<void>;
 
 export function DismissUpdateNotice():Promise<void>;
@@ -119,6 +121,10 @@ export function GetDatabaseNotice():Promise<pgserver.Notice>;
 export function GetDatabaseStatus():Promise<main.DatabaseStatus>;
 
 export function GetEmployeeCumuls(arg1:string,arg2:string):Promise<store.Cumuls>;
+
+export function GetEmployeePhoto(arg1:string):Promise<string>;
+
+export function GetEmployeePhotoThumbs(arg1:Array<string>):Promise<Record<string, string>>;
 
 export function GetEmployeeTimeline(arg1:main.EmployeeTimelineQuery):Promise<main.EmployeeTimeline>;
 
@@ -176,6 +182,8 @@ export function InstallWindowsUpdate():Promise<void>;
 
 export function LinkAttendanceEmployee(arg1:number,arg2:string,arg3:string):Promise<void>;
 
+export function ListAnnualReminders(arg1:string):Promise<main.AnnualReminderList>;
+
 export function ListAttendanceDevices():Promise<Array<attendance.Device>>;
 
 export function ListAttendanceHolidays(arg1:string):Promise<Array<attendance.Holiday>>;
@@ -221,6 +229,8 @@ export function LoadDemoData(arg1:number):Promise<store.DemoSeedResult>;
 export function Login(arg1:string,arg2:string):Promise<main.AuthState>;
 
 export function Logout():Promise<void>;
+
+export function MarkAnnualReminderDone(arg1:string,arg2:string,arg3:number,arg4:string):Promise<void>;
 
 export function NormalizeDocumentAsset(arg1:string,arg2:string):Promise<string>;
 
@@ -420,11 +430,15 @@ export function SendCrashReport(arg1:string):Promise<string>;
 
 export function SetDefaultPrinter(arg1:string):Promise<main.PrinterState>;
 
+export function SetEmployeePhoto(arg1:string,arg2:string):Promise<string>;
+
 export function SetMCPServer(arg1:boolean,arg2:number):Promise<main.MCPStatus>;
 
 export function SetMyLanguage(arg1:string):Promise<auth.User>;
 
 export function SetSilentUpdates(arg1:boolean):Promise<updater.Status>;
+
+export function SetSiteLogo(arg1:string,arg2:string):Promise<store.Site>;
 
 export function SetSnapshotLimit(arg1:number):Promise<main.SnapshotStatusView>;
 
@@ -433,6 +447,8 @@ export function SetUserEnabled(arg1:number,arg2:boolean):Promise<void>;
 export function SetUserPaused(arg1:number,arg2:boolean):Promise<void>;
 
 export function SetUserPermissions(arg1:number,arg2:Array<string>,arg3:Array<string>):Promise<void>;
+
+export function SnoozeAnnualReminder(arg1:string,arg2:string,arg3:number,arg4:string):Promise<void>;
 
 export function SuggestValues(arg1:string,arg2:string,arg3:number):Promise<Array<string>>;
 

@@ -70,6 +70,9 @@ type Employee struct {
 	// employee is paid in the exit month and left out of later months.
 	ExitDate   string `json:"exitDate,omitempty"`
 	ExitReason string `json:"exitReason,omitempty"`
+	// LastMedicalVisit (AAAA-MM-JJ, optional) is the last visite médicale
+	// (médecine du travail): the yearly reminder is due 12 months later.
+	LastMedicalVisit string `json:"lastMedicalVisit,omitempty"`
 	// PersonUID is a stable identity of the person (random, set by the
 	// server at creation, never edited): the relay refuses an incoming record
 	// whose matricule belongs to a different person here.
@@ -359,6 +362,13 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	if employee.DaysWorked > 26 && employee.DaysWorked <= MaxDaysWorked {
 		add("daysWorked", "Plus de 26 jours travaillés : à vérifier.")
 	}
+	if visit := strings.TrimSpace(employee.LastMedicalVisit); visit != "" {
+		if day, err := time.Parse("2006-01-02", visit); err != nil {
+			add("lastMedicalVisit", "La date de la dernière visite médicale doit être au format AAAA-MM-JJ.")
+		} else if day.After(time.Now()) {
+			add("lastMedicalVisit", "La dernière visite médicale est dans le futur : à vérifier.")
+		}
+	}
 	for field, value := range map[string]string{
 		"firstName": employee.FirstName, "lastName": employee.LastName, "jobTitle": employee.JobTitle,
 	} {
@@ -639,6 +649,7 @@ func normalizedEmployee(employee Employee) Employee {
 	employee.RIB = compactDigits(employee.RIB)
 	employee.HireDate = strings.TrimSpace(employee.HireDate)
 	employee.JobTitle = strings.TrimSpace(employee.JobTitle)
+	employee.LastMedicalVisit = strings.TrimSpace(employee.LastMedicalVisit)
 	return employee
 }
 

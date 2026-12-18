@@ -12,6 +12,7 @@ import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
 import { BusyButton } from "./form-controls";
+import { confirmDialog } from "./ui-dialogs";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -83,6 +84,18 @@ const opLabels: Record<string, string> = {
   release: "rendu à l’administrateur local",
 };
 
+const siteRoleKeys: Record<string, Parameters<typeof t>[0]> = {
+  owner: "ru.siteRole.owner",
+  admin: "ru.siteRole.admin",
+  paie: "ru.siteRole.paie",
+  lecteur: "ru.siteRole.lecteur",
+};
+
+/** Relay role of a site, translated (unknown roles: generic « membre »). */
+export function siteRoleLabel(role: string): string {
+  return t(siteRoleKeys[role] ?? "ru.siteRole.member");
+}
+
 /** Comma list → array ("" or "*" = all). */
 export function parseList(value: string): string[] {
   const items = value.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
@@ -108,10 +121,13 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
   useEffect(() => {
     void load();
   }, [load]);
-  if (!isNative() || !view?.isMain) return null;
+  // Only other sites are listed (Go drops this installation and its clones):
+  // with none, the block is not shown at all.
+  if (!isNative() || !view?.isMain || view.sites.length === 0) return null;
 
   async function send(site: RemoteUserSite, input: RemoteUserInput, confirmText?: string) {
-    if (confirmText && !window.confirm(confirmText)) return;
+    // In-app dialog: window.confirm is not reliable in the desktop webview.
+    if (confirmText && !(await confirmDialog({ message: confirmText, danger: input.op === "delete" }))) return;
     setBusy(true);
     try {
       const result = (await RelayUserCommand(input)) as { commandId: string; temporaryPassword?: string };
@@ -176,13 +192,12 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
           </button>
         </div>
       )}
-      {view.sites.length === 0 && <p className="muted">{t("ru.aucunAutreSiteDansLe")}</p>}
       {view.sites.map((site) => (
         <article key={site.kid} className="remote-site">
           <header>
             <strong>{site.label}</strong>
             <small>
-              {!site.sites || site.sites === "*" ? t("app.tousLesSites") : site.sites} · {site.role === "admin" ? t("role.admin") : site.role}
+              {!site.sites || site.sites === "*" ? t("app.tousLesSites") : site.sites} · {siteRoleLabel(site.role)}
               {site.published ? t("ru.comptesPubliesLe", { replace: site.publishedAt.slice(0, 16).replace("T", " ") }) : t("ru.comptesPasEncorePublies")}
             </small>
             <button type="button" className="button secondary small" disabled={busy || !site.published} onClick={() => openEditor(site)}>

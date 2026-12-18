@@ -94,6 +94,7 @@ var trackedEmployeeFields = []struct {
 	{"costCenter", func(e payroll.Employee) string { return e.CostCenter }},
 	{"exitDate", func(e payroll.Employee) string { return e.ExitDate }},
 	{"exitReason", func(e payroll.Employee) string { return e.ExitReason }},
+	{"lastMedicalVisit", func(e payroll.Employee) string { return e.LastMedicalVisit }},
 }
 
 // journalRosterChange records that an employee was removed from (before =

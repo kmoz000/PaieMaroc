@@ -126,6 +126,10 @@ export function DeleteTalentOnboarding(arg1) {
   return window['go']['main']['App']['DeleteTalentOnboarding'](arg1);
 }
 
+export function DeleteUser(arg1) {
+  return window['go']['main']['App']['DeleteUser'](arg1);
+}
+
 export function DismissDatabaseNotice() {
   return window['go']['main']['App']['DismissDatabaseNotice']();
 }
@@ -208,6 +212,14 @@ export function GetDatabaseStatus() {
 
 export function GetEmployeeCumuls(arg1, arg2) {
   return window['go']['main']['App']['GetEmployeeCumuls'](arg1, arg2);
+}
+
+export function GetEmployeePhoto(arg1) {
+  return window['go']['main']['App']['GetEmployeePhoto'](arg1);
+}
+
+export function GetEmployeePhotoThumbs(arg1) {
+  return window['go']['main']['App']['GetEmployeePhotoThumbs'](arg1);
 }
 
 export function GetEmployeeTimeline(arg1) {
@@ -322,6 +334,10 @@ export function LinkAttendanceEmployee(arg1, arg2, arg3) {
   return window['go']['main']['App']['LinkAttendanceEmployee'](arg1, arg2, arg3);
 }
 
+export function ListAnnualReminders(arg1) {
+  return window['go']['main']['App']['ListAnnualReminders'](arg1);
+}
+
 export function ListAttendanceDevices() {
   return window['go']['main']['App']['ListAttendanceDevices']();
 }
@@ -412,6 +428,10 @@ export function Login(arg1, arg2) {
 
 export function Logout() {
   return window['go']['main']['App']['Logout']();
+}
+
+export function MarkAnnualReminderDone(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['MarkAnnualReminderDone'](arg1, arg2, arg3, arg4);
 }
 
 export function NormalizeDocumentAsset(arg1, arg2) {
@@ -810,6 +830,10 @@ export function SetDefaultPrinter(arg1) {
   return window['go']['main']['App']['SetDefaultPrinter'](arg1);
 }
 
+export function SetEmployeePhoto(arg1, arg2) {
+  return window['go']['main']['App']['SetEmployeePhoto'](arg1, arg2);
+}
+
 export function SetMCPServer(arg1, arg2) {
   return window['go']['main']['App']['SetMCPServer'](arg1, arg2);
 }
@@ -820,6 +844,10 @@ export function SetMyLanguage(arg1) {
 
 export function SetSilentUpdates(arg1) {
   return window['go']['main']['App']['SetSilentUpdates'](arg1);
+}
+
+export function SetSiteLogo(arg1, arg2) {
+  return window['go']['main']['App']['SetSiteLogo'](arg1, arg2);
 }
 
 export function SetSnapshotLimit(arg1) {
@@ -836,6 +864,10 @@ export function SetUserPaused(arg1, arg2) {
 
 export function SetUserPermissions(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetUserPermissions'](arg1, arg2, arg3);
+}
+
+export function SnoozeAnnualReminder(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SnoozeAnnualReminder'](arg1, arg2, arg3, arg4);
 }
 
 export function SuggestValues(arg1, arg2, arg3) {

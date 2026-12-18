@@ -63,6 +63,8 @@ export type Employee = {
   idDocExpiry?: string;
   exitDate?: string;
   exitReason?: string;
+  /** Dernière visite médicale (AAAA-MM-JJ, optional): yearly reminder 12 months later. */
+  lastMedicalVisit?: string;
   /** Server-owned identity of the person (never edited). */
   personUid?: string;
 };
@@ -169,6 +171,9 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   if ((employee.idDocExpiry ?? "").trim() && !iso.test((employee.idDocExpiry ?? "").trim()))
     add("idDocExpiry", "La date d'expiration doit être au format AAAA-MM-JJ.", "warning");
+  const visit = (employee.lastMedicalVisit ?? "").trim();
+  if (visit && !iso.test(visit)) add("lastMedicalVisit", "La date de la dernière visite médicale doit être au format AAAA-MM-JJ.", "warning");
+  else if (visit && visit > new Date().toISOString().slice(0, 10)) add("lastMedicalVisit", "La dernière visite médicale est dans le futur : à vérifier.", "warning");
   const exit = (employee.exitDate ?? "").trim();
   if (exit) {
     if (!iso.test(exit)) add("exitDate", "La date de sortie doit être au format AAAA-MM-JJ.", "warning");

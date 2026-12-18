@@ -24,6 +24,7 @@ import {
   type RawImage,
 } from "./signature-image";
 import { t } from "./i18n";
+import { printerDisplayName } from "./printer-name";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
 import { confirmDialog } from "./ui-dialogs";
@@ -303,7 +304,7 @@ export default function SignaturePage({
       const platform = await nativePlatform();
       const pageImages =
         platform === "windows" ? await rasterizeForPrint(bytes) : [];
-      setWorking(t("sig.envoiVers", { defaultPrinter: printerState.defaultPrinter }));
+      setWorking(t("sig.envoiVers", { defaultPrinter: printerDisplayName(printerState.defaultPrinter) }));
       const api = await backend();
       await api.PrintSignedDocument({
         documentName: signedName,
@@ -313,7 +314,7 @@ export default function SignaturePage({
         pageImages,
       });
       notify(
-        t("sig.sentToPrinter", { printer: printerState.defaultPrinter, count: copies }),
+        t("sig.sentToPrinter", { printer: printerDisplayName(printerState.defaultPrinter), count: copies }),
       );
     } catch (error) {
       notify(friendly(error));
@@ -328,7 +329,7 @@ export default function SignaturePage({
       const state = await api.SetDefaultPrinter(name);
       setPrinterState(state);
       setPrinterDialog(false);
-      notify(t("sig.imprimanteParDefaut", { name }));
+      notify(t("sig.imprimanteParDefaut", { name: printerDisplayName(name) }));
     } catch (error) {
       notify(friendly(error));
     }
@@ -349,58 +350,61 @@ export default function SignaturePage({
     <div className="signature-layout">
       <section className="panel signature-document-panel">
         <div className="signature-toolbar">
-          <label className="button primary signature-file-button">
-            <input
-              type="file"
-              accept=".pdf,.docx,image/*"
-              onChange={(event) => {
-                void openDocument(event.target.files?.[0] ?? null);
-                event.target.value = "";
-              }}
-            />
-            {t("sig.ouvrirUnDocument")}
-          </label>
-          <span className="signature-file-name">
-            {document_ ? document_.fileName : t("sig.pdfDocxOuImageA4")}
+          <div className="signature-toolbar-group">
+            <label className="button primary signature-file-button">
+              <input
+                type="file"
+                accept=".pdf,.docx,image/*"
+                onChange={(event) => {
+                  void openDocument(event.target.files?.[0] ?? null);
+                  event.target.value = "";
+                }}
+              />
+              {t("sig.ouvrirUnDocument")}
+            </label>
+            <button
+              className="button secondary"
+              disabled={Boolean(working) || !document_ || !signature || placements.length === 0}
+              onClick={() => void saveSigned()}
+            >
+              {t("sig.enregistrerLePdfSigne")}
+            </button>
+          </div>
+          <span className="signature-file-name" title={document_?.fileName}>
+            {document_?.fileName ?? ""}
           </span>
-          <span className="signature-toolbar-space" />
-          {isNative && (
+          <div className="signature-toolbar-group signature-print-group">
+            {isNative && (
+              <button
+                className="button"
+                onClick={() => setPrinterDialog(true)}
+                title={t("sig.changerDImprimanteParDefaut")}
+              >
+                {printerState?.defaultPrinter
+                  ? t("sig.imprimanteNom", { name: printerDisplayName(printerState.defaultPrinter) })
+                  : t("sig.choisirUneImprimante")}
+              </button>
+            )}
+            <label className="signature-copies">
+              <span>{t("docout.exemplaires")}</span>
+              <input
+                type="number"
+                min={1}
+                max={9}
+                value={copies}
+                onChange={(event) =>
+                  setCopies(Math.max(1, Math.min(9, Number(event.target.value) || 1)))
+                }
+              />
+            </label>
             <button
               className="button"
-              onClick={() => setPrinterDialog(true)}
-              title={t("sig.changerDImprimanteParDefaut")}
+              disabled={Boolean(working) || !document_}
+              onClick={() => void printSigned()}
             >
-              {printerState?.defaultPrinter
-                ? `Imprimante : ${printerState.defaultPrinter}`
-                : t("sig.choisirUneImprimante")}
+              {t("docout.imprimer")}
             </button>
-          )}
-          <label className="signature-copies">
-            {t("docout.exemplaires")}
-            <input
-              type="number"
-              min={1}
-              max={9}
-              value={copies}
-              onChange={(event) =>
-                setCopies(Math.max(1, Math.min(9, Number(event.target.value) || 1)))
-              }
-            />
-          </label>
-          <button
-            className="button"
-            disabled={Boolean(working) || !document_}
-            onClick={() => void printSigned()}
-          >
-            {t("docout.imprimer")}
-          </button>
-          <button
-            className="button primary"
-            disabled={Boolean(working) || !document_}
-            onClick={() => void saveSigned()}
-          >
-            {t("sig.enregistrerLePdfSigne")}
-          </button>
+          </div>
         </div>
         {working && <p className="signature-working">{working}</p>}
         {documentBusy ? (
@@ -459,10 +463,7 @@ export default function SignaturePage({
         ) : (
           <div className="signature-empty">
             {t("sig.choisissezUnDocumentASigner")}
-            <br />
-            <small>
-              {t("sig.ilSeraPresenteAuFormat")}
-            </small>
+            <small>{t("sig.formatsAcceptes")}</small>
           </div>
         )}
       </section>
@@ -1267,7 +1268,7 @@ function PrinterDialog({
                   onChange={() => setSelection(printer.name)}
                 />
                 <span>
-                  {printer.name}
+                  {printerDisplayName(printer.name)}
                   {printer.systemDefault && <small> {t("sig.defautSysteme")}</small>}
                   {printer.storedDefault && <small> {t("sig.choixActuel")}</small>}
                 </span>

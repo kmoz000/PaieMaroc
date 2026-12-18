@@ -1,0 +1,40 @@
+/* « Rappels annuels » group: two small actions that never wrap. */
+.notice-section.reminders h4 {
+  color: var(--text-secondary);
+}
+.reminder-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+.reminder-actions .button {
+  white-space: nowrap;
+}
+.reminder-item.overdue .notice-fields li:first-child {
+  color: var(--warning-fg);
+}
+.notice-more {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+/* Collaborateurs filter « Rappels annuels » (pressed state, fixed count width). */
+.reminder-filter {
+  min-width: 19ch;
+  font-variant-numeric: tabular-nums;
+}
+.reminder-filter.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.reminder-status {
+  color: var(--text-secondary);
+}
+/* One line in the fixed-height virtual row: long statuses end in an ellipsis. */
+.directory-table small:has(.reminder-status) {
+  display: block;
+  max-width: 48ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

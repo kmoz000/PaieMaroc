@@ -355,23 +355,29 @@ func addressLine(c Company) string {
 	return address
 }
 
+// letterheadHTML is the classic header of the HTML preview, laid out like the
+// PDF header (pdf.go): logo at the left, the company block beside it and
+// vertically centred on it, the rule under both (CSS in render.go).
 func letterheadHTML(c Company, l Letterhead) string {
-	align := ""
+	class := "letterhead"
 	if l.LogoPosition == "center" {
-		align = ` style="text-align:center"`
+		class += " is-center"
 	}
 	var b strings.Builder
-	b.WriteString(`<div class="letterhead"` + align + `>`)
+	b.WriteString(`<div class="` + class + `">`)
 	if l.LogoPNG != "" {
-		b.WriteString(`<img alt="" style="max-height:18mm;max-width:45mm" src="data:image/png;base64,` + l.LogoPNG + `"><br>`)
+		b.WriteString(`<img alt="" src="data:image/png;base64,` + l.LogoPNG + `">`)
 	}
-	b.WriteString(`<strong>` + html.EscapeString(c.Name) + `</strong>`)
-	for _, line := range []string{l.Tagline, addressLine(c), contactLine(l)} {
+	b.WriteString(`<div class="lh-text"><strong>` + html.EscapeString(c.Name) + `</strong>`)
+	if strings.TrimSpace(l.Tagline) != "" {
+		b.WriteString(`<em>` + html.EscapeString(l.Tagline) + `</em>`)
+	}
+	for _, line := range []string{addressLine(c), contactLine(l)} {
 		if strings.TrimSpace(line) != "" {
 			b.WriteString(`<small>` + html.EscapeString(line) + `</small>`)
 		}
 	}
-	b.WriteString(`</div>`)
+	b.WriteString(`</div></div>`)
 	return b.String()
 }
 

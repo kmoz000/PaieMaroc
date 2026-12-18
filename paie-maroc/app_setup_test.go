@@ -64,7 +64,7 @@ func TestSetupChecklistRoundTripAndFacts(t *testing.T) {
 	if defaults.Facts.SageMapped {
 		t.Fatal("default Sage accounts must not tick the step by themselves")
 	}
-	company.Sage.NetPay.Account = "44320000"
+	company.Sage.NetPay.Account = "44321000" // differs from the CGNC default 44320000
 	if _, err := app.SaveCompanySettings(company); err != nil {
 		t.Fatal(err)
 	}
