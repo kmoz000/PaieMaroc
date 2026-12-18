@@ -74,6 +74,7 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
     setBusy(true);
     try {
       const saved = (await SaveSiteIdentity(siteId, draft as never)) as unknown as Identity;
+      window.dispatchEvent(new Event("site-identities-changed"));
       setAll((current) => ({ ...current, [siteId]: saved }));
       notify(t("sid.saved"));
     } catch (error) {

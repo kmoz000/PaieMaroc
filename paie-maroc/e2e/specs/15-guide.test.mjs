@@ -53,9 +53,16 @@ describe("guide: setup checklist and tours", () => {
     const { page } = ui;
     const panel = page.getByRole("region", { name: "Configuration de l’entreprise" });
     await panel.waitFor();
-    const progress = async () => Number((await panel.locator(".setup-progress-label strong").innerText()).split("/")[0]);
-    assert.match(await panel.locator(".setup-progress-label").innerText(), /^\d+\/12/);
+    const progress = async () => Number((await panel.locator(".setup-progress-label").innerText()).match(/^(\d+)\/12 étapes$/)?.[1] ?? NaN);
+    assert.match(await panel.locator(".setup-progress-label").innerText(), /^\d+\/12 étapes$/);
     const before = await progress();
+    assert.ok(Number.isInteger(before), "progression lisible");
+    // A dropdown since v0.5.23: closed by default, the header keeps the progress.
+    const steps = panel.locator(".setup-steps");
+    assert.equal(await steps.isVisible(), false, "étapes repliées par défaut");
+    await panel.getByRole("button", { name: "Afficher les étapes" }).click();
+    await steps.waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Replier les étapes" }).getAttribute("aria-expanded"), "true");
     assert.ok((await panel.locator('li[data-step="sites"]').getAttribute("class")) !== "done");
 
     await panel.getByRole("button", { name: "Terminer la configuration du site Siège principal" }).click();

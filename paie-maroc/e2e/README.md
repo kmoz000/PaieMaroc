@@ -26,7 +26,8 @@ Requirements:
   `E2E_CHROME`.
 
 Options: `E2E_KEEP=1` keeps the run dir (logs, screenshots) on success;
-`E2E_REUSE_BUILD=<dir>` reuses a previous build (`<dir>/bin`, `<dir>/dist`).
+`E2E_REUSE_BUILD=<dir>` reuses a previous build (`<dir>/bin`, `<dir>/dist`,
+or the run dir of an `E2E_KEEP=1` run, whose `build/` is kept).
 A run refuses to start when swap use is above 2.5 GB.
 
 ## How it works
@@ -54,6 +55,7 @@ adds test-only hooks, all driven by environment variables:
 | `PAIEMAROC_E2E_UPDATE_URL`, `PAIEMAROC_E2E_UPDATE_PUBKEY` | update bucket and public key (default: a closed local port, so no real check) |
 | `PAIEMAROC_E2E_SHOW_WINDOW=1` | show the native window (hidden by default) |
 | `PAIEMAROC_E2E_CONFIG_DIR` | replaces the user configuration directory, so the data-folder migration (`<config>/PaieMaroc` → `<config>/RadexPaieRH`, spec 60) runs on a sandbox; the harness sets it with `startInstance(name, { configDir })` and clears the data-dir override |
+| `PAIEMAROC_E2E_DISCOVER_HOSTS` | « Rechercher sur le réseau » (pointeuses) tries only these `host:port` addresses (comma-separated, one port) instead of the local /24 networks |
 
 Release builds never contain these overrides: the updater still uses the
 embedded key and `https://paie-updates.radex.ma/`.
@@ -76,6 +78,8 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/55-exports-letterhead.test.mjs` | seeder `year` (3 sites, 12 closed months) + an open month: « Contrôler et exporter » in every format for all sites and one site (scope, files saved, status message, cancel); « En-tête et pied de page » editor (image, text box with a field, save) used by a generated PDF. `RADEX_SHOTS=<dir>` copies the screenshots and the PDF there |
 | `specs/60-rebrand-migration.test.mjs` | a pre-rename `<config>/PaieMaroc` (cluster left running) is moved to `<config>/RadexPaieRH` on start; login, employee count and an edited record survive |
 | `specs/65-new-features.test.mjs` | seeder `year` + open 2027-01: Talents & stagiaires (talent and stagiaire with convention dates, edit, onboarding step, report cards, attestation de fin de stage and lettre de recommandation saved as PDF, « Passer collaborateur » with a chosen matricule, second conversion refused, delete with confirmation); Paramètres › Modifications (rows or empty note, filter, « Actualiser », layout checks); SIMT 500 « Partie du mois » 1–15 (`J01A15`, lower total), Bordereau CNSS ignores the slice, 16 → 15 refused; top bar boxes unchanged on site/period switch at 1366×768 and payroll row actions inside the table at 1280×720 / 1366×768; busy button width; sidebar sign-out circle logs out |
+| `specs/67-site-payroll.test.mjs` | seeder `year` + open 2027-01 + an empty site: « Préparer la paie » follows the site picker (counter, search, tiles, « Paie de … · site », empty site, « Tous les sites »; close-scope line without moving the buttons; « Contrôler »); payslip « Partie du mois » 15 jours from the 16th → 16–31 and 7 jours from the 8th → 8–14 (PreviewPayslip figures, 1–15 + 16–31 = monthly net); « Mois & clôtures » « Ouvrir les exports » / « Préparer la paie » open the selected month |
+| `specs/66-pointeuse-discover.test.mjs` | a fake ZKTeco terminal (TCP framing in Node) behind `PAIEMAROC_E2E_DISCOVER_HOSTS`: `DiscoverAttendanceDevices` returns its serial number and model; « Rechercher sur le réseau » keeps its width, lists it, fills « Nouvelle pointeuse » without saving, then shows « Déjà ajoutée » after « Enregistrer » |
 | `specs/70-perf.test.mjs` | performance (only `make e2e-perf`, see below) |
 | `specs/80-resilience.test.mjs` | crashes, outages, soak (only `make e2e-resilience`, see below) |
 

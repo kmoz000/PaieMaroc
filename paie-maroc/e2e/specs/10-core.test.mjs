@@ -404,13 +404,11 @@ describe("core: one instance, demo company", () => {
   it("5 HR documents, template editor and STC", withShots("hrdocs", async () => {
     const { page } = ui;
     await ui.nav("Documents RH");
-    await page.getByLabel("Rechercher un collaborateur").fill("Tazi");
-    await page.waitForTimeout(300);
-    const select = nativeSelect(page, /^Collaborateur/);
-    const value = (await select.locator('option[value="E2E-001"]').count())
-      ? "E2E-001"
-      : await select.locator("option", { hasText: "Tazi" }).first().getAttribute("value");
-    await pickOption(page, /^Collaborateur/, value);
+    // Documents RH uses one combobox: type, then choose under the field.
+    const picker = page.getByRole("combobox", { name: "Rechercher un collaborateur" });
+    await picker.fill("E2E-001");
+    await page.getByRole("option", { name: /Tazi/ }).first().click();
+    assert.match(await picker.inputValue(), /E2E-001/);
     await page.getByLabel("Signataire").fill("Admin E2E");
     await page.getByRole("button", { name: "Générer" }).click();
     await page.locator(".hrdocs-preview .docout-page").first().waitFor({ timeout: 20000 });

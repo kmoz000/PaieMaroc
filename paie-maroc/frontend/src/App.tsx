@@ -58,6 +58,7 @@ import {
   SavePointerConnectivity,
   SaveSite,
   SetSiteLogo,
+  GetSiteLetterheadLogos,
   SetEmployeePhoto,
   SetUserEnabled,
   SetUserPaused,
@@ -80,7 +81,7 @@ import {
   WindowMinimise,
   WindowToggleMaximise,
 } from "../wailsjs/runtime/runtime";
-import { SitePicker, siteLogoSrc } from "./site-picker";
+import { SitePicker, siteLogoSrc, withLetterheadLogos } from "./site-picker";
 import { PersonAvatar, PhotoLightbox, PictureField, photoSrc } from "./picture";
 import { fetchEmployeePhoto, forgetEmployeeThumb, useEmployeeThumbLookup } from "./employee-photos";
 import brandLogo from "./assets/radex-paierh-logo.png";
@@ -143,6 +144,7 @@ import { DatabaseNoticeBanner } from "./database-notice";
 import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
 import { SiteIdentityPanel } from "./site-identity";
+import { DiscoverDevicesButton, DiscoveredDevicesList, useDeviceDiscovery } from "./device-discovery";
 import { CnssExportOptions } from "./cnss-export-options";
 import { TransferSliceControl, WHOLE_MONTH, sliceDays, transferSliceDays, type TransferSlice } from "./transfer-slice";
 import { LoginScreen } from "./login-screen";
@@ -156,7 +158,7 @@ import { CommandPaletteHost } from "./command-palette/palette-host";
 import { matchScore } from "./command-palette/search-match";
 import { ENGINE_RULES } from "./rules/engine-values.generated";
 import { formatRate, ruleForExportFormat, ruleForIssue, setLegalPeriod, type RuleId } from "./rules/legal-catalog";
-import { exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, isCancelledExport, scopeTotals } from "./payroll-export";
+import { employeeSiteId, exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, isCancelledExport, scopeTotals } from "./payroll-export";
 import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
@@ -1248,6 +1250,27 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         .catch(() => {});
     }
   }, []);
+  // Sites without a picker logo show their letterhead logo (Sites → identité).
+  // Reloaded when the site list changes (sync, new site) and after a local save.
+  const [letterheadLogos, setLetterheadLogos] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!isNative) return;
+    let alive = true;
+    const load = () =>
+      GetSiteLetterheadLogos()
+        .then((res) => alive && setLetterheadLogos(res ?? {}))
+        .catch(() => {});
+    load();
+    window.addEventListener("site-identities-changed", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("site-identities-changed", load);
+    };
+  }, [sites]);
+  const pickerSites = useMemo(
+    () => withLetterheadLogos(sites, letterheadLogos),
+    [sites, letterheadLogos],
+  );
   useEffect(() => {
     batchExactRef.current = false;
     rosterRef.current.generation++;
@@ -1776,7 +1799,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               <span className="save-status-text">{t("shell.saved")}</span>
             </span>
             {sites.length > 0 && (
-              <SitePicker sites={sites} value={activeSiteId} onChange={setActiveSiteId} />
+              <SitePicker sites={pickerSites} value={activeSiteId} onChange={setActiveSiteId} />
             )}
             <div className="tour-anchor topbar-period" data-tour="period-select">
             <SelectField
@@ -1895,6 +1918,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               create={() => setPeriodDialog(true)}
               reopen={reopen}
               remove={removePeriod}
+              open={(target) => goTo(target)}
+              canOpen={(target) => nav.some(([id]) => id === target)}
             />
           ) : (
             <>
@@ -2063,9 +2088,12 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
   period,
   onRemove,
   onSTC,
+  emptyText,
 }: {
   rows: Row[];
   canEdit: boolean;
+  /** Text of the empty table (default: no employee in this month). */
+  emptyText?: string;
   onPayslip: (row: Row) => void;
   /** Opens the month's variables of the row. */
   onEdit: (employee: Employee) => void;
@@ -2249,7 +2277,7 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
       }}
       after={
         sortedRows.length === 0 && (
-          <div className="empty-table">{t("app.aucunSalarieDansCettePeriode")}</div>
+          <div className="empty-table">{emptyText ?? t("app.aucunSalarieDansCettePeriode")}</div>
         )
       }
     />
@@ -2313,16 +2341,23 @@ function PayrollPage({
   useEffect(() => setTransferSlice(WHOLE_MONTH), [period?.period]);
   // Typing stays responsive: the 2000-row filter re-runs at lower priority.
   const deferredSearch = useDeferredValue(search);
+  // « Préparer la paie » lists only the site picked in the header (all when « Tous les sites »).
+  const siteOnly = route === "payroll" && activeSiteId && activeSiteId !== "ALL" ? activeSiteId : "";
+  const scoped = useMemo(
+    () => (siteOnly ? batch.rows.filter((row) => employeeSiteId(row.employee) === siteOnly) : batch.rows),
+    [batch, siteOnly],
+  );
+  const siteRowCount = scoped.length;
   const rows = useMemo(() => {
     const query = deferredSearch.toLowerCase().trim();
     return query
-      ? batch.rows.filter((row) =>
+      ? scoped.filter((row) =>
           `${row.employee.firstName} ${row.employee.lastName} ${row.employee.id}`
             .toLowerCase()
             .includes(query),
         )
-      : batch.rows;
-  }, [batch, deferredSearch]);
+      : scoped;
+  }, [scoped, deferredSearch]);
   const cnssReadiness = useMemo(
     () =>
       buildCNSSReadiness(
@@ -2412,8 +2447,8 @@ function PayrollPage({
   }
   // Exports follow the site selector of the header (payroll-export.ts).
   const scope = exportScope(employees, sites, activeSiteId);
-  // On « Exports bancaires » the tiles show the exported site, not the company.
-  const siteTiles = route === "exports" && scope.siteId !== "ALL" ? scopeTotals(batch.rows, scope.siteId) : null;
+  // On « Préparer la paie » and « Exports bancaires » the tiles show the picked site, not the company.
+  const siteTiles = (route === "exports" || route === "payroll") && scope.siteId !== "ALL" ? scopeTotals(batch.rows, scope.siteId) : null;
   async function exportCompany() {
     const fallback = { name: "Mon entreprise", affiliateCnss: "", rib: "", participant: "" };
     if (!isNative) return fallback;
@@ -2562,6 +2597,13 @@ function PayrollPage({
           )}
         </div>
       </div>
+      {route === "payroll" && period.status !== "closed" && (
+        // Own reserved line under the title: the sentence never widens the actions
+        // column, so picking a site moves neither the buttons nor the title text.
+        <small className={`close-scope-note${siteOnly ? " is-visible" : ""}`} aria-hidden={!siteOnly} data-testid="close-scope-note">
+          {siteOnly ? t("app.closeAllSites", { site: scope.label }) : " "}
+        </small>
+      )}
       {period.status === "closed" && (
         <div className="banner brand">
           <Icon name="lock" />
@@ -2817,7 +2859,7 @@ function PayrollPage({
           <section className="panel table-panel" data-tour="payroll-table">
             <div className="panel-head">
               <div>
-                <h2>{t("app.payOf", { period: active })}</h2>
+                <h2>{t("app.payOf", { period: active })}{siteOnly ? ` · ${scope.label}` : ""}</h2>
                 <p>{t("app.joursHeuresSupplementairesPrimesEt2")}</p>
               </div>
               <div className="table-actions" data-tour="payroll-add">
@@ -2843,10 +2885,11 @@ function PayrollPage({
               onRemove={period.status === "draft" ? removeEmployee : undefined}
               onSTC={prepareSTC}
               status={rowStatus}
+              emptyText={siteOnly && !siteRowCount ? t("ng.aucunSalariePourCeSite") : undefined}
             />
             <div className="panel-foot">
               <span>
-                {t("app.shownOf", { count: rows.length, total: period.employeeCount })}
+                {t("app.shownOf", { count: rows.length, total: siteOnly ? siteRowCount : period.employeeCount })}
               </span>
               <span>{issues === null ? t("app.controlezAvantDeCloturer") : issues.length ? `${issues.length} anomalie(s)` : t("app.controleSansAnomalie")}</span>
             </div>
@@ -3023,12 +3066,16 @@ function PeriodsPage({
   create,
   reopen,
   remove,
+  open,
+  canOpen,
 }: {
   periods: Period[];
   active: string;
   select: (value: string) => void;
   create: () => void;
   reopen: () => void;
+  open: (route: "payroll" | "exports") => void;
+  canOpen: (route: "payroll" | "exports") => boolean;
   remove: () => void;
 }) {
   const selected = periods.find((item) => item.period === active);
@@ -3102,6 +3149,18 @@ function PeriodsPage({
                 <dd>{selected.copiedFrom || t("app.referentiel")}</dd>
               </div>
             </dl>
+            <div className="period-detail-actions">
+              {canOpen("exports") && (
+                <button className="button primary wide" onClick={() => open("exports")}>
+                  {t("app.ouvrirLesExports")}
+                </button>
+              )}
+              {selected.status !== "closed" && canOpen("payroll") && (
+                <button className="button secondary wide" onClick={() => open("payroll")}>
+                  {t("nav.payroll")}
+                </button>
+              )}
+            </div>
             {selected.status === "closed" && (
               <button className="button secondary wide" onClick={reopen}>
                 {t("app.rouvrirPourModifier")}
@@ -4815,6 +4874,7 @@ function DevicesPage({
     [testing, setTesting] = useState(false),
     [linkEmployee, setLinkEmployee] = useState(""),
     [deviceUserID, setDeviceUserID] = useState("");
+  const discovery = useDeviceDiscovery(notify);
   const load = () =>
     isNative
       ? ListAttendanceDevices().then((value) => setDevices(value as Device[]))
@@ -4914,7 +4974,18 @@ function DevicesPage({
               <h2>{t("app.terminaux")}</h2>
               <p>{devices.length} pointeuse(s) configurée(s)</p>
             </div>
+            {isAdmin && <DiscoverDevicesButton busy={discovery.busy} onClick={() => void discovery.run()} />}
           </div>
+          {isAdmin && (
+            <DiscoveredDevicesList
+              results={discovery.results}
+              devices={devices}
+              onPick={(form) => {
+                setEditing({ ...blankDevice, ...form });
+                notify(t("app.discoverFilled", { address: `${form.host}:${form.port}` }));
+              }}
+            />
+          )}
           {devices.map((device) => (
             <button
               key={device.id}

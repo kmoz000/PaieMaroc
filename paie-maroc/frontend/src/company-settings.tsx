@@ -237,6 +237,8 @@ export default function CompanySettingsPage({
       setSettings((current) => {
         const sage = { ...current.sage };
         for (const row of sageAccountRows) sage[row.key] = defaults[row.key];
+        // An older, shorter « longueur des comptes » (e.g. 6) would reject the 8-digit defaults.
+        if (sage.accountLength > 0 && sage.accountLength < defaults.accountLength) sage.accountLength = defaults.accountLength;
         return { ...current, sage };
       });
       notify(t("cs.comptesCgncParDefautRetablis"));

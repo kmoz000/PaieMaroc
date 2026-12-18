@@ -25,7 +25,9 @@ func TestPayslipSliceViewPartitions(t *testing.T) {
 	if whole.Partial || whole.From != "01/11/26" || whole.To != "30/11/26" || whole.Cumuls[0].Label != "Période" || whole.Cumuls[1].Label != "Année" || whole.Note != "" {
 		t.Fatalf("whole-month view changed: %+v", whole)
 	}
-	for _, partition := range [][][2]int{{{1, 15}, {16, 30}}, {{1, 7}, {8, 14}, {15, 21}, {22, 30}}} {
+	// Quinzaines, presets weeks, « 7 jours » spans (the fifth cut at the month
+	// end) and free days.
+	for _, partition := range [][][2]int{{{1, 15}, {16, 30}}, {{1, 7}, {8, 14}, {15, 21}, {22, 30}}, {{1, 7}, {8, 14}, {15, 21}, {22, 28}, {29, 30}}, {{1, 5}, {6, 19}, {20, 30}}} {
 		var net, gains, deductions, employer, days int64
 		for _, slice := range partition {
 			share, ok := exporter.EmploymentShare(row.Employee, month, slice[0], slice[1])

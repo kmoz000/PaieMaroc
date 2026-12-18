@@ -86,12 +86,18 @@ func TestSliceAmountProration(t *testing.T) {
 }
 
 // SlicePresets are the partitions offered by the slice control: quinzaines
-// (1–15, 16–end) and weeks (1–7, 8–14, 15–21, 22–end).
+// (1–15, 16–end), weeks (1–7, 8–14, 15–21, 22–end), « 7 jours » spans typed
+// one after the other (22–28 then 29–end) and free days (any contiguous cut).
 func slicePresets(last int) [][][2]int {
-	return [][][2]int{
+	partitions := [][][2]int{
 		{{1, 15}, {16, last}},
 		{{1, 7}, {8, 14}, {15, 21}, {22, last}},
+		{{1, 4}, {5, 19}, {20, 20}, {21, last}},
 	}
+	if last > 28 {
+		partitions = append(partitions, [][2]int{{1, 7}, {8, 14}, {15, 21}, {22, 28}, {29, last}})
+	}
+	return partitions
 }
 
 // Every preset partition sums exactly to the monthly net, for odd nets,

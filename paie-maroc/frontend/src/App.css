@@ -6523,6 +6523,9 @@ td.site-framed {
   min-width: 0;
 }
 .close-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* « Préparer la paie » with one site picked: the close covers every site (line always reserved). */
+.close-scope-note { display: block; margin-top: var(--space-1); min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: end; color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-base); white-space: nowrap; visibility: hidden; }
+.close-scope-note.is-visible { visibility: visible; }
 .payroll-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); list-style: none; padding: 0; margin: var(--space-4) 0 0; }
 .payroll-steps li { border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
 .payroll-steps li b { font-size: var(--fs-xs); color: var(--text-muted); letter-spacing: .08em; }
@@ -6876,3 +6879,10 @@ select:not(.control-shell *):disabled {
 
 /* Exports: the multi-period toggle keeps its own width in the page column. */
 .multi-period-toggle { align-self: flex-start; }
+.period-detail-actions {
+  display: grid;
+}
+.period-detail-actions + .button.danger,
+.period-detail-actions + .button + .button.danger {
+  margin-top: 20px;
+}

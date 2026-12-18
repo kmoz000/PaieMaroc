@@ -68,9 +68,13 @@ describe("documents: PDF export", () => {
   it("the Documents RH page saves the generated PDF from the button", withShots("hr-pdf-ui", async () => {
     const { page } = ui;
     await ui.nav("Documents RH");
-    const select = nativeSelect(page, /Collaborateur/);
-    await waitFor("collaborateurs chargés", async () => (await select.locator("option").count()) > 1);
-    await pickOption(page, /Collaborateur/, { index: 1 });
+    // Documents RH uses one combobox: focus it, then choose under the field.
+    const picker = page.getByRole("combobox", { name: "Rechercher un collaborateur" });
+    await picker.click();
+    const first = page.locator(".employee-picker-list [role=option]").first();
+    await first.waitFor({ timeout: 10000 });
+    await first.click();
+    assert.notEqual(await picker.inputValue(), "");
     await page.getByLabel("Signataire").fill("Karim Benali");
     await page.getByRole("button", { name: "Générer" }).click();
     await page.locator(".docout-page").first().waitFor({ timeout: 20000 });

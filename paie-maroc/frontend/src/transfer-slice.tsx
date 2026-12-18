@@ -2,9 +2,15 @@ import { t } from "./i18n";
 import "./transfer-slice.css";
 
 /** « Période du virement »: the whole month, or a day range of it (bank transfers only). */
-export type TransferSlice = { partial: boolean; start: string; end: string };
+export type TransferSlice = {
+  partial: boolean;
+  start: string;
+  end: string;
+  /** Chosen length in days (15 or 7) that ties the end to the start; 0 = free days. */
+  span?: number;
+};
 
-export const WHOLE_MONTH: TransferSlice = { partial: false, start: "1", end: "15" };
+export const WHOLE_MONTH: TransferSlice = { partial: false, start: "1", end: "15", span: 15 };
 
 /** Formats that accept a day range (exporter.IsBankTransfer). */
 export function isBankTransferFormat(format: string) {
@@ -39,21 +45,57 @@ export function sliceDays(slice: TransferSlice): { startDay?: number; endDay?: n
   return { startDay, endDay };
 }
 
-/** Presets of the day range: quinzaines and weeks, the last one to the month end. */
-export const SLICE_PRESETS = [
-  { id: "q1", label: "slice.presetQ1", start: 1, end: 15 },
-  { id: "q2", label: "slice.presetQ2", start: 16, end: 0 },
-  { id: "w1", label: "slice.presetW1", start: 1, end: 7 },
-  { id: "w2", label: "slice.presetW2", start: 8, end: 14 },
-  { id: "w3", label: "slice.presetW3", start: 15, end: 21 },
-  { id: "w4", label: "slice.presetW4", start: 22, end: 0 },
+/** Lengths offered in « Durée »: a quinzaine, a week, or free days (0). */
+export const SLICE_SPANS = [
+  { days: 15, label: "slice.span15" },
+  { days: 7, label: "slice.span7" },
+  { days: 0, label: "slice.spanFree" },
 ] as const;
 
-/** The preset matching the typed days ("" when custom); end 0 = the month end. */
-export function matchingPreset(slice: TransferSlice, last: number) {
-  return (
-    SLICE_PRESETS.find((preset) => String(preset.start) === slice.start && String(preset.end || last) === slice.end)?.id ?? ""
-  );
+/** The slice length in force: the chosen one, else read from the typed days. */
+export function sliceSpan(slice: TransferSlice): number {
+  if (slice.span !== undefined) return slice.span;
+  const length = Number(slice.end) - Number(slice.start) + 1;
+  return length === 15 || length === 7 ? length : 0;
+}
+
+/**
+ * Last day of a span from its first day, inside the month. The second quinzaine
+ * (from the 16th) runs to the month end, as payroll counts it.
+ */
+export function spanEnd(start: number, span: number, last: number) {
+  if (span === 15 && start === 16) return last;
+  return Math.min(start + span - 1, last);
+}
+
+/** First day of a span from its last day (the month end closes the second quinzaine). */
+export function spanStart(end: number, span: number, last: number) {
+  if (span === 15 && end === last && last >= 16) return 16;
+  return Math.max(end - span + 1, 1);
+}
+
+/** A slice with the start typed: with a span, the end follows. */
+export function withStart(slice: TransferSlice, text: string, last: number): TransferSlice {
+  const span = sliceSpan(slice),
+    start = Number(text);
+  if (!span || !Number.isInteger(start) || start < 1 || start > last) return { ...slice, start: text };
+  return { ...slice, start: text, end: String(spanEnd(start, span, last)) };
+}
+
+/** A slice with the end typed: with a span, the start follows. */
+export function withEnd(slice: TransferSlice, text: string, last: number): TransferSlice {
+  const span = sliceSpan(slice),
+    end = Number(text);
+  if (!span || !Number.isInteger(end) || end < 1 || end > last) return { ...slice, end: text };
+  return { ...slice, end: text, start: String(spanStart(end, span, last)) };
+}
+
+/** A slice with a new span: the start stays (1 when empty), the end follows. */
+export function withSpan(slice: TransferSlice, span: number, last: number): TransferSlice {
+  if (!span) return { ...slice, span: 0 };
+  const typed = Number(slice.start),
+    start = Number.isInteger(typed) && typed >= 1 && typed <= last ? typed : 1;
+  return { ...slice, span, start: String(start), end: String(spanEnd(start, span, last)) };
 }
 
 /**
@@ -117,18 +159,14 @@ export function TransferSliceControl({
         <span className="transfer-slice-days" aria-hidden={!partial}>
           <select
             className="transfer-slice-preset"
-            aria-label={t("slice.preset")}
-            value={matchingPreset(value, last)}
+            aria-label={t("slice.span")}
+            value={sliceSpan(value)}
             disabled={!partial}
-            onChange={(event) => {
-              const preset = SLICE_PRESETS.find((p) => p.id === event.target.value);
-              if (preset) onChange({ ...value, start: String(preset.start), end: String(preset.end || last) });
-            }}
+            onChange={(event) => onChange(withSpan(value, Number(event.target.value), last))}
           >
-            <option value="">{t("slice.presetCustom")}</option>
-            {SLICE_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {t(preset.label)}
+            {SLICE_SPANS.map((span) => (
+              <option key={span.days} value={span.days}>
+                {t(span.label)}
               </option>
             ))}
           </select>
@@ -142,7 +180,7 @@ export function TransferSliceControl({
               value={value.start}
               disabled={!partial}
               aria-label={t("slice.startDay")}
-              onChange={(event) => onChange({ ...value, start: event.target.value })}
+              onChange={(event) => onChange(withStart(value, event.target.value, last))}
             />
           </label>
           <label>
@@ -155,7 +193,7 @@ export function TransferSliceControl({
               value={value.end}
               disabled={!partial}
               aria-label={t("slice.endDay")}
-              onChange={(event) => onChange({ ...value, end: event.target.value })}
+              onChange={(event) => onChange(withEnd(value, event.target.value, last))}
             />
           </label>
           <small>{t("slice.ofPeriod", { period, last })}</small>

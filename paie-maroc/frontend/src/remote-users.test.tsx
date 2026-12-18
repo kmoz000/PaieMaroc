@@ -50,6 +50,15 @@ describe("Comptes des autres sites", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("shows « Tous les sites » for a site scoped to all sites, never « * » nor arrows on buttons", async () => {
+    api.RelayUserDirectory.mockResolvedValue({ ...view, sites: [{ ...view.sites[0], sites: "*" }] });
+    render(<RemoteUsersPanel notify={vi.fn()} />);
+    const header = (await screen.findByText("Agence Casa")).closest("header")!;
+    expect(header.textContent).toContain("Tous les sites");
+    expect(header.textContent).not.toMatch(/\*/);
+    for (const button of screen.getAllByRole("button")) expect(button.textContent).not.toMatch(/[→←]/);
+  });
+
   it("translates the site role and deletes through the in-app confirmation", async () => {
     api.RelayUserDirectory.mockResolvedValue({ ...view, sites: [{ ...view.sites[0], role: "paie" }] });
     api.RelayUserCommand.mockResolvedValue({ commandId: "c3" });

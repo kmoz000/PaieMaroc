@@ -34,6 +34,26 @@ export namespace attendance {
 	        this.linkedUsers = source["linkedUsers"];
 	    }
 	}
+	export class DiscoveredDevice {
+	    host: string;
+	    port: number;
+	    serialNumber: string;
+	    model: string;
+	    locked: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiscoveredDevice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.serialNumber = source["serialNumber"];
+	        this.model = source["model"];
+	        this.locked = source["locked"];
+	    }
+	}
 	export class Holiday {
 	    date: string;
 	    name: string;

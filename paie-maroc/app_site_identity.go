@@ -23,3 +23,23 @@ func (app *App) SaveSiteIdentity(siteID string, identity store.SiteIdentity) (st
 	}
 	return app.store.SaveSiteIdentity(app.ctx, siteID, identity)
 }
+
+// GetSiteLetterheadLogos returns each site's letterhead logo (base64 PNG) for
+// the site picker: only the logos, for any signed-in user, so every role sees
+// the same picker. Sites without their own letterhead logo are left out.
+func (app *App) GetSiteLetterheadLogos() (map[string]string, error) {
+	if _, err := app.requireAuthenticated(); err != nil {
+		return nil, err
+	}
+	identities, err := app.store.GetSiteIdentities(app.ctx)
+	if err != nil {
+		return nil, err
+	}
+	logos := map[string]string{}
+	for siteID, identity := range identities {
+		if identity.Letterhead != nil && identity.Letterhead.LogoPNG != "" {
+			logos[siteID] = identity.Letterhead.LogoPNG
+		}
+	}
+	return logos, nil
+}

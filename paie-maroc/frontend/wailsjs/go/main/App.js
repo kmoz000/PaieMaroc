@@ -130,6 +130,10 @@ export function DeleteUser(arg1) {
   return window['go']['main']['App']['DeleteUser'](arg1);
 }
 
+export function DiscoverAttendanceDevices() {
+  return window['go']['main']['App']['DiscoverAttendanceDevices']();
+}
+
 export function DismissDatabaseNotice() {
   return window['go']['main']['App']['DismissDatabaseNotice']();
 }
@@ -268,6 +272,10 @@ export function GetSetupChecklist() {
 
 export function GetSiteIdentities() {
   return window['go']['main']['App']['GetSiteIdentities']();
+}
+
+export function GetSiteLetterheadLogos() {
+  return window['go']['main']['App']['GetSiteLetterheadLogos']();
 }
 
 export function GetSnapshotStatus() {

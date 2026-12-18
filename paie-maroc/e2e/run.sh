@@ -26,6 +26,8 @@ if [ "${1:-}" = "--cleanup" ]; then
 fi
 KEEP="${E2E_KEEP:-0}"         # 1: keep the run dir (logs, screenshots) on success
 REUSE="${E2E_REUSE_BUILD:-}"   # dir of a previous build (bin/, dist/) to skip building
+# A kept run dir (E2E_KEEP=1) holds its build in build/: accept either path.
+[ -n "$REUSE" ] && [ -d "$REUSE/build/bin" ] && REUSE="$REUSE/build"
 
 export E2E_RUN_DIR="$(mktemp -d "$TMP/paie-e2e-run.XXXXXX")"
 BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"
@@ -56,8 +58,10 @@ cleanup() {
   fi
   if [ "$STATUS" -ne 0 ] || [ "$KEEP" = "1" ]; then
     echo "e2e: run dir kept for inspection: $E2E_RUN_DIR (screenshots/, */app.log)"
-    # Drop the heavy parts, keep logs and screenshots.
-    rm -rf "$E2E_RUN_DIR/build" "$E2E_RUN_DIR"/*/data/postgres "$E2E_RUN_DIR"/*/app/*.app "$E2E_RUN_DIR"/*/config/*/postgres
+    # Drop the heavy parts, keep logs and screenshots; E2E_KEEP=1 also keeps
+    # build/ so that E2E_REUSE_BUILD=<this run dir> can reuse it.
+    [ "$KEEP" = "1" ] || rm -rf "$E2E_RUN_DIR/build"
+    rm -rf "$E2E_RUN_DIR"/*/data/postgres "$E2E_RUN_DIR"/*/app/*.app "$E2E_RUN_DIR"/*/config/*/postgres
   else
     rm -rf "$E2E_RUN_DIR"
   fi

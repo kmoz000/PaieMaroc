@@ -134,15 +134,20 @@ export function pgStop(pgdata) {
 
 let browserPromise;
 function browser() {
-  browserPromise ??= chromium.launch({ executablePath: CHROME });
+  // Fails fast (missing executable, 30 s launch cap) instead of leaving the spec to hang.
+  browserPromise ??= existsSync(CHROME)
+    ? chromium.launch({ executablePath: CHROME, timeout: 30000 })
+    : Promise.reject(new Error(`navigateur introuvable : ${CHROME} (réglez E2E_CHROME)`));
   return browserPromise;
 }
 
+/** Closes the shared browser; a failed launch was already reported by the hook that needed it. */
 export async function closeBrowser() {
   if (!browserPromise) return;
-  const b = await browserPromise;
+  const pending = browserPromise;
   browserPromise = undefined;
-  await b.close();
+  const b = await pending.catch(() => null);
+  await b?.close().catch(() => {});
 }
 
 const openPages = new Set();
@@ -241,7 +246,24 @@ export async function startInstance(name, { env = {}, prepare, bundle = false, c
   child.once("exit", (code, signal) => {
     if (code && code !== 0) console.error(`[${name}] a quitté (code ${code ?? signal}) — voir ${logFile}`);
   });
-  await waitFor(`${name} sert ${url}`, async () => (await fetch(url)).ok, { timeout: 60000, interval: servePoll });
+  // A spawn failure (ENOENT) or an early exit fails at once instead of after the 60 s wait.
+  let gone = false; // also ends the polling below, whose timers would keep node alive
+  const died = new Promise((_, reject) => {
+    child.once("error", (error) => (gone = true, reject(new Error(`${name} : lancement impossible de ${exe} (${error.message})`))));
+    child.once("exit", (code, signal) => (gone = true, reject(new Error(`${name} a quitté avant de servir (code ${code ?? signal}) — voir ${logFile}`))));
+  });
+  died.catch(() => {});
+  try {
+    await Promise.race([
+      waitFor(`${name} sert ${url}`, async () => gone || (await fetch(url)).ok, { timeout: 60000, interval: servePoll }),
+      died,
+    ]);
+  } catch (error) {
+    // The caller never gets the instance to stop: a live child would keep the spec process alive.
+    if (child.pid !== undefined) await stopProcess(child);
+    if (!keepPostgres) pgStop(pgdata);
+    throw error;
+  }
   return instance;
 }
 

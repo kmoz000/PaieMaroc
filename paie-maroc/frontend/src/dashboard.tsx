@@ -270,7 +270,7 @@ export function DashboardView({
                 </small>
                 {navigate && (
                   <button type="button" className="dash-link" onClick={() => navigate("attendance")}>
-                    Gérer les congés →
+                    Gérer les congés
                   </button>
                 )}
               </div>
@@ -741,7 +741,7 @@ function DataQuality({
             </span>
             {item.count > 0 && navigate && (
               <button type="button" className="dash-link" onClick={() => navigate(item.route)}>
-                {item.action} →
+                {item.action}
               </button>
             )}
           </li>

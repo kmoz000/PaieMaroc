@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -82,4 +83,25 @@ func saveFileDialog(_ context.Context, options runtime.SaveDialogOptions) (strin
 func openFileDialog(_ context.Context, _ runtime.OpenDialogOptions) (string, error) {
 	path, _ := e2eDialogAnswer("next-open")
 	return path, nil
+}
+
+// discoverScanOverride reads PAIEMAROC_E2E_DISCOVER_HOSTS ("127.0.0.1:4370",
+// comma-separated, one port for all): the pointeuse search then tries only
+// these addresses (a fake terminal served by the spec) instead of the /24.
+func discoverScanOverride() (hosts []string, port int, ok bool) {
+	value := strings.TrimSpace(os.Getenv("PAIEMAROC_E2E_DISCOVER_HOSTS"))
+	if value == "" {
+		return nil, 0, false
+	}
+	for _, item := range strings.Split(value, ",") {
+		host, portText, err := net.SplitHostPort(strings.TrimSpace(item))
+		if err != nil {
+			continue
+		}
+		if parsed, err := strconv.Atoi(portText); err == nil && parsed > 0 {
+			port = parsed
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, port, len(hosts) > 0
 }

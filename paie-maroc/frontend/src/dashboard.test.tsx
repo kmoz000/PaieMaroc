@@ -81,7 +81,7 @@ describe("DashboardView", () => {
 
     expect(screen.getByText("5 point(s) à corriger")).toBeInTheDocument();
     expect(screen.getByText("2026-11 (2)")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Voir les mois →" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voir les mois" }));
     expect(navigate).toHaveBeenCalledWith("periods");
   });
 

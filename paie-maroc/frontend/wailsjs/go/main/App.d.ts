@@ -80,6 +80,8 @@ export function DeleteTalentOnboarding(arg1:string):Promise<void>;
 
 export function DeleteUser(arg1:number):Promise<void>;
 
+export function DiscoverAttendanceDevices():Promise<Array<attendance.DiscoveredDevice>>;
+
 export function DismissDatabaseNotice():Promise<void>;
 
 export function DismissUpdateNotice():Promise<void>;
@@ -149,6 +151,8 @@ export function GetRestorableSnapshot():Promise<main.RestorableSnapshot>;
 export function GetSetupChecklist():Promise<store.SetupChecklist>;
 
 export function GetSiteIdentities():Promise<Record<string, store.SiteIdentity>>;
+
+export function GetSiteLetterheadLogos():Promise<Record<string, string>>;
 
 export function GetSnapshotStatus():Promise<main.SnapshotStatusView>;
 

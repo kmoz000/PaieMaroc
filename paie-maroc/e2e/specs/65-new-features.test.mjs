@@ -332,6 +332,8 @@ describe("new features: talents, modifications, part-month transfer, layout, sig
     // Invalid range 16 → 15: an error, no file.
     await formats.getByRole("button", { name: /SIMT 500/ }).click();
     await slice.getByRole("radio", { name: "Partie du mois" }).check();
+    // « Jours libres »: with 15 or 7 days the other day follows, so no inverted range.
+    await slice.getByLabel("Durée").selectOption({ label: "Jours libres" });
     await slice.getByRole("spinbutton", { name: "Jour de début" }).fill("16");
     await slice.getByRole("spinbutton", { name: "Jour de fin" }).fill("15");
     const before = new Set(readdirSync(app.dialogs));
@@ -394,7 +396,17 @@ describe("new features: talents, modifications, part-month transfer, layout, sig
         const scroll = table?.closest(".table-scroll") ?? table?.parentElement;
         if (!table || !scroll) return ["tableau introuvable"];
         const box = scroll.getBoundingClientRect();
-        const right = Math.min(box.left + scroll.clientWidth, window.innerWidth);
+        // Playwright's --hide-scrollbars in full Chromium: a `scrollbar-gutter: stable`
+        // box keeps the gutter out of clientWidth, yet sticky cells use it and nothing
+        // is painted there, so the visible area is the whole box. A painted scrollbar
+        // bounds sticky cells, and then clientWidth is the limit (the probe tells which).
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;top:0;left:0;width:100px;height:40px;overflow:auto;scrollbar-gutter:stable;visibility:hidden";
+        probe.innerHTML = '<table style="width:300px;height:80px;border-collapse:collapse"><tr><td></td><td style="position:sticky;right:0;width:10px;padding:0"></td></tr></table>';
+        document.body.append(probe);
+        const hiddenBars = probe.querySelector("td:last-child").getBoundingClientRect().right > probe.clientWidth + 1;
+        probe.remove();
+        const right = Math.min(hiddenBars ? box.right : box.left + scroll.clientWidth, window.innerWidth);
         const out = [];
         if (scroll.scrollLeft !== 0) out.push(`scrollLeft ${scroll.scrollLeft}`);
         const rows = [...table.querySelectorAll("tbody tr")].filter((tr) => tr.cells.length > 1).slice(0, 8);
@@ -430,6 +442,8 @@ describe("new features: talents, modifications, part-month transfer, layout, sig
     const button = docs.getByRole("button", { name: "Générer", exact: true });
     const handle = await button.elementHandle();
     const width = () => handle.evaluate((el) => el.getBoundingClientRect().width);
+    // The dialog opens with a scale(0.985) animation (motion.css rx-dialog-in): measure once it ended.
+    await handle.evaluate((el) => Promise.all(el.closest(".dialog").getAnimations().map((a) => a.finished)));
     const idle = await width();
 
     // Slow the binding down (page side only) so the busy state can be measured.

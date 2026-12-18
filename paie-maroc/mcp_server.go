@@ -84,7 +84,7 @@ var mcpMethodScopes = map[string]string{
 
 	// Read.
 	"AttendanceProfiles": mcpRead, "CalculatePayroll": mcpRead, "CalculatePeriod": mcpRead, "CalculateQuinzainePeriod": mcpRead, "CheckDocumentTemplate": mcpRead, "ComputeSTC": mcpRead,
-	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "ExportNavetteCSV": mcpRead,
+	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "GetSiteLetterheadLogos": mcpRead, "ExportNavetteCSV": mcpRead,
 	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetCNSSExportSettings": mcpRead, "GetDashboard": mcpRead,
 	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
 	"GetEmployeePhoto": mcpRead, "GetEmployeePhotoThumbs": mcpRead, "GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
@@ -131,7 +131,7 @@ var mcpMethodScopes = map[string]string{
 	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
 	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnalyticsExport": mcpManage,
 	"SaveAnnualSummary": mcpManage, "SaveMultiPeriodExport": mcpManage,
-	"SaveAttendanceDevice": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
+	"SaveAttendanceDevice": mcpManage, "DiscoverAttendanceDevices": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
 	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveDocumentTemplate": mcpManage,
 	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
 	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,

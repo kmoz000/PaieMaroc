@@ -1,0 +1,62 @@
+/* « Rechercher sur le réseau » results inside the Terminaux panel: same rows
+   as the configured terminals, set apart by a muted band. */
+.discovered-devices {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+.discovered-devices-title,
+.discovered-devices-empty {
+  margin: 0;
+  padding: var(--space-2) 14px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+.discovered-devices-title {
+  font-weight: var(--fw-semibold);
+}
+.discovered-devices-empty {
+  padding-block-start: 0;
+  line-height: 1.5;
+}
+.discovered-devices > button {
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-2) 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: start;
+  color: var(--text-strong);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--motion-fast);
+}
+.discovered-devices > button:hover:not(:disabled) {
+  background: var(--gray-0);
+}
+.discovered-devices > button:disabled {
+  cursor: default;
+  color: var(--text-secondary);
+}
+.discovered-devices > button > span {
+  flex: 1;
+  min-width: 0;
+}
+.discovered-devices strong,
+.discovered-devices small {
+  display: block;
+}
+.discovered-devices strong {
+  font-variant-numeric: tabular-nums;
+}
+.discovered-devices small {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+.discovered-devices .badge {
+  flex: none;
+  white-space: nowrap;
+}

@@ -13,6 +13,11 @@ export function siteLogoSrc(logo?: string): string | undefined {
   return /^(data:|blob:|https?:)/.test(logo) ? logo : `data:image/png;base64,${logo}`;
 }
 
+/** Sites without a picker logo take their letterhead logo (keyed by site id); a picker logo always wins. */
+export function withLetterheadLogos<S extends SitePickerSite>(sites: S[], letterheadLogos: Record<string, string>): S[] {
+  return sites.map((s) => (s.logo || !letterheadLogos[s.id] ? s : { ...s, logo: letterheadLogos[s.id] }));
+}
+
 /** Two letters of the site name ("Siège principal" → "SP"); the placeholder when a site has no logo. */
 export function siteInitials(name: string): string {
   const words = name
