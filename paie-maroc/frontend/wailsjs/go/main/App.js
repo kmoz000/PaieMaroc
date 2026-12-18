@@ -414,6 +414,10 @@ export function Logout() {
   return window['go']['main']['App']['Logout']();
 }
 
+export function NormalizeDocumentAsset(arg1, arg2) {
+  return window['go']['main']['App']['NormalizeDocumentAsset'](arg1, arg2);
+}
+
 export function NormalizeLetterheadImage(arg1) {
   return window['go']['main']['App']['NormalizeLetterheadImage'](arg1);
 }

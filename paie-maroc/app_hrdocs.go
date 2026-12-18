@@ -430,6 +430,35 @@ func (app *App) NormalizeLogo(contentBase64 string) (string, error) {
 	return base64.StdEncoding.EncodeToString(normalized), nil
 }
 
+// NormalizeDocumentAsset converts an uploaded company stamp (kind "cachet")
+// or signature (kind "signature"), PNG or JPEG as base64 or data URL, to the
+// stored PNG: at most 600 px, paper made transparent (administrators only).
+func (app *App) NormalizeDocumentAsset(kind string, contentBase64 string) (string, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return "", err
+	}
+	if comma := strings.Index(contentBase64, ","); strings.HasPrefix(contentBase64, "data:") && comma > 0 {
+		contentBase64 = contentBase64[comma+1:]
+	}
+	data, err := base64.StdEncoding.DecodeString(contentBase64)
+	if err != nil {
+		return "", errors.New("fichier illisible")
+	}
+	var normalized []byte
+	switch kind {
+	case "cachet":
+		normalized, err = hrdocs.NormalizeStamp(data)
+	case "signature":
+		normalized, err = hrdocs.NormalizeSignature(data)
+	default:
+		return "", errors.New("type d'image inconnu")
+	}
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(normalized), nil
+}
+
 // ---------- Payslips ----------
 
 // PayslipExportRequest selects the payslips of a month (all when EmployeeIDs is empty).

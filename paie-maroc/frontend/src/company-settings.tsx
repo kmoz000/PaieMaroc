@@ -4,6 +4,7 @@ import {
   DefaultSageConfig,
   GetCompanySettings,
   GetLetterhead,
+  NormalizeDocumentAsset,
   NormalizeLogo,
   SaveCompanySettings,
   SaveLetterhead,
@@ -322,6 +323,7 @@ export default function CompanySettingsPage({
         company={settings}
         readOnly={ro || !letterheadLoaded}
         normalizeLogo={(dataURL) => NormalizeLogo(dataURL)}
+        normalizeAsset={(kind, dataURL) => NormalizeDocumentAsset(kind, dataURL)}
         notify={notify}
       />
 

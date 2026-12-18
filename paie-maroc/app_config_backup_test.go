@@ -94,7 +94,8 @@ func TestBackupRestoresTheWholeConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	logo := testFramePNG(t)
-	letterhead := hrdocs.Letterhead{LogoPNG: logo, Tagline: "Conseil RH", LegalForm: "SARL", Capital: "100000", Phone: "0522000000", Email: "rh@atlas.ma", OnPayslips: true}
+	letterhead := hrdocs.Letterhead{LogoPNG: logo, Tagline: "Conseil RH", LegalForm: "SARL", Capital: "100000", Phone: "0522000000", Email: "rh@atlas.ma", OnPayslips: true,
+		StampPNG: logo, Signatories: []hrdocs.Signatory{{ID: "drh", Name: "Karim Alaoui", Title: "Le Directeur des RH", ImagePNG: logo}}}
 	layout := hrdocs.DefaultFrames(letterhead)
 	layout.FirstPageDifferent = true
 	layout.Footer.Items = append(layout.Footer.Items, hrdocs.FrameItem{ID: "sceau", Kind: "image", X: 170, Y: 1, W: 18, H: 9, Image: logo, KeepRatio: true, CropLeft: 5})
@@ -180,6 +181,9 @@ func TestBackupRestoresTheWholeConfiguration(t *testing.T) {
 	restored, err := target.store.GetLetterhead(target.ctx)
 	if err != nil || !restored.Layout.Active() || len(restored.Layout.Footer.Items) != len(layout.Footer.Items) || restored.Layout.Footer.Items[3].Image != logo {
 		t.Fatalf("designed header/footer not restored: %v", err)
+	}
+	if restored.StampPNG != logo || !reflect.DeepEqual(restored.Signatories, letterhead.Signatories) {
+		t.Fatalf("stamp / signatures not restored: %+v", restored.Signatories)
 	}
 	for _, name := range []string{configSignatureTemplates, configPrinting} {
 		want, _ := os.ReadFile(filepath.Join(source.dbAppDir, name))

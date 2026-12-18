@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	_ "image/jpeg" // logo uploads
 	"image/png"
+	"regexp"
 	"strings"
 
 	xdraw "golang.org/x/image/draw"
@@ -35,6 +36,57 @@ type Letterhead struct {
 	// Layout is the designed header/footer (frames.go). When enabled it
 	// replaces the classic header and footer on every generated PDF.
 	Layout *Frames `json:"layout,omitempty"`
+	// StampPNG is the company stamp (« cachet »), base64 PNG with a
+	// transparent background (NormalizeStamp).
+	StampPNG string `json:"stampPng,omitempty"`
+	// Signatories are the authorised signatures (image + name + title). The
+	// first one is the default: used by « Bloc signature » when the document
+	// names no signatory and by template signatures without a signatory.
+	Signatories []Signatory `json:"signatories,omitempty"`
+}
+
+// Signatory is one authorised signature printed on HR documents.
+type Signatory struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Title    string `json:"title"`    // « Le Directeur des Ressources Humaines »
+	ImagePNG string `json:"imagePng"` // base64 PNG, transparent background (NormalizeSignature)
+}
+
+// MaxSignatories caps the authorised signatures of one letterhead.
+const MaxSignatories = 6
+
+var signatoryIDPattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+
+// Signatory returns the signatory with id ("" = the default, first one).
+func (l Letterhead) Signatory(id string) (Signatory, bool) {
+	if id == "" {
+		if len(l.Signatories) > 0 {
+			return l.Signatories[0], true
+		}
+		return Signatory{}, false
+	}
+	for _, s := range l.Signatories {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return Signatory{}, false
+}
+
+// SignatoryNamed returns the signatory whose name matches (case and spacing
+// insensitive).
+func (l Letterhead) SignatoryNamed(name string) (Signatory, bool) {
+	key := strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	if key == "" {
+		return Signatory{}, false
+	}
+	for _, s := range l.Signatories {
+		if strings.Join(strings.Fields(strings.ToLower(s.Name)), " ") == key {
+			return s, true
+		}
+	}
+	return Signatory{}, false
 }
 
 // Sanitized returns the letterhead with its designed layout sanitized.
@@ -68,17 +120,48 @@ func (l Letterhead) Validate() error {
 	if err := l.Layout.Validate(); err != nil {
 		return err
 	}
-	if l.LogoPNG != "" {
-		data, err := base64.StdEncoding.DecodeString(l.LogoPNG)
-		if err != nil {
-			return errors.New("logo illisible")
+	if err := validatePNG(l.LogoPNG, "logo"); err != nil {
+		return err
+	}
+	if err := validatePNG(l.StampPNG, "cachet"); err != nil {
+		return err
+	}
+	if len(l.Signatories) > MaxSignatories {
+		return fmt.Errorf("%d signataires au maximum", MaxSignatories)
+	}
+	ids := map[string]bool{}
+	for _, s := range l.Signatories {
+		if !signatoryIDPattern.MatchString(s.ID) || ids[s.ID] {
+			return errors.New("identifiant de signataire invalide")
 		}
-		if len(data) > maxImageBytes {
-			return errors.New("logo trop volumineux")
+		ids[s.ID] = true
+		if strings.TrimSpace(s.Name) == "" {
+			return errors.New("le nom du signataire est obligatoire")
 		}
-		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
-			return errors.New("le logo doit être une image PNG")
+		if len([]rune(s.Name)) > 120 || len([]rune(s.Title)) > 120 {
+			return errors.New("nom ou qualité du signataire trop long (120 caractères maximum)")
 		}
+		if err := validatePNG(s.ImagePNG, "signature de "+strings.TrimSpace(s.Name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validatePNG checks a stored base64 PNG (empty = none).
+func validatePNG(b64, label string) error {
+	if b64 == "" {
+		return nil
+	}
+	data, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return fmt.Errorf("%s illisible", label)
+	}
+	if len(data) > maxImageBytes {
+		return fmt.Errorf("%s trop volumineux", label)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("%s : image PNG attendue", label)
 	}
 	return nil
 }
@@ -88,6 +171,66 @@ func (l Letterhead) Validate() error {
 // every PDF reader and the PDF writer accept.
 func NormalizeLogo(data []byte) ([]byte, error) {
 	return normalizeImage(data, maxLogoPixels, maxImageBytes, maxLogoUploadBytes)
+}
+
+// NormalizeStamp converts a stamp (« cachet ») upload: PNG or JPEG, scaled to
+// 600 px, white background made transparent when the image has none, so the
+// stamp can overlap a signature.
+func NormalizeStamp(data []byte) ([]byte, error) {
+	return normalizeTransparent(data)
+}
+
+// NormalizeSignature converts a signature upload (scan, photo or drawing) the
+// same way as the stamp.
+func NormalizeSignature(data []byte) ([]byte, error) {
+	return normalizeTransparent(data)
+}
+
+func normalizeTransparent(data []byte) ([]byte, error) {
+	normalized, err := normalizeImage(data, maxLogoPixels, maxImageBytes, maxLogoUploadBytes)
+	if err != nil {
+		return nil, err
+	}
+	img, err := png.Decode(bytes.NewReader(normalized))
+	if err != nil {
+		return nil, err
+	}
+	// An opaque image is re-read as RGB: work on an NRGBA copy.
+	nrgba := image.NewNRGBA(img.Bounds())
+	draw.Draw(nrgba, nrgba.Bounds(), img, img.Bounds().Min, draw.Src)
+	if !knockOutWhite(nrgba) {
+		return normalized, nil
+	}
+	var out bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&out, nrgba); err != nil {
+		return nil, err
+	}
+	if out.Len() > maxImageBytes {
+		return nil, errors.New("image trop détaillée : utilisez une image plus simple ou plus petite")
+	}
+	return out.Bytes(), nil
+}
+
+// knockOutWhite makes the paper of an opaque scan transparent (soft ramp
+// between light grey and white). Images that already have transparency are
+// left alone. Reports whether the image changed.
+func knockOutWhite(img *image.NRGBA) bool {
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] < 250 {
+			return false
+		}
+	}
+	const dark, light = 190.0, 240.0
+	for i := 0; i < len(img.Pix); i += 4 {
+		luma := 0.299*float64(img.Pix[i]) + 0.587*float64(img.Pix[i+1]) + 0.114*float64(img.Pix[i+2])
+		switch {
+		case luma >= light:
+			img.Pix[i+3] = 0
+		case luma > dark:
+			img.Pix[i+3] = uint8(255 * (light - luma) / (light - dark))
+		}
+	}
+	return true
 }
 
 // normalizeImage scales an upload down to maxPixels (longest side) and
@@ -101,19 +244,19 @@ func normalizeImage(data []byte, maxPixels, maxOut, maxUpload int) ([]byte, erro
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, errors.New("format de logo non reconnu (PNG, JPEG ou SVG)")
+		return nil, errors.New("format d'image non reconnu (PNG, JPEG ou SVG)")
 	}
 	if config.Width*config.Height > 40_000_000 {
 		return nil, errors.New("image trop grande")
 	}
 	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("lecture du logo: %w", err)
+		return nil, fmt.Errorf("lecture de l'image: %w", err)
 	}
 	bounds := source.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
 	if width == 0 || height == 0 {
-		return nil, errors.New("logo vide")
+		return nil, errors.New("image vide")
 	}
 	scale := 1.0
 	if longest := max(width, height); longest > maxPixels {

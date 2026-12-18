@@ -222,6 +222,8 @@ export function Login(arg1:string,arg2:string):Promise<main.AuthState>;
 
 export function Logout():Promise<void>;
 
+export function NormalizeDocumentAsset(arg1:string,arg2:string):Promise<string>;
+
 export function NormalizeLetterheadImage(arg1:string):Promise<string>;
 
 export function NormalizeLogo(arg1:string):Promise<string>;

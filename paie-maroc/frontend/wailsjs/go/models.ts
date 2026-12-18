@@ -713,6 +713,24 @@ export namespace hrdocs {
 		    return a;
 		}
 	}
+	export class Signatory {
+	    id: string;
+	    name: string;
+	    title: string;
+	    imagePng: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Signatory(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.title = source["title"];
+	        this.imagePng = source["imagePng"];
+	    }
+	}
 	export class Letterhead {
 	    logoPng: string;
 	    logoPosition: string;
@@ -726,6 +744,8 @@ export namespace hrdocs {
 	    hideFooter: boolean;
 	    onPayslips: boolean;
 	    layout?: Frames;
+	    stampPng?: string;
+	    signatories?: Signatory[];
 	
 	    static createFrom(source: any = {}) {
 	        return new Letterhead(source);
@@ -745,6 +765,8 @@ export namespace hrdocs {
 	        this.hideFooter = source["hideFooter"];
 	        this.onPayslips = source["onPayslips"];
 	        this.layout = this.convertValues(source["layout"], Frames);
+	        this.stampPng = source["stampPng"];
+	        this.signatories = this.convertValues(source["signatories"], Signatory);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -877,6 +899,7 @@ export namespace hrdocs {
 	        this.total = source["total"];
 	    }
 	}
+	
 	export class Template {
 	    id: string;
 	    title: string;

@@ -1116,3 +1116,94 @@
     width: 210px;
   }
 }
+
+/* ---------- popover menus ---------- */
+.wd-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 230px;
+  gap: 1px;
+}
+.wd-menu-item {
+  text-align: start;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.wd-menu-item:hover:not(:disabled),
+.wd-menu-item:focus-visible {
+  background: var(--surface-muted, rgba(13, 116, 64, 0.08));
+}
+.wd-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wd-menu-item small {
+  color: var(--text-muted);
+}
+.wd-sign-menu .wd-check {
+  padding: 4px 8px 0;
+}
+.wd-menu-hint {
+  margin: 6px 8px 0;
+  max-width: 260px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+/* ---------- borderless (layout) tables: dashed guides on screen only ---------- */
+.wd-doc table[data-borders="none"] td,
+.wd-doc table[data-borders="none"] th {
+  border: 1px dashed #d5dae3;
+  background: none;
+}
+
+/* ---------- stamp / signature blocks (same mm sizes as the PDF) ---------- */
+.wd-doc .wd-asset {
+  margin: 2mm 0 6pt;
+  cursor: default;
+  user-select: none;
+}
+.wd-doc .wd-asset-center {
+  text-align: center;
+}
+.wd-doc .wd-asset-right {
+  text-align: right;
+}
+.wd-doc .wd-asset-group {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+}
+.wd-doc .wd-asset-group img {
+  position: absolute;
+  max-width: none;
+}
+.wd-doc .wd-asset-caption {
+  margin-top: 1mm;
+}
+.wd-doc .wd-asset-missing,
+.wd-doc .wd-asset-note {
+  display: inline-block;
+  font: var(--fs-2xs) / 1.3 var(--font-sans);
+  color: #6b7280;
+}
+.wd-doc .wd-asset-missing {
+  padding: 4mm 3mm;
+  border: 1px dashed #9aa3b2;
+  background: #f4f6f9;
+}
+.wd-doc .wd-asset-note {
+  display: block;
+  font-style: italic;
+}
+.wd-doc .wd-asset.ProseMirror-selectednode {
+  outline: 2px solid var(--accent, #0d7440);
+  outline-offset: 2px;
+}

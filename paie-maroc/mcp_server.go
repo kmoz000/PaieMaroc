@@ -96,7 +96,7 @@ var mcpMethodScopes = map[string]string{
 	"ListCrashReports": mcpRead, "ListDocumentPrinters": mcpRead, "ListDocumentTemplateHistory": mcpRead,
 	"ListDocumentTemplates": mcpRead, "ListEmployeeLeaves": mcpRead, "ListEmployees": mcpRead, "ListNavette": mcpRead,
 	"ListPeriodEmployees": mcpRead, "ListPeriods": mcpRead, "ListSignatureTemplates": mcpRead, "ListSites": mcpRead,
-	"ListUsers": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
+	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
 	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead,
 	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead,

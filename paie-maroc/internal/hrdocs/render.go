@@ -2,9 +2,11 @@ package hrdocs
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html"
+	"image/png"
 	"math"
 	"strings"
 	"time"
@@ -87,6 +89,7 @@ func signatureBlock(request Request, employeeSigns bool) block {
 		run{Text: request.SignatoryTitle},
 		run{Text: "Signature et cachet de l'entreprise", Style: small},
 	)
+	employer.Signoff = signatureBlockAssets(request)
 	employee := cell{Colspan: 1}
 	if employeeSigns {
 		employee = signatureCell(
@@ -96,6 +99,78 @@ func signatureBlock(request Request, employeeSigns bool) block {
 		)
 	}
 	return block{Kind: blockTable, Signature: true, Rows: [][]cell{{employee, employer}}}
+}
+
+// signatureBlockAssets is the employer's signature and stamp of « Bloc
+// signature »: the signature of the letterhead signatory named on the document
+// (never someone else's) and the company stamp. Nil when neither is configured,
+// so the block prints exactly as before (text and blank space).
+func signatureBlockAssets(request Request) *signoff {
+	l := request.Letterhead
+	out := &signoff{Align: "left", SignatureMM: 45, StampMM: 36}
+	if sig, ok := l.SignatoryNamed(request.SignatoryName); ok {
+		out.Signature = assetPNG(sig.ImagePNG)
+	}
+	out.Stamp = assetPNG(l.StampPNG)
+	if len(out.Signature) == 0 && len(out.Stamp) == 0 {
+		return nil
+	}
+	return out
+}
+
+// assetPNG decodes a stored letterhead image; nil when absent or unreadable
+// (an asset that cannot be drawn is skipped, never printed broken).
+func assetPNG(b64 string) []byte {
+	if b64 == "" {
+		return nil
+	}
+	data, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(data) == 0 || len(data) > maxImageBytes {
+		return nil
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil || cfg.Width == 0 || cfg.Height == 0 {
+		return nil
+	}
+	return data
+}
+
+// resolveAsset turns a template stamp/signature block into what is drawn.
+// Missing assets fall back to text: a signature without image prints the
+// signatory's name and title (or a dotted line), a missing stamp prints nothing.
+func (p *prepared) resolveAsset(ref *assetRef) *signoff {
+	if ref == nil {
+		return nil
+	}
+	l := p.request.Letterhead
+	width := ref.WidthMM
+	if width <= 0 {
+		width = float64(assetDefaultWidthMM[ref.Kind])
+	}
+	out := &signoff{Align: ref.Align}
+	stamp := assetPNG(l.StampPNG)
+	switch ref.Kind {
+	case "cachet":
+		out.Stamp, out.StampMM = stamp, width
+	case "signature":
+		name, title := p.request.SignatoryName, p.request.SignatoryTitle
+		if sig, ok := l.Signatory(ref.Signatory); ok {
+			name, title = sig.Name, sig.Title
+			out.Signature, out.SignatureMM = assetPNG(sig.ImagePNG), width
+		}
+		if ref.WithStamp && stamp != nil {
+			out.Stamp, out.StampMM = stamp, math.Round(width*0.8)
+		}
+		if ref.Caption || len(out.Signature) == 0 {
+			out.Name, out.Title = strings.TrimSpace(name), strings.TrimSpace(title)
+		}
+		if len(out.Signature) == 0 && out.Name == "" {
+			out.Name = orDots("")
+		}
+	}
+	if out.empty() {
+		return nil
+	}
+	return out
 }
 
 func orDots(v string) string {
@@ -123,6 +198,12 @@ func prepare(request Request) (*prepared, error) {
 		return nil, err
 	}
 	upgraded := UpgradeTemplate(*tmpl)
+	if strings.TrimSpace(request.SignatoryName) == "" {
+		// No signatory typed on the document: the default letterhead signatory.
+		if sig, ok := request.Letterhead.Signatory(""); ok {
+			request.SignatoryName, request.SignatoryTitle = sig.Name, sig.Title
+		}
+	}
 	if strings.TrimSpace(request.Employee.LastName) == "" {
 		return nil, errors.New("salarié introuvable")
 	}
@@ -219,9 +300,16 @@ func (p *prepared) resolvedBlocks() []block {
 			for i := range b.Rows {
 				for j := range b.Rows[i] {
 					b.Rows[i][j].Runs = resolveRuns(b.Rows[i][j].Runs)
+					b.Rows[i][j].Signoff = p.resolveAsset(b.Rows[i][j].Asset)
 				}
 			}
 			out = append(out, b)
+			continue
+		}
+		if b.Kind == blockAsset {
+			if b.Signoff = p.resolveAsset(b.Asset); b.Signoff != nil {
+				out = append(out, b)
+			}
 			continue
 		}
 		current := b
@@ -266,8 +354,9 @@ func Render(request Request) (Document, error) {
 		return Document{}, err
 	}
 	var body bytes.Buffer
+	logo := assetPNG(p.request.Letterhead.LogoPNG)
 	for _, b := range p.resolvedBlocks() {
-		writeBlockHTML(&body, b)
+		writeBlockHTML(&body, b, logo)
 	}
 	var page bytes.Buffer
 	page.WriteString(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>` + html.EscapeString(p.title) + `</title><style>`)
@@ -275,7 +364,8 @@ func Render(request Request) (Document, error) {
 		p.page.MarginTop, p.page.MarginRight, p.page.MarginBottom, p.page.MarginLeft, cssFont(p.page.FontFamily), p.page.FontSize, p.page.LineHeight))
 	page.WriteString(`p{margin:0 0 6pt}h1{font-size:15pt;margin:10pt 0 14pt;letter-spacing:.5pt}h2{font-size:13pt;margin:10pt 0 4pt}h3{font-size:11.5pt;margin:8pt 0 3pt}` +
 		`table{width:100%;border-collapse:collapse;margin:4pt 0 8pt}td,th{border:.2mm solid #c9cfdb;padding:1.5mm 2mm;font-size:.92em}th{background:#eef1f6;text-align:left}` +
-		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}.letterhead{border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:3mm}` +
+		`table.sign td{border:0;width:50%;vertical-align:top;padding-bottom:22mm}table.sign td:has(.signoff){padding-bottom:2mm}table.layout td{border:0}` +
+		`.signoff{margin:2mm 0 6pt}.letterhead{border-bottom:.4mm solid #02522a;margin-bottom:8mm;padding-bottom:3mm}` +
 		`.letterhead strong{font-size:14pt}.letterhead small,.foot{display:block;font-size:8pt;color:#55607a}.foot{margin-top:10mm;text-align:center;border-top:.2mm solid #c9cfdb;padding-top:2mm}` +
 		`</style></head><body>`)
 	letterhead := p.request.Letterhead.Sanitized()
@@ -378,7 +468,74 @@ func blockStyle(b block) string {
 	return ` style="` + strings.Join(css, ";") + `"`
 }
 
-func writeBlockHTML(buf *bytes.Buffer, b block) {
+// signoffLayout places the signature and the stamp of a group (mm, relative
+// to the group's top-left corner). With both, the stamp overlaps the right
+// half of the signature, a little higher, as stamped Moroccan documents do.
+type signoffBox struct{ x, y, w, h float64 }
+
+func signoffLayout(s *signoff) (sig, stamp signoffBox, width, height float64) {
+	size := func(data []byte, w float64) signoffBox {
+		if len(data) == 0 {
+			return signoffBox{}
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width == 0 {
+			return signoffBox{}
+		}
+		h := w * float64(cfg.Height) / float64(cfg.Width)
+		if h > w*1.2 { // tall images: cap the height, keep the ratio
+			w, h = w*1.2*w/h, w*1.2
+		}
+		return signoffBox{w: w, h: h}
+	}
+	sig, stamp = size(s.Signature, s.SignatureMM), size(s.Stamp, s.StampMM)
+	switch {
+	case sig.w > 0 && stamp.w > 0:
+		stamp.x = sig.w * 0.5
+		sig.y = stamp.h * 0.25
+		width = math.Max(sig.w, stamp.x+stamp.w)
+		height = math.Max(stamp.h, sig.y+sig.h)
+	case sig.w > 0:
+		width, height = sig.w, sig.h
+	default:
+		width, height = stamp.w, stamp.h
+	}
+	return sig, stamp, width, height
+}
+
+func writeSignoffHTML(buf *bytes.Buffer, s *signoff) {
+	if s.empty() {
+		return
+	}
+	align := s.Align
+	if align == "" {
+		align = "left"
+	}
+	buf.WriteString(`<div class="signoff" style="text-align:` + align + `">`)
+	sig, stamp, width, height := signoffLayout(s)
+	if width > 0 {
+		buf.WriteString(fmt.Sprintf(`<div style="display:inline-block;position:relative;width:%smm;height:%smm">`, mmText(width), mmText(height)))
+		for _, part := range []struct {
+			box  signoffBox
+			data []byte
+		}{{sig, s.Signature}, {stamp, s.Stamp}} {
+			if part.box.w > 0 {
+				buf.WriteString(fmt.Sprintf(`<img alt="" style="position:absolute;left:%smm;top:%smm;width:%smm;height:%smm" src="data:image/png;base64,%s">`,
+					mmText(part.box.x), mmText(part.box.y), mmText(part.box.w), mmText(part.box.h), encodeBase64(part.data)))
+			}
+		}
+		buf.WriteString(`</div>`)
+	}
+	if s.Name != "" {
+		buf.WriteString(`<div><strong>` + html.EscapeString(s.Name) + `</strong></div>`)
+	}
+	if s.Title != "" {
+		buf.WriteString(`<div>` + html.EscapeString(s.Title) + `</div>`)
+	}
+	buf.WriteString(`</div>`)
+}
+
+func writeBlockHTML(buf *bytes.Buffer, b block, logo []byte) {
 	switch b.Kind {
 	case blockParagraph, blockHeading1, blockHeading2, blockHeading3, blockListItem:
 		tag := map[blockKind]string{blockParagraph: "p", blockHeading1: "h1", blockHeading2: "h2", blockHeading3: "h3", blockListItem: "p"}[b.Kind]
@@ -397,14 +554,25 @@ func writeBlockHTML(buf *bytes.Buffer, b block) {
 	case blockPageBreak:
 		buf.WriteString(`<div style="break-after:page"></div>` + "\n")
 	case blockImage:
-		if len(b.ImageData) > 0 {
-			buf.WriteString(`<p><img alt="" src="data:image/` + strings.ToLower(strings.Replace(b.ImageType, "JPG", "jpeg", 1)) + `;base64,` +
-				encodeBase64(b.ImageData) + `"` + widthStyle(b.WidthPx) + `></p>`)
+		align := ""
+		if b.Align == "center" || b.Align == "right" {
+			align = ` style="text-align:` + b.Align + `"`
 		}
+		if len(b.ImageData) > 0 {
+			buf.WriteString(`<p` + align + `><img alt="" src="data:image/` + strings.ToLower(strings.Replace(b.ImageType, "JPG", "jpeg", 1)) + `;base64,` +
+				encodeBase64(b.ImageData) + `"` + widthStyle(b.WidthPx) + `></p>`)
+		} else if b.ImageLogo && len(logo) > 0 {
+			buf.WriteString(`<p` + align + `><img alt="" src="data:image/png;base64,` + encodeBase64(logo) + `"` + widthStyle(b.WidthPx) + `></p>`)
+		}
+	case blockAsset:
+		writeSignoffHTML(buf, b.Signoff)
 	case blockTable:
-		if b.Signature {
+		switch {
+		case b.Signature:
 			buf.WriteString(`<table class="sign">`)
-		} else {
+		case b.Borderless:
+			buf.WriteString(`<table class="layout">`)
+		default:
 			buf.WriteString("<table>")
 		}
 		for _, row := range b.Rows {
@@ -423,6 +591,7 @@ func writeBlockHTML(buf *bytes.Buffer, b block) {
 				}
 				buf.WriteString("<" + tag + attrs + ">")
 				writeRunsHTML(buf, c.Runs)
+				writeSignoffHTML(buf, c.Signoff)
 				buf.WriteString("</" + tag + ">")
 			}
 			buf.WriteString("</tr>")

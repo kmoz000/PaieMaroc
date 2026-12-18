@@ -1,6 +1,8 @@
 // Pure helpers of the HR template editor. No TipTap / pdfjs imports here: this
 // module is loaded by the settings page before the editor chunk.
 
+import { assetHtmlAttrs } from "./asset-attrs";
+
 export type Placeholder = { key: string; label: string; example: string; category?: string; block?: boolean };
 
 export type PageSetup = {
@@ -259,7 +261,20 @@ function serializeNode(node: Node, out: Out) {
   const tag = RENAME[source] ?? source;
   if (tag === "div") {
     if (el.hasAttribute("data-page-break") || /page-break/.test(el.className)) out.html += '<div data-page-break="true"></div>';
-    else serializeChildren(el, out);
+    else if (el.hasAttribute("data-doc-asset")) {
+      const kind = el.getAttribute("data-doc-asset");
+      if (kind === "cachet" || kind === "signature") {
+        const attrs = assetHtmlAttrs({
+          kind,
+          signatory: el.getAttribute("data-signatory") ?? "",
+          widthMm: el.getAttribute("data-width-mm") ?? "",
+          align: el.getAttribute("data-align") as never,
+          withCachet: el.getAttribute("data-with-cachet") === "true",
+          caption: el.getAttribute("data-caption") === "true",
+        } as never);
+        out.html += `<div ${Object.entries(attrs).map(([k, v]) => `${k}="${escapeHtml(v)}"`).join(" ")}></div>`;
+      }
+    } else serializeChildren(el, out);
     return;
   }
   if (tag === "br" || tag === "hr") {
@@ -296,7 +311,8 @@ function serializeNode(node: Node, out: Out) {
     }
   }
   if (tag === "table") {
-    out.html += style ? `<table style="${style}"><tbody>` : "<table><tbody>";
+    const borders = el.getAttribute("data-borders") === "none" ? ' data-borders="none"' : "";
+    out.html += style ? `<table${borders} style="${style}"><tbody>` : `<table${borders}><tbody>`;
     const rows: HTMLElement[] = [];
     const collect = (n: Element) => {
       for (const c of Array.from(n.children)) {

@@ -8,6 +8,7 @@ import { Input, Select, Toggle } from "./form-controls";
 import { checkEmail, maLimits } from "./ma-validation";
 import "./document-output.css";
 import { t } from "./i18n";
+import { DocumentAssets, type NormalizeAsset } from "./letterhead-assets";
 
 export type Letterhead = {
   logoPng: string;
@@ -23,7 +24,13 @@ export type Letterhead = {
   onPayslips: boolean;
   /** Designed header/footer (« En-tête et pied de page » editor); replaces the classic one when enabled. */
   layout?: Frames | null;
+  /** Company stamp (« cachet »), base64 PNG with a transparent background. */
+  stampPng?: string;
+  /** Authorised signatures; the first one is the default signatory. */
+  signatories?: Signatory[];
 };
+
+export type Signatory = { id: string; name: string; title: string; imagePng: string };
 
 const HeaderFooterEditor = lazy(() => import("./template-editor/header-footer-editor"));
 
@@ -39,11 +46,19 @@ export const blankLetterhead: Letterhead = {
   footerLine: "",
   hideFooter: false,
   onPayslips: false,
+  stampPng: "",
+  signatories: [],
 };
 
 export function normalizeLetterhead(raw: unknown): Letterhead {
   const value = (raw ?? {}) as Partial<Letterhead>;
-  return { ...blankLetterhead, ...value, logoPosition: value.logoPosition || "left" };
+  return {
+    ...blankLetterhead,
+    ...value,
+    logoPosition: value.logoPosition || "left",
+    stampPng: value.stampPng || "",
+    signatories: Array.isArray(value.signatories) ? value.signatories : [],
+  };
 }
 
 export const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -114,6 +129,7 @@ export function LetterheadSection({
   company,
   readOnly,
   normalizeLogo,
+  normalizeAsset,
   notify,
 }: {
   value: Letterhead;
@@ -121,6 +137,7 @@ export function LetterheadSection({
   company: CompanyIdentity;
   readOnly: boolean;
   normalizeLogo: (dataURL: string) => Promise<string>;
+  normalizeAsset: NormalizeAsset;
   notify: (message: string) => void;
 }) {
   const [loadingLogo, setLoadingLogo] = useState(false);
@@ -206,6 +223,7 @@ export function LetterheadSection({
           <figcaption>{t("lh.apercuLePdfUtiliseHelvetica")}</figcaption>
         </figure>
       </div>
+      <DocumentAssets value={value} set={set} readOnly={readOnly} normalizeAsset={normalizeAsset} notify={notify} />
       <div className="letterhead-designer">
         <div>
           <strong>{t("lh.enTeteEtPiedDe")}</strong>

@@ -91,3 +91,21 @@
   border-color: var(--success-border);
   background: var(--success-bg);
 }
+
+/* Cachet et signatures (letterhead-assets.tsx) */
+.doc-assets { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; display: grid; gap: 10px; }
+.doc-assets-head p { margin: 2px 0 0; font-size: var(--fs-sm, 12px); color: var(--text-muted); }
+.doc-assets-body { border: 0; margin: 0; padding: 0; display: grid; gap: 14px; min-width: 0; }
+.doc-asset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.doc-asset-row .field-hint { flex-basis: 100%; }
+.doc-asset-thumb { max-height: 56px; max-width: 150px; border: 1px solid var(--border); border-radius: 4px; padding: 3px;
+  background: repeating-conic-gradient(#eef1f6 0% 25%, #fff 0% 50%) 50% / 12px 12px; }
+.doc-signatories { display: grid; gap: 8px; justify-items: start; }
+.doc-signatory { display: grid; grid-template-columns: 160px minmax(140px, 1fr) minmax(160px, 1.3fr); gap: 6px 10px; align-items: end; width: 100%;
+  padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.doc-signatory-image { display: flex; align-items: center; min-height: 56px; }
+.doc-signatory-field { display: grid; gap: 3px; font-size: var(--fs-sm, 12px); color: var(--text-muted); }
+.doc-signatory-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.doc-signatory-actions .button { white-space: nowrap; }
+.doc-draw-dialog { width: min(640px, 94vw); }
+.doc-draw-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GetCompanySettings, GetSiteIdentities, NormalizeLogo, SaveSiteIdentity } from "../wailsjs/go/main/App";
+import { GetCompanySettings, GetSiteIdentities, NormalizeDocumentAsset, NormalizeLogo, SaveSiteIdentity } from "../wailsjs/go/main/App";
 import { LetterheadSection, blankLetterhead, normalizeLetterhead, type Letterhead } from "./letterhead-settings";
 import { Select } from "./ds-select";
 import { t, type MessageKey } from "./i18n";
@@ -130,6 +130,7 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
           company={shown}
           readOnly={busy}
           normalizeLogo={(dataURL) => NormalizeLogo(dataURL)}
+          normalizeAsset={(kind, dataURL) => NormalizeDocumentAsset(kind, dataURL)}
           notify={notify}
         />
       )}

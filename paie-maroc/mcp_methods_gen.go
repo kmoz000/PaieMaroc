@@ -107,6 +107,7 @@ var mcpMethodInfo = map[string]mcpMethodMeta{
 	"LoadDemoData":                     {Params: []string{"employeeCount"}, Doc: "LoadDemoData seeds an empty database with a realistic demo company (administrators only)."},
 	"Login":                            {Params: []string{"username", "password"}, Doc: ""},
 	"Logout":                           {Params: []string(nil), Doc: ""},
+	"NormalizeDocumentAsset":           {Params: []string{"kind", "contentBase64"}, Doc: "NormalizeDocumentAsset converts an uploaded company stamp (kind \"cachet\") or signature (kind \"signature\"), PNG or JPEG as base64 or data URL, to the stored PNG: at most 600 px, paper made transparent (administrators only)."},
 	"NormalizeLetterheadImage":         {Params: []string{"contentBase64"}, Doc: "NormalizeLetterheadImage converts an uploaded PNG/JPEG (base64 or data URL) to the PNG stored in a header/footer image (up to 1800 px)."},
 	"NormalizeLogo":                    {Params: []string{"contentBase64"}, Doc: "NormalizeLogo converts an uploaded PNG/JPEG (base64) to the stored PNG form."},
 	"OpenNavetteCSVFile":               {Params: []string{"siteID", "month"}, Doc: "OpenNavetteCSVFile asks for a CSV file and imports it into the month."},

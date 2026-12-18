@@ -1,7 +1,13 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,11 +28,45 @@ func TestLetterheadRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := database.GetLetterhead(ctx)
-	if err != nil || got != saved {
+	if err != nil || !reflect.DeepEqual(got, saved) {
 		t.Fatalf("round trip = %+v / %v", got, err)
 	}
 	if _, err := database.SaveLetterhead(ctx, hrdocs.Letterhead{LogoPNG: "bm90IGEgcG5n"}); err == nil {
 		t.Fatal("non-PNG logo accepted")
+	}
+}
+
+// The stamp and the signatures are stored with the letterhead (same
+// app_settings row, same validation) and come back unchanged.
+func TestLetterheadStampAndSignaturesRoundTrip(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	img := image.NewNRGBA(image.Rect(0, 0, 40, 20))
+	img.Set(5, 5, color.NRGBA{0, 0, 200, 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngB64 := base64.StdEncoding.EncodeToString(buf.Bytes())
+	letterhead := hrdocs.Letterhead{Tagline: "Conseil", StampPNG: pngB64, Signatories: []hrdocs.Signatory{
+		{ID: "drh", Name: "Karim Alaoui", Title: "Le Directeur des RH", ImagePNG: pngB64},
+		{ID: "dg", Name: "Salma Idrissi", Title: "Directrice générale"},
+	}}
+	if _, err := database.SaveLetterhead(ctx, letterhead); err != nil {
+		t.Fatal(err)
+	}
+	got, err := database.GetLetterhead(ctx)
+	if err != nil || got.StampPNG != pngB64 || !reflect.DeepEqual(got.Signatories, letterhead.Signatories) {
+		t.Fatalf("round trip = %+v / %v", got.Signatories, err)
+	}
+	bad := letterhead
+	bad.Signatories = []hrdocs.Signatory{{ID: "drh", Name: "A", ImagePNG: "bm90IGEgcG5n"}}
+	if _, err := database.SaveLetterhead(ctx, bad); err == nil {
+		t.Fatal("non-PNG signature accepted")
+	}
+	if kept, _ := database.GetLetterhead(ctx); kept.StampPNG != pngB64 || len(kept.Signatories) != 2 {
+		t.Fatal("rejected save changed the stored letterhead")
 	}
 }
 

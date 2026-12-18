@@ -634,7 +634,7 @@ func framesHTML(band Frame, c Company, l Letterhead, page PageSetup, footer bool
 					for i := range block.Runs {
 						block.Runs[i].Text = strings.ReplaceAll(block.Runs[i].Text, "{nb}", "1")
 					}
-					writeBlockHTML(&buf, block)
+					writeBlockHTML(&buf, block, nil)
 				}
 				if item.Kind == "columns" {
 					fmt.Fprintf(&b, `<div style="flex:%s 1 0">`, strconv.FormatFloat(cell.Weight, 'f', -1, 64))

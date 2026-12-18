@@ -692,6 +692,14 @@ func (w *writer) blocks(blocks []block) {
 			w.newPage()
 		case blockImage:
 			w.image(b)
+		case blockAsset:
+			if b.Signoff.empty() {
+				continue
+			}
+			height := w.signoff(b.Signoff, x0, avail, 0, base, lineHeight, false)
+			w.ensure(height)
+			w.signoff(b.Signoff, x0, avail, w.y, base, lineHeight, true)
+			w.y += height + 6*ptToMM
 		case blockTable:
 			w.table(b, base, lineHeight)
 		}
@@ -746,6 +754,93 @@ func (w *writer) image(b block) {
 	w.y += height + 6*ptToMM
 }
 
+// pngImage registers a PNG once per distinct content and returns its name
+// ("" when the image cannot be used: it is then skipped, never drawn broken).
+func (w *writer) pngImage(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	name := "asset-" + hex.EncodeToString(sum[:8])
+	if w.logos == nil {
+		w.logos = map[string]bool{}
+	}
+	ok, seen := w.logos[name]
+	if !seen {
+		info := w.f.RegisterImageOptionsReader(name, fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(data))
+		ok = info != nil && w.f.Ok()
+		if !ok {
+			w.f.ClearError()
+		}
+		w.logos[name] = ok
+	}
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+// signoff measures (draw=false) or draws a stamp/signature group at y in the
+// column [x0, x0+avail]: the images, then the caption (name in bold, title).
+// It returns the height used.
+func (w *writer) signoff(s *signoff, x0, avail, y float64, base resolvedStyle, lineHeight float64, draw bool) float64 {
+	if s.empty() {
+		return 0
+	}
+	sig, stamp, width, height := signoffLayout(s)
+	if width > avail && width > 0 {
+		k := avail / width
+		for _, box := range []*signoffBox{&sig, &stamp} {
+			box.x, box.y, box.w, box.h = box.x*k, box.y*k, box.w*k, box.h*k
+		}
+		width, height = avail, height*k
+	}
+	x := x0
+	switch s.Align {
+	case "center":
+		x = x0 + (avail-width)/2
+	case "right":
+		x = x0 + avail - width
+	}
+	if draw {
+		for _, part := range []struct {
+			box  signoffBox
+			data []byte
+		}{{sig, s.Signature}, {stamp, s.Stamp}} {
+			if name := w.pngImage(part.data); name != "" && part.box.w > 0 {
+				w.f.ImageOptions(name, x+part.box.x, y+part.box.y, part.box.w, part.box.h, false, fpdf.ImageOptions{}, 0, "")
+			}
+		}
+	}
+	used := height
+	runs := []run{}
+	if s.Name != "" {
+		runs = append(runs, run{Text: s.Name, Style: runStyle{Bold: true}})
+	}
+	if s.Title != "" {
+		if len(runs) > 0 {
+			runs = append(runs, run{Break: true})
+		}
+		runs = append(runs, run{Text: s.Title})
+	}
+	if len(runs) > 0 {
+		if used > 0 {
+			used += 1
+		}
+		textH, lines := w.measure(runs, base, avail, lineHeight)
+		if draw {
+			ly := y + used
+			for _, ln := range lines {
+				lh := ln.size * ptToMM * lineHeight
+				w.drawLine(ln, x0, avail, ly, lh, s.Align)
+				ly += lh
+			}
+		}
+		used += textH
+	}
+	return used
+}
+
 func (w *writer) table(b block, base resolvedStyle, lineHeight float64) {
 	columns := 0
 	for _, row := range b.Rows {
@@ -787,6 +882,7 @@ func (w *writer) table(b block, base resolvedStyle, lineHeight float64) {
 		x := w.left
 		col := 0
 		rowH := 0.0
+		textRowH := 0.0
 		for _, c := range row {
 			span := max(c.Colspan, 1)
 			cw := 0.0
@@ -799,16 +895,24 @@ func (w *writer) table(b block, base resolvedStyle, lineHeight float64) {
 				style.bold = true
 			}
 			h, lines := w.measure(c.Runs, style, cw-2*padX, lineHeight)
+			textRowH = math.Max(textRowH, h+2*padY)
+			if c.Signoff != nil {
+				if h > 0 {
+					h++
+				}
+				h += w.signoff(c.Signoff, 0, cw-2*padX, 0, style, lineHeight, false)
+			}
 			rowH = math.Max(rowH, h+2*padY)
 			cells = append(cells, laid{x: x, width: cw, lines: lines, c: c, style: style})
 			x += cw
 		}
 		if b.Signature {
-			rowH += 26 // room for the signature and the company stamp
+			// room for the signature and the company stamp (drawn there when configured)
+			rowH = math.Max(textRowH+26, rowH+2)
 		}
 		w.ensure(rowH)
 		for _, lc := range cells {
-			if !b.Signature {
+			if !b.Signature && !b.Borderless {
 				w.f.SetLineWidth(0.2)
 				w.setDrawColor(colorBorder)
 				style := "D"
@@ -823,6 +927,12 @@ func (w *writer) table(b block, base resolvedStyle, lineHeight float64) {
 				height := ln.size * ptToMM * lineHeight
 				w.drawLine(ln, lc.x+padX, lc.width-2*padX, y, height, lc.c.Align)
 				y += height
+			}
+			if lc.c.Signoff != nil {
+				if len(lc.lines) > 0 {
+					y++
+				}
+				w.signoff(lc.c.Signoff, lc.x+padX, lc.width-2*padX, y, lc.style, lineHeight, true)
 			}
 		}
 		w.y += rowH

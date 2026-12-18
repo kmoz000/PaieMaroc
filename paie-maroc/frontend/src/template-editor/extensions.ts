@@ -9,7 +9,9 @@ import Image from "@tiptap/extension-image";
 import { NodeSelection, Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import { CellSelection } from "@tiptap/pm/tables";
 import { normalizeColor, normalizeFont, paginate, parseFontSizePt, type LayoutBox, type PageGeometry } from "./helpers";
+import { DocAsset, type AssetSource } from "./doc-assets";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -417,9 +419,49 @@ export function selectField(view: EditorView, key: string) {
   return found;
 }
 
+// ---------- tables: optional borders (layout tables, e.g. two signature columns) ----------
+
+export const TemplateTable = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      borders: {
+        default: true,
+        parseHTML: (el) => el.getAttribute("data-borders") !== "none",
+        renderHTML: (a) => (a.borders === false ? { "data-borders": "none" } : {}),
+      },
+    };
+  },
+});
+
+/** Cells can be merged only within one row: the PDF supports colspan, not rowspan. */
+export function canMergeInRow(state: EditorState) {
+  const sel = state.selection;
+  if (!(sel instanceof CellSelection)) return false;
+  return sel.$anchorCell.before(sel.$anchorCell.depth) === sel.$headCell.before(sel.$headCell.depth) && sel.$anchorCell.pos !== sel.$headCell.pos;
+}
+
+/** True when the cursor is in a table cell that already holds a stamp/signature (the PDF draws one per cell). */
+export function cellHasAsset(state: EditorState) {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const node = $from.node(depth);
+    if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+      let found = false;
+      node.descendants((child) => {
+        if (child.type.name === "docAsset") found = true;
+        return !found;
+      });
+      return found;
+    }
+  }
+  return false;
+}
+
 export type BuildOptions = {
   context: FieldContext;
   logoSrc: () => string;
+  assets: () => AssetSource;
   pagination: PaginationOptions;
 };
 
@@ -435,13 +477,14 @@ export function buildExtensions(o: BuildOptions) {
     TextStyle,
     WordTextStyle,
     TextAlign.configure({ types: ["heading", "paragraph"], alignments: ["left", "center", "right", "justify"] }),
-    Table.configure({ resizable: false, allowTableNodeSelection: true }),
+    TemplateTable.configure({ resizable: false, allowTableNodeSelection: true }),
     TableRow,
     TableHeader,
     TableCell,
     TemplateField.configure({ context: o.context }),
     PageBreak,
     TemplateImage.configure({ logoSrc: o.logoSrc } as never),
+    DocAsset.configure({ source: o.assets }),
     Pagination.configure(o.pagination),
   ];
 }

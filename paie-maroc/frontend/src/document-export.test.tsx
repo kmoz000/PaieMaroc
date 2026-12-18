@@ -45,8 +45,11 @@ beforeEach(() => {
 
 async function generateAttestation(notify = vi.fn()) {
   render(<HRDocumentsPage employees={[employee as never]} notify={notify} />);
-  await waitFor(() => expect(screen.getByRole("option", { name: /Bennani Aïcha/, hidden: true })).toBeTruthy());
-  fireEvent.change(screen.getByLabelText(/Collaborateur/, { selector: "select" }), { target: { value: "E1" } });
+  // Employee picker: type, then choose the match under the field.
+  const picker = screen.getByRole("combobox", { name: /Rechercher un collaborateur/ });
+  fireEvent.focus(picker);
+  fireEvent.change(picker, { target: { value: "Bennani" } });
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Bennani Aïcha/ }));
   fireEvent.change(screen.getByLabelText(/Signataire/), { target: { value: "Karim Benali" } });
   fireEvent.click(screen.getByRole("button", { name: "Générer" }));
   await waitFor(() => expect(api.RenderHRDocumentPDF).toHaveBeenCalled());

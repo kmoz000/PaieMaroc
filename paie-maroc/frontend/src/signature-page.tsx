@@ -53,7 +53,7 @@ type PrinterState = {
   configured: boolean;
 };
 
-type ActiveSignature = {
+export type ActiveSignature = {
   dataURL: string;
   pixelWidth: number;
   pixelHeight: number;
@@ -721,7 +721,7 @@ function SignatureStudio({
 
 type Stroke = { points: { x: number; y: number; width: number }[]; color: string };
 
-function DrawPad({ onUse }: { onUse: (signature: ActiveSignature) => void }) {
+export function DrawPad({ onUse }: { onUse: (signature: ActiveSignature) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const activeRef = useRef<Stroke | null>(null);

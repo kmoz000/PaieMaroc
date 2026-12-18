@@ -2,8 +2,11 @@ package relaysync
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 )
 
 type lhFixture struct {
@@ -82,5 +85,44 @@ func TestGlobalConfigKindWritableBySiteAdmin(t *testing.T) {
 	}
 	if CheckWrite(RoleAdmin, "SITE-01", Change{Kind: KindSiteSave, Site: "SITE-02"}) == nil {
 		t.Fatal("ordinary kinds must stay site-gated for a site-scoped admin")
+	}
+}
+
+// A real letterhead with a stamp and signatures (the heavy fields) crosses
+// the relay in chunks and is decoded identically on the receiving side.
+func TestLetterheadAssetsSurviveChunking(t *testing.T) {
+	big := strings.Repeat("iVBORw0KGgo", 30<<10) // ~330 KiB of base64 per image
+	orig := hrdocs.Letterhead{LogoPNG: big, StampPNG: big + "A", Signatories: []hrdocs.Signatory{
+		{ID: "drh", Name: "Karim Alaoui", Title: "Le Directeur des RH", ImagePNG: big + "B"},
+		{ID: "dg", Name: "Salma Idrissi", Title: "Directrice générale"},
+	}}
+	changes, err := ChunkedChanges(KindLetterheadSave, "ALL", orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) < 4 {
+		t.Fatalf("expected the stamp and signatures to be chunked, got %d change(s)", len(changes))
+	}
+	rb := NewBlobReassembler()
+	var inner Change
+	var ok bool
+	for _, c := range changes {
+		var chunk BlobChunk
+		if err := json.Unmarshal(c.Data, &chunk); err != nil {
+			t.Fatal(err)
+		}
+		if inner, ok, err = rb.add(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !ok || inner.Kind != KindLetterheadSave {
+		t.Fatalf("reassembly incomplete (ok=%v kind=%q)", ok, inner.Kind)
+	}
+	var got hrdocs.Letterhead
+	if err := json.Unmarshal(inner.Data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, orig) {
+		t.Fatal("letterhead assets differ after the relay round trip")
 	}
 }

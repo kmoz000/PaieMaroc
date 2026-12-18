@@ -21,9 +21,11 @@ import (
 // only a short list of attributes and CSS properties survives.
 //
 // Allowed elements: p, h1–h3, strong, em, u, s, ul, ol, li, table, tbody, tr,
-// td, th, br, hr, span, img and the page break <div data-page-break="true">.
+// td, th, br, hr, span, img, the page break <div data-page-break="true"> and
+// the stamp/signature block <div data-doc-asset> (sanitizeDocAsset).
 // Allowed attributes: style (filtered), data-placeholder (span), colspan (td/th),
-// data-logo / src (img, data: PNG or JPEG only, size-capped).
+// data-borders="none" (table), data-logo / src (img, data: PNG or JPEG only,
+// size-capped) and the data-doc-asset attributes listed in sanitizeDocAsset.
 // Allowed CSS: text-align, font-family (FontFamilies), font-size (pt/px),
 // color and background-color (hex or rgb()), line-height (unitless),
 // margin-left (px, indentation) and width (px, images only).
@@ -174,6 +176,9 @@ func sanitizeNode(node *nethtml.Node) []*nethtml.Node {
 			out.Attr = []nethtml.Attribute{{Key: "data-page-break", Val: "true"}}
 			return []*nethtml.Node{out}
 		}
+		if _, ok := attrs["data-doc-asset"]; ok {
+			return sanitizeDocAsset(attrs)
+		}
 		return unwrap(node)
 	case atom.Br, atom.Hr:
 		return []*nethtml.Node{element(tag)}
@@ -213,6 +218,9 @@ func sanitizeNode(node *nethtml.Node) []*nethtml.Node {
 		if span, err := strconv.Atoi(attrs["colspan"]); err == nil && span > 1 && span <= 20 {
 			out.Attr = append(out.Attr, nethtml.Attribute{Key: "colspan", Val: strconv.Itoa(span)})
 		}
+	}
+	if tag == atom.Table && attrs["data-borders"] == "none" {
+		out.Attr = append(out.Attr, nethtml.Attribute{Key: "data-borders", Val: "none"})
 	}
 	sanitizeChildren(node, out)
 	if tag == atom.Table {
@@ -256,6 +264,51 @@ func normalizeTable(table *nethtml.Node) {
 		child = next
 	}
 	table.AppendChild(body)
+}
+
+// Stamp and signature blocks reference the letterhead assets by id; the image
+// bytes never live in the template:
+//
+//	<div data-doc-asset="cachet|signature" data-width-mm="15–90"
+//	     data-align="left|center|right" data-signatory="id"
+//	     data-with-cachet="true" data-caption="true"></div>
+//
+// data-signatory, data-with-cachet and data-caption apply to signatures only.
+const (
+	minAssetWidthMM = 15
+	maxAssetWidthMM = 90
+)
+
+var assetDefaultWidthMM = map[string]int{"cachet": 40, "signature": 50}
+
+func sanitizeDocAsset(attrs map[string]string) []*nethtml.Node {
+	kind := strings.TrimSpace(attrs["data-doc-asset"])
+	if _, ok := assetDefaultWidthMM[kind]; !ok {
+		return nil
+	}
+	width := assetDefaultWidthMM[kind]
+	if f, err := strconv.ParseFloat(strings.TrimSpace(attrs["data-width-mm"]), 64); err == nil && !math.IsNaN(f) {
+		width = int(math.Round(math.Max(minAssetWidthMM, math.Min(maxAssetWidthMM, f))))
+	}
+	align := "left"
+	switch attrs["data-align"] {
+	case "center", "right":
+		align = attrs["data-align"]
+	}
+	out := element(atom.Div)
+	out.Attr = []nethtml.Attribute{{Key: "data-doc-asset", Val: kind}, {Key: "data-width-mm", Val: strconv.Itoa(width)}, {Key: "data-align", Val: align}}
+	if kind == "signature" {
+		if id := strings.TrimSpace(attrs["data-signatory"]); signatoryIDPattern.MatchString(id) {
+			out.Attr = append(out.Attr, nethtml.Attribute{Key: "data-signatory", Val: id})
+		}
+		if attrs["data-with-cachet"] == "true" {
+			out.Attr = append(out.Attr, nethtml.Attribute{Key: "data-with-cachet", Val: "true"})
+		}
+		if attrs["data-caption"] == "true" {
+			out.Attr = append(out.Attr, nethtml.Attribute{Key: "data-caption", Val: "true"})
+		}
+	}
+	return []*nethtml.Node{out}
 }
 
 func sanitizeImage(attrs map[string]string) []*nethtml.Node {
@@ -482,13 +535,39 @@ const (
 	blockPageBreak
 	blockTable
 	blockImage
+	blockAsset // stamp / signature (resolved to Signoff by resolvedBlocks)
 )
+
+// assetRef is a parsed <div data-doc-asset>.
+type assetRef struct {
+	Kind      string // cachet | signature
+	Signatory string // "" = default (first) signatory
+	WidthMM   float64
+	Align     string // left | center | right
+	WithStamp bool
+	Caption   bool
+}
+
+// signoff is a resolved stamp/signature group: the images to draw (nil when
+// not configured) and the caption printed under them.
+type signoff struct {
+	Signature, Stamp     []byte // PNG
+	SignatureMM, StampMM float64
+	Name, Title          string
+	Align                string
+}
+
+func (s *signoff) empty() bool {
+	return s == nil || (len(s.Signature) == 0 && len(s.Stamp) == 0 && s.Name == "" && s.Title == "")
+}
 
 type cell struct {
 	Header  bool
 	Colspan int
 	Align   string
 	Runs    []run
+	Asset   *assetRef // stamp/signature placed in the cell (drawn under the text)
+	Signoff *signoff
 }
 
 type block struct {
@@ -502,14 +581,18 @@ type block struct {
 	Number  int
 	Level   int
 	// tables
-	Rows      [][]cell
-	Plain     bool // generated tables (salary/STC) use the default look
-	Signature bool // signature block (two columns, kept together)
+	Rows       [][]cell
+	Plain      bool // generated tables (salary/STC) use the default look
+	Signature  bool // signature block (two columns, kept together)
+	Borderless bool // <table data-borders="none">: layout table, no rules
 	// images
 	ImageData []byte
 	ImageType string // PNG or JPG
 	ImageLogo bool
 	WidthPx   float64
+	// stamp / signature
+	Asset   *assetRef
+	Signoff *signoff
 }
 
 // parseBlocks reads sanitized HTML into blocks.
@@ -566,6 +649,10 @@ func (p *blockParser) node(node *nethtml.Node, level int) {
 					p.node(child, level+1)
 					continue
 				}
+				if child.Type == nethtml.ElementNode && child.DataAtom == atom.Div { // stamp/signature, page break
+					p.node(child, level)
+					continue
+				}
 				template := block{Kind: blockListItem, Ordered: node.DataAtom == atom.Ol, Number: number, Level: level, Align: liCSS["text-align"]}
 				if !first {
 					template.Number = -1 // continuation paragraph: no marker
@@ -590,8 +677,14 @@ func (p *blockParser) node(node *nethtml.Node, level int) {
 	case atom.Hr:
 		p.out = append(p.out, block{Kind: blockRule})
 	case atom.Div:
-		if attrMap(node)["data-page-break"] != "" {
+		attrs := attrMap(node)
+		if attrs["data-page-break"] != "" {
 			p.out = append(p.out, block{Kind: blockPageBreak})
+		} else if attrs["data-doc-asset"] != "" {
+			width, _ := strconv.ParseFloat(attrs["data-width-mm"], 64)
+			p.out = append(p.out, block{Kind: blockAsset, Align: attrs["data-align"], Asset: &assetRef{
+				Kind: attrs["data-doc-asset"], Signatory: attrs["data-signatory"], WidthMM: width, Align: attrs["data-align"],
+				WithStamp: attrs["data-with-cachet"] == "true", Caption: attrs["data-caption"] == "true"}})
 		}
 	case atom.Img:
 		p.image(node)
@@ -674,6 +767,9 @@ func (p *blockParser) paragraph(node *nethtml.Node, template block) {
 						p.out = append(p.out, current)
 					}
 					p.image(child)
+					if last := len(p.out) - 1; last >= 0 && p.out[last].Kind == blockImage {
+						p.out[last].Align = template.Align // an image follows its paragraph's alignment, as in the editor
+					}
 					current = template
 					current.Runs = nil
 					if current.Kind == blockListItem {
@@ -727,7 +823,7 @@ func splitText(text string, style runStyle) []run {
 }
 
 func (p *blockParser) table(node *nethtml.Node) {
-	b := block{Kind: blockTable}
+	b := block{Kind: blockTable, Borderless: attrMap(node)["data-borders"] == "none"}
 	var rows func(*nethtml.Node)
 	rows = func(n *nethtml.Node) {
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
@@ -765,10 +861,21 @@ func (p *blockParser) table(node *nethtml.Node) {
 						sub.paragraph(holder, block{Kind: blockParagraph})
 					}
 					out := cell{Header: c.DataAtom == atom.Th, Colspan: max(span, 1), Align: styleOf(c)["text-align"]}
-					for i, inner := range sub.out {
-						if i > 0 {
+					texts := 0
+					for _, inner := range sub.out {
+						if inner.Kind == blockAsset {
+							if out.Asset == nil { // one stamp/signature per cell (the editor allows one)
+								out.Asset = inner.Asset
+							}
+							continue
+						}
+						if inner.Kind == blockImage {
+							continue // images are not drawn in cells (the editor does not offer them there)
+						}
+						if texts > 0 {
 							out.Runs = append(out.Runs, run{Break: true})
 						}
+						texts++
 						if out.Align == "" {
 							out.Align = inner.Align
 						}

@@ -35,6 +35,7 @@ import {
   type TemplateVersion,
 } from "./helpers";
 import { buildExtensions, paintChip, selectField, type FieldContext } from "./extensions";
+import { refreshAssetViews, type AssetSignatory, type AssetSource } from "./doc-assets";
 import Ribbon from "./ribbon";
 import PdfPreview from "./pdf-preview";
 import { importDocx } from "./docx-import";
@@ -58,6 +59,8 @@ type Letterhead = {
   hideFooter: boolean;
   /** Designed header/footer: when enabled it replaces the classic letterhead on every page. */
   layout?: Frames | null;
+  stampPng?: string;
+  signatories?: AssetSignatory[];
 };
 type EmployeeOption = { id: string; firstName: string; lastName: string };
 type Draft = { savedAt: string; title: string; body: string; page: PageSetup };
@@ -89,6 +92,10 @@ function viewDom(editor: Editor | null | undefined): HTMLElement | null {
   } catch {
     return null;
   }
+}
+
+function assetSource(l: Letterhead | null): AssetSource {
+  return { stampPng: l?.stampPng ?? "", signatories: l?.signatories ?? [] };
 }
 
 function readDraft(id: string): Draft | null {
@@ -241,6 +248,8 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   placeholdersRef.current = placeholders;
   showExamplesRef.current = showExamples;
   letterheadRef.current = letterhead;
+  // Stamp / signature blocks show the real images once the letterhead is loaded.
+  useEffect(() => refreshAssetViews(), [letterhead]);
   suggestRef.current = suggest;
 
   const fieldContext = useMemo<FieldContext>(
@@ -305,6 +314,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       extensions: buildExtensions({
         context: fieldContext,
         logoSrc: () => (letterheadRef.current?.logoPng ? `data:image/png;base64,${letterheadRef.current.logoPng}` : ""),
+        assets: () => assetSource(letterheadRef.current),
         pagination: {
           geometry: () => geometryRef.current,
           onPages: (n) => setPages((p) => (p === n ? p : n)),
@@ -958,6 +968,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             openFields={() => setSide("champs")}
             onImage={onImage}
             onError={(text) => setNotice({ kind: "error", text })}
+            assets={assetSource(letterhead)}
           />
         )}
 

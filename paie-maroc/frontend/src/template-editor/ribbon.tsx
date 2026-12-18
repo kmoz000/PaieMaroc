@@ -2,6 +2,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { FONTS, MAX_IMAGE_BYTES, marginMM, type PageSetup } from "./helpers";
 import { Select } from "../ds-select";
+import { canMergeInRow, cellHasAsset } from "./extensions";
+import { ASSET_MAX_MM, ASSET_MIN_MM, ASSET_SIZES, normalizeAttrs, type AssetSource, type DocAssetAttrs } from "./asset-attrs";
 
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28];
 export const LINE_HEIGHTS = [1, 1.15, 1.35, 1.5, 2];
@@ -31,6 +33,8 @@ export type RibbonProps = {
   openFields: () => void;
   onImage: (file: File) => void;
   onError: (text: string) => void;
+  /** Letterhead stamp and signatories (Insertion › Cachet / Signature). */
+  assets?: AssetSource;
 };
 
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -113,6 +117,17 @@ export function Swatches({ colors, onPick, none }: { colors: string[]; onPick: (
   );
 }
 
+/** Vertical menu of a ribbon popover. */
+function MenuItem({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" className="wd-menu-item" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
+const ALIGN_LABELS = { left: "À gauche", center: "Centré", right: "À droite" } as const;
+
 function TableGrid({ onPick }: { onPick: (rows: number, cols: number) => void }) {
   const [hover, setHover] = useState({ r: 0, c: 0 });
   return (
@@ -184,6 +199,11 @@ export default function Ribbon(p: RibbonProps) {
       color: (e.getAttributes("textStyle").color as string) || "",
       lineHeight: Number(e.getAttributes("paragraph").lineHeight || e.getAttributes("heading").lineHeight) || 0,
       inTable: e.isActive("table"),
+      tableBorders: e.getAttributes("table").borders !== false,
+      canMerge: e.isActive("table") && canMergeInRow(e.state) && e.can().mergeCells(),
+      canSplit: e.isActive("table") && e.can().splitCell(),
+      asset: e.isActive("docAsset") ? normalizeAttrs(e.getAttributes("docAsset")) : null,
+      cellHasAsset: cellHasAsset(e.state),
       image: e.isActive("image"),
       imageWidth: Number(e.getAttributes("image").width) || 0,
       canUndo: e.can().undo(),
@@ -192,6 +212,10 @@ export default function Ribbon(p: RibbonProps) {
   });
   const chain = () => editor.chain().focus();
   const dis = readOnly;
+  const assets = p.assets ?? { stampPng: "", signatories: [] };
+  const [sigStamp, setSigStamp] = useState(true);
+  const [sigCaption, setSigCaption] = useState(true);
+  const setAsset = (patch: Partial<DocAssetAttrs>) => chain().updateDocAsset(patch).run();
   const size = s.size || p.page.fontSize;
   const stepSize = (dir: 1 | -1) => {
     const next = dir > 0 ? FONT_SIZES.find((v) => v > size) : [...FONT_SIZES].reverse().find((v) => v < size);
@@ -368,16 +392,40 @@ export default function Ribbon(p: RibbonProps) {
             </Popover>
             <div className="wd-col">
               <div className="wd-row">
-                <Btn label="Ligne en dessous" wide icon="⊞" disabled={dis || !s.inTable} onClick={() => chain().addRowAfter().run()} />
-                <Btn label="Colonne à droite" wide icon="⊞" disabled={dis || !s.inTable} onClick={() => chain().addColumnAfter().run()} />
+                <Popover label="Lignes et colonnes" disabled={dis || !s.inTable} icon={<span>⊞ Lignes et colonnes</span>}>
+                  {(close) => (
+                    <div className="wd-menu" role="menu">
+                      <MenuItem label="Insérer une ligne au-dessus" onClick={() => (chain().addRowBefore().run(), close())} />
+                      <MenuItem label="Insérer une ligne en dessous" onClick={() => (chain().addRowAfter().run(), close())} />
+                      <MenuItem label="Insérer une colonne à gauche" onClick={() => (chain().addColumnBefore().run(), close())} />
+                      <MenuItem label="Insérer une colonne à droite" onClick={() => (chain().addColumnAfter().run(), close())} />
+                      <MenuItem label="Supprimer la ligne" onClick={() => (chain().deleteRow().run(), close())} />
+                      <MenuItem label="Supprimer la colonne" onClick={() => (chain().deleteColumn().run(), close())} />
+                      <MenuItem label="Ligne d'en-tête (activer / désactiver)" onClick={() => (chain().toggleHeaderRow().run(), close())} />
+                    </div>
+                  )}
+                </Popover>
+                <Btn label="Supprimer le tableau" icon="✕" disabled={dis || !s.inTable} onClick={() => chain().deleteTable().run()} />
               </div>
               <div className="wd-row">
-                <Btn label="Supprimer la ligne" wide icon="⊟" disabled={dis || !s.inTable} onClick={() => chain().deleteRow().run()} />
-                <Btn label="Supprimer la colonne" wide icon="⊟" disabled={dis || !s.inTable} onClick={() => chain().deleteColumn().run()} />
+                <Btn
+                  label="Fusionner les cellules (sur une même ligne)"
+                  wide
+                  icon="⇔"
+                  disabled={dis || !s.canMerge}
+                  onClick={() => chain().mergeCells().run()}
+                />
+                <Btn label="Fractionner la cellule" wide icon="⇹" disabled={dis || !s.canSplit} onClick={() => chain().splitCell().run()} />
               </div>
               <div className="wd-row">
-                <Btn label="Ligne d'en-tête" wide icon="▤" disabled={dis || !s.inTable} onClick={() => chain().toggleHeaderRow().run()} />
-                <Btn label="Supprimer le tableau" wide icon="✕" disabled={dis || !s.inTable} onClick={() => chain().deleteTable().run()} />
+                <Btn
+                  label="Bordures du tableau"
+                  wide
+                  icon="▦"
+                  active={s.inTable && s.tableBorders}
+                  disabled={dis || !s.inTable}
+                  onClick={() => chain().updateAttributes("table", { borders: !s.tableBorders }).run()}
+                />
               </div>
             </div>
           </Group>
@@ -387,13 +435,113 @@ export default function Ribbon(p: RibbonProps) {
             <Btn label="Lieu et date" wide icon="📍" disabled={dis} onClick={() => chain().insertField("lieu_date", false).run()} />
             <Btn label="Bloc signature" wide icon="✍" disabled={dis} onClick={() => chain().insertField("bloc_signature", true).run()} />
           </Group>
+          <Group label="Cachet et signature">
+            <Btn
+              label="Cachet"
+              wide
+              icon="◎"
+              disabled={dis || s.cellHasAsset}
+              onClick={() => chain().insertDocAsset({ kind: "cachet" }).run()}
+            />
+            <Popover label="Signature" disabled={dis || s.cellHasAsset} icon={<span>✒ Signature</span>}>
+              {(close) => (
+                <div className="wd-menu wd-sign-menu" role="menu" aria-label="Choisir le signataire">
+                  {[{ id: "", label: "Signataire par défaut", hint: assets.signatories[0]?.name || "saisi à la génération" }, ...assets.signatories.map((sig) => ({
+                    id: sig.id,
+                    label: sig.name || "Sans nom",
+                    hint: [sig.title, sig.imagePng ? "" : "sans image"].filter(Boolean).join(" · "),
+                  }))].map((o) => (
+                    <button
+                      key={o.id || "default"}
+                      type="button"
+                      className="wd-menu-item"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        chain().insertDocAsset({ kind: "signature", signatory: o.id, withCachet: sigStamp, caption: sigCaption }).run();
+                        close();
+                      }}
+                    >
+                      {o.label}
+                      {o.hint && <small> — {o.hint}</small>}
+                    </button>
+                  ))}
+                  <label className="wd-check">
+                    <input type="checkbox" checked={sigStamp} onChange={(e) => setSigStamp(e.target.checked)} />
+                    Cachet superposé à la signature
+                  </label>
+                  <label className="wd-check">
+                    <input type="checkbox" checked={sigCaption} onChange={(e) => setSigCaption(e.target.checked)} />
+                    Nom et qualité sous la signature
+                  </label>
+                  {assets.signatories.length === 0 && (
+                    <p className="wd-menu-hint">Ajoutez les signatures et le cachet dans Paramètres société › En-tête des documents.</p>
+                  )}
+                </div>
+              )}
+            </Popover>
+          </Group>
+          {s.asset && (
+            <Group label={s.asset.kind === "cachet" ? "Cachet sélectionné" : "Signature sélectionnée"}>
+              <div className="wd-row">
+                <Select
+                  aria-label="Taille"
+                  className="wd-select"
+                  disabled={dis}
+                  value={String(s.asset.widthMm)}
+                  onChange={(e) => setAsset({ widthMm: Number(e.target.value) })}
+                >
+                  {[...new Set([...ASSET_SIZES[s.asset.kind].map((o) => o.mm), s.asset.widthMm])].sort((a, b) => a - b).map((mm) => (
+                    <option key={mm} value={String(mm)}>
+                      {(ASSET_SIZES[s.asset!.kind].find((o) => o.mm === mm)?.label ?? "Personnalisée") + ` (${mm} mm)`}
+                    </option>
+                  ))}
+                </Select>
+                <label className="wd-inline-field">
+                  <input
+                    type="number"
+                    aria-label="Largeur en mm"
+                    min={ASSET_MIN_MM}
+                    max={ASSET_MAX_MM}
+                    disabled={dis}
+                    value={s.asset.widthMm}
+                    onChange={(e) => e.target.value && setAsset({ widthMm: Math.max(ASSET_MIN_MM, Math.min(ASSET_MAX_MM, Math.round(Number(e.target.value)))) })}
+                  />
+                  mm
+                </label>
+                {(["left", "center", "right"] as const).map((a) => (
+                  <Btn key={a} label={ALIGN_LABELS[a]} icon={<AlignIcon kind={a} />} active={s.asset!.align === a} disabled={dis} onClick={() => setAsset({ align: a })} />
+                ))}
+              </div>
+              {s.asset.kind === "signature" && (
+                <div className="wd-row">
+                  <Select aria-label="Signataire" className="wd-select" disabled={dis} value={s.asset.signatory} onChange={(e) => setAsset({ signatory: e.target.value })}>
+                    <option value="">Signataire par défaut</option>
+                    {assets.signatories.map((sig) => (
+                      <option key={sig.id} value={sig.id}>
+                        {sig.name || "Sans nom"}
+                      </option>
+                    ))}
+                    {s.asset.signatory && !assets.signatories.some((sig) => sig.id === s.asset!.signatory) && <option value={s.asset.signatory}>Signataire supprimé</option>}
+                  </Select>
+                  <label className="wd-check">
+                    <input type="checkbox" disabled={dis} checked={s.asset.withCachet} onChange={(e) => setAsset({ withCachet: e.target.checked })} />
+                    Cachet superposé
+                  </label>
+                  <label className="wd-check">
+                    <input type="checkbox" disabled={dis} checked={s.asset.caption} onChange={(e) => setAsset({ caption: e.target.checked })} />
+                    Nom et qualité
+                  </label>
+                </div>
+              )}
+            </Group>
+          )}
           <Group label="Pages">
             <Btn label="Saut de page (Ctrl+Entrée)" wide icon="⤓" disabled={dis} onClick={() => chain().insertPageBreak().run()} />
             <Btn label="Ligne horizontale" wide icon="―" disabled={dis} onClick={() => chain().setHorizontalRule().run()} />
           </Group>
           <Group label="Illustrations">
-            <Btn label="Image" wide icon="🖼" disabled={dis} onClick={() => imageInput.current?.click()} />
-            <Btn label="Logo de la société" wide icon="◆" disabled={dis} onClick={() => chain().insertContent({ type: "image", attrs: { logo: true } }).run()} />
+            <Btn label="Image" wide icon="🖼" disabled={dis || s.inTable} onClick={() => imageInput.current?.click()} />
+            <Btn label="Logo de la société" wide icon="◆" disabled={dis || s.inTable} onClick={() => chain().insertContent({ type: "image", attrs: { logo: true } }).run()} />
             <input
               ref={imageInput}
               type="file"
@@ -408,6 +556,10 @@ export default function Ribbon(p: RibbonProps) {
                 p.onImage(file);
               }}
             />
+            {s.image &&
+              (["left", "center", "right"] as const).map((a) => (
+                <Btn key={a} label={`Image ${ALIGN_LABELS[a].toLowerCase()}`} icon={<AlignIcon kind={a} />} active={s.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()} />
+              ))}
             {s.image && (
               <label className="wd-inline-field">
                 Largeur
