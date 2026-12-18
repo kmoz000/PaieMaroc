@@ -133,7 +133,10 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 }
 
 // TestMain gives the package a throwaway PostgreSQL cluster (one database per test).
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+func TestMain(m *testing.M) {
+	snapshotFirstCheckDelay = 0 // tests wait for the start-up daily snapshot
+	os.Exit(pgtest.Main(m))
+}
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()

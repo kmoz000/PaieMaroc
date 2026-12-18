@@ -102,3 +102,28 @@ func TestSnapshotsBeforeRiskyOperationsAndRestore(t *testing.T) {
 		t.Fatal("utilisateurs non restaurés")
 	}
 }
+
+// The daily snapshot waits snapshotFirstCheckDelay so start-up (login, first
+// screen) never queues behind it on the single database connection.
+func TestDailySnapshotWaitsAfterStartup(t *testing.T) {
+	ctx := context.Background()
+	app := newTestApp(t)
+	dir := t.TempDir()
+	app.dbAppDir = dir
+	previous := snapshotFirstCheckDelay
+	snapshotFirstCheckDelay = time.Hour
+	t.Cleanup(func() { snapshotFirstCheckDelay = previous })
+	app.startSnapshots(ctx, app.store, dir)
+	time.Sleep(300 * time.Millisecond)
+	list, err := store.ListSnapshots(snapshotDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, snapshot := range list {
+		if snapshot.Kind == store.SnapshotDaily {
+			t.Fatalf("daily snapshot %s taken during start-up", snapshot.Name)
+		}
+	}
+	stopSnapshots() // returns at once: the wait is cancellable
+	snapshotState.Store(nil)
+}

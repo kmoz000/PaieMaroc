@@ -27,6 +27,11 @@ const snapshotDirName = "snapshots"
 // snapshotCheckEvery: the "is today's snapshot there" check (sleep/wake safe).
 const snapshotCheckEvery = time.Hour
 
+// snapshotFirstCheckDelay keeps the first daily snapshot out of start-up: it
+// holds the single database connection for about half a second, so login and
+// the first screen would wait behind it. Tests set it to 0.
+var snapshotFirstCheckDelay = time.Minute
+
 type snapshotRuntime struct {
 	manager *store.Snapshots
 	cancel  context.CancelFunc
@@ -71,6 +76,11 @@ func (app *App) startSnapshots(ctx context.Context, database *store.Store, appDi
 	runtime.wg.Add(1)
 	go func() {
 		defer runtime.wg.Done()
+		select {
+		case <-scheduleCtx.Done():
+			return
+		case <-time.After(snapshotFirstCheckDelay):
+		}
 		ticker := time.NewTicker(snapshotCheckEvery)
 		defer ticker.Stop()
 		for {
