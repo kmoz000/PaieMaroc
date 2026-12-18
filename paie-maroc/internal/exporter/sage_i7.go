@@ -52,18 +52,18 @@ type SageConfig struct {
 func DefaultSageConfig() SageConfig {
 	return SageConfig{
 		JournalCode:     "OD",
-		AccountLength:   8, // Sage 100 Maroc default « longueur des comptes » (CGNC padded right with zeros)
+		AccountLength:   8, // Sage 100 Maroc default « longueur des comptes »; the defaults are already 8 digits (CGNC + 00)
 		DecimalComma:    true,
-		Gross:           SageAccount{Account: "617100"}, // Rémunérations du personnel
-		EmployerSocial:  SageAccount{Account: "617400"}, // Charges sociales
-		NetPay:          SageAccount{Account: "443200"}, // Rémunérations dues au personnel
-		Advances:        SageAccount{Account: "343100"}, // Avances et acomptes au personnel
-		CNSS:            SageAccount{Account: "444100"}, // CNSS (AF, TFP inclus)
-		AMO:             SageAccount{Account: "444500"}, // AMO
-		CIMR:            SageAccount{Account: "444300"}, // Caisses de retraite
-		Mutuelle:        SageAccount{Account: "444800"}, // Mutuelles
-		IncomeTax:       SageAccount{Account: "445250"}, // État, IR retenu à la source
-		OtherDeductions: SageAccount{Account: "448700"}, // Créditeurs divers (prêts, oppositions)
+		Gross:           SageAccount{Account: "61710000"}, // Rémunérations du personnel
+		EmployerSocial:  SageAccount{Account: "61740000"}, // Charges sociales
+		NetPay:          SageAccount{Account: "44320000"}, // Rémunérations dues au personnel
+		Advances:        SageAccount{Account: "34310000"}, // Avances et acomptes au personnel
+		CNSS:            SageAccount{Account: "44410000"}, // CNSS (AF, TFP inclus)
+		AMO:             SageAccount{Account: "44450000"}, // AMO
+		CIMR:            SageAccount{Account: "44430000"}, // Caisses de retraite
+		Mutuelle:        SageAccount{Account: "44480000"}, // Mutuelles
+		IncomeTax:       SageAccount{Account: "44525000"}, // État, IR retenu à la source
+		OtherDeductions: SageAccount{Account: "44870000"}, // Créditeurs divers (prêts, oppositions)
 	}
 }
 

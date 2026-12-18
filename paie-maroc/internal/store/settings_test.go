@@ -16,7 +16,7 @@ func TestCompanySettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if defaults.Sage.Gross.Account != "617100" || defaults.Sage.JournalCode != "OD" {
+	if defaults.Sage.Gross.Account != "61710000" || defaults.Sage.JournalCode != "OD" {
 		t.Fatalf("defaults = %+v", defaults.Sage)
 	}
 	defaults.Name = "RSC_MAROC"
