@@ -61,6 +61,18 @@
   color: var(--text-strong);
   font: inherit;
 }
+.transfer-slice-preset {
+  flex: none;
+  width: 11.5em;
+  height: 30px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
 .transfer-slice-days small {
   color: var(--text-muted);
   font-size: var(--fs-xs);

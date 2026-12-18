@@ -187,7 +187,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
             <span>{t("mcp.enable")}</span>
           </label>
           <label className="mcp-port">
-            <span>{t("mcp.port")}</span>
+            <span className="mcp-label">{t("mcp.port")}</span>
             <input
               inputMode="numeric"
               value={port}

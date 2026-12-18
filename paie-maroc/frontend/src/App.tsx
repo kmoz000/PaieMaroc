@@ -121,10 +121,10 @@ import { Combobox, SearchSelect, employeeOptions, resetSuggestionCache } from ".
 import { parseWireGuardConfig } from "./wireguard-config";
 import { PayItemsEditor } from "./pay-items-editor";
 import { formatMAD } from "./format";
-import { PayslipExportActions, PayslipWithData } from "./payslip";
+import { PayslipExportActions, PayslipWithData, loadPayslipView } from "./payslip";
 import { LivreExportActions } from "./livre-export";
 import { BatchExportActions } from "./multi-period-export";
-import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
+import type { PayslipCompany, PayslipCumuls, PayslipRow, PayslipView } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
 import { fetchEmployeeById, patchPeriodRow, removePeriodRow, replaceEmployee } from "./period-patch";
@@ -138,7 +138,7 @@ import { TelemetryConsentBanner } from "./privacy-settings";
 import { trackFeature } from "./telemetry";
 import { SiteIdentityPanel } from "./site-identity";
 import { CnssExportOptions } from "./cnss-export-options";
-import { TransferSliceControl, WHOLE_MONTH, transferSliceDays, type TransferSlice } from "./transfer-slice";
+import { TransferSliceControl, WHOLE_MONTH, sliceDays, transferSliceDays, type TransferSlice } from "./transfer-slice";
 import { LoginScreen } from "./login-screen";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
 import { SetupChecklistPanel, SiteSetupButton } from "./guide/setup-checklist";
@@ -1985,7 +1985,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           )}
           <footer className="statusbar">
             <span>
-              <Icon name="database" size={14} />
               {t("app.postgresqlPaginationBorneeCalculGo")}
             </span>
             <strong>{message}</strong>
@@ -2808,7 +2807,6 @@ function PayrollPage({
                   disabled={!canEdit || !addEmployees}
                   title={t("app.choisirDesCollaborateursExistantsLa")}
                 >
-                  <Icon name="plus" />
                   {t("app.ajouterDesCollaborateurs")}
                 </button>
               </div>
@@ -2926,6 +2924,30 @@ function PayslipDialog({
   notify: (value: string) => void;
 }) {
   const e = row.employee;
+  // Part-month bulletin (desktop app): the backend prorates the month like the
+  // part-month transfer; the whole month keeps the on-screen calculation.
+  const [slice, setSlice] = useState<TransferSlice>(WHOLE_MONTH);
+  const [preview, setPreview] = useState<{ key: string; view: PayslipView } | null>(null);
+  const [viewError, setViewError] = useState("");
+  const range = sliceDays(slice);
+  const partial = Boolean(range.startDay && range.endDay);
+  const rangeKey = `${period}:${range.startDay}-${range.endDay}`;
+  // The last preview stays on screen while the next one loads (no flash).
+  const view = partial && preview?.view.partial ? preview.view : null;
+  useEffect(() => {
+    setViewError(range.error ?? "");
+    if (!isNative || !range.startDay || !range.endDay) return;
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      loadPayslipView(period, e.id, range.startDay!, range.endDay!)
+        .then((next) => alive && setPreview({ key: `${period}:${range.startDay}-${range.endDay}`, view: next }))
+        .catch((error) => alive && setViewError(friendlyError(error).replace(/^(startDay|endDay|period):\s*/, "")));
+    }, 200);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [period, e.id, range.startDay, range.endDay, range.error]);
   return (
     <div className="backdrop" role="dialog" aria-modal="true" aria-label={t("app.bulletinDePaie", { firstName: e.firstName, lastName: e.lastName })} onMouseDown={close}>
       <div className="dialog payslip-dialog" onMouseDown={(ev) => ev.stopPropagation()}>
@@ -2934,17 +2956,39 @@ function PayslipDialog({
           title={`${e.gender === "F" ? "Mme" : "M."} ${e.lastName} ${e.firstName} · ${e.id}`}
           close={close}
         />
+        <TransferSliceControl
+          format=""
+          available={isNative}
+          name="payslip-slice"
+          title={t("slice.payslipTitle")}
+          warning={t("slice.payslipWarning")}
+          period={period}
+          value={slice}
+          onChange={setSlice}
+        />
+        {/* Reserved line: an error never collapses the sheet below. */}
+        <p className={`payslip-slice-error${viewError ? " is-visible" : ""}`} role={viewError ? "alert" : undefined} aria-hidden={!viewError}>
+          {viewError || "\u00a0"}
+        </p>
         <PayslipWithData
           row={row as PayslipRow}
           period={period}
           loadCompany={loadPayslipCompany}
           loadCumuls={loadPayslipCumuls}
+          view={view}
         />
         <div className="dialog-foot">
           <button type="button" className="button secondary" onClick={close}>
             {t("common.close")}
           </button>
-          <PayslipExportActions period={period} employeeIds={[e.id]} notify={notify} />
+          <PayslipExportActions
+            period={period}
+            employeeIds={[e.id]}
+            notify={notify}
+            disabled={Boolean(viewError) || (partial && isNative && preview?.key !== rangeKey)}
+            startDay={range.startDay}
+            endDay={range.endDay}
+          />
         </div>
       </div>
     </div>
@@ -2979,7 +3023,6 @@ function PeriodsPage({
           </p>
         </div>
         <button className="button primary" onClick={create}>
-          <Icon name="plus" />
           {t("shell.newMonth")}
         </button>
       </div>
@@ -3044,7 +3087,6 @@ function PeriodsPage({
               </button>
             )}
             <button className="button danger wide" onClick={remove}>
-              <Icon name="trash" />
               {t("app.supprimerCeMois")}
             </button>
             <p className="danger-note">
@@ -3235,8 +3277,7 @@ export function SitesPage({
           ))}
         </section>
         <form className="panel invite-card pm-side-form" onSubmit={save}>
-          <span className="eyebrow">{editing ? `MODIFIER ${draft.id}` : t("app.nouveauSite")}</span>
-          <h2>{t("app.ajouterModifierUnSite")}</h2>
+          <h2>{editing ? `Modifier le site ${draft.id}` : t("app.ajouterModifierUnSite")}</h2>
           <h3 className="pm-form-section">{t("wizard.identity")}</h3>
           <TextField label={t("app.codeSite")} value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder={t("app.odysseePark")} />
           <TextField label={t("wizard.siteName")} value={draft.name} set={(name) => setSiteField("name", name)} placeholder={t("app.odysseeParkArtus")} error={siteErrors.name} maxLength={maLimits.name} />
@@ -3421,11 +3462,11 @@ function AccessPage({
                   {t("app.sitePrincipal")}
                 </em>
               )}
-              <em className={`badge ${user.enabled && !user.paused ? "success" : "neutral"}`}>
+              <em className={`badge user-status ${user.enabled && !user.paused ? "success" : "neutral"}`}>
                 {!user.enabled ? t("app.desactive2") : user.paused ? t("app.enPause") : t("app.actif")}
               </em>
               <button
-                className="icon-button labeled"
+                className="button secondary small"
                 disabled={user.managedByMain}
                 onClick={() => {
                   setPermUser(user);
@@ -3433,26 +3474,24 @@ function AccessPage({
                   setPermSites(user.siteIds?.length ? user.siteIds : ["*"]);
                 }}
               >
-                <Icon name="shield" />
                 {t("app.modules")}
               </button>
               <button
-                className="icon-button labeled"
+                className="button secondary small"
                 disabled={user.managedByMain}
                 onClick={() => setReset(user)}
               >
-                <Icon name="key" />
                 {t("auth.password")}
               </button>
               <button
-                className="button secondary small"
+                className="button secondary small user-toggle"
                 disabled={user.id === current.id || user.managedByMain}
                 onClick={() => togglePause(user)}
               >
                 {user.paused ? t("app.reprendre") : t("app.pause")}
               </button>
               <button
-                className="button secondary small"
+                className="button secondary small user-toggle"
                 disabled={user.id === current.id || user.managedByMain}
                 onClick={() => toggle(user)}
               >
@@ -3463,7 +3502,6 @@ function AccessPage({
           ))}
         </section>
         <form className="panel invite-card pm-side-form" onSubmit={add}>
-          <span className="eyebrow">{t("app.nouvelAcces")}</span>
           <h2>{t("app.ajouterUnUtilisateur")}</h2>
           <p>
             {t("app.leMotDePasseTemporaire")}
@@ -4056,11 +4094,11 @@ function AttendancePage({
         <div className="page-title-actions">
           {isAdmin && (
             <button className="button secondary" onClick={() => setEditing("new")}>
-              <Icon name="plus" /> Pointage manuel
+              Pointage manuel
             </button>
           )}
           <BusyButton busy={syncing} busyText={t("app.synchronisation")} className="button primary" onClick={synchronize} disabled={!isAdmin}>
-            <Icon name="device" /> {t("app.synchroniser")}
+            {t("app.synchroniser")}
           </BusyButton>
         </div>
       </div>
@@ -4131,7 +4169,7 @@ function AttendancePage({
               {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
             </SelectField>
             <SearchInput className="compact" label={t("app.recherche")} value={filter.query} set={(query) => setFilter({ ...filter, query })} placeholder={t("app.matriculeNomOuIdZk")} />
-            <button className="button secondary" onClick={() => loadJournal()}><Icon name="search" /> {t("app.appliquer")}</button>
+            <button className="button secondary" onClick={() => loadJournal()}>{t("app.appliquer")}</button>
           </section>
           <div className="attendance-metrics">
             <span><small>{t("app.evenements")}</small><strong>{page.total.toLocaleString("fr")}</strong></span>
@@ -4407,7 +4445,6 @@ function AttendancePage({
             </div>
           </section>
           <form className="panel holiday-form pm-side-form" onSubmit={saveLeave}>
-            <span className="eyebrow">{t("app.nouvelleDemande")}</span>
             <h2>{t("app.enregistrerUnConge")}</h2>
             <SearchSelect
               label={t("app.salarie")}
@@ -4786,7 +4823,6 @@ function DevicesPage({
           className="button primary"
           onClick={() => setEditing({ ...blankDevice })}
         >
-          <Icon name="plus" />
           {t("app.ajouterUnePointeuse")}
         </button>
       </div>
@@ -4840,7 +4876,6 @@ function DevicesPage({
           )}
         </section>
         <form className="panel device-form" onSubmit={save}>
-          <span className="eyebrow">{t("app.configuration")}</span>
           <h2>{editing.id ? t("app.modifierLaPointeuse") : t("app.nouvellePointeuse")}</h2>
           <div className="form-grid">
             <TextField
@@ -5211,21 +5246,21 @@ function PointerConnectivityPanel({
           </span>
         </div>
         <button className="button secondary" onClick={() => setOpen((value) => !value)} disabled={!isAdmin}>
-          <Icon name="key" /> {open ? t("common.close") : t("app.configurer")}
+          {open ? t("common.close") : t("app.configurer")}
         </button>
       </header>
 
       <div className="pointer-paths">
         <article>
-          <b>01</b><Icon name="device" />
+          <b>01</b>
           <span><strong>{t("app.standalone")}</strong><small>{t("app.radexPaieRhAppelleLa")}</small></span>
         </article>
         <article>
-          <b>02</b><Icon name="send" />
+          <b>02</b>
           <span><strong>{t("app.pushAdms")}</strong><small>{t("app.laPointeuseEnvoieSonJournal")}</small></span>
         </article>
         <article>
-          <b>03</b><Icon name="lock" />
+          <b>03</b>
           <span><strong>{t("app.siteDerriereNat")}</strong><small>{t("app.wireguardFonctionneDansRadexPaie")}</small></span>
         </article>
       </div>
@@ -5241,7 +5276,7 @@ function PointerConnectivityPanel({
         </div>
         <TextField label={t("app.ipDeLaPointeuseA")} value={testTarget} set={setTestTarget} placeholder="10.255.255.34" inputMode="decimal" />
         <BusyButton type="button" busy={testingTunnel} busyText={t("app.test")} className="button secondary" onClick={testTunnel}>
-          <Icon name="send" /> {t("app.testerLePing")}
+          {t("app.testerLePing")}
         </BusyButton>
         {testResult && <div className={testResult.reachable ? "wireguard-test-result success" : "wireguard-test-result failure"} role="status">
           <strong>{testResult.reachable ? `${testResult.latencyMilliseconds} ms` : testResult.handshakeEstablished ? t("app.tunnelOkCibleMuette") : t("app.aucunHandshake")}</strong>

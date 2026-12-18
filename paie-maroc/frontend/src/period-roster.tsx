@@ -303,7 +303,6 @@ export function EmployeesDirectory({
       <div className="panel-head">
         <div>
           <h2>{t("pr.fichesCollaborateurs")}</h2>
-          <p>{t("pr.identiteContratEtSalaireDe")}</p>
         </div>
         <div className="table-actions" data-tour="payroll-add">
           <SearchInput label={t("app.rechercherUnSalarie")} value={query} set={setQuery} placeholder={t("pr.nomMatriculeCinOuCnss")} />

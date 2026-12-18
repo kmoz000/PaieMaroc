@@ -1,25 +1,16 @@
 /* Sites page › legal identity per site (site-identity.tsx). */
 .site-identity {
   margin-top: var(--space-4);
+}
+.site-identity-body {
   display: grid;
   gap: var(--space-4);
-}
-.site-identity .settings-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.site-identity .settings-section-head p {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  padding: var(--space-4);
 }
 .site-identity-site {
   display: grid;
   gap: 6px;
-  min-width: 240px;
+  width: min(100%, 320px);
   color: var(--text-strong);
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);

@@ -331,6 +331,11 @@ button:disabled {
 :where(input[type="checkbox"], input[type="radio"], input[type="range"], progress) {
   accent-color: var(--accent);
 }
+/* Plain text links take the accent, not the browser blue. */
+:where(a[href]) {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
 :where(input[type="checkbox"], input[type="radio"]):disabled {
   cursor: not-allowed;
 }
@@ -3306,7 +3311,7 @@ td span small {
   min-height: 70px;
   padding: 13px 17px;
   display: grid;
-  grid-template-columns: 24px 20px minmax(0, 1fr);
+  grid-template-columns: 24px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
   border-inline-end: 1px solid var(--line);
@@ -3746,11 +3751,8 @@ td span small {
 }
 .attendance-flow small {
   margin-top: 2px;
-  overflow: hidden;
   color: var(--text-muted);
   font-size: var(--fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .attendance-tabs {
   margin-top: 13px;
@@ -4786,6 +4788,28 @@ td span small {
   font-size: 9.5px; /* audit: allow (printed payslip scale) */
   color: var(--text-muted);
 }
+.payslip-slice-error {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-control);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  visibility: hidden;
+}
+.payslip-slice-error.is-visible {
+  visibility: visible;
+}
+.sp-partial-note {
+  margin: 0;
+  font-size: 9.5px; /* audit: allow (printed payslip scale) */
+  font-weight: var(--fw-semibold);
+  color: var(--text-strong);
+}
 
 /* === dashboard / settings / hr docs === */
 :root {
@@ -5137,7 +5161,8 @@ td span small {
 .holiday-form h2 { margin-bottom: var(--space-2); }
 /* side forms (Congés, Calendrier, Multi-Sites, Accès): narrow column on wide screens, 2-column grid when stacked */
 .pm-check { display: flex; align-items: center; gap: var(--space-2); color: var(--text-body); font-size: var(--fs-sm); cursor: pointer; }
-.pm-side-form > .button.wide { width: 100%; }
+/* Submit sized to its label and aligned to the end, as in every other panel. */
+.pm-side-form > .button.wide { display: block; width: auto; margin-inline-start: auto; }
 .invite-card > .pm-check,
 .invite-card > .site-color-picker { margin-top: var(--space-3); }
 .pm-form-section {
@@ -6314,7 +6339,7 @@ td.site-framed {
 
 .help-center .panel-head { align-items: flex-start; gap: var(--space-4); }
 .help-auto-tours { max-width: 320px; }
-.help-center-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
+.help-center-body { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: var(--space-4); padding: var(--space-4); }
 @media (max-width: 900px) { .help-center-body { grid-template-columns: 1fr; } }
 .search-control.help-search { width: 100%; }
 /* In a filter grid the search field fills its cell and sits on the controls' baseline. */
@@ -6492,13 +6517,17 @@ td.site-framed {
 /* Status and the on/off button keep one width so the other actions never move. */
 .remote-site .pm-row-actions .badge { min-width: 6.5rem; justify-content: center; text-align: center; }
 .remote-site .pm-row-actions .remote-toggle { min-width: 7rem; }
+/* Local users list: same rule — the status and the two on/off buttons keep one width. */
+.pm-row-actions .user-status { min-width: 6.5rem; justify-content: center; text-align: center; }
+.pm-row-actions .user-toggle { min-width: 6.5rem; }
 .remote-site ul { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .remote-secret { display: block; margin-top: var(--space-2); font-size: var(--fs-lg, 1.1rem); letter-spacing: .08em; user-select: all; }
-.remote-user-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); margin-top: var(--space-3); }
+.remote-user-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); margin: var(--space-3) var(--space-4); }
 .remote-user-form h3, .remote-user-form .dialog-actions, .remote-user-form p { grid-column: 1 / -1; margin: 0; }
 .remote-user-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
 .remote-user-form label.checkbox { flex-direction: row; align-items: center; }
-.remote-audit { margin-top: var(--space-3); font-size: var(--fs-sm); }
+.remote-audit { border-top: 1px solid var(--line); padding: var(--space-3) var(--space-4); font-size: var(--fs-sm); }
+.remote-audit summary { cursor: pointer; color: var(--text-secondary); font-weight: var(--fw-semibold); }
 .remote-audit ul { margin: var(--space-2) 0 0; padding-inline-start: var(--space-4); }
 
 /* --- Interface language: Arabic (RTL) ------------------------------------
@@ -6811,9 +6840,13 @@ select:not(.control-shell *):disabled {
 .settings-nav-prefs .ds-select-trigger {
   width: 100%;
 }
+/* The tab body is a plain column: each section is its own panel, so no
+   card-around-cards double border. */
 .settings-hub-side > .folder-body {
-  border-top: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 
 /* Exports: the multi-period toggle keeps its own width in the page column. */

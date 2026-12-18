@@ -26,12 +26,34 @@ export function transferSliceDays(
   slice: TransferSlice,
   format: string,
 ): { startDay?: number; endDay?: number; error?: string } {
-  if (!slice.partial || !isBankTransferFormat(format)) return {};
+  return isBankTransferFormat(format) ? sliceDays(slice) : {};
+}
+
+/** The day range of a slice whatever the document (payslip): {} for the whole month. */
+export function sliceDays(slice: TransferSlice): { startDay?: number; endDay?: number; error?: string } {
+  if (!slice.partial) return {};
   const startDay = Number(slice.start),
     endDay = Number(slice.end);
   if (!Number.isInteger(startDay) || startDay < 1) return { error: t("slice.startRequired") };
   if (!Number.isInteger(endDay) || endDay < 1) return { error: t("slice.endRequired") };
   return { startDay, endDay };
+}
+
+/** Presets of the day range: quinzaines and weeks, the last one to the month end. */
+export const SLICE_PRESETS = [
+  { id: "q1", label: "slice.presetQ1", start: 1, end: 15 },
+  { id: "q2", label: "slice.presetQ2", start: 16, end: 0 },
+  { id: "w1", label: "slice.presetW1", start: 1, end: 7 },
+  { id: "w2", label: "slice.presetW2", start: 8, end: 14 },
+  { id: "w3", label: "slice.presetW3", start: 15, end: 21 },
+  { id: "w4", label: "slice.presetW4", start: 22, end: 0 },
+] as const;
+
+/** The preset matching the typed days ("" when custom); end 0 = the month end. */
+export function matchingPreset(slice: TransferSlice, last: number) {
+  return (
+    SLICE_PRESETS.find((preset) => String(preset.start) === slice.start && String(preset.end || last) === slice.end)?.id ?? ""
+  );
 }
 
 /**
@@ -45,14 +67,24 @@ export function TransferSliceControl({
   value,
   onChange,
   disabled,
+  available: availableOverride,
+  name = "transfer-slice",
+  title,
+  warning,
 }: {
   format: string;
   period: string;
   value: TransferSlice;
   onChange: (next: TransferSlice) => void;
   disabled?: boolean;
+  /** Overrides the bank-transfer check (the payslip dialog). */
+  available?: boolean;
+  /** Radio group name, unique per mounted control. */
+  name?: string;
+  title?: string;
+  warning?: string;
 }) {
-  const available = isBankTransferFormat(format);
+  const available = availableOverride ?? isBankTransferFormat(format);
   const partial = available && value.partial;
   const last = daysInPeriod(period);
   return (
@@ -62,12 +94,12 @@ export function TransferSliceControl({
       disabled={disabled || !available}
       data-testid="transfer-slice"
     >
-      <legend>{t("slice.title")}</legend>
+      <legend>{title ?? t("slice.title")}</legend>
       <div className="transfer-slice-row">
         <label className="transfer-slice-choice">
           <input
             type="radio"
-            name="transfer-slice"
+            name={name}
             checked={!value.partial}
             onChange={() => onChange({ ...value, partial: false })}
           />
@@ -76,13 +108,30 @@ export function TransferSliceControl({
         <label className="transfer-slice-choice">
           <input
             type="radio"
-            name="transfer-slice"
+            name={name}
             checked={value.partial}
             onChange={() => onChange({ ...value, partial: true })}
           />
           {t("slice.partOfMonth")}
         </label>
         <span className="transfer-slice-days" aria-hidden={!partial}>
+          <select
+            className="transfer-slice-preset"
+            aria-label={t("slice.preset")}
+            value={matchingPreset(value, last)}
+            disabled={!partial}
+            onChange={(event) => {
+              const preset = SLICE_PRESETS.find((p) => p.id === event.target.value);
+              if (preset) onChange({ ...value, start: String(preset.start), end: String(preset.end || last) });
+            }}
+          >
+            <option value="">{t("slice.presetCustom")}</option>
+            {SLICE_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {t(preset.label)}
+              </option>
+            ))}
+          </select>
           <label>
             {t("slice.from")}
             <input
@@ -113,7 +162,7 @@ export function TransferSliceControl({
         </span>
       </div>
       <p className="transfer-slice-warning" role={partial ? "alert" : undefined} aria-hidden={!partial}>
-        {t("slice.warning")}
+        {warning ?? t("slice.warning")}
       </p>
     </fieldset>
   );

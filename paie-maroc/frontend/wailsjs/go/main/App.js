@@ -454,6 +454,10 @@ export function PreviewLetterheadPDF(arg1) {
   return window['go']['main']['App']['PreviewLetterheadPDF'](arg1);
 }
 
+export function PreviewPayslip(arg1) {
+  return window['go']['main']['App']['PreviewPayslip'](arg1);
+}
+
 export function PreviewTalentDocumentPDF(arg1, arg2) {
   return window['go']['main']['App']['PreviewTalentDocumentPDF'](arg1, arg2);
 }
@@ -748,6 +752,10 @@ export function SavePeriodEmployee(arg1, arg2) {
 
 export function SavePointerConnectivity(arg1) {
   return window['go']['main']['App']['SavePointerConnectivity'](arg1);
+}
+
+export function SaveSageConfigKit(arg1) {
+  return window['go']['main']['App']['SaveSageConfigKit'](arg1);
 }
 
 export function SaveSetupChecklist(arg1) {

@@ -34,4 +34,29 @@ describe("payslip", () => {
     expect(screen.getByText(/1[\s.\u202f]?525,56 MAD/)).toBeInTheDocument();
     expect(screen.getAllByText("Année")).toHaveLength(1);
   });
+
+  it("renders a part-month bulletin from the backend view, without a year row", () => {
+    const month = { gross: 167_788, netTaxable: 104_635, employeeSocial: 10_331, cnssBase: 153_288, incomeTax: 4_901, familyRelief: 0, daysWorked: 26, netPay: 152_556 };
+    const part = { ...month, gross: 81_188, daysWorked: 12, netPay: 73_818 };
+    render(
+      <PayslipSheet
+        row={row}
+        period="2026-12"
+        company={{ name: "RSC_MAROC" }}
+        view={{
+          from: "01/12/26", to: "15/12/26", monthLabel: "Décembre 2026", partial: true, netPay: 73_818,
+          lines: [{ code: "30", label: "Salaire de Base", number: "12.58", gain: 81_188 }],
+          cumuls: [{ label: "Du 01 au 15", cumuls: part, days: 12.58 }, { label: "Mois entier", cumuls: month, days: 26 }],
+          note: "Bulletin partiel du 01/12/26 au 15/12/26",
+        }}
+      />,
+    );
+    expect(screen.getByText("01/12/26")).toBeInTheDocument();
+    expect(screen.getByText("15/12/26")).toBeInTheDocument();
+    expect(screen.getByText("Mois entier")).toBeInTheDocument();
+    expect(screen.queryByText("Année")).toBeNull();
+    expect(screen.getAllByText("12.58")).toHaveLength(2); // the base line and the « Du 01 au 15 » row
+    expect(screen.getByText(/738,18 MAD/)).toBeInTheDocument();
+    expect(screen.getByText(/Bulletin partiel/)).toBeInTheDocument();
+  });
 });

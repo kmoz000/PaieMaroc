@@ -18,9 +18,13 @@ import (
 //
 //	net to pay × employment days in the slice / employment days in the month
 //
-// in calendar days, rounded half-up to the centime. Employment days respect a
-// hire date and an exit date (inclusive) that fall inside the month. Employees
-// with no employment day in the slice are left out.
+// in calendar days (the calendar month when the hire / exit dates leave no
+// employment day in it), rounded half-up to the centime cumulatively: the amount of
+// days s..e is round(net × employed days 1..e / D) − round(net × employed days
+// 1..s−1 / D). Consecutive slices (quinzaines, weeks…) therefore always add up
+// to the monthly net to the centime, whatever the partition. Employment days
+// respect a hire date and an exit date (inclusive) that fall inside the month.
+// Employees with no employment day in the slice are left out.
 //
 // A partial transfer is an advance: nothing records it as paid, so a later
 // whole-month export pays these days again.
@@ -54,6 +58,15 @@ func ValidateDaySlice(format Format, period string, startDay, endDay int) error 
 	}
 	if !IsBankTransfer(format) {
 		return errors.New("startDay: une partie du mois n'est possible que pour les virements SIMT 500 et ISO 20022 ; les autres exports restent mensuels")
+	}
+	return ValidateDayRange(period, startDay, endDay)
+}
+
+// ValidateDayRange checks a day range against the pay month (AAAA-MM), whatever
+// the document (bank transfer, payslip). 0/0 (whole month) is always valid.
+func ValidateDayRange(period string, startDay, endDay int) error {
+	if startDay == 0 && endDay == 0 {
+		return nil
 	}
 	month, err := time.Parse("2006-01", period)
 	if err != nil {
@@ -105,20 +118,66 @@ func employmentRange(employee payroll.Employee, month time.Time) (first, last in
 	return first, last, true
 }
 
-// SliceAmount prorates a monthly net to pay (centimes) to the slice, rounded
-// half-up to the centime. included is false when the employee has no
-// employment day in the slice (or none in the month).
-func SliceAmount(net int64, employee payroll.Employee, month time.Time, startDay, endDay int) (amount int64, included bool) {
-	first, last, ok := employmentRange(employee, month)
-	if !ok {
-		return 0, false
+// DayShare is the employment-day share of a day slice: Before and Through are
+// the employment days of the month before the slice start and up to its end
+// (inclusive), Total those of the whole month.
+type DayShare struct {
+	Before  int `json:"before"`
+	Through int `json:"through"`
+	Total   int `json:"total"`
+}
+
+// EmploymentShare returns the share of days startDay..endDay of the month for
+// the employee; ok is false when the employee has no employment day in it.
+//
+// An employee whose hire / exit dates leave no employment day in the month but
+// who is in the pay month (e.g. a solde de tout compte paid after an exit in an
+// earlier month) is prorated over the calendar month: the whole-month transfer
+// pays them, so every partition of the month must pay them too.
+func EmploymentShare(employee payroll.Employee, month time.Time, startDay, endDay int) (share DayShare, ok bool) {
+	first, last, employed := employmentRange(employee, month)
+	if !employed {
+		first, last = 1, daysIn(month)
 	}
 	from, to := max(first, startDay), min(last, endDay)
 	if from > to {
+		return DayShare{}, false
+	}
+	return DayShare{Before: from - first, Through: to - first + 1, Total: last - first + 1}, true
+}
+
+// Days is the number of employment days in the slice.
+func (share DayShare) Days() int { return share.Through - share.Before }
+
+// Amount prorates a monthly amount to the slice, rounded half-up cumulatively
+// so that consecutive slices sum exactly to the monthly amount.
+func (share DayShare) Amount(monthly int64) int64 {
+	if share.Total <= 0 {
+		return 0
+	}
+	total := int64(share.Total)
+	return roundHalfUp(monthly*int64(share.Through), total) - roundHalfUp(monthly*int64(share.Before), total)
+}
+
+// SliceAmount prorates a monthly net to pay (centimes) to the slice (see
+// DayShare.Amount and EmploymentShare). included is false when the employee
+// has no employment day in the slice.
+func SliceAmount(net int64, employee payroll.Employee, month time.Time, startDay, endDay int) (amount int64, included bool) {
+	share, ok := EmploymentShare(employee, month, startDay, endDay)
+	if !ok {
 		return 0, false
 	}
-	sliceDays, monthDays := int64(to-from+1), int64(last-first+1)
-	return roundHalfUp(net*sliceDays, monthDays), true
+	return share.Amount(net), true
+}
+
+// IsWholeMonth reports whether startDay..endDay covers the whole month
+// (0/0 or 1..last day). It assumes ValidateDayRange passed.
+func IsWholeMonth(period string, startDay, endDay int) bool {
+	if startDay == 0 && endDay == 0 {
+		return true
+	}
+	month, err := time.Parse("2006-01", period)
+	return err == nil && startDay == 1 && endDay == daysIn(month)
 }
 
 // roundHalfUp divides and rounds half away from zero.

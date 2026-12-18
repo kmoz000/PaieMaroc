@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
@@ -77,6 +78,100 @@ func TestPreviewExportDaySlice(t *testing.T) {
 		if err == nil || !(strings.HasPrefix(err.Error(), "startDay:") || strings.HasPrefix(err.Error(), "endDay:")) {
 			t.Fatalf("slice %v: err = %v", bad, err)
 		}
+	}
+}
+
+// For every employee of the demo month and every preset partition (quinzaines;
+// four weeks, the last to the month end), the slice nets add up exactly to the
+// monthly net; the transfer files and the part-month bulletins follow the same
+// amounts.
+func TestPresetSlicesSumToMonthlyNetDemoMonth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("simulation annuelle: test long")
+	}
+	app := newTestApp(t)
+	if state, err := app.CreateInitialAdmin(auth.CreateInput{Username: "admin.paie", DisplayName: "Admin Paie", Password: "phrase secrète robuste"}); err != nil || !state.Authenticated {
+		t.Fatalf("CreateInitialAdmin() = %+v, %v", state, err)
+	}
+	result, err := app.store.LoadYearSimulation(app.ctx, 2026)
+	if err != nil || len(result.Months) == 0 {
+		t.Fatalf("LoadYearSimulation: %v", err)
+	}
+	settings, err := app.store.GetCompanySettings(app.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	company := exporter.Company{Name: settings.Name, AffiliateCNSS: settings.AffiliateCNSS, RIB: settings.RIB, Participant: settings.Participant}
+	period := result.Months[len(result.Months)-1].Period
+	last := lastDayOf(period)
+	month, _ := time.Parse("2006-01", period)
+	var employees []payroll.Employee
+	if err := app.store.WalkPeriodEmployees(app.ctx, period, func(e payroll.Employee) error {
+		employees = append(employees, e)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	batch, issues := payroll.CalculateBatch(employees)
+	if len(issues) > 0 || len(batch.Rows) == 0 {
+		t.Fatalf("CalculateBatch: %d rows, %v", len(batch.Rows), issues)
+	}
+	partitions := [][][2]int{{{1, 15}, {16, last}}, {{1, 7}, {8, 14}, {15, 21}, {22, last}}}
+	for _, row := range batch.Rows {
+		for _, partition := range partitions {
+			var sum int64
+			for _, slice := range partition {
+				amount, _ := exporter.SliceAmount(row.NetPay, row.Employee, month, slice[0], slice[1])
+				sum += amount
+			}
+			if sum != row.NetPay {
+				t.Errorf("%s %v: slices %d, month %d", row.Employee.ID, partition, sum, row.NetPay)
+			}
+		}
+	}
+	input := func(start, end int) ExportInput {
+		return ExportInput{Format: exporter.FormatSIMT500, Company: company, Employees: employees, Period: period,
+			ExecutionDate: period + "-28", BatchNumber: 1, StartDay: start, EndDay: end}
+	}
+	whole, err := app.PreviewExport(input(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, partition := range partitions {
+		var total int64
+		for _, slice := range partition {
+			file, err := app.PreviewExport(input(slice[0], slice[1]))
+			if err != nil {
+				t.Fatalf("%v: %v", slice, err)
+			}
+			total += file.TotalCentimes
+		}
+		if total != whole.TotalCentimes {
+			t.Errorf("%v: transfer files %d, whole month %d", partition, total, whole.TotalCentimes)
+		}
+	}
+	// Part-month bulletins: the net printed is the transfer amount.
+	for _, row := range batch.Rows[:min(4, len(batch.Rows))] {
+		for _, slice := range partitions[1] {
+			want, included := exporter.SliceAmount(row.NetPay, row.Employee, month, slice[0], slice[1])
+			view, err := app.PreviewPayslip(PayslipExportRequest{Period: period, EmployeeIDs: []string{row.Employee.ID}, StartDay: slice[0], EndDay: slice[1]})
+			if !included {
+				if err == nil {
+					t.Errorf("%s %v: bulletin without employment day", row.Employee.ID, slice)
+				}
+				continue
+			}
+			if err != nil || view.NetPay != want || !view.Partial {
+				t.Fatalf("%s %v: bulletin net %d (partial %v), transfer %d, err %v", row.Employee.ID, slice, view.NetPay, view.Partial, want, err)
+			}
+		}
+		view, err := app.PreviewPayslip(PayslipExportRequest{Period: period, EmployeeIDs: []string{row.Employee.ID}, StartDay: 1, EndDay: last})
+		if err != nil || view.Partial || view.NetPay != row.NetPay {
+			t.Fatalf("%s 1..last: %+v, %v", row.Employee.ID, view, err)
+		}
+	}
+	if _, err := app.PreviewPayslip(PayslipExportRequest{Period: period, EmployeeIDs: []string{batch.Rows[0].Employee.ID}, StartDay: 16, EndDay: 15}); err == nil {
+		t.Error("an inverted range must be refused")
 	}
 }
 

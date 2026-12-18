@@ -102,6 +102,23 @@ describe("payslip export", () => {
     );
   });
 
+  it("saves and prints a part-month payslip with its day range", async () => {
+    render(<PayslipExportActions period="2026-12" employeeIds={["E1"]} notify={vi.fn()} startDay={16} endDay={31} />);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer en PDF" }));
+    await waitFor(() =>
+      expect(api.SavePayslipsPDF).toHaveBeenCalledWith({ period: "2026-12", employeeIds: ["E1"], zip: false, startDay: 16, endDay: 31 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Imprimer…" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: /Bureau/, hidden: true })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Imprimer" }));
+    await waitFor(() =>
+      expect(api.PrintPayslips).toHaveBeenCalledWith(
+        { period: "2026-12", employeeIds: ["E1"], zip: false, startDay: 16, endDay: 31 },
+        { printer: "Bureau", copies: 1, pageImages: [] },
+      ),
+    );
+  });
+
   it("points permission errors to the system permissions panel", () => {
     expect(friendlyError(new Error("open /Users/x/Documents/a.pdf: operation not permitted"))).toMatch(/Autorisations système/);
   });

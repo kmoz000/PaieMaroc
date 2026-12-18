@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -36,6 +37,104 @@ type Payslip struct {
 	// separate company (nil = the document's company and letterhead).
 	Company    *Company    `json:"company,omitempty"`
 	Letterhead *Letterhead `json:"letterhead,omitempty"`
+	// Slice: a part-month bulletin (nil = the whole month).
+	Slice *PayslipSlice `json:"slice,omitempty"`
+}
+
+// PayslipSlice is a part-month bulletin: days StartDay..EndDay of the pay
+// month, every amount being the monthly one prorated by Share (the same
+// cumulative rule as the part-month bank transfer, exporter.DayShare).
+type PayslipSlice struct {
+	StartDay int               `json:"startDay"`
+	EndDay   int               `json:"endDay"`
+	Share    exporter.DayShare `json:"share"`
+}
+
+// PayslipCumulsRow is one row of the cumuls table.
+type PayslipCumulsRow struct {
+	Label  string        `json:"label"`
+	Cumuls PayslipCumuls `json:"cumuls"`
+	Days   float64       `json:"days"` // days worked, two decimals on a part-month row
+}
+
+// PayslipView is what a bulletin prints: the PDF and the on-screen part-month
+// preview both read it.
+type PayslipView struct {
+	From       string             `json:"from"` // 02/01/06
+	To         string             `json:"to"`
+	MonthLabel string             `json:"monthLabel"`
+	Lines      []PayslipLine      `json:"lines"`
+	Cumuls     []PayslipCumulsRow `json:"cumuls"`
+	NetPay     int64              `json:"netPay"`
+	Partial    bool               `json:"partial"`
+	Note       string             `json:"note,omitempty"`
+}
+
+// ViewOf builds the printed content of a bulletin. The whole month prints the
+// lines of the row with the « Période » and « Année » cumuls. A part-month
+// bulletin prints every monthly amount prorated to the slice, its own row and
+// the whole month (« Mois entier ») instead of the year: the part payment is
+// not recorded, so no year-to-date total would be honest.
+func ViewOf(slip Payslip) PayslipView {
+	row := slip.Row
+	period, _ := time.Parse("2006-01", slip.Period)
+	last := period.AddDate(0, 1, -1)
+	view := PayslipView{
+		From: period.Format("02/01/06"), To: last.Format("02/01/06"),
+		MonthLabel: frenchMonths[period.Month()-1] + " " + strconv.Itoa(period.Year()),
+		Lines:      PayslipLines(row), NetPay: row.NetPay,
+	}
+	month := PeriodCumuls(row)
+	if slip.Slice == nil {
+		year := month
+		if slip.Cumuls != nil {
+			year = *slip.Cumuls
+		}
+		view.Cumuls = []PayslipCumulsRow{{"Période", month, float64(month.DaysWorked)}, {"Année", year, float64(year.DaysWorked)}}
+		return view
+	}
+	slice := *slip.Slice
+	share := slice.Share
+	view.Partial = true
+	view.From = time.Date(period.Year(), period.Month(), slice.StartDay, 0, 0, 0, 0, time.UTC).Format("02/01/06")
+	view.To = time.Date(period.Year(), period.Month(), slice.EndDay, 0, 0, 0, 0, time.UTC).Format("02/01/06")
+	for i, line := range view.Lines {
+		line.Base, line.Gain, line.Deduction, line.Employer = share.Amount(line.Base), share.Amount(line.Gain), share.Amount(line.Deduction), share.Amount(line.Employer)
+		switch {
+		case line.Code == "7950":
+			line.Number = amountFR(share.Amount(row.ProfessionalExpense))
+		case line.Number != "":
+			// Days and hours (two decimals) are prorated in hundredths.
+			if v, err := strconv.ParseFloat(line.Number, 64); err == nil {
+				line.Number = fixed2(float64(share.Amount(int64(math.Round(v*100)))) / 100)
+			}
+		}
+		view.Lines[i] = line
+	}
+	part := PayslipCumuls{
+		Gross: share.Amount(month.Gross), NetTaxable: share.Amount(month.NetTaxable), EmployeeSocial: share.Amount(month.EmployeeSocial),
+		CNSSBase: share.Amount(month.CNSSBase), IncomeTax: share.Amount(month.IncomeTax), FamilyRelief: share.Amount(month.FamilyRelief),
+		NetPay: share.Amount(month.NetPay),
+	}
+	partDays := float64(share.Amount(int64(month.DaysWorked)*100)) / 100
+	part.DaysWorked = int(partDays)
+	view.Cumuls = []PayslipCumulsRow{
+		{fmt.Sprintf("Du %02d au %02d", slice.StartDay, slice.EndDay), part, partDays},
+		{"Mois entier", month, float64(month.DaysWorked)},
+	}
+	view.NetPay = share.Amount(row.NetPay)
+	view.Note = fmt.Sprintf("Bulletin partiel du %s au %s : montants du mois au prorata de %d jour(s) d'emploi sur %d, arrondis ligne par ligne. "+
+		"Acompte non enregistré comme payé : le bulletin du mois entier fait foi.", view.From, view.To, share.Days(), share.Total)
+	return view
+}
+
+// FileName is the suggested file name of the bulletin PDF (« -J01A15 » for a
+// part-month bulletin).
+func (slip Payslip) FileName() string {
+	if slip.Slice == nil {
+		return PayslipFileName(slip.Period, slip.Row.Employee)
+	}
+	return PayslipFileName(fmt.Sprintf("%s-J%02dA%02d", slip.Period, slip.Slice.StartDay, slip.Slice.EndDay), slip.Row.Employee)
 }
 
 // PayslipLine is one rubric of the bulletin.
@@ -266,9 +365,8 @@ func (w *writer) gridRow(x float64, widths []float64, cells []gridCell, height, 
 func (w *writer) payslip(slip Payslip) {
 	row := slip.Row
 	e := row.Employee
-	period, _ := time.Parse("2006-01", slip.Period)
-	last := period.AddDate(0, 1, -1)
-	label := frenchMonths[period.Month()-1] + " " + strconv.Itoa(period.Year())
+	view := ViewOf(slip)
+	label := view.MonthLabel
 	x, width := w.left, w.right-w.left
 	top := w.y
 	// Company block (left) unless the letterhead already shows it.
@@ -309,7 +407,7 @@ func (w *writer) payslip(slip Payslip) {
 	w.setTextColor(colorInk)
 	w.setFont(resolvedStyle{family: "Helvetica", size: 8})
 	w.f.SetX(boxX)
-	w.f.CellFormat(boxW, 4, w.text(fmt.Sprintf("Période du %s au %s", period.Format("02/01/06"), last.Format("02/01/06"))), "", 2, "C", false, 0, "")
+	w.f.CellFormat(boxW, 4, w.text(fmt.Sprintf("Période du %s au %s", view.From, view.To)), "", 2, "C", false, 0, "")
 	w.f.SetX(boxX)
 	w.f.CellFormat(boxW, 4, w.text("Paie du mois de : "+label), "", 2, "C", false, 0, "")
 	w.y = top + 20
@@ -372,7 +470,7 @@ func (w *writer) payslip(slip Payslip) {
 		{text: "Part patronale", align: "C", bold: true, fill: true}}, 4.5, 7)
 	w.gridRow(groupX, lineW[4:], []gridCell{{text: "Taux", align: "C", bold: true, fill: true}, {text: "Gain", align: "C", bold: true, fill: true},
 		{text: "Retenue", align: "C", bold: true, fill: true}, {text: "Taux", align: "C", bold: true, fill: true}, {text: "Montant", align: "C", bold: true, fill: true}}, 4.5, 7)
-	for _, l := range PayslipLines(row) {
+	for _, l := range view.Lines {
 		w.gridRow(x, lineW, []gridCell{{text: l.Code, align: "C", fill: l.Total}, {text: l.Label, bold: l.Total, fill: l.Total}, {text: l.Number, align: "R", fill: l.Total},
 			{text: amountFR(l.Base), align: "R", fill: l.Total}, {text: l.Rate, align: "R", fill: l.Total}, {text: amountFR(l.Gain), align: "R", bold: l.Total, fill: l.Total},
 			{text: amountFR(l.Deduction), align: "R", bold: l.Total, fill: l.Total}, {text: l.EmployerRate, align: "R", fill: l.Total},
@@ -380,11 +478,6 @@ func (w *writer) payslip(slip Payslip) {
 	}
 	w.y += 3
 	// Cumuls and net to pay.
-	month := PeriodCumuls(row)
-	year := month
-	if slip.Cumuls != nil {
-		year = *slip.Cumuls
-	}
 	cumW := []float64{16, 21, 21, 21, 21, 20, 21, 16}
 	netW := 33.0
 	scale = (width - netW) / sum(cumW)
@@ -398,19 +491,16 @@ func (w *writer) payslip(slip Payslip) {
 	}
 	cumY := w.y
 	w.gridRow(x, cumW, cells, 5, 7)
-	for _, r := range []struct {
-		label string
-		c     PayslipCumuls
-	}{{"Période", month}, {"Année", year}} {
+	for _, r := range view.Cumuls {
 		zero := func(v int64) string {
 			if v == 0 {
 				return "0,00"
 			}
 			return amountFR(v)
 		}
-		w.gridRow(x, cumW, []gridCell{{text: r.label, bold: true, fill: true}, {text: zero(r.c.Gross), align: "R"}, {text: zero(r.c.NetTaxable), align: "R"},
-			{text: zero(r.c.EmployeeSocial), align: "R"}, {text: zero(r.c.CNSSBase), align: "R"}, {text: zero(r.c.IncomeTax), align: "R"},
-			{text: zero(r.c.FamilyRelief), align: "R"}, {text: fixed2(float64(r.c.DaysWorked)), align: "R"}}, 5, 7.5)
+		w.gridRow(x, cumW, []gridCell{{text: r.Label, bold: true, fill: true}, {text: zero(r.Cumuls.Gross), align: "R"}, {text: zero(r.Cumuls.NetTaxable), align: "R"},
+			{text: zero(r.Cumuls.EmployeeSocial), align: "R"}, {text: zero(r.Cumuls.CNSSBase), align: "R"}, {text: zero(r.Cumuls.IncomeTax), align: "R"},
+			{text: zero(r.Cumuls.FamilyRelief), align: "R"}, {text: fixed2(r.Days), align: "R"}}, 5, 7.5)
 	}
 	netX := w.right - netW
 	w.f.SetLineWidth(0.4)
@@ -423,7 +513,7 @@ func (w *writer) payslip(slip Payslip) {
 	w.f.CellFormat(netW, 4, w.text("NET À PAYER"), "", 2, "C", false, 0, "")
 	w.f.SetX(netX)
 	w.setFont(resolvedStyle{family: "Helvetica", size: 11, bold: true})
-	net := amountFR(row.NetPay)
+	net := amountFR(view.NetPay)
 	if net == "" {
 		net = "0,00"
 	}
@@ -431,6 +521,12 @@ func (w *writer) payslip(slip Payslip) {
 	w.setTextColor(colorInk)
 	w.y = cumY + 17
 	// Legal mention.
+	if view.Note != "" {
+		w.setFont(resolvedStyle{family: "Helvetica", size: 7.5, bold: true})
+		w.f.SetXY(x, w.y)
+		w.f.MultiCell(width, 3.6, w.text(view.Note), "", "L", false)
+		w.y = w.f.GetY() + 1
+	}
 	mention := "Code du travail art. 370 · Décret 2-04-422 · Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée."
 	if row.RulesVersion != "" {
 		mention += " · Barème " + row.RulesVersion

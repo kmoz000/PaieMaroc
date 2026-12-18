@@ -13,6 +13,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -466,6 +467,16 @@ type PayslipExportRequest struct {
 	Period      string   `json:"period"`
 	EmployeeIDs []string `json:"employeeIds"`
 	Zip         bool     `json:"zip"` // save one PDF per employee in a ZIP archive
+	// StartDay / EndDay print a part-month bulletin (days 1-31 of the period;
+	// 0/0 or 1..last day = the whole month): every amount is the monthly one
+	// prorated like the part-month bank transfer (exporter.DayShare).
+	StartDay int `json:"startDay,omitempty"`
+	EndDay   int `json:"endDay,omitempty"`
+}
+
+// partial reports whether the request asks for less than the whole month.
+func (request PayslipExportRequest) partial() bool {
+	return !exporter.IsWholeMonth(request.Period, request.StartDay, request.EndDay)
 }
 
 func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs.Company, hrdocs.Letterhead, error) {
@@ -473,6 +484,10 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 	if err != nil {
 		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
 	}
+	if err := exporter.ValidateDayRange(request.Period, request.StartDay, request.EndDay); err != nil {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+	}
+	month, _ := time.Parse("2006-01", request.Period)
 	wanted := map[string]bool{}
 	for _, id := range request.EmployeeIDs {
 		wanted[id] = true
@@ -502,6 +517,16 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 	for _, row := range batch.Rows {
 		slip := hrdocs.Payslip{Period: request.Period, Row: row}
 		slip.Company, slip.Letterhead = identities.For(row.Employee.SiteID)
+		if request.partial() {
+			// Part-month bulletin: no year-to-date block (the part payment is not recorded).
+			share, ok := exporter.EmploymentShare(row.Employee, month, request.StartDay, request.EndDay)
+			if !ok {
+				continue // no employment day in the slice
+			}
+			slip.Slice = &hrdocs.PayslipSlice{StartDay: request.StartDay, EndDay: request.EndDay, Share: share}
+			slips = append(slips, slip)
+			continue
+		}
 		cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID)
 		if err != nil {
 			// A wrong year-to-date block is worse than no bulletin: report it.
@@ -513,18 +538,30 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 		}
 		slips = append(slips, slip)
 	}
+	if len(slips) == 0 {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("startDay: aucun salarié de cette sélection n'a de jour d'emploi du %02d au %02d %s", request.StartDay, request.EndDay, request.Period)
+	}
 	company, letterhead, err := identities.Default()
 	return slips, company, letterhead, err
 }
 
-func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []hrdocs.Payslip, period string) (PDFFile, error) {
+// payslipBatchName is the base name of a batch of bulletins (« -J01A15 » for a part month).
+func payslipBatchName(request PayslipExportRequest) string {
+	name := "Bulletins_de_paie_" + request.Period
+	if request.partial() {
+		name += fmt.Sprintf("-J%02dA%02d", request.StartDay, request.EndDay)
+	}
+	return hrdocs.SafeFileName(name)
+}
+
+func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []hrdocs.Payslip, request PayslipExportRequest) (PDFFile, error) {
 	pdf, err := hrdocs.RenderPayslipsPDF(company, letterhead, slips)
 	if err != nil {
 		return PDFFile{}, err
 	}
-	name := hrdocs.SafeFileName("Bulletins_de_paie_"+period) + ".pdf"
+	name := payslipBatchName(request) + ".pdf"
 	if len(slips) == 1 {
-		name = hrdocs.PayslipFileName(period, slips[0].Row.Employee)
+		name = slips[0].FileName()
 	}
 	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages}, nil
 }
@@ -536,7 +573,20 @@ func (app *App) RenderPayslipsPDF(request PayslipExportRequest) (PDFFile, error)
 	if err != nil {
 		return PDFFile{}, err
 	}
-	return payslipFile(company, letterhead, slips, request.Period)
+	return payslipFile(company, letterhead, slips, request)
+}
+
+// PreviewPayslip returns the printed content of one employee's bulletin (the
+// part-month preview of the payslip dialog; same figures as its PDF).
+func (app *App) PreviewPayslip(request PayslipExportRequest) (hrdocs.PayslipView, error) {
+	if len(request.EmployeeIDs) != 1 {
+		return hrdocs.PayslipView{}, errors.New("employeeIds: un seul salarié par aperçu")
+	}
+	slips, _, _, err := app.payslips(request)
+	if err != nil {
+		return hrdocs.PayslipView{}, err
+	}
+	return hrdocs.ViewOf(slips[0]), nil
 }
 
 // SavePayslipsPDF saves the payslips as one PDF, or as a ZIP of one PDF per employee.
@@ -546,13 +596,13 @@ func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error)
 		return SavedFile{}, err
 	}
 	if !request.Zip || len(slips) == 1 {
-		file, err := payslipFile(company, letterhead, slips, request.Period)
+		file, err := payslipFile(company, letterhead, slips, request)
 		if err != nil {
 			return SavedFile{}, err
 		}
 		return app.savePDF("Enregistrer les bulletins de paie", file)
 	}
-	name := hrdocs.SafeFileName("Bulletins_de_paie_"+request.Period) + ".zip"
+	name := payslipBatchName(request) + ".zip"
 	return app.saveBytes("Enregistrer les bulletins de paie (ZIP)", name, "Archive ZIP", "*.zip", func() ([]byte, error) {
 		var buf bytes.Buffer
 		archive := zip.NewWriter(&buf)
@@ -561,7 +611,7 @@ func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error)
 			if err != nil {
 				return nil, err
 			}
-			entry, err := archive.CreateHeader(&zip.FileHeader{Name: hrdocs.PayslipFileName(request.Period, slip.Row.Employee), Method: zip.Deflate, Modified: time.Now()})
+			entry, err := archive.CreateHeader(&zip.FileHeader{Name: slip.FileName(), Method: zip.Deflate, Modified: time.Now()})
 			if err != nil {
 				return nil, err
 			}

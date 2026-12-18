@@ -915,6 +915,9 @@ export const fr = {
   "cs.retablirLesComptesCgncPar": "Rétablir les comptes CGNC par défaut",
   "cs.importerDansSage100Comptabilite": "Importer dans Sage 100 Comptabilité i7",
   "cs.importerLecritureDansSage100": "Importer l’écriture dans Sage 100 Comptabilité i7",
+  "cs.telechargerLeKit": "Télécharger le kit de configuration",
+  "cs.kitEnregistre": "Kit de configuration Sage enregistré",
+  "cs.kitAide": "Plan comptable de la paie (comptes actuels du formulaire) et guide du format, à créer une fois dans Sage.",
   "cs.fichierImportFormatParametrable": "Fichier ▸ Import ▸ Format paramétrable",
   "cs.ema": ".ema",
   "cs.type": ": type",
@@ -2225,6 +2228,16 @@ export const fr = {
   "slice.warning": "Virement partiel = acompte : l’application ne l’enregistre pas comme payé. Exporter ensuite le mois entier paiera de nouveau ces jours. L’export massif et l’export multi-périodes restent mensuels.",
   "slice.startRequired": "Jour de début : saisissez un jour du mois",
   "slice.endRequired": "Jour de fin : saisissez un jour du mois",
+  "slice.preset": "Préréglage",
+  "slice.presetCustom": "Personnalisé",
+  "slice.presetQ1": "1re quinzaine (1–15)",
+  "slice.presetQ2": "2e quinzaine (16–fin)",
+  "slice.presetW1": "Semaine 1 (1–7)",
+  "slice.presetW2": "Semaine 2 (8–14)",
+  "slice.presetW3": "Semaine 3 (15–21)",
+  "slice.presetW4": "Semaine 4 (22–fin)",
+  "slice.payslipTitle": "Période du bulletin",
+  "slice.payslipWarning": "Bulletin partiel = acompte : montants du mois au prorata des jours, non enregistré comme payé. Le bulletin du mois entier fait foi.",
 } as const satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof fr;

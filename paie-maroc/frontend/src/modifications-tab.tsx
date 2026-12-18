@@ -54,7 +54,7 @@ function formatAt(at: string): string {
   const ms = Date.parse(at);
   if (Number.isNaN(ms)) return at;
   // Stored timestamps are UTC; render them as UTC so the "(UTC)" header holds.
-  return new Date(ms).toLocaleString(undefined, { timeZone: "UTC" });
+  return new Date(ms).toLocaleString("fr-MA", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
 }
 
 function sourceLabel(source: string): string {
@@ -199,10 +199,7 @@ export function ModificationsTab({
               <tr>
                 <th>Date (UTC)</th>
                 <th>Auteur</th>
-                <th>Type</th>
-                <th>Site</th>
                 <th>Détail</th>
-                <th>Origine</th>
               </tr>
             </thead>
             <tbody>
@@ -210,11 +207,11 @@ export function ModificationsTab({
                 <tr key={`${row.source}-${row.seq}-${i}`}>
                   <td>{formatAt(row.at)}</td>
                   <td>{row.authorLabel || row.author || "—"}</td>
-                  <td>{row.kind || "—"}</td>
-                  <td>{row.site || "—"}</td>
-                  <td>{row.summary || "—"}</td>
-                  <td>
-                    <span className="badge">{sourceLabel(row.source)}</span>
+                  <td className="modifications-detail">
+                    {row.summary || "—"}
+                    <small>
+                      {row.kind || "—"} · {row.site || "—"} · {sourceLabel(row.source)}
+                    </small>
                   </td>
                 </tr>
               ))}

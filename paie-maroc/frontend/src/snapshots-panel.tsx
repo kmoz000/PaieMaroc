@@ -177,7 +177,7 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
             {t("snap.usage", { used: formatSize(status.totalSize), limit: formatSize(status.limitBytes), days: status.daysKept ?? 0 })}
           </p>
           <div className="snapshots-limit-row">
-            <label className="control">
+            <label className="field pm-control">
               <span className="control-label">{t("snap.limitLabel")}</span>
               <span className="control-shell">
                 <input
@@ -214,7 +214,6 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
             <tr>
               <SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh>
               <SortableTh sortKey="reason" sort={sort} onSort={onSort}>{t("snap.motif")}</SortableTh>
-              <th>{t("snap.contenu")}</th>
               <SortableTh sortKey="size" sort={sort} onSort={onSort}>{t("relay.taille")}</SortableTh>
               <th aria-label={t("snap.action")} />
             </tr>
@@ -223,18 +222,18 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
             {sortedSnapshots.map((item) => (
               <tr key={item.name} className={item.problem ? "invalid" : ""}>
                 <td>{formatWhen(item.createdAt)}</td>
-                <td>{item.reason || item.name}</td>
-                <td>
+                <td className="snapshot-reason">
+                  {item.reason || item.name}
                   {item.problem ? (
                     <span className="snapshot-problem">{item.problem}</span>
                   ) : (
-                    t("snap.salarieSMois", { employees: item.employees, periods: item.periods, lastMonth: item.lastMonth ? t("snap.lastMonth", { month: item.lastMonth }) : "" })
+                    <small>{t("snap.salarieSMois", { employees: item.employees, periods: item.periods, lastMonth: item.lastMonth ? t("snap.lastMonth", { month: item.lastMonth }) : "" })}</small>
                   )}
                 </td>
                 <td>{formatSize(item.size)}</td>
                 <td>
-                  <button type="button" className="button secondary small" disabled={busy || Boolean(item.problem)} onClick={() => setConfirm(item)}>
-                    {t("snap.restaurerCeSnapshot")}
+                  <button type="button" className="button secondary small" aria-label={t("snap.restaurerCeSnapshot")} title={t("snap.restaurerCeSnapshot")} disabled={busy || Boolean(item.problem)} onClick={() => setConfirm(item)}>
+                    {t("wizard.restore")}
                   </button>
                 </td>
               </tr>

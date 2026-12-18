@@ -85,12 +85,14 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
 
   return (
     <section className="panel site-identity" aria-labelledby="site-identity-title">
-      <header className="settings-section-head">
+      <header className="panel-head">
         <div>
           <h2 id="site-identity-title">{t("sid.title")}</h2>
           <p>{t("sid.intro")}</p>
         </div>
-        <label className="site-identity-site">
+      </header>
+      <div className="site-identity-body">
+        <label className="field site-identity-site">
           <span>{t("sid.site")}</span>
           <Select value={siteId} onChange={(event) => setSiteId(event.target.value)} aria-label={t("sid.site")}>
             {sites.map((site) => (
@@ -100,7 +102,6 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
             ))}
           </Select>
         </label>
-      </header>
       <div className="site-identity-grid">
         {FIELDS.map((field) => (
           <label key={field.key} className="field site-identity-field">
@@ -138,6 +139,7 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
         <button type="button" className="button primary" disabled={busy} onClick={() => void save()}>
           {t("sid.save")}
         </button>
+      </div>
       </div>
     </section>
   );

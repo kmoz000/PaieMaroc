@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/demo"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
@@ -58,15 +60,16 @@ func TestSliceAmountProration(t *testing.T) {
 		{"full employment, 1-15 of 31", "", "", 310_000, 1, 15, 150_000, true},
 		{"rounds half up", "", "", 100, 1, 15, 48, true},                          // 48.387
 		{"0.5 rounds up", "2026-10-30", "", 1, 30, 30, 1, true},                   // 1 × 1/2
-		{"1.5 rounds up", "2026-10-30", "", 3, 31, 31, 2, true},                   // 3 × 1/2
+		{"cumulative second half", "2026-10-30", "", 3, 31, 31, 1, true},          // 3 − round(3 × 1/2 = 1.5 → 2)
 		{"exact amount", "", "", 31, 1, 15, 15, true},                             // 31 × 15/31
 		{"hired the 10th, 1-15", "2026-10-10", "", 220_000, 1, 15, 60_000, true},  // 6/22
 		{"hired the 10th, 1-9", "2026-10-10", "", 220_000, 1, 9, 0, false},        // before hire
 		{"exit the 20th, 16-31", "", "2026-10-20", 200_000, 16, 31, 50_000, true}, // 5/20
 		{"exit the 20th, 21-31", "", "2026-10-20", 200_000, 21, 31, 0, false},
 		{"hired before the month", "2020-01-01", "", 310_000, 16, 31, 160_000, true},
-		{"exit before the month", "", "2026-09-30", 100_000, 1, 31, 0, false},
-		{"hired after the month", "2026-11-02", "", 100_000, 1, 31, 0, false},
+		// Dates leaving no employment day in the month: the calendar month (the whole-month file pays them).
+		{"exit before the month", "", "2026-09-30", 100_000, 1, 31, 100_000, true},
+		{"hired after the month", "2026-11-02", "", 310_000, 1, 15, 150_000, true},
 		{"unreadable dates ignored", "10/10/2026", "bad", 310_000, 1, 15, 150_000, true},
 	}
 	for _, c := range cases {
@@ -76,9 +79,74 @@ func TestSliceAmountProration(t *testing.T) {
 			t.Errorf("%s: got %d/%v, want %d/%v", c.name, got, included, c.want, c.included)
 		}
 	}
-	// 100 × 15/31 = 48.387 → 48; 100 × 16/31 = 51.61 → 52: halves can differ from the month by a centime.
+	// 100 × 15/31 = 48.387 → 48; 16-31 = 100 − 48 = 52: the halves add up to the month.
 	if got, _ := exporter.SliceAmount(100, payroll.Employee{}, october, 16, 31); got != 52 {
 		t.Errorf("16-31: got %d, want 52", got)
+	}
+}
+
+// SlicePresets are the partitions offered by the slice control: quinzaines
+// (1–15, 16–end) and weeks (1–7, 8–14, 15–21, 22–end).
+func slicePresets(last int) [][][2]int {
+	return [][][2]int{
+		{{1, 15}, {16, last}},
+		{{1, 7}, {8, 14}, {15, 21}, {22, last}},
+	}
+}
+
+// Every preset partition sums exactly to the monthly net, for odd nets,
+// mid-month hires and exits, and 28/30/31-day months; the transfer file
+// (Generate) follows the same rule.
+func TestDaySlicePartitionsSumToMonthlyNet(t *testing.T) {
+	t.Parallel()
+	nets := []int64{1, 3, 7, 99, 100, 101, 12_345, 310_001, 599_999, 1_234_567, -250}
+	dates := [][2]string{{"", ""}, {"%s-03", ""}, {"%s-16", ""}, {"", "%s-08"}, {"", "%s-22"}, {"%s-05", "%s-19"}, {"%s-15", "%s-15"}}
+	for _, period := range []string{"2026-02", "2028-02", "2026-11", "2026-12"} {
+		month, _ := time.Parse("2006-01", period)
+		last := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		for _, d := range dates {
+			employee := payroll.Employee{}
+			if d[0] != "" {
+				employee.HireDate = fmt.Sprintf(d[0], period)
+			}
+			if d[1] != "" {
+				employee.ExitDate = fmt.Sprintf(d[1], period)
+			}
+			for _, net := range nets {
+				whole, _ := exporter.SliceAmount(net, employee, month, 1, last)
+				if whole != net {
+					t.Fatalf("%s %+v: whole month %d, want %d", period, d, whole, net)
+				}
+				for _, partition := range slicePresets(last) {
+					var sum int64
+					for _, slice := range partition {
+						amount, _ := exporter.SliceAmount(net, employee, month, slice[0], slice[1])
+						sum += amount
+					}
+					if sum != net {
+						t.Errorf("%s hire/exit %v net %d partition %v: sum %d", period, d, net, partition, sum)
+					}
+				}
+			}
+		}
+	}
+	// The transfer files: the weeks of October add up to the whole-month total.
+	whole, err := exporter.Generate(sliceRequest(exporter.FormatSIMT500, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, partition := range slicePresets(31) {
+		var total int64
+		for _, slice := range partition {
+			file, err := exporter.Generate(sliceRequest(exporter.FormatSIMT500, slice[0], slice[1]))
+			if err != nil && !strings.HasPrefix(err.Error(), "startDay:") {
+				t.Fatal(err)
+			}
+			total += file.TotalCentimes
+		}
+		if total != whole.TotalCentimes {
+			t.Errorf("partition %v: files total %d, whole month %d", partition, total, whole.TotalCentimes)
+		}
 	}
 }
 
@@ -188,6 +256,54 @@ func TestDaySliceRefusedForNonTransferFormats(t *testing.T) {
 		}
 		if err := exporter.ValidateDaySlice(format, "2026-10", 0, 0); err != nil {
 			t.Errorf("%s whole month: %v", format, err)
+		}
+	}
+}
+
+// The demo company (120 employees, hires and exits included) for several pay
+// months: for every employee and every preset partition, the slice nets add up
+// exactly to the monthly net, and so do the SIMT transfer files.
+func TestDaySliceDemoMonthPartitions(t *testing.T) {
+	t.Parallel()
+	for _, period := range []string{"2026-02", "2026-10", "2026-11", "2026-12"} {
+		month, _ := time.Parse("2006-01", period)
+		last := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		batch, issues := payroll.CalculateBatch(demo.ForPeriod(demo.Employees(120), period))
+		if len(issues) != 0 {
+			t.Fatalf("%s: %+v", period, issues[0])
+		}
+		for _, row := range batch.Rows {
+			for _, partition := range slicePresets(last) {
+				var sum int64
+				for _, slice := range partition {
+					amount, _ := exporter.SliceAmount(row.NetPay, row.Employee, month, slice[0], slice[1])
+					sum += amount
+				}
+				if sum != row.NetPay {
+					t.Errorf("%s %s %v: slices %d, month %d", period, row.Employee.ID, partition, sum, row.NetPay)
+				}
+			}
+		}
+		request := demoRequest(t, exporter.FormatSIMT500, 120)
+		request.Period, request.Payroll = period, batch
+		whole, err := exporter.Generate(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, partition := range slicePresets(last) {
+			var total int64
+			for _, slice := range partition {
+				sliced := request
+				sliced.StartDay, sliced.EndDay = slice[0], slice[1]
+				file, err := exporter.Generate(sliced)
+				if err != nil {
+					t.Fatalf("%s %v: %v", period, slice, err)
+				}
+				total += file.TotalCentimes
+			}
+			if total != whole.TotalCentimes {
+				t.Errorf("%s %v: files %d, whole month %d", period, partition, total, whole.TotalCentimes)
+			}
 		}
 	}
 }

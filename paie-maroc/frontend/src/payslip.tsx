@@ -60,6 +60,18 @@ export type PayslipLine = {
   total?: boolean;
 };
 
+/** Printed content of a part-month bulletin (hrdocs.PayslipView, App.PreviewPayslip). */
+export type PayslipView = {
+  from: string;
+  to: string;
+  monthLabel: string;
+  lines: PayslipLine[];
+  cumuls: { label: string; cumuls: PayslipCumuls; days: number }[];
+  netPay: number;
+  partial: boolean;
+  note?: string;
+};
+
 // i18n-ignore-start — the payslip sheet is a legal document: it stays French
 // (and LTR) whatever the interface language; see .legal-document.
 const CNSS_CAP = 600_000;
@@ -179,17 +191,28 @@ export function PayslipSheet({
   period,
   company,
   cumuls,
+  view,
 }: {
   row: PayslipRow;
   period: string;
   company: PayslipCompany;
   cumuls?: PayslipCumuls | null;
+  /** A part-month bulletin computed by the backend (same figures as its PDF). */
+  view?: PayslipView | null;
 }) {
   const e = row.employee;
-  const bounds = periodBounds(period);
-  const lines = payslipLines(row);
+  const monthBounds = periodBounds(period);
+  const bounds = view ? { from: view.from, to: view.to, label: view.monthLabel } : monthBounds;
+  const lines = view ? view.lines : payslipLines(row);
   const month = periodCumuls(row);
   const year = cumuls ?? month;
+  const cumulRows = view
+    ? view.cumuls.map((r) => ({ label: r.label, c: r.cumuls, days: r.days }))
+    : [
+        { label: "Période", c: month, days: month.daysWorked },
+        { label: "Année", c: year, days: year.daysWorked },
+      ];
+  const net = view ? view.netPay : row.netPay;
   const cell = (value?: number) => <td className="n">{amount(value)}</td>;
   return (
     // Legal document: French and left-to-right whatever the interface language.
@@ -264,7 +287,7 @@ export function PayslipSheet({
           </tr>
         </thead>
         <tbody>
-          {([["Période", month], ["Année", year]] as const).map(([label, c]) => (
+          {cumulRows.map(({ label, c, days }, index) => (
             <tr key={label}>
               <th scope="row">{label}</th>
               <td className="n">{amount(c.gross) || "0,00"}</td>
@@ -273,12 +296,13 @@ export function PayslipSheet({
               <td className="n">{amount(c.cnssBase) || "0,00"}</td>
               <td className="n">{amount(c.incomeTax) || "0,00"}</td>
               <td className="n">{amount(c.familyRelief) || "0,00"}</td>
-              <td className="n">{c.daysWorked.toFixed(2)}</td>
-              {label === "Période" && <td rowSpan={2} className="sp-net">{amount(row.netPay) || "0,00"} MAD</td>}
+              <td className="n">{days.toFixed(2)}</td>
+              {index === 0 && <td rowSpan={2} className="sp-net">{amount(net) || "0,00"} MAD</td>}
             </tr>
           ))}
         </tbody>
       </table>
+      {view?.note && <p className="sp-partial-note">{view.note}</p>}
       <footer className="sp-foot">
         Code du travail Art. 370 · Décret 2-04-422 · Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée.
         {row.rulesVersion ? ` · Barème ${row.rulesVersion}` : ""}
@@ -294,11 +318,13 @@ export function PayslipWithData({
   period,
   loadCompany,
   loadCumuls,
+  view,
 }: {
   row: PayslipRow;
   period: string;
   loadCompany?: () => Promise<PayslipCompany>;
   loadCumuls?: (period: string, employeeId: string) => Promise<PayslipCumuls>;
+  view?: PayslipView | null;
 }) {
   const [company, setCompany] = useState<PayslipCompany>({ name: "" });
   const [cumuls, setCumuls] = useState<PayslipCumuls | null>(null);
@@ -310,18 +336,23 @@ export function PayslipWithData({
       alive = false;
     };
   }, [period, row.employee.id, loadCompany, loadCumuls]);
-  return <PayslipSheet row={row} period={period} company={company} cumuls={cumuls} />;
+  return <PayslipSheet row={row} period={period} company={company} cumuls={cumuls} view={view} />;
 }
 
+export type PayslipRequest = { period: string; employeeIds: string[]; zip: boolean; startDay?: number; endDay?: number };
+
 type PayslipBindings = {
-  SavePayslipsPDF: (request: { period: string; employeeIds: string[]; zip: boolean }) => Promise<{ path: string }>;
-  PrintPayslips: (
-    request: { period: string; employeeIds: string[]; zip: boolean },
-    options: { printer: string; copies: number; pageImages: string[] },
-  ) => Promise<void>;
-  RenderPayslipsPDF: (request: { period: string; employeeIds: string[]; zip: boolean }) => Promise<PDFFile>;
+  SavePayslipsPDF: (request: PayslipRequest) => Promise<{ path: string }>;
+  PrintPayslips: (request: PayslipRequest, options: { printer: string; copies: number; pageImages: string[] }) => Promise<void>;
+  RenderPayslipsPDF: (request: PayslipRequest) => Promise<PDFFile>;
+  PreviewPayslip: (request: PayslipRequest) => Promise<PayslipView>;
   ListDocumentPrinters: () => Promise<PrinterState>;
 };
+
+/** The part-month bulletin of one employee (desktop app only). */
+export async function loadPayslipView(period: string, employeeId: string, startDay: number, endDay: number) {
+  return (await payslipBindings()).PreviewPayslip({ period, employeeIds: [employeeId], zip: false, startDay, endDay });
+}
 
 const payslipBindings = async () => (await import("../wailsjs/go/main/App")) as unknown as PayslipBindings;
 
@@ -335,16 +366,22 @@ export function PayslipExportActions({
   employeeIds = [],
   notify,
   disabled = false,
+  startDay,
+  endDay,
 }: {
   period: string;
   employeeIds?: string[];
   notify: (message: string) => void;
   disabled?: boolean;
+  /** A part-month bulletin (days of the period); omitted = the whole month. */
+  startDay?: number;
+  endDay?: number;
 }) {
   const [working, setWorking] = useState("");
   const [printing, setPrinting] = useState(false);
   const batch = employeeIds.length === 0;
-  const request = (zip: boolean) => ({ period, employeeIds, zip });
+  const request = (zip: boolean): PayslipRequest =>
+    startDay && endDay ? { period, employeeIds, zip, startDay, endDay } : { period, employeeIds, zip };
   const native = Boolean((window as unknown as { go?: unknown }).go);
   const loadPrinters = useCallback(async () => (await payslipBindings()).ListDocumentPrinters(), []);
 
@@ -355,7 +392,7 @@ export function PayslipExportActions({
       const saved = await (await payslipBindings()).SavePayslipsPDF(request(zip));
       notify(`${batch ? t("slip.bulletinsEnregistres") : t("slip.bulletinEnregistre")} : ${saved.path}`);
     } catch (error) {
-      if (!isCancelled(error)) notify(friendlyError(error));
+      if (!isCancelled(error)) notify(friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""));
     } finally {
       setWorking("");
     }
@@ -370,7 +407,7 @@ export function PayslipExportActions({
       await api.PrintPayslips(request(false), options);
       notify(`${batch ? t("slip.bulletinsEnvoyes") : t("slip.bulletinEnvoye")} à ${printer}.`);
     } catch (error) {
-      notify(friendlyError(error));
+      notify(friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""));
     } finally {
       setWorking("");
     }

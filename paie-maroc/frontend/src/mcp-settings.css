@@ -33,7 +33,7 @@
 .mcp-server-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--space-3) var(--space-4);
 }
 .mcp-switch,
@@ -55,12 +55,10 @@
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
 }
+/* Port: label above its field, like every other form field. */
 .mcp-port {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  display: grid;
+  gap: 6px;
 }
 .mcp-port input,
 .mcp-name input {
@@ -74,6 +72,7 @@
 }
 .mcp-port input {
   width: 84px;
+  height: var(--control-h);
   font-variant-numeric: tabular-nums;
 }
 .mcp-port input:focus,
@@ -337,7 +336,7 @@
   align-items: end;
   gap: var(--space-3);
 }
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .modifications-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -347,4 +346,26 @@
 }
 .modifications-table td:first-child {
   white-space: nowrap;
+}
+/* Détail wraps; type · site · origin sit under it instead of three more
+   columns that pushed the table past the panel. */
+.modifications-table td.modifications-detail {
+  min-width: 14rem;
+  white-space: normal;
+}
+.modifications-detail small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+/* Section titles inside the Modifications panel: the body gap spaces them. */
+.modifications-tab .settings-body > h3,
+.modifications-tab .settings-body h4 {
+  margin: var(--space-2) 0 0;
+  color: var(--text-strong);
+  font-size: var(--fs-md);
+}
+.mcp-server-row .mcp-switch {
+  min-height: var(--control-h);
 }

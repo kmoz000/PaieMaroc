@@ -16,8 +16,9 @@
   align-items: flex-end;
   gap: var(--space-2);
 }
-.snapshots-limit-row .control {
-  width: 12rem;
+.snapshots-limit-row .field {
+  flex: 0 1 22rem;
+  min-width: 0;
 }
 .snapshots-table td:last-child {
   text-align: end;
@@ -59,5 +60,18 @@
   color: var(--text-muted);
 }
 .snapshot-problem {
+  color: var(--danger-fg);
+}
+/* Reason wraps, with the content summary on a second line (no extra column). */
+.snapshots-table td.snapshot-reason {
+  min-width: 12rem;
+  white-space: normal;
+}
+.snapshot-reason small,
+.snapshot-reason .snapshot-problem {
+  display: block;
+  color: var(--text-muted);
+}
+.snapshot-reason .snapshot-problem {
   color: var(--danger-fg);
 }

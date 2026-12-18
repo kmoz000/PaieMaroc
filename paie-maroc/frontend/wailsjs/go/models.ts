@@ -817,6 +817,140 @@ export namespace hrdocs {
 	        this.lineHeight = source["lineHeight"];
 	    }
 	}
+	export class PayslipCumuls {
+	    gross: number;
+	    netTaxable: number;
+	    employeeSocial: number;
+	    cnssBase: number;
+	    incomeTax: number;
+	    familyRelief: number;
+	    daysWorked: number;
+	    netPay: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayslipCumuls(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gross = source["gross"];
+	        this.netTaxable = source["netTaxable"];
+	        this.employeeSocial = source["employeeSocial"];
+	        this.cnssBase = source["cnssBase"];
+	        this.incomeTax = source["incomeTax"];
+	        this.familyRelief = source["familyRelief"];
+	        this.daysWorked = source["daysWorked"];
+	        this.netPay = source["netPay"];
+	    }
+	}
+	export class PayslipCumulsRow {
+	    label: string;
+	    cumuls: PayslipCumuls;
+	    days: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayslipCumulsRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.cumuls = this.convertValues(source["cumuls"], PayslipCumuls);
+	        this.days = source["days"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PayslipLine {
+	    code: string;
+	    label: string;
+	    number?: string;
+	    base?: number;
+	    rate?: string;
+	    gain?: number;
+	    deduction?: number;
+	    employerRate?: string;
+	    employer?: number;
+	    total?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayslipLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.label = source["label"];
+	        this.number = source["number"];
+	        this.base = source["base"];
+	        this.rate = source["rate"];
+	        this.gain = source["gain"];
+	        this.deduction = source["deduction"];
+	        this.employerRate = source["employerRate"];
+	        this.employer = source["employer"];
+	        this.total = source["total"];
+	    }
+	}
+	export class PayslipView {
+	    from: string;
+	    to: string;
+	    monthLabel: string;
+	    lines: PayslipLine[];
+	    cumuls: PayslipCumulsRow[];
+	    netPay: number;
+	    partial: boolean;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PayslipView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.from = source["from"];
+	        this.to = source["to"];
+	        this.monthLabel = source["monthLabel"];
+	        this.lines = this.convertValues(source["lines"], PayslipLine);
+	        this.cumuls = this.convertValues(source["cumuls"], PayslipCumulsRow);
+	        this.netPay = source["netPay"];
+	        this.partial = source["partial"];
+	        this.note = source["note"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Placeholder {
 	    key: string;
 	    label: string;
@@ -1115,6 +1249,7 @@ export namespace main {
 	    employeeCount: number;
 	    grossCentimes: number;
 	    cappedCentimes: number;
+	    daysCapped?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new CNSSResult(source);
@@ -1129,6 +1264,7 @@ export namespace main {
 	        this.employeeCount = source["employeeCount"];
 	        this.grossCentimes = source["grossCentimes"];
 	        this.cappedCentimes = source["cappedCentimes"];
+	        this.daysCapped = source["daysCapped"];
 	    }
 	}
 	export class ChangeLogFilter {
@@ -2010,6 +2146,8 @@ export namespace main {
 	    period: string;
 	    employeeIds: string[];
 	    zip: boolean;
+	    startDay?: number;
+	    endDay?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new PayslipExportRequest(source);
@@ -2020,6 +2158,8 @@ export namespace main {
 	        this.period = source["period"];
 	        this.employeeIds = source["employeeIds"];
 	        this.zip = source["zip"];
+	        this.startDay = source["startDay"];
+	        this.endDay = source["endDay"];
 	    }
 	}
 	export class PeriodPayrollIssue {

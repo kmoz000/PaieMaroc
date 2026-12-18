@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -41,6 +42,18 @@ func (app *App) SaveCompanySettings(settings store.CompanySettings) (store.Compa
 // DefaultSageConfig returns the standard CGNC payroll accounts.
 func (app *App) DefaultSageConfig() exporter.SageConfig {
 	return exporter.DefaultSageConfig()
+}
+
+// SaveSageConfigKit saves the Sage 100 i7 configuration kit (ZIP): the chart
+// of the payroll accounts built from config (the mapping shown in the settings
+// form, saved or not) and the guide to create the format paramétrable.
+func (app *App) SaveSageConfigKit(config exporter.SageConfig) (SavedFile, error) {
+	if _, err := app.requireAnyModule(modulesCompany...); err != nil {
+		return SavedFile{}, err
+	}
+	return app.saveBytes("Enregistrer le kit de configuration Sage 100", exporter.SageKitZipName, "Archive ZIP", "*.zip", func() ([]byte, error) {
+		return exporter.SageConfigKit(config, time.Now())
+	})
 }
 
 // GetDashboard returns workforce distributions and payroll trends for the last months.

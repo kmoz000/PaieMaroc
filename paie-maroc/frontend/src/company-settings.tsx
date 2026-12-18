@@ -8,6 +8,7 @@ import {
   NormalizeLogo,
   SaveCompanySettings,
   SaveLetterhead,
+  SaveSageConfigKit,
 } from "../wailsjs/go/main/App";
 import { BusyButton, Input, Select, Toggle } from "./form-controls";
 import { Combobox } from "./combobox";
@@ -27,6 +28,7 @@ import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./lette
 import type { Letterhead } from "./letterhead-settings";
 import { LegalTip } from "./rules/legal-tip";
 import { t } from "./i18n";
+import { isCancelled } from "./document-output";
 
 export type SageAccount = { account: string; tiers: string };
 export type SageConfig = {
@@ -190,6 +192,7 @@ export default function CompanySettingsPage({
   const [settings, setSettings] = useState<CompanySettings>(blankCompany);
   const [loading, setLoading] = useState(isNative());
   const [saving, setSaving] = useState(false);
+  const [savingKit, setSavingKit] = useState(false);
   const [letterhead, setLetterhead] = useState<Letterhead>(blankLetterhead);
   // Never overwrite the stored letterhead (logo) when it could not be read.
   const [letterheadLoaded, setLetterheadLoaded] = useState(false);
@@ -239,6 +242,20 @@ export default function CompanySettingsPage({
       notify(t("cs.comptesCgncParDefautRetablis"));
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
+    }
+  }
+
+  /** Sage configuration kit: chart from the accounts shown in the form (saved or not) + format guide. */
+  async function saveSageKit() {
+    if (!isNative()) return;
+    setSavingKit(true);
+    try {
+      const saved = await SaveSageConfigKit({ ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() } as never);
+      notify(`${t("cs.kitEnregistre")} : ${saved.path}`);
+    } catch (error) {
+      if (!isCancelled(error)) notify(String(error).replace(/^Error:\s*/, ""));
+    } finally {
+      setSavingKit(false);
     }
   }
 
@@ -424,6 +441,12 @@ export default function CompanySettingsPage({
               </li>
               <li>Contrôlez l’équilibre du journal {settings.sage.journalCode || "OD"} avant validation.</li>
             </ol>
+            <p>{t("cs.kitAide")}</p>
+            <div className="settings-actions">
+              <button type="button" className="button secondary" onClick={saveSageKit} disabled={savingKit || !isNative()}>
+                {t("cs.telechargerLeKit")}
+              </button>
+            </div>
           </aside>
         </div>
       </section>

@@ -60,6 +60,51 @@ describe("TransferSliceControl", () => {
     expect(transferSliceDays({ partial: true, start: "1", end: "15" }, "iso20022")).toEqual({ startDay: 1, endDay: 15 });
   });
 
+  it("fills the days from a preset and recognises typed presets, in place", () => {
+    render(<Harness />);
+    const control = screen.getByTestId("transfer-slice");
+    const preset = screen.getByLabelText("Préréglage") as HTMLSelectElement;
+    // Reserved and disabled until « Partie du mois ».
+    expect(preset.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Partie du mois"));
+    expect(preset.value).toBe("q1"); // 1–15 by default
+    fireEvent.change(preset, { target: { value: "q2" } });
+    expect(screen.getByTestId("sent").textContent).toBe(JSON.stringify({ startDay: 16, endDay: 28 }));
+    fireEvent.change(preset, { target: { value: "w4" } });
+    expect(screen.getByTestId("sent").textContent).toBe(JSON.stringify({ startDay: 22, endDay: 28 }));
+    fireEvent.change(preset, { target: { value: "w2" } });
+    expect(screen.getByTestId("sent").textContent).toBe(JSON.stringify({ startDay: 8, endDay: 14 }));
+    // Free inputs stay: a typed range that is no preset shows « Personnalisé ».
+    fireEvent.change(screen.getByLabelText("Jour de fin"), { target: { value: "12" } });
+    expect(preset.value).toBe("");
+    expect(screen.getByTestId("sent").textContent).toBe(JSON.stringify({ startDay: 8, endDay: 12 }));
+    fireEvent.change(screen.getByLabelText("Jour de début"), { target: { value: "15" } });
+    fireEvent.change(screen.getByLabelText("Jour de fin"), { target: { value: "21" } });
+    expect(preset.value).toBe("w3");
+    expect(control.querySelectorAll("option")).toHaveLength(7);
+  });
+
+  it("can be offered for another document (payslip) whatever the format", () => {
+    render(
+      <TransferSliceControl
+        format=""
+        available
+        name="payslip-slice"
+        title="Période du bulletin"
+        warning="Bulletin partiel"
+        period="2026-12"
+        value={{ partial: true, start: "22", end: "31" }}
+        onChange={() => undefined}
+      />,
+    );
+    const control = screen.getByTestId("transfer-slice");
+    expect(control.className).not.toContain("is-unavailable");
+    expect(screen.getByText("Période du bulletin")).toBeTruthy();
+    expect((screen.getByLabelText("Préréglage") as HTMLSelectElement).value).toBe("w4");
+    expect((screen.getByLabelText("Partie du mois") as HTMLInputElement).name).toBe("payslip-slice");
+    expect(control.querySelector(".transfer-slice-warning")!.textContent).toBe("Bulletin partiel");
+  });
+
   it("knows the length of the pay month", () => {
     expect(daysInPeriod("2026-02")).toBe(28);
     expect(daysInPeriod("2028-02")).toBe(29);

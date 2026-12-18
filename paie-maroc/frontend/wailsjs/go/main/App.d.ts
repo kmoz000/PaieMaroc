@@ -242,6 +242,8 @@ export function PreviewHRDocumentPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Templ
 
 export function PreviewLetterheadPDF(arg1:hrdocs.Letterhead):Promise<main.PDFFile>;
 
+export function PreviewPayslip(arg1:main.PayslipExportRequest):Promise<hrdocs.PayslipView>;
+
 export function PreviewTalentDocumentPDF(arg1:main.TalentDocumentInput,arg2:hrdocs.Template):Promise<main.PDFFile>;
 
 export function PrintHRDocument(arg1:main.HRDocumentInput,arg2:main.PrintOptions):Promise<void>;
@@ -389,6 +391,8 @@ export function SavePayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.Sav
 export function SavePeriodEmployee(arg1:string,arg2:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
 export function SavePointerConnectivity(arg1:pointerservice.Config):Promise<pointerservice.Status>;
+
+export function SaveSageConfigKit(arg1:exporter.SageConfig):Promise<main.SavedFile>;
 
 export function SaveSetupChecklist(arg1:store.SetupChecklist):Promise<store.SetupChecklist>;
 

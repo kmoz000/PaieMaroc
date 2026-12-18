@@ -185,11 +185,9 @@ export function DashboardView({
       </div>
 
       {error && (
-        <div className="banner" role="alert">
-          <div>
-            <strong>{t("dash.tableauDeBordIndisponible")}</strong>
-            <small>{error}</small>
-          </div>
+        <div className="rx-alert warning" role="alert">
+          <strong>{t("dash.tableauDeBordIndisponible")}</strong>
+          <p>{error}</p>
         </div>
       )}
 

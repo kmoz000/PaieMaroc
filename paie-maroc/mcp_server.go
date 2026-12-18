@@ -99,7 +99,7 @@ var mcpMethodScopes = map[string]string{
 	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
 	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead,
-	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead,
+	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead, "PreviewPayslip": mcpRead,
 	"RenderTalentDocumentPDF": mcpRead, "PreviewTalentDocumentPDF": mcpRead, "ListTalents": mcpRead, "GetTalent": mcpRead,
 	"TalentReport": mcpRead, "GetTalentOnboarding": mcpRead, "ListChangeLog": mcpRead,
 	"SearchEmployees": mcpRead, "SuggestValues": mcpRead, "SummarizeAttendancePeriod": mcpRead,
@@ -133,7 +133,7 @@ var mcpMethodScopes = map[string]string{
 	"SaveAttendanceDevice": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
 	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveDocumentTemplate": mcpManage,
 	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
-	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage,
+	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,
 	"SavePointerConnectivity": mcpManage, "SaveSignatureTemplate": mcpManage, "SaveSignedDocument": mcpManage,
 	"SaveSite": mcpManage, "SaveSiteIdentity": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
 	"SendCrashReport": mcpManage, "SetDefaultPrinter": mcpManage, "SetSnapshotLimit": mcpManage,
@@ -149,7 +149,7 @@ var mcpFileMethods = map[string]bool{
 	"SaveExport": true, "SaveAllEmployeesExport": true, "GenerateCNSSBDS": true, "SaveAttendanceExport": true,
 	"SaveSignedDocument": true, "SaveHRDocumentPDF": true, "SaveLivrePDF": true, "SavePayslipsPDF": true,
 	"SaveTemplatePreviewPDF": true, "SaveMultiPeriodExport": true, "SaveAnalyticsExport": true,
-	"SaveTalentDocumentPDF": true,
+	"SaveTalentDocumentPDF": true, "SaveSageConfigKit": true,
 }
 
 // mcpFilePlan: the paths an MCP call gives in place of the file dialogs.
