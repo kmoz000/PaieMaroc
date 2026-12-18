@@ -15,7 +15,8 @@
     "dev": "npm run build && wrangler dev",
     "dry-run": "npm run build && wrangler deploy --dry-run --outdir .wrangler/dry-run",
     "review": "node scripts/review.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "indexnow": "node scripts/indexnow.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",

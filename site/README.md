@@ -101,6 +101,10 @@ does not need ImageMagick.
    policy states there is no analytics).
 7. After the first deploy: submit `https://paie.radex.ma/sitemap.xml` in
    Google Search Console / Bing Webmaster Tools.
+8. After every deploy that adds or changes pages: `npm run indexnow` notifies
+   Bing, Yandex, Seznam, Naver… (IndexNow key file in `src/static/`). Google
+   does not use IndexNow: use Search Console › Inspection d'URL › Demander
+   une indexation for new pages.
 
 Yearly: update `Expires` in `SECURITY_TXT` (`src/worker/app.ts`).
 
