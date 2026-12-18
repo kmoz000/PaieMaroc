@@ -15,7 +15,9 @@ const LegalSMIGMonthlyCentimes = payroll.SMIGHourlyCentimes * payroll.StandardMo
 
 // CNSSExportSettings are the options of the e-BDS generation.
 type CNSSExportSettings struct {
-	// ForceFullMonth declares 26 days for every employee.
+	// ForceFullMonth (« Plafonner à 26 jours », stored name kept for sync
+	// with older installs): days worked above 26 are declared as 26; days
+	// at or under 26 are declared as worked. It never raises anyone to 26.
 	ForceFullMonth bool `json:"forceFullMonth"`
 	// SMIGFloor: the declared salary never goes under the SMIG (prorated to the days).
 	SMIGFloor bool `json:"smigFloor"`

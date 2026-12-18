@@ -26,9 +26,12 @@ type PayrollSource struct {
 
 // DeclarationOptions adjust the e-BDS lines built from the payroll.
 type DeclarationOptions struct {
-	// ForceDays: when > 0, every employee is declared with this many days
-	// (26 = a full CNSS month), whatever the days worked.
-	ForceDays int
+	// CapDays (« Plafonner à 26 jours »): days worked above 26 (calendar
+	// months of 27-31 days) are declared as 26, silently. Days at or under
+	// 26 are always declared as worked: nobody is raised to 26. Without it,
+	// the same cap applies (the e-BDS holds at most 26 days) but every capped
+	// employee is listed in ImportStats.DaysCapped so the user is warned.
+	CapDays bool
 	// MinimumMonthlyCentimes: when > 0, the declared salary never goes under
 	// this amount prorated to the declared days (amount × days / 26): a full
 	// month declares at least the SMIG.
@@ -198,9 +201,12 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker, options Declarati
 			return fmt.Errorf("calcul impossible pour %s: %w", employee.ID, err)
 		}
 		// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
-		days := min(max(employee.DaysWorked, 0), 26)
-		if options.ForceDays > 0 {
-			days = min(options.ForceDays, 26)
+		days := max(employee.DaysWorked, 0)
+		if days > 26 {
+			days = 26
+			if !options.CapDays {
+				stats.DaysCapped = append(stats.DaysCapped, employee.ID)
+			}
 		}
 		declared = options.floorSalary(declared, days)
 		if _, err := statement.ExecContext(

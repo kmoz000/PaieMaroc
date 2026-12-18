@@ -312,18 +312,16 @@ func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend
 		return nil, fmt.Errorf("tendances de paie: %w", err)
 	}
 	var fresh []entryCalc
-	err = store.walkUncachedEntries(ctx, ` AND pe.period >= ?`, []any{calcRev, first},
-		func(period string, e payroll.Employee, snapshotJSON string, frozen bool) {
-			trend := index[period]
+	err = store.walkUncachedResults(ctx, ` AND pe.period >= ?`, []any{calcRev, first}, true,
+		func(entry uncachedEntry) {
+			trend := index[entry.period]
 			if trend == nil {
 				return
 			}
-			var calc entryCalc
-			if frozen {
-				calc = frozenCalc(e, period, snapshotJSON)
+			calc := entry.live.calc
+			if entry.frozen {
+				calc = frozenCalc(entry.employee, entry.period, entry.snapshotJSON)
 				fresh = append(fresh, calc)
-			} else if row, err := payroll.Calculate(e); err == nil {
-				calc.fill(row)
 			}
 			if !calc.ok {
 				trend.Errors++

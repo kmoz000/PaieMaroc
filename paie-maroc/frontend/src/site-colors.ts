@@ -58,7 +58,38 @@ function darken(hex: string, factor: number): string {
 }
 
 /** The accent custom properties the app theme keys off (see App.css :root). */
-const THEME_VARS = ["--primary", "--primary-hover", "--accent", "--brand", "--brand-blue", "--brand-blue-dark"];
+const THEME_VARS = [
+  "--primary",
+  "--primary-hover",
+  "--accent",
+  "--brand",
+  "--brand-blue",
+  "--brand-blue-dark",
+  "--chrome",
+  "--chrome-line",
+  "--sidebar-active",
+];
+
+/** Mix a #rrggbb colour into a near-black base: `amount` of the colour (0..1). */
+function tintDark(hex: string, amount: number, base = [6, 10, 8]): string {
+  const n = hex.replace("#", "");
+  const channel = (i: number, b: number) => {
+    const v = Math.round(parseInt(n.slice(i * 2, i * 2 + 2), 16) * amount + b * (1 - amount));
+    return Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0");
+  };
+  return `#${channel(0, base[0])}${channel(1, base[1])}${channel(2, base[2])}`;
+}
+
+/**
+ * Sidebar / title-bar colours for a site colour: the chrome is near-black
+ * with 18 % of the site colour (dark enough for the light sidebar text in
+ * both themes, never white); the selected menu item is the site colour 20 %
+ * darker, so its light label keeps a strong contrast.
+ */
+export function chromeColors(color: string): { chrome: string; line: string; active: string } {
+  const c = color.toUpperCase();
+  return { chrome: tintDark(c, 0.18), line: tintDark(c, 0.32), active: darken(c, 0.2) };
+}
 
 /**
  * Repaint the whole app accent palette to a site colour, or reset to the brand
@@ -81,4 +112,8 @@ export function applySiteTheme(color: string | null | undefined): void {
   root.style.setProperty("--brand", c);
   root.style.setProperty("--brand-blue", c);
   root.style.setProperty("--brand-blue-dark", hover);
+  const chrome = chromeColors(c);
+  root.style.setProperty("--chrome", chrome.chrome);
+  root.style.setProperty("--chrome-line", chrome.line);
+  root.style.setProperty("--sidebar-active", chrome.active);
 }

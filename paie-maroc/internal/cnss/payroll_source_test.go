@@ -67,7 +67,7 @@ func employeeWalker(employees []payroll.Employee) PayrollWalker {
 }
 
 func TestDeclarationOptionsFloorAndDays(t *testing.T) {
-	options := DeclarationOptions{ForceDays: 26, MinimumMonthlyCentimes: 342_272}
+	options := DeclarationOptions{CapDays: true, MinimumMonthlyCentimes: 342_272}
 	if got := options.floorSalary(200_000, 26); got != 342_272 {
 		t.Fatalf("full month floor = %d", got)
 	}
@@ -79,5 +79,37 @@ func TestDeclarationOptionsFloorAndDays(t *testing.T) {
 	}
 	if got := (DeclarationOptions{}).floorSalary(100_000, 26); got != 100_000 {
 		t.Fatalf("no floor changed the salary: %d", got)
+	}
+}
+
+// « Plafonner à 26 jours » caps, it never raises: 20 days stay 20, 30 days
+// become 26. Without the option the cap still applies (the e-BDS holds at
+// most 26) but the capped employee is reported as a warning.
+func TestCapDaysNeverRaisesPartialMonths(t *testing.T) {
+	t.Parallel()
+	employees := []payroll.Employee{
+		{ID: "PART", FirstName: "Sara", LastName: "Bennani", CIN: "BE123456", CNSS: "111111111", DaysWorked: 20, GrossCentimes: 500_000},
+		{ID: "FULL", FirstName: "Amine", LastName: "Alaoui", CIN: "AB123456", CNSS: "222222222", DaysWorked: 30, GrossCentimes: 800_000},
+	}
+	for _, capDays := range []bool{true, false} {
+		source, stats, err := OpenPayrollSourceWith(context.Background(), t.TempDir()+"/cnss.db", employeeWalker(employees), DeclarationOptions{CapDays: capDays})
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, _, _ := source.Existing("111111111")
+		full, _, _ := source.Existing("222222222")
+		source.Close()
+		if part.Days != 20 {
+			t.Fatalf("cap=%v: a 20-day month was declared with %d days", capDays, part.Days)
+		}
+		if full.Days != 26 {
+			t.Fatalf("cap=%v: a 30-day month was declared with %d days, want 26", capDays, full.Days)
+		}
+		if capDays && len(stats.DaysCapped) != 0 {
+			t.Fatalf("cap on: unexpected warning %v", stats.DaysCapped)
+		}
+		if !capDays && (len(stats.DaysCapped) != 1 || stats.DaysCapped[0] != "FULL") {
+			t.Fatalf("cap off: warning = %v, want [FULL]", stats.DaysCapped)
+		}
 	}
 }

@@ -30,9 +30,9 @@ describe("CnssExportOptions", () => {
     api.SaveCNSSExportSettings.mockReset().mockImplementation(async (next) => ({ ...next, legalSmigMonthlyCentimes: 342_272 }));
   });
 
-  it("saves the 26-day switch", async () => {
+  it("saves the « Plafonner à 26 jours » switch", async () => {
     render(<CnssExportOptions />);
-    fireEvent.click(await screen.findByLabelText(/Déclarer 26 jours/));
+    fireEvent.click(await screen.findByLabelText(/Plafonner à 26 jours/));
     await waitFor(() => expect(api.SaveCNSSExportSettings).toHaveBeenCalledWith(expect.objectContaining({ forceFullMonth: true })));
     expect(await screen.findByRole("status")).toHaveTextContent("Options enregistrées");
   });

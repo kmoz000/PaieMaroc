@@ -40,7 +40,7 @@
   font-weight: var(--fw-regular);
   text-align: start;
   cursor: pointer;
-  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background var(--motion-fast);
 }
 .ds-select-trigger:hover {
   border-color: var(--border-strong);
@@ -84,7 +84,7 @@
   border-right: 1.5px solid var(--text-secondary); /* physical on purpose: points down in RTL too */
   border-bottom: 1.5px solid var(--text-secondary);
   transform: translateY(-2px) rotate(45deg);
-  transition: transform 0.16s;
+  transition: transform var(--motion-fast);
 }
 .ds-select.open .ds-select-chevron i {
   transform: translateY(2px) rotate(225deg);

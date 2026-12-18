@@ -36,8 +36,10 @@ type CreatePeriodInput struct {
 }
 
 func (store *Store) ListPeriods(ctx context.Context) ([]Period, error) {
+	// GrossCentimes is replaced below by the engine's masse brute: the count
+	// alone reads from an index, without touching the wide entry rows.
 	rows, err := store.db.QueryContext(ctx, `SELECT p.period, p.status, p.copied_from,
-		COUNT(e.employee_id), COALESCE(SUM(e.gross_centimes), 0), p.created_at, p.closed_at
+		COUNT(e.employee_id), 0::bigint, p.created_at, p.closed_at
 		FROM payroll_periods p LEFT JOIN payroll_entries e ON e.period = p.period
 		GROUP BY p.period ORDER BY p.period DESC`)
 	if err != nil {
@@ -159,7 +161,7 @@ func (store *Store) GetPeriod(ctx context.Context, value string) (Period, error)
 	var period Period
 	var copiedFrom, closedAt sql.NullString
 	err := store.db.QueryRowContext(ctx, `SELECT p.period, p.status, p.copied_from,
-		COUNT(e.employee_id), COALESCE(SUM(e.gross_centimes), 0), p.created_at, p.closed_at
+		COUNT(e.employee_id), 0::bigint, p.created_at, p.closed_at
 		FROM payroll_periods p LEFT JOIN payroll_entries e ON e.period = p.period
 		WHERE p.period = ? GROUP BY p.period`, value).Scan(
 		&period.Period, &period.Status, &copiedFrom, &period.EmployeeCount,

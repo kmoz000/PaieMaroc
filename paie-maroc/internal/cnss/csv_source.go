@@ -18,6 +18,9 @@ import (
 // ImportStats describes the disk-backed CNSS declaration import.
 type ImportStats struct {
 	Imported int64
+	// DaysCapped: employees declared with 26 days although more were worked
+	// (payroll only, reported when the « Plafonner à 26 jours » option is off).
+	DaysCapped []string
 }
 
 // CSVSource stores large declaration files in a temporary SQLite database.

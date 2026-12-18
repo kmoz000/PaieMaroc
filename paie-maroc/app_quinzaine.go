@@ -57,7 +57,7 @@ func (app *App) CalculateQuinzainePeriod(period, siteID string) (PeriodQuinzaine
 		return PeriodQuinzaine{}, err
 	}
 	period = strings.TrimSpace(period)
-	if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
+	if err := app.store.RequirePeriod(app.ctx, period); err != nil {
 		return PeriodQuinzaine{}, err
 	}
 	site := strings.ToUpper(strings.TrimSpace(siteID))

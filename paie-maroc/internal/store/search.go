@@ -85,7 +85,7 @@ func searchTokens(query string) []string {
 }
 
 func likePrefix(value string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value) + "%"
+	return likeEscaper.Replace(value) + "%"
 }
 
 func encodeSearchCursor(sortKey, id string) string {

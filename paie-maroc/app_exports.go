@@ -101,7 +101,7 @@ func (app *App) normalizeExportPeriods(periods []string) ([]string, error) {
 		if period == "" || seen[period] {
 			continue
 		}
-		if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
+		if err := app.store.RequirePeriod(app.ctx, period); err != nil {
 			return nil, fmt.Errorf("période %s : %w", period, err)
 		}
 		seen[period] = true

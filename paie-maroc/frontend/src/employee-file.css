@@ -91,7 +91,7 @@
   font-weight: var(--fw-semibold);
   cursor: pointer;
   /* Colour only: the chip never changes size when selected. */
-  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
 }
 .ef-filters button:hover {
   border-color: var(--border-strong);
@@ -106,7 +106,7 @@
   padding: 0;
   flex: 1;
   list-style: none;
-  transition: opacity 0.12s;
+  transition: opacity var(--motion-fast);
 }
 .ef-timeline.is-refreshing {
   opacity: 0.55;

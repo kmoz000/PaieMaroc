@@ -691,9 +691,13 @@ func AnnualLeaveEntitlementDays(years int) float64 {
 	return min(LeaveBaseDaysPerYear+bonus, LeaveMaxDaysPerYear)
 }
 
+// digitSeparators is built once: strings.Replacer is safe for concurrent use,
+// and building one per call (twice per payroll calculation, ~25 times per net
+// cible solve) dominated the engine's allocations.
+var digitSeparators = strings.NewReplacer(" ", "", "-", "", ".", "")
+
 func compactDigits(value string) string {
-	replacer := strings.NewReplacer(" ", "", "-", "", ".", "")
-	return replacer.Replace(strings.TrimSpace(value))
+	return digitSeparators.Replace(strings.TrimSpace(value))
 }
 
 // PaidByTransfer reports whether the employee is paid by bank transfer (the

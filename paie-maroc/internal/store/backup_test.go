@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,4 +121,57 @@ func TestRestoreOldSQLiteBackup(t *testing.T) {
 		t.Fatalf("Restore(old .db): %v", err)
 	}
 	checkLegacyContent(t, database)
+}
+
+// The verification pass (InspectBackup reads rows without decoding values)
+// still rejects a damaged row inside an intact gzip stream, and counts as before.
+func TestInspectBackupRejectsDamagedRowInValidGzip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	database := openStore(t)
+	if _, err := database.LoadDemoData(ctx, 30, []string{"2026-09", "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "s"+store.BackupExtension)
+	if err := database.Backup(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := store.InspectBackup(ctx, path)
+	if err != nil || info.Employees != 30 || info.Periods != 2 || info.LastMonth != "2026-10" {
+		t.Fatalf("InspectBackup = %+v, %v", info, err)
+	}
+	compressed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(plain, []byte("\n"))
+	for name, damage := range map[string]func([]byte) []byte{
+		"truncated row":  func(line []byte) []byte { return append(line[:len(line)/2:len(line)/2], '\n') },
+		"missing column": func(line []byte) []byte { return []byte(`{"t":"employees","r":["E1"]}` + "\n") },
+	} {
+		var damaged bytes.Buffer
+		zipped := gzip.NewWriter(&damaged)
+		for i, line := range lines {
+			if i == 3 { // a data row (line 0 is the header)
+				line = damage(append([]byte{}, line...))
+			}
+			_, _ = zipped.Write(line)
+		}
+		_ = zipped.Close()
+		target := filepath.Join(t.TempDir(), "d"+store.BackupExtension)
+		if err := os.WriteFile(target, damaged.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.InspectBackup(ctx, target); err == nil {
+			t.Fatalf("%s: damaged backup accepted", name)
+		}
+	}
 }

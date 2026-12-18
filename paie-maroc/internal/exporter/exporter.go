@@ -488,15 +488,21 @@ func fixedText(value string, width int) string {
 	return ascii + strings.Repeat(" ", width-len(ascii))
 }
 
-func asciiText(value string) string {
-	replacer := strings.NewReplacer(
+// asciiAccents / asciiLigatures are built once (strings.Replacer is safe for
+// concurrent use): asciiText runs for every text field of every bank record.
+var (
+	asciiAccents = strings.NewReplacer(
 		"À", "A", "Â", "A", "Ä", "A", "Ç", "C", "É", "E", "È", "E", "Ê", "E", "Ë", "E",
 		"Î", "I", "Ï", "I", "Ô", "O", "Ö", "O", "Ù", "U", "Û", "U", "Ü", "U",
 		"à", "A", "â", "A", "ä", "A", "ç", "C", "é", "E", "è", "E", "ê", "E", "ë", "E",
 		"î", "I", "ï", "I", "ô", "O", "ö", "O", "ù", "U", "û", "U", "ü", "U",
 	)
-	value = strings.ToUpper(replacer.Replace(strings.TrimSpace(value)))
-	value = strings.NewReplacer("Œ", "OE", "Æ", "AE", "ß", "SS", "Ø", "O", "Ł", "L", "Đ", "D").Replace(value)
+	asciiLigatures = strings.NewReplacer("Œ", "OE", "Æ", "AE", "ß", "SS", "Ø", "O", "Ł", "L", "Đ", "D")
+)
+
+func asciiText(value string) string {
+	value = strings.ToUpper(asciiAccents.Replace(strings.TrimSpace(value)))
+	value = asciiLigatures.Replace(value)
 	var builder strings.Builder
 	for _, character := range value {
 		if character >= 32 && character <= 126 && !unicode.IsControl(character) {

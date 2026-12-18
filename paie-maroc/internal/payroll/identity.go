@@ -26,8 +26,10 @@ var moroccanNationality = map[string]bool{
 
 func foldNationality(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	return strings.NewReplacer("é", "e", "è", "e", "ê", "e", "ï", "i", "î", "i").Replace(value)
+	return nationalityAccents.Replace(value)
 }
+
+var nationalityAccents = strings.NewReplacer("é", "e", "è", "e", "ê", "e", "ï", "i", "î", "i")
 
 // IsMoroccan reports whether the employee is Moroccan (empty nationality
 // included, for records saved before the field existed).
@@ -116,10 +118,12 @@ func validExitReason(reason string) bool {
 	return false
 }
 
+var idDocTypeFold = strings.NewReplacer("é", "e", "è", "e", "'", " ", "_", " ", "-", " ")
+
 // ParseIDDocType reads a document type typed by a person or a CSV ("CIN",
 // "Passeport", "Carte de séjour"…); ok is false for an unknown value.
 func ParseIDDocType(value string) (string, bool) {
-	folded := strings.NewReplacer("é", "e", "è", "e", "'", " ", "_", " ", "-", " ").Replace(strings.ToLower(strings.TrimSpace(value)))
+	folded := idDocTypeFold.Replace(strings.ToLower(strings.TrimSpace(value)))
 	folded = strings.Join(strings.Fields(folded), " ")
 	switch folded {
 	case "":

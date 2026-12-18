@@ -33,6 +33,8 @@ type Store struct {
 	installationGuard func(ctx context.Context, code string) error
 	// userLimit: see SetUserLimit (users_limit.go).
 	userLimit func() int
+	// live memoises the engine results of draft entries (live_calc_cache.go).
+	live liveCalcMemo
 }
 
 type Page struct {
@@ -998,12 +1000,14 @@ func employeeCSVDelimiter(reader *bufio.Reader) rune {
 	return best
 }
 
+var csvHeaderAccents = strings.NewReplacer("é", "e", "è", "e", "ê", "e", "ë", "e", "à", "a", "â", "a", "î", "i", "ï", "i",
+	"ô", "o", "ù", "u", "û", "u", "ç", "c", "°", "")
+
 // csvColumnKey turns a human header ("Personnes à charge", "Prénom",
 // "Salaire brut MAD") into the technical key ("personnes_a_charge", …).
 func csvColumnKey(name string) string {
 	name = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\uFEFF")))
-	name = strings.NewReplacer("é", "e", "è", "e", "ê", "e", "ë", "e", "à", "a", "â", "a", "î", "i", "ï", "i",
-		"ô", "o", "ù", "u", "û", "u", "ç", "c", "°", "").Replace(name)
+	name = csvHeaderAccents.Replace(name)
 	return strings.Join(strings.FieldsFunc(name, func(r rune) bool {
 		return r == ' ' || r == '_' || r == '-' || r == '\'' || r == '.'
 	}), "_")
@@ -1165,9 +1169,11 @@ func parseOptionalMAD(value string) (int64, error) {
 	return parseMAD(value)
 }
 
+var madSpaces = strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "")
+
 func parseMAD(value string) (int64, error) {
 	// Thousand separators as the app displays them: "9 000,00", "9.000,00".
-	value = strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "").Replace(strings.TrimSpace(value))
+	value = madSpaces.Replace(strings.TrimSpace(value))
 	if strings.Contains(value, ",") {
 		value = strings.ReplaceAll(value, ".", "")
 	}

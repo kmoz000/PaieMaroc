@@ -22,7 +22,7 @@
   font-size: var(--fs-sm);
   text-align: start;
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 [dir="rtl"] .site-picker-trigger {
   padding: 3px 4px 3px 34px;

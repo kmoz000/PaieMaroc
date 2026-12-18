@@ -207,6 +207,12 @@ func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool, 
 		Format: BackupFormat, Version: BackupFormatVersion,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339), Engine: "PostgreSQL", Files: files,
 	}
+	// Each table is read ORDER BY its first column: with the default 4 MB
+	// work_mem, sorting the payroll entries (snapshots included) spilled to
+	// disk and dominated the dump. Same order, sorted in memory.
+	if _, err := tx.Exec(ctx, `SET LOCAL work_mem = '64MB'`); err != nil {
+		return err
+	}
 	for _, table := range appTables {
 		if skipMissing {
 			var exists bool
@@ -231,8 +237,33 @@ func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool, 
 		}
 		header.Tables = append(header.Tables, backupTable{Name: table, Columns: names, Rows: rows})
 	}
-	zipped := gzip.NewWriter(out)
-	buffered := bufio.NewWriterSize(zipped, 256*1024)
+	// Compression runs in its own goroutine, overlapping the reading and JSON
+	// encoding of the rows (same byte stream, same file). The compressor emits
+	// a few hundred bytes at a time: what reaches the file is buffered too, or
+	// each of those would be a write system call.
+	sink := bufio.NewWriterSize(out, 256*1024)
+	piped, pipeWriter := io.Pipe()
+	compressed := make(chan error, 1)
+	go func() {
+		zipped := gzip.NewWriter(sink)
+		_, err := io.CopyBuffer(zipped, piped, make([]byte, 256*1024))
+		if err == nil {
+			err = zipped.Close()
+		}
+		if err == nil {
+			err = sink.Flush()
+		}
+		piped.CloseWithError(err) // unblocks the encoder when compression failed
+		compressed <- err
+	}()
+	finished := false
+	defer func() {
+		if !finished { // an early return: stop the compressor
+			pipeWriter.CloseWithError(errors.New("sauvegarde interrompue"))
+			<-compressed
+		}
+	}()
+	buffered := bufio.NewWriterSize(pipeWriter, 256*1024)
 	encoder := json.NewEncoder(buffered)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(header); err != nil {
@@ -271,7 +302,9 @@ func writeDump(ctx context.Context, tx pgx.Tx, out io.Writer, skipMissing bool, 
 	if err := buffered.Flush(); err != nil {
 		return err
 	}
-	return zipped.Close()
+	finished = true
+	_ = pipeWriter.Close()
+	return <-compressed
 }
 
 // backupKind sniffs a candidate file: an application dump or an old SQLite base.
@@ -306,21 +339,23 @@ func InspectBackup(ctx context.Context, path string) (BackupInfo, error) {
 		return inspectSQLite(ctx, path)
 	}
 	var info BackupInfo
-	err = readDump(path, func(header backupHeader) error {
+	err = readDumpRaw(path, func(header backupHeader) error {
 		for _, required := range []string{"employees", "payroll_periods"} {
 			if header.table(required) == nil {
 				return errors.New("sauvegarde Radex Paie & RH incomplète (" + required + " manquant)")
 			}
 		}
 		return nil
-	}, func(table *backupTable, values []any) error {
+	}, func(table *backupTable, values []json.RawMessage) error {
 		switch table.Name {
 		case "employees":
 			info.Employees++
 		case "payroll_periods":
 			info.Periods++
 			if index := indexOf(table.Columns, "period"); index >= 0 && index < len(values) {
-				if month, ok := values[index].(string); ok && month > info.LastMonth {
+				var value any
+				_ = json.Unmarshal(values[index], &value) // already syntax-checked with its row
+				if month, ok := value.(string); ok && month > info.LastMonth {
 					info.LastMonth = month
 				}
 			}
@@ -354,17 +389,68 @@ func indexOf(values []string, target string) int {
 // readDump validates the header, then streams every row (numbers as
 // json.Number) and checks the per-table counts and the gzip checksum.
 func readDump(path string, onHeader func(backupHeader) error, onRow func(*backupTable, []any) error) error {
+	return scanDump(path, onHeader, func(line []byte) (string, int, func(*backupTable) error, error) {
+		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder.UseNumber()
+		var row backupRow
+		if err := decoder.Decode(&row); err != nil {
+			return "", 0, nil, err
+		}
+		return row.Table, len(row.Values), func(table *backupTable) error { return onRow(table, row.Values) }, nil
+	})
+}
+
+// rawBackupRow is a dump line whose values stay undecoded (still fully
+// syntax-checked by the decoder).
+type rawBackupRow struct {
+	Table  string            `json:"t"`
+	Values []json.RawMessage `json:"r"`
+}
+
+// readDumpRaw is readDump without decoding every value: the verification
+// pass (InspectBackup) only counts rows, and building a Go value for each
+// field of a whole dump made it as slow as writing the dump.
+func readDumpRaw(path string, onHeader func(backupHeader) error, onRow func(*backupTable, []json.RawMessage) error) error {
+	return scanDump(path, onHeader, func(line []byte) (string, int, func(*backupTable) error, error) {
+		// A decoder, as readDump: the same lines are accepted or refused.
+		var row rawBackupRow
+		if err := json.NewDecoder(bytes.NewReader(line)).Decode(&row); err != nil {
+			return "", 0, nil, err
+		}
+		return row.Table, len(row.Values), func(table *backupTable) error { return onRow(table, row.Values) }, nil
+	})
+}
+
+// scanDump validates the header, then decodes every row line with decode and
+// checks the grouping, column counts, per-table counts and gzip checksum.
+func scanDump(path string, onHeader func(backupHeader) error,
+	decode func(line []byte) (table string, values int, deliver func(*backupTable) error, err error)) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("ouverture de la sauvegarde: %w", err)
 	}
 	defer file.Close()
-	zipped, err := gzip.NewReader(file)
+	// gzip reads its input 4 KB at a time unless given a larger buffer.
+	zipped, err := gzip.NewReader(bufio.NewReaderSize(file, 256*1024))
 	if err != nil {
 		return errNotABackup
 	}
 	defer zipped.Close()
-	reader := bufio.NewReaderSize(zipped, 256*1024)
+	// Decompression runs in its own goroutine, overlapping the decoding of the
+	// lines. A gzip error (checksum included) reaches the reader below exactly
+	// as when it read the gzip stream itself.
+	piped, pipeWriter := io.Pipe()
+	decompressed := make(chan struct{})
+	go func() {
+		defer close(decompressed)
+		_, err := io.CopyBuffer(pipeWriter, zipped, make([]byte, 256*1024))
+		pipeWriter.CloseWithError(err) // nil: io.EOF for the reader
+	}()
+	defer func() {
+		piped.Close() // an early return: stop the decompressor before the file closes
+		<-decompressed
+	}()
+	reader := bufio.NewReaderSize(piped, 256*1024)
 	line, err := reader.ReadBytes('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return errors.New("la sauvegarde est corrompue (en-tête illisible)")
@@ -384,25 +470,23 @@ func readDump(path string, onHeader func(backupHeader) error, onRow func(*backup
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
-			decoder := json.NewDecoder(bytes.NewReader(line))
-			decoder.UseNumber()
-			var row backupRow
-			if decoder.Decode(&row) != nil {
+			rowTable, values, deliver, decodeErr := decode(line)
+			if decodeErr != nil {
 				return errors.New("la sauvegarde est corrompue (ligne illisible)")
 			}
 			// Rows come grouped, in header order.
-			for order < len(header.Tables) && header.Tables[order].Name != row.Table {
+			for order < len(header.Tables) && header.Tables[order].Name != rowTable {
 				order++
 			}
 			if order == len(header.Tables) {
-				return errors.New("la sauvegarde est corrompue (table inattendue " + row.Table + ")")
+				return errors.New("la sauvegarde est corrompue (table inattendue " + rowTable + ")")
 			}
 			table := &header.Tables[order]
-			if len(row.Values) != len(table.Columns) {
-				return errors.New("la sauvegarde est corrompue (colonnes de " + row.Table + ")")
+			if values != len(table.Columns) {
+				return errors.New("la sauvegarde est corrompue (colonnes de " + rowTable + ")")
 			}
-			seen[row.Table]++
-			if err := onRow(table, row.Values); err != nil {
+			seen[rowTable]++
+			if err := deliver(table); err != nil {
 				return err
 			}
 		}

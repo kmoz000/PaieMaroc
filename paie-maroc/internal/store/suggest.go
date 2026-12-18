@@ -54,8 +54,11 @@ func IsSuggestionKind(kind string) bool {
 	return ok
 }
 
+// likeEscaper escapes LIKE wildcards (shared with search.go's likePrefix).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func escapeLike(value string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
+	return likeEscaper.Replace(value)
 }
 
 // SuggestValues returns distinct values already used for kind, most frequent

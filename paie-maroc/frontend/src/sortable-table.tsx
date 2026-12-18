@@ -60,10 +60,12 @@ export function useSortedRows<T>(rows: T[], sort: SortState, accessors: Record<s
   const accessor = accessors[sort.key];
   if (!accessor) return rows;
   const dir = sort.dir;
+  // Each key computed once per row (not twice per comparison): 2,000 rows = 2,000
+  // accessor calls instead of ~44,000. Same comparator, same stable order.
   return rows
-    .map((row, i) => ({ row, i }))
+    .map((row, i) => ({ row, i, key: accessor(row) }))
     .sort((x, y) => {
-      const c = compareValues(accessor(x.row), accessor(y.row), dir);
+      const c = compareValues(x.key, y.key, dir);
       return c !== 0 ? c : x.i - y.i;
     })
     .map((d) => d.row);

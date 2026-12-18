@@ -1,4 +1,4 @@
-import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, startTransition, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StartupScreen } from "./startup-screen";
 import type { FormEvent, MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from "react";
 import { enableTitleBarDoubleClick } from "./titlebar";
@@ -127,6 +127,7 @@ import { BatchExportActions } from "./multi-period-export";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
 import { NavetteGrid } from "./navette-grid";
 import { VirtualTable } from "./virtual-rows";
+import { fetchEmployeeById, patchPeriodRow, removePeriodRow, replaceEmployee } from "./period-patch";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { applySiteTheme, defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
 import { confirmDialog } from "./ui-dialogs";
@@ -139,7 +140,6 @@ import { SiteIdentityPanel } from "./site-identity";
 import { CnssExportOptions } from "./cnss-export-options";
 import { TransferSliceControl, WHOLE_MONTH, transferSliceDays, type TransferSlice } from "./transfer-slice";
 import { LoginScreen } from "./login-screen";
-import { FirstRunWizard } from "./first-run-wizard";
 import { GuideProvider, GuideButton } from "./guide/guide-context";
 import { SetupChecklistPanel, SiteSetupButton } from "./guide/setup-checklist";
 import { BlockingNoticesBanner, NotificationBell, focusFieldWhenReady, notifyDataChanged, onNoticeTarget, sendNoticeTarget } from "./notifications/data-notices";
@@ -154,12 +154,15 @@ import { exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, is
 import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
+import "./motion.css";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
 const SignaturePage = lazy(() => import("./signature-page"));
+// First run only: keeps the wizard (and the relay / company settings it pulls) out of the startup bundle.
+const FirstRunWizard = lazy(() => import("./first-run-wizard").then((m) => ({ default: m.FirstRunWizard })));
 /** One shared promise per lazy page: the idle prefetch and React.lazy use the
  * same load, so a prefetched page renders without a loading panel. */
 function preloadable<T>(load: () => Promise<T>) {
@@ -313,6 +316,7 @@ type CNSSResult = {
   employeeCount: number;
   grossCentimes: number;
   cappedCentimes: number;
+  daysCapped?: string[];
 };
 type Period = {
   period: string;
@@ -733,6 +737,13 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
+/** Same function identity on every render, always calling the latest closure. */
+function useStableHandler<A extends unknown[], R>(handler: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(handler);
+  ref.current = handler;
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
 function loadAllPeriodEmployees(period: string): Promise<Employee[]> {
   return loadAllPages<Employee>(
     async (cursor) =>
@@ -869,7 +880,10 @@ export default function App() {
         <CenteredError message={startupError} onRetry={() => setAuthAttempt((n) => n + 1)} />
       </DesktopFrame>
     );
-  if (!state || !bootReady)
+  // Signed in: the workspace mounts under the boot animation, so its data
+  // loads during those 720 ms instead of after them.
+  const signedIn = !!state && !state.setupRequired && state.authenticated && !!state.user && !state.user.mustChangePassword;
+  if (!state || (!bootReady && !signedIn))
   
   return (
       <DesktopFrame>
@@ -881,7 +895,9 @@ export default function App() {
   return (
       <DesktopFrame>
         <DatabaseNoticeBanner />
-        <FirstRunWizard onSuccess={(next) => setState(next as AuthState)} />
+        <Suspense fallback={<BootSequence />}>
+          <FirstRunWizard onSuccess={(next) => setState(next as AuthState)} />
+        </Suspense>
       </DesktopFrame>
     );
   if (!state.authenticated || !state.user)
@@ -916,6 +932,11 @@ export default function App() {
           setState({ setupRequired: false, authenticated: false });
         }}
       />
+      {!bootReady && (
+        <div className="boot-overlay">
+          <BootSequence />
+        </div>
+      )}
     </DesktopFrame>
   );
 }
@@ -1062,7 +1083,23 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     // Fiche collaborateur opened from the list of this route (null = the list).
     [employeeFile, setEmployeeFile] = useState<{ employee: Employee; route: Route; scrollTop: number; opener: HTMLElement | null } | null>(null),
     [periodDialog, setPeriodDialog] = useState(false),
-    [refresh, setRefresh] = useState(0);
+    // Full roster reload + recalculation (period switch, import, bulk add…).
+    [refresh, setRefresh] = useState(0),
+    // Re-checks the blocking notices after any change (full or one-row update).
+    [noticesNonce, setNoticesNonce] = useState(0);
+  // The batch is the engine's exact result for the whole roster (see period-patch.ts).
+  const batchExactRef = useRef(false),
+    // Latest roster/batch and full-load generation, read after the awaits of a
+    // one-row update so it never publishes over a newer load or another month.
+    rosterRef = useRef<{ employees: Employee[]; batch: Batch; period: string; generation: number }>({
+      employees: [],
+      batch: blankBatch,
+      period: "",
+      generation: 0,
+    });
+  rosterRef.current.employees = employees;
+  rosterRef.current.batch = batch;
+  rosterRef.current.period = activePeriod;
   const period = periods.find((item) => item.period === activePeriod),
     canEdit = period?.status === "draft";
   async function loadPeriods(select?: string) {
@@ -1204,6 +1241,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }, []);
   useEffect(() => {
+    batchExactRef.current = false;
+    rosterRef.current.generation++;
     if (!activePeriod) {
       setEmployees([]);
       setBatch(blankBatch);
@@ -1218,6 +1257,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       if (cancelled) return;
       setEmployees(list);
       if (!list.length) {
+        batchExactRef.current = true;
         setBatch(blankBatch);
         return;
       }
@@ -1229,7 +1269,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         const next = (isNative
           ? await CalculatePayroll(list as never)
           : localCalc(list)) as Batch;
-        if (!cancelled) setBatch(next);
+        if (!cancelled) {
+          // Exact engine result: a later edit may patch one row (period-patch.ts).
+          batchExactRef.current = isNative;
+          setBatch(next);
+        }
       } catch (error) {
         if (cancelled) return;
         setMessage(friendlyError(error));
@@ -1255,6 +1299,67 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   useEffect(() => {
     if (route === "employees" && directory === null) void reloadDirectory();
   }, [route, directory]);
+  /**
+   * After one save: fetches only that collaborateur's month row, recalculates
+   * it alone and patches the totals; any doubt falls back to the full reload.
+   */
+  async function patchMonthRow(month: string, id: string) {
+    const generation = rosterRef.current.generation;
+    const current = () => rosterRef.current.period === month && rosterRef.current.generation === generation;
+    let patched: { employees: Employee[]; batch: Batch } | null = null,
+      base: { employees: Employee[]; batch: Batch } | null = null;
+    try {
+      const fresh = await fetchEmployeeById<Employee>(
+        (cursor, prefix, limit) => ListPeriodEmployees(month, cursor, prefix, limit) as unknown as Promise<{ items: Employee[]; nextCursor: string }>,
+        id,
+      );
+      base = { employees: rosterRef.current.employees, batch: rosterRef.current.batch };
+      if (fresh && current())
+        patched = await patchPeriodRow<Employee, Row, Batch>({
+          employees: base.employees,
+          batch: base.batch,
+          batchExact: batchExactRef.current,
+          employee: fresh,
+          calculate: canCalculate ? (list) => CalculatePayroll(list as never) as unknown as Promise<Batch> : null,
+        });
+    } catch {
+      patched = null;
+    }
+    // A full load started meanwhile (or another month is open): it has the new values.
+    if (rosterRef.current.period !== month) return;
+    if (!patched || !current()) {
+      setRefresh((value) => value + 1);
+      return;
+    }
+    // The single calculation ran on the roster read above: another update in
+    // the meantime (a second quick save) means the full reload decides.
+    const latest = rosterRef.current;
+    if (!base || latest.employees !== base.employees || latest.batch !== base.batch) {
+      setRefresh((value) => value + 1);
+      return;
+    }
+    latest.employees = patched.employees;
+    latest.batch = patched.batch;
+    setEmployees(patched.employees);
+    setBatch(patched.batch);
+    setNoticesNonce((value) => value + 1);
+  }
+  /** Collaborateurs: refreshes only the saved fiche (full reload if not found). */
+  async function patchDirectoryRow(id: string) {
+    try {
+      const fresh = await fetchEmployeeById<Employee>(
+        (cursor, prefix, limit) => ListEmployees(cursor, prefix, limit) as unknown as Promise<{ items: Employee[]; nextCursor: string }>,
+        id,
+      );
+      if (!fresh) return reloadDirectory();
+      // A new fiche goes through the full reload (server order by matricule).
+      const replaced = directory && replaceEmployee(directory, fresh);
+      if (!replaced) return reloadDirectory();
+      setDirectory((current) => (current === null ? current : replaceEmployee(current, fresh)?.list ?? current));
+    } catch {
+      return reloadDirectory();
+    }
+  }
   /**
    * Saves from the month (variables) or from Collaborateurs (fiche). A fiche
    * already in the draft month, or a new one while a month is in draft, is
@@ -1304,7 +1409,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           ? employees.map((item) => (item.id === employee.id ? employee : item))
           : [...employees, employee];
         setEmployees(updatedEmployees);
-        if (isNative) {
+        rosterRef.current.employees = updatedEmployees; // same array the next render publishes
+        if (isNative && inMonth) {
+          // Only this row and the totals: no full roster round-trip (period-patch.ts).
+          await Promise.all([loadPeriods(activePeriod), patchMonthRow(activePeriod, employee.id)]);
+        } else if (isNative) {
+          // A new row of the month: the server gives its place in the roster.
           await loadPeriods(activePeriod);
           setRefresh((value) => value + 1);
         } else {
@@ -1321,7 +1431,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         }
       }
       if (directory !== null) {
-        if (isNative) void reloadDirectory();
+        if (isNative) void patchDirectoryRow(employee.id);
         else
           setDirectory((current) =>
             (current ?? []).some((item) => item.id === employee.id)
@@ -1380,9 +1490,29 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     if (!(await confirmDialog({ message: t("roster.removeConfirm", { name, period: activePeriod }), danger: true }))) return;
     try {
       if (isNative) {
-        await RemoveEmployeeFromPeriod(activePeriod, employee.id);
-        await loadPeriods(activePeriod);
-        setRefresh((value) => value + 1);
+        const month = activePeriod, generation = rosterRef.current.generation;
+        await RemoveEmployeeFromPeriod(month, employee.id);
+        await loadPeriods(month);
+        const latest = rosterRef.current;
+        const patched =
+          latest.period === month && latest.generation === generation
+            ? removePeriodRow<Employee, Row, Batch>({
+                employees: latest.employees,
+                batch: latest.batch,
+                batchExact: batchExactRef.current,
+                id: employee.id,
+                calculated: canCalculate,
+              })
+            : null;
+        if (!patched) {
+          if (latest.period === month) setRefresh((value) => value + 1);
+        } else {
+          latest.employees = patched.employees;
+          latest.batch = patched.batch;
+          setEmployees(patched.employees);
+          setBatch(patched.employees.length ? patched.batch : blankBatch);
+          setNoticesNonce((value) => value + 1);
+        }
       } else {
         const updated = employees.filter((item) => item.id !== employee.id);
         setEmployees(updated);
@@ -1547,6 +1677,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [directory, activeSiteId],
   );
   const rosterIds = useMemo(() => new Set(employees.map((e) => e.id)), [employees]);
+  // Stable handlers for the memoised payroll table (a toast no longer re-renders it).
+  const editMonth = useStableHandler((value: Employee) => setEditing({ value, mode: "month" }));
+  const openFileStable = useStableHandler(openEmployeeFile);
+  const removeStable = useStableHandler((value: Employee) => void removeFromPeriod(value));
+  const prepareSTCStable = useStableHandler(prepareSTC);
   const firstAllowedRoute = nav[0]?.[0];
   const routeAllowed = nav.some((item) => item[0] === route);
   useEffect(() => {
@@ -1801,7 +1936,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <>
                 {(route === "payroll" || route === "exports" || route === "cnss") && (
                   <BlockingNoticesBanner
-                    key={`${route}-${activeSiteId}-${refresh}`}
+                    key={`${route}-${activeSiteId}-${refresh}-${noticesNonce}`}
                     siteId={activeSiteId}
                     action={route === "payroll" ? t("app.leCalculDeLaPaie") : route === "cnss" ? t("app.laDeclarationCnss") : t("app.lesExports")}
                   />
@@ -1833,15 +1968,15 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   employees={employees}
                   batch={batch}
                   canEdit={Boolean(canEdit)}
-                  edit={(value) => setEditing({ value, mode: "month" })}
-                  open={openEmployeeFile}
+                  edit={editMonth}
+                  open={openFileStable}
                   close={close}
                   reopen={reopen}
                   notify={setMessage}
                   addEmployees={() => setAddingToPeriod(true)}
                   navigate={goTo}
-                  removeEmployee={(value) => void removeFromPeriod(value)}
-                  prepareSTC={prepareSTC}
+                  removeEmployee={removeStable}
+                  prepareSTC={prepareSTCStable}
                 />
                 </>
                 )}
@@ -1905,8 +2040,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   );
 }
 
-/** Collaborateurs table: virtualised (see virtual-rows) once it holds many employees. */
-export function PayrollEmployeeTable({
+/**
+ * Collaborateurs table: virtualised (see virtual-rows) once it holds many employees.
+ * Memoised: a keystroke in the search (urgent render) or a toast no longer
+ * re-renders and re-sorts the 2,000 rows; it renders again when its rows change.
+ */
+export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
   rows,
   canEdit,
   onPayslip,
@@ -1935,6 +2074,7 @@ export function PayrollEmployeeTable({
   /** State of a row after « Contrôler » (default: not checked yet). */
   status?: (employeeId: string) => "unchecked" | "ok" | "issue" | "closed";
 }) {
+  useLocale(); // memo: still re-renders when the interface language changes
   const { sort, onSort } = useSort();
   const sortedRows = useSortedRows(rows, sort, {
     name: (r) => `${r.employee.firstName} ${r.employee.lastName}`,
@@ -2096,7 +2236,7 @@ export function PayrollEmployeeTable({
       }
     />
   );
-}
+});
 
 function PayrollPage({
   route,
@@ -2172,6 +2312,13 @@ function PayrollPage({
       ),
     [employees, period?.employeeCount, period?.status],
   );
+  // Stable while the control result and the month status are unchanged (memoised table).
+  const periodClosed = period?.status === "closed";
+  const rowStatus = useMemo(() => {
+    const flagged = new Set((issues ?? []).map((issue) => issue.employeeId));
+    return (id: string): "unchecked" | "ok" | "issue" | "closed" =>
+      periodClosed ? "closed" : issues === null ? "unchecked" : flagged.has(id) ? "issue" : "ok";
+  }, [issues, periodClosed]);
   // A new roster or new values make the previous control result obsolete.
   useEffect(() => {
     setIssues(null);
@@ -2228,8 +2375,12 @@ function PayrollPage({
       }
       const result = (await GenerateCNSSBDS(period.period)) as CNSSResult;
       setCNSSResult(result);
+      const capped = result.daysCapped ?? [];
       notify(
-        t("app.bdsGenereSalariesEntrantS", { employeeCount: result.employeeCount, entrantCount: result.entrantCount }),
+        t("app.bdsGenereSalariesEntrantS", { employeeCount: result.employeeCount, entrantCount: result.entrantCount }) +
+          (capped.length
+            ? ` — ${t("cnssopt.daysCappedWarning", { count: capped.length, ids: capped.slice(0, 5).join(", ") + (capped.length > 5 ? "…" : "") })}`
+            : ""),
       );
     } catch (error) {
       const issue = describeCNSSError(error);
@@ -2408,26 +2559,22 @@ function PayrollPage({
           label={t("app.netAPayer")}
           value={money(siteTiles?.netCentimes ?? batch.netTotalCentimes)}
           detail={siteTiles ? `Virements · ${scope.label}` : t("app.virementsDuMois")}
-          icon="send"
         />
         <Metric
           label={t("app.masseSalariale")}
           value={money(siteTiles?.grossCentimes ?? batch.grossTotalCentimes)}
           detail={siteTiles ? `Brut · ${scope.label}` : t("app.brutMensuel")}
-          icon="calc"
         />
         <Metric
           label={t("app.chargesEmployeur")}
           value={money(siteTiles?.employerChargesCentimes ?? batch.employerChargesTotal)}
           detail="CNSS · AMO · AF · TFP"
           rule="employerCharges"
-          icon="shield"
         />
         <Metric
           label={t("app.collaborateurs")}
           value={String(siteTiles ? siteTiles.count : period.employeeCount || employees.length)}
           detail={siteTiles ? t("app.auTotal", { scopeLabel: scope.label, employeesCount: employees.length }) : t("app.chargeSALecran", { employeesCount: employees.length })}
-          icon="users"
         />
       </div>
       {route === "cnss" ? (
@@ -2444,9 +2591,6 @@ function PayrollPage({
         <>
           <section className="panel export-panel" data-tour="export-formats">
             <div className="export-head">
-              <span className="action-icon">
-                <Icon name="send" />
-              </span>
               <div>
                 <h2 className="export-title">
                   {t("app.remiseBancaireBordereaux")}
@@ -2680,15 +2824,7 @@ function PayrollPage({
               period={period.period}
               onRemove={period.status === "draft" ? removeEmployee : undefined}
               onSTC={prepareSTC}
-              status={(id) =>
-                period.status === "closed"
-                  ? "closed"
-                  : issues === null
-                    ? "unchecked"
-                    : issues.some((issue) => issue.employeeId === id)
-                      ? "issue"
-                      : "ok"
-              }
+              status={rowStatus}
             />
             <div className="panel-foot">
               <span>
@@ -2862,9 +2998,6 @@ function PeriodsPage({
               className={item.period === active ? "selected" : ""}
               onClick={() => select(item.period)}
             >
-              <span className="period-icon">
-                <Icon name="calendar" />
-              </span>
               <span>
                 <strong>{item.period}</strong>
                 <small>
@@ -5067,7 +5200,6 @@ function PointerConnectivityPanel({
   return (
     <section className="panel pointer-connectivity" data-testid="pointer-connectivity">
       <header className="pointer-connectivity-head">
-        <div className="pointer-service-mark"><Icon name="shield" size={20} /></div>
         <div>
           <span className="eyebrow">{t("app.passerellePointeuses")}</span>
           <h2>{t("app.connexionsLocalesEtSitesDistants")}</h2>
@@ -5961,13 +6093,11 @@ function Metric({
   label,
   value,
   detail,
-  icon,
   rule,
 }: {
   label: string;
   value: string;
   detail: string;
-  icon: string;
   rule?: RuleId;
 }) {
 
@@ -5978,34 +6108,10 @@ function Metric({
           {label}
           {rule && <LegalTip rule={rule} />}
         </span>
-        <i className="metric-icon" aria-hidden="true">
-          <Icon name={icon} size={16} />
-        </i>
       </div>
       <strong>{value}</strong>
       <small>{detail}</small>
     </article>
-  );
-}
-function Flow({
-  number,
-  icon,
-  title,
-  text,
-}: {
-  number: string;
-  icon: string;
-  title: string;
-  text: string;
-}) {
-
-  return (
-    <div className="panel flow-card">
-      <span>{number}</span>
-      <Icon name={icon} />
-      <h3>{title}</h3>
-      <p>{text}</p>
-    </div>
   );
 }
 function TextField({

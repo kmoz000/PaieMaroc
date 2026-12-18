@@ -1,0 +1,77 @@
+/* Motion (loaded after App.css).
+ *
+ * One rule for the whole app: state changes ease in over --motion-fast
+ * (50 ms), short enough to feel instant but without the hard cut. Only paint
+ * properties move (colour, background, border, shadow, opacity, transform):
+ * nothing ever animates size or position, so layout never shifts. The global
+ * prefers-reduced-motion block in App.css turns all of this off.
+ */
+:root {
+  --motion-fast: 50ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1); /* quick start, soft landing */
+}
+
+/* Baseline for every interactive element that has no transition of its own.
+   :where() keeps specificity at zero, so component rules still decide. */
+:where(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    summary,
+    label,
+    [role="tab"],
+    [role="option"],
+    [role="menuitem"],
+    [role="switch"],
+    .button,
+    .badge,
+    .status,
+    tbody tr
+  ) {
+  transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, transform, fill, stroke;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+/* Overlays appear with a short fade and a 2 px rise (menus, lists, tips) or
+   a 1.5% scale (dialogs). */
+@keyframes rx-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rx-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+@keyframes rx-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+.backdrop,
+.palette-backdrop {
+  animation: rx-fade-in var(--motion-fast) var(--motion-ease);
+}
+.backdrop > .dialog,
+.palette {
+  animation: rx-dialog-in var(--motion-fast) var(--motion-ease);
+}
+.info-tip-bubble,
+.notice-panel,
+.ds-select-list,
+.site-picker-list,
+.employee-picker-list,
+.banner.action-toast {
+  animation: rx-pop-in var(--motion-fast) var(--motion-ease);
+}
+
+/* Pressed buttons sink a little: tactile feedback, transform only. */
+:where(.button, .icon-button, .folder-tabs > button, .settings-tabs > button):active:not(:disabled) {
+  transform: translateY(0.5px);
+}

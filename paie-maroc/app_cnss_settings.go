@@ -2,7 +2,7 @@ package main
 
 import "github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 
-// GetCNSSExportSettings returns the e-BDS options: 26 days for everyone, SMIG
+// GetCNSSExportSettings returns the e-BDS options: cap the days at 26, SMIG
 // floor and the SMIG amount (legal value by default).
 func (app *App) GetCNSSExportSettings() (store.CNSSExportSettings, error) {
 	if _, err := app.requireAnyModule(modulesExports...); err != nil {

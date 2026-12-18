@@ -4,7 +4,7 @@
 // - Collaborateurs (EmployeesDirectory) creates, imports and edits the fiches;
 // - Préparer la paie (AddToPeriodDialog) only picks existing collaborateurs
 //   for the month, it never creates an employee.
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { exitMonth, type Employee } from "./employee-validation";
 import { VirtualTable } from "./virtual-rows";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
@@ -97,7 +97,8 @@ export function AddToPeriodDialog({
     () => departmentsOf(outside.filter((e) => filter.siteId === "ALL" || siteOf(e) === filter.siteId)),
     [outside, filter.siteId],
   );
-  const candidates = useMemo(() => rosterCandidates(outside, rosterIds, filter, period), [outside, rosterIds, filter, period]);
+  const deferredFilter = useDeferredValue(filter);
+  const candidates = useMemo(() => rosterCandidates(outside, rosterIds, deferredFilter, period), [outside, rosterIds, deferredFilter, period]);
   const allFilteredSelected = candidates.length > 0 && candidates.every((e) => selected.has(e.id));
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name || id;
   const scopeLabel =
@@ -285,7 +286,9 @@ export function EmployeesDirectory({
   onOpen?: (employee: Employee) => void;
 }) {
   const [query, setQuery] = useState("");
-  const filtered = useMemo(() => rosterCandidates(employees, new Set(), { query, siteId: "ALL", department: "" }), [employees, query]);
+  // Typing stays responsive: the filter + sort of thousands of fiches re-runs at lower priority.
+  const deferredQuery = useDeferredValue(query);
+  const filtered = useMemo(() => rosterCandidates(employees, new Set(), { query: deferredQuery, siteId: "ALL", department: "" }), [employees, deferredQuery]);
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name || id;
   const { sort, onSort } = useSort();
   const rows = useSortedRows(filtered, sort, {

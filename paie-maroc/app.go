@@ -124,6 +124,9 @@ type CNSSResult struct {
 	EmployeeCount  int64  `json:"employeeCount"`
 	GrossCentimes  int64  `json:"grossCentimes"`
 	CappedCentimes int64  `json:"cappedCentimes"`
+	// DaysCapped: employees declared with 26 days although they worked more
+	// (only when « Plafonner à 26 jours » is off: a warning, never a block).
+	DaysCapped []string `json:"daysCapped,omitempty"`
 }
 
 type AttendanceExportInput struct {
@@ -585,7 +588,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 		return CNSSResult{}, err
 	}
 	period = strings.TrimSpace(period)
-	if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
+	if err := app.store.RequirePeriod(app.ctx, period); err != nil {
 		return CNSSResult{}, err
 	}
 	preEstablishedPath, err := app.openFileDialog(runtime.OpenDialogOptions{
@@ -634,9 +637,7 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 		return CNSSResult{}, err
 	}
 	options := cnss.DeclarationOptions{}
-	if exportSettings.ForceFullMonth {
-		options.ForceDays = 26
-	}
+	options.CapDays = exportSettings.ForceFullMonth
 	if exportSettings.SMIGFloor {
 		options.MinimumMonthlyCentimes = exportSettings.EffectiveSMIG()
 	}
@@ -669,7 +670,7 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 	return CNSSResult{
 		Path: outputPath, Imported: stats.Imported, ExistingCount: totals.ExistingCount,
 		EntrantCount: totals.EntrantCount, EmployeeCount: totals.EmployeeCount,
-		GrossCentimes: totals.GrossCentimes, CappedCentimes: totals.CappedCentimes,
+		GrossCentimes: totals.GrossCentimes, CappedCentimes: totals.CappedCentimes, DaysCapped: stats.DaysCapped,
 	}, nil
 }
 

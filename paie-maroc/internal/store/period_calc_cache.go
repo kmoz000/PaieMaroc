@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"sort"
@@ -71,6 +72,13 @@ var periodCalcSchemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS employees_cin_eq_idx ON employees (cin)`,
 	`CREATE INDEX IF NOT EXISTS employees_rib_eq_idx ON employees (rib)`,
 	`CREATE INDEX IF NOT EXISTS employees_iddoc_eq_idx ON employees ((paie_profile(profile_json)->>'idDocNumber'))`,
+	// The masse brute (ListPeriods, GetPeriod) and the dashboard trends sum the
+	// calc_* cache: this narrow covering index answers them with index-only
+	// scans, and uncachedPredicate's lookup of the rows left to recalculate,
+	// instead of scanning the wide entry rows (snapshots, variables) each time.
+	`CREATE INDEX IF NOT EXISTS payroll_entries_calc_idx ON payroll_entries (calc_rev, period)
+		INCLUDE (employee_id, calc_engine_gross, calc_ok, calc_gross, calc_net, calc_income_tax,
+			calc_employee_social, calc_employer_cost, calc_overtime, calc_advance)`,
 }
 
 // Until prepare() (store.go) appends periodCalcSchemaStatements itself, they
@@ -236,14 +244,14 @@ func (store *Store) periodGrossTotals(ctx context.Context, period string) (map[s
 		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
 	}
 	var fresh []entryCalc
-	err = store.walkUncachedEntries(ctx, filter, args, func(month string, employee payroll.Employee, snapshotJSON string, frozen bool) {
-		if frozen {
-			calc := frozenCalc(employee, month, snapshotJSON)
+	err = store.walkUncachedResults(ctx, filter, args, false, func(entry uncachedEntry) {
+		if entry.frozen {
+			calc := frozenCalc(entry.employee, entry.period, entry.snapshotJSON)
 			fresh = append(fresh, calc)
-			totals[month] += calc.engineGross
+			totals[entry.period] += calc.engineGross
 			return
 		}
-		totals[month] += engineGross(employee)
+		totals[entry.period] += entry.live.engineGross
 	})
 	if err != nil {
 		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
@@ -252,33 +260,28 @@ func (store *Store) periodGrossTotals(ctx context.Context, period string) (map[s
 	return totals, nil
 }
 
-// walkUncachedEntries decodes the entries without a valid cache (pe.calc_rev
-// differs from args[0]) matching filter, exactly as the period readers do.
-func (store *Store) walkUncachedEntries(ctx context.Context, filter string, args []any,
-	yield func(period string, employee payroll.Employee, snapshotJSON string, frozen bool)) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
-		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
-		WHERE pe.calc_rev IS DISTINCT FROM ?`+filter, args...)
+// uncachedPredicate is "pe.calc_rev IS DISTINCT FROM ?" written so that
+// payroll_entries_calc_idx can find the few rows without a valid cache (draft
+// months) instead of scanning every entry: for text, a <> b is a < b or a > b
+// (PostgreSQL collations used here are deterministic). It takes the revision twice.
+const uncachedPredicate = `(pe.calc_rev IS NULL OR pe.calc_rev < ? OR pe.calc_rev > ?)`
+
+// uncachedArgs repeats args[0] (the revision) for uncachedPredicate.
+func uncachedArgs(args []any) []any {
+	return append([]any{args[0], args[0]}, args[1:]...)
+}
+
+// RequirePeriod fails with GetPeriod's « période introuvable » when the month
+// does not exist, without computing its totals (for existence-only callers).
+func (store *Store) RequirePeriod(ctx context.Context, period string) error {
+	exists, err := store.PeriodExists(ctx, period)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var employee payroll.Employee
-		var month, profileJSON, variablesJSON, snapshotJSON string
-		if err := rows.Scan(&month, &employee.ID, &employee.FirstName, &employee.LastName, &employee.CIN,
-			&employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
-			&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
-			&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
-			return err
-		}
-		frozen := snapshotInUse(employee.ID, snapshotJSON)
-		decodePeriodEmployee(&employee, month, profileJSON, variablesJSON, snapshotJSON)
-		yield(month, employee, snapshotJSON, frozen)
+	if !exists {
+		return errors.New("période introuvable")
 	}
-	return rows.Err()
+	return nil
 }
 
 // PeriodExists reports whether a payroll month exists, without computing its

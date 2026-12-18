@@ -59,7 +59,7 @@ func (app *App) CalculatePeriod(period, siteID string) (PeriodPayroll, error) {
 		return PeriodPayroll{}, err
 	}
 	period = strings.TrimSpace(period)
-	if _, err := app.store.GetPeriod(app.ctx, period); err != nil {
+	if err := app.store.RequirePeriod(app.ctx, period); err != nil {
 		return PeriodPayroll{}, err
 	}
 	site := strings.ToUpper(strings.TrimSpace(siteID))
