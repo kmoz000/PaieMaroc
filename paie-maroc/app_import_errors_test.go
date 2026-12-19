@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -150,7 +151,7 @@ func TestImportFilesAreCheckedBeforeReading(t *testing.T) {
 		"folder":       {dir, "c'est un dossier"},
 		"too large":    {big, "fichier trop volumineux"},
 	}
-	if os.Geteuid() != 0 { // root reads anything
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" { // root reads anything; Windows ignores chmod
 		cases["no permission"] = struct{ path, want string }{locked, "accès refusé"}
 	}
 	for name, tc := range cases {

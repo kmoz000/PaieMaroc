@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,9 +84,14 @@ func TestMCPServerHTTPS(t *testing.T) {
 		body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}`
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, curl, "-sS", "--fail", "--cacert", status.CAPath, "-X", "POST", status.URL,
+		// Windows curl (Schannel) asks for revocation status, which a local CA has no server for.
+		tlsArgs := []string{"-sS", "--fail", "--cacert", status.CAPath}
+		if runtime.GOOS == "windows" {
+			tlsArgs = append(tlsArgs, "--ssl-no-revoke")
+		}
+		out, err := exec.CommandContext(ctx, curl, append(tlsArgs, "-X", "POST", status.URL,
 			"-H", "Authorization: Bearer "+key.Secret, "-H", "Content-Type: application/json",
-			"-H", "Accept: application/json, text/event-stream", "--data", body).CombinedOutput()
+			"-H", "Accept: application/json, text/event-stream", "--data", body)...).CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("radex-paie")) {
 			t.Fatalf("curl --cacert: %v %s", err, out)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestRememberRestoresTheSessionAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, _ := os.Stat(tokenFile(app)); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(tokenFile(app)); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("token file mode %v", info.Mode().Perm())
 	}
 	sessions, err := app.ListRememberedSessions()
@@ -205,14 +206,21 @@ func TestRememberTamperedTokenFile(t *testing.T) {
 	if _, err := app.LoginRemember("admin.paie", rememberTestPassword, true); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(tokenFile(app))
-	tampered := []byte(string(raw[:len(raw)-1]) + map[bool]string{true: "B", false: "A"}[raw[len(raw)-1] == 'A'])
-	if err := os.WriteFile(tokenFile(app), tampered, 0o600); err != nil {
+	// Tampered through the vault: the file itself is encrypted on Windows, so
+	// flipping a byte there may only touch base64 padding bits.
+	vault := remembervault.Vault{Dir: app.dbAppDir}
+	token, err := vault.Load()
+	if err != nil || token == "" {
+		t.Fatalf("token: %q %v", token, err)
+	}
+	last := token[len(token)-1]
+	tampered := token[:len(token)-1] + map[bool]string{true: "B", false: "A"}[last == 'A']
+	if err := vault.Save(tampered); err != nil {
 		t.Fatal(err)
 	}
 	requireRestored(t, app, false)
 	// The genuine token died with the tampered attempt.
-	if err := os.WriteFile(tokenFile(app), raw, 0o600); err != nil {
+	if err := vault.Save(token); err != nil {
 		t.Fatal(err)
 	}
 	requireRestored(t, app, false)

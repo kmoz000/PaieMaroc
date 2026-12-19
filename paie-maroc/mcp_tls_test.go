@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -107,7 +108,7 @@ func TestMCPCertificatesGeneration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != want {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != want { // Windows: ACLs, no mode bits
 			t.Errorf("%s: %v, attendu %v", filepath.Base(path), info.Mode().Perm(), want)
 		}
 	}
