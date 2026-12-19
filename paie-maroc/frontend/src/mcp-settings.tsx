@@ -11,6 +11,8 @@ import {
 import { t, type MessageKey } from "./i18n";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
+import { Switch } from "./ds-switch";
+import { InfoTip } from "./rules/info-tip";
 import { MCP_CLIENTS, currentPlatform, mcpSnippet, type McpClient } from "./mcp-snippets";
 import "./mcp-settings.css";
 
@@ -166,26 +168,30 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
       <section className="panel settings-section" aria-labelledby="mcp-server-title">
         <header className="settings-section-head">
           <div>
-            <h3 id="mcp-server-title">{t("mcp.serverTitle")}</h3>
+            <h3 id="mcp-server-title">
+              {t("mcp.serverTitle")}{" "}
+              <InfoTip className="help-tip" label={t("mcp.securityTitle")} title={t("mcp.securityTitle")} description={t("mcp.securityBody")}>
+                <span className="info-tip-line">{t("mcp.securityBody")}</span>
+              </InfoTip>
+            </h3>
             <p>{t("mcp.serverIntro")}</p>
           </div>
+        </header>
+        <div className="mcp-server-line">
+          <Switch
+            checked={Boolean(status?.enabled)}
+            busy={busy}
+            disabled={!status}
+            onChange={(next) => void run(async () => setStatus((await SetMCPServer(next, Number(port) || 0)) as Status))}
+          >
+            {t("mcp.enable")}
+          </Switch>
           <span className={`mcp-state ${status?.running ? "on" : "off"}`} role="status">
             <i aria-hidden="true" />
             {status?.running ? t("mcp.running") : t("mcp.stopped")}
           </span>
-        </header>
-        <div className="mcp-server-row">
-          <label className="mcp-switch">
-            <input
-              type="checkbox"
-              checked={Boolean(status?.enabled)}
-              disabled={busy || !status}
-              onChange={(event) =>
-                void run(async () => setStatus((await SetMCPServer(event.target.checked, Number(port) || 0)) as Status))
-              }
-            />
-            <span>{t("mcp.enable")}</span>
-          </label>
+        </div>
+        <div className="mcp-server-fields">
           <label className="mcp-port">
             <span className="mcp-label">{t("mcp.port")}</span>
             <input
@@ -198,13 +204,17 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
               }}
             />
           </label>
-          {status && (
-            <code className="mcp-url" title={t("mcp.urlTitle")}>
-              {status.url}
-            </code>
-          )}
-          {status && <span className="mcp-meta">{t("mcp.toolCount", { count: status.toolCount })}</span>}
+          <div className="mcp-url-field">
+            <span className="mcp-label" id="mcp-url-label">{t("mcp.urlTitle")}</span>
+            <div className="mcp-code-row">
+              <code aria-labelledby="mcp-url-label">{status?.url ?? "—"}</code>
+              <button type="button" className="button secondary small mcp-copy" disabled={!status} onClick={() => status && void copyText("url", status.url)}>
+                {copied === "url" ? t("mcp.copied") : t("mcp.copy")}
+              </button>
+            </div>
+          </div>
         </div>
+        {status && <p className="mcp-meta">{t("mcp.toolCount", { count: status.toolCount })}</p>}
         {status?.error && <p className="rx-alert">{status.error}</p>}
       </section>
 
@@ -290,7 +300,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
             </p>
             <div className="mcp-code-row">
               <code>{secret.value}</code>
-              <button type="button" className="button secondary small" onClick={() => void copyText("secret", secret.value)}>
+              <button type="button" className="button secondary small mcp-copy" onClick={() => void copyText("secret", secret.value)}>
                 {copied === "secret" ? t("mcp.copied") : t("mcp.copy")}
               </button>
             </div>
@@ -323,14 +333,16 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
         {snippet && (
           <div className="folder-body mcp-snippet" role="tabpanel">
             <p className="mcp-howto">{t(`mcp.howto.${snippet.howto.replace("-", "_")}` as MessageKey)}</p>
-            <p className="mcp-where">
-              {snippet.where === "terminal" ? t("mcp.whereTerminal") : t("mcp.whereFile")} {snippet.where !== "terminal" && <code>{snippet.where}</code>}
-            </p>
+            {snippet.where !== "terminal" && (
+              <p className="mcp-where">
+                {t("mcp.whereFile")} <code>{snippet.where}</code>
+              </p>
+            )}
             <div className="mcp-code-block">
               <pre>
                 <code>{snippet.text}</code>
               </pre>
-              <button type="button" className="button secondary small" onClick={() => void copyText("snippet", snippet.text)}>
+              <button type="button" className="button secondary small mcp-copy" onClick={() => void copyText("snippet", snippet.text)}>
                 {copied === "snippet" ? t("mcp.copied") : t("mcp.copy")}
               </button>
             </div>
@@ -353,8 +365,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
               <thead>
                 <tr>
                   <SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("mcp.keyName")}</SortableTh>
-                  <th>{t("mcp.scopes")}</th>
-                  <th>{t("mcp.sites")}</th>
+                  <th>{t("mcp.access")}</th>
                   <SortableTh sortKey="lastUsed" sort={sort} onSort={onSort}>{t("mcp.lastUsed")}</SortableTh>
                   <SortableTh sortKey="expiry" sort={sort} onSort={onSort}>{t("mcp.expiry")}</SortableTh>
                   <th />
@@ -379,8 +390,8 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
                             </span>
                           ))}
                         </span>
+                        <small>{key.siteIds.length ? key.siteIds.join(", ") : t("mcp.allSites")}</small>
                       </td>
-                      <td>{key.siteIds.length ? key.siteIds.join(", ") : t("mcp.allSites")}</td>
                       <td>{day(key.lastUsedAt)}</td>
                       <td>
                         {state === "active" ? (key.expiresAt ? day(key.expiresAt) : t("mcp.never")) : <span className="mcp-badge">{t(`mcp.state.${state}` as MessageKey)}</span>}

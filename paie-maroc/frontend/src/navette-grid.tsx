@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { NAVETTE_OVERSCAN, navetteWindow } from "./virtual-rows";
 import { siteColorOf, siteStyle } from "./site-colors";
@@ -286,9 +287,8 @@ export function NavetteGrid({
   const tfootRef = useRef<HTMLTableSectionElement>(null);
   // Virtualised rows: only the visible window (+ overscan) is in the DOM, so a
   // 1 500-employee site stays fast. Row height is measured once rendered.
-  const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const [viewport, setViewport] = useState({ top: 0, height: 600, lead: 0 });
   const [rowHeight, setRowHeight] = useState(27);
-  const scrollFrame = useRef(0);
   const dragging = useRef(false);
   const pasteHandled = useRef(false);
   const rowsRef = useRef(rows);
@@ -363,7 +363,7 @@ export function NavetteGrid({
     const el = gridRef.current;
     if (!el) return;
     const top = Math.max(el.scrollTop - (theadRef.current?.offsetHeight ?? 0), 0);
-    setViewport((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight }));
+    setViewport((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight, lead: top - v.top }));
   }, []);
 
   useEffect(() => {
@@ -376,15 +376,19 @@ export function NavetteGrid({
     return () => observer.disconnect();
   }, [readViewport]);
 
+  // Measured when the rows change, not after every scroll render (each read
+  // forced a second layout per frame).
   useEffect(() => {
     const first = gridRef.current?.querySelector<HTMLTableRowElement>("tbody tr[data-row]");
     const measured = first?.getBoundingClientRect().height;
     if (measured && Math.abs(measured - rowHeight) > 0.5) setRowHeight(measured);
-  });
+  }, [rows, rowHeight]);
 
+  // The new row window is committed inside the scroll event, before the frame
+  // is painted: deferring it to the next animation frame left blank rows under
+  // the header while scrolling fast.
   function onScroll() {
-    cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = requestAnimationFrame(readViewport);
+    flushSync(readViewport);
   }
 
   // Keyboard moves keep the active cell visible (rows may not be rendered yet).
@@ -676,7 +680,7 @@ export function NavetteGrid({
   };
   const lastUndo = undoStack[undoStack.length - 1];
   const days = Array.from({ length: lastDay }, (_, i) => i + 1);
-  const win = navetteWindow(rows.length, rowHeight, viewport.top, viewport.height);
+  const win = navetteWindow(rows.length, rowHeight, viewport.top, viewport.height, NAVETTE_OVERSCAN, viewport.lead);
 
   return (
     <section className="panel table-panel navette-grid site-frame-top" style={siteId === "ALL" ? undefined : siteStyle(siteColorOf(sites, siteId))}>

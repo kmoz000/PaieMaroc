@@ -5096,7 +5096,34 @@ td span small {
   .panel.settings-section:has(> header) > :not(header) { grid-column: 2; }
   .panel.settings-section:has(> header) > :not(header) ~ :not(header) { margin-top: var(--space-3); }
   .panel.settings-section > .settings-actions { justify-content: flex-start; }
+  /* Sections that hold a table, a list or a filter bar (.settings-wide, or a
+     direct .table-scroll) keep their intro on top: the content gets the whole
+     panel width instead of scrolling sideways beside the intro. A class, not
+     :has(table), so a table appearing later never flips the layout. */
+  .panel.settings-section:is(.settings-wide, :has(> .table-scroll)) { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-3); }
+  .panel.settings-section:is(.settings-wide, :has(> .table-scroll)) > * { grid-column: 1; margin-top: 0; }
+  .panel.settings-section:is(.settings-wide, :has(> .table-scroll)) > header { grid-row: auto; position: static; }
+  .panel.settings-section:is(.settings-wide, :has(> .table-scroll)) > header p { max-width: 80ch; }
 }
+/* Diagnostic: below the wide layout the incident list sits above its detail,
+   so the detail's three buttons stay on one row. */
+@media (max-width: 1359px) {
+  .settings-section .diagnostic-log { grid-template-columns: minmax(0, 1fr); }
+  .settings-section .diagnostic-list { max-height: 220px; }
+}
+/* Row actions in a settings table (td.col-actions > .row-actions): one line,
+   the column only as wide as its buttons. */
+.settings-section .col-actions { width: 1%; white-space: nowrap; }
+/* Settings tables fit their panel instead of scrolling sideways: text cells
+   wrap (td is nowrap globally), long codes break, dates stay on one line. */
+.settings-section .table-scroll td:not(.col-actions) { white-space: normal; }
+.settings-section .table-scroll td code { overflow-wrap: anywhere; font-size: var(--fs-xs); }
+.panel.settings-section .modifications-table td.modifications-detail { min-width: 10rem; white-space: normal; }
+.panel.settings-section .table-scroll td.nowrap,
+.panel.settings-section .modifications-table td:first-child,
+.panel.settings-section .snapshots-table td:first-child { white-space: nowrap; }
+.settings-section .row-actions { gap: var(--space-2); }
+.settings-section .row-actions .button { min-height: var(--control-h-sm); padding-block: 0; white-space: nowrap; }
 /* === end page: parametres societe === */
 
 /* === pages owned by layout pass B: title-only headers (Multi-Sites, Accès, Documents RH) === */
@@ -6886,3 +6913,7 @@ select:not(.control-shell *):disabled {
 .period-detail-actions + .button + .button.danger {
   margin-top: 20px;
 }
+
+/* An input followed by its button on one row: the field takes the free width. */
+.settings-actions.settings-inline { justify-content: flex-start; }
+.settings-actions.settings-inline > .field { flex: 1 1 240px; }

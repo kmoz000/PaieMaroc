@@ -165,7 +165,7 @@ export function LetterheadSection({
   const footer = footerLine(company, value);
   const contacts = [value.phone && `Tél. ${value.phone}`, value.email, value.website].filter(Boolean).join(" · ");
   return (
-    <section className="panel settings-section">
+    <section className="panel settings-section settings-wide">
       <header>
         <h2>{t("lh.enTeteDesDocuments")}</h2>
         <p>{t("lh.logoCoordonneesEtPiedDe")}</p>

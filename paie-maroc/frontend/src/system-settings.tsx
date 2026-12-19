@@ -85,7 +85,7 @@ export function SystemPermissionsPanel({ isAdmin }: { isAdmin: boolean }) {
 
   const blocking = checks.filter((c) => c.status === "missing").length;
   return (
-    <section className="panel settings-section" aria-labelledby="perm-title">
+    <section className="panel settings-section settings-wide" aria-labelledby="perm-title">
       <header className="settings-section-head">
         <div>
           <h3 id="perm-title">{t("settings.tab.system")}</h3>
@@ -143,16 +143,11 @@ export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onResto
   }
 
   return (
-    <section className="panel settings-section" aria-labelledby="backup-title">
+    <section className="panel settings-section settings-wide" aria-labelledby="backup-title">
       <header className="settings-section-head">
         <div>
           <h3 id="backup-title">{t("sys.sauvegardeEtRestauration")}</h3>
-          <p>
-            Copie complète de la base de paie (salariés, mois, pointages) et de toute la configuration : société et Sage,
-            en-tête et pied de page avec leurs images, modèles de documents, sites et couleurs, utilisateurs et droits,
-            modèles de signature, imprimante et réseau des pointeuses (sans les clés WireGuard, qui restent sur ce poste).
-            Conservez une sauvegarde après chaque clôture.
-          </p>
+          <p>Copie complète des données et de la configuration ; faites-en une après chaque clôture.</p>
         </div>
       </header>
       <div className="settings-actions">

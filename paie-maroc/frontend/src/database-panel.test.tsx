@@ -47,7 +47,7 @@ describe("Paramètres › Base de données", () => {
     expect(await screen.findByText("PostgreSQL répond.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Installer le service Windows/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Retirer l’ancien service/ })).toBeNull();
-    expect(screen.getByText(/chaque compte a sa propre base privée/)).toBeVisible();
+    expect(screen.getByText(/privée à votre compte/)).toBeVisible();
   });
 
   it("offers a one-time removal of the old Windows service, elevated only on click", async () => {

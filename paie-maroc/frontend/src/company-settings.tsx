@@ -346,7 +346,7 @@ export default function CompanySettingsPage({
         notify={notify}
       />
 
-      <section className="panel settings-section">
+      <section className="panel settings-section settings-wide">
         <header>
           <h2>{t("cs.comptabiliteSage100I7")}</h2>
           <p>{t("cs.parametresDeLecritureDePaie")}</p>

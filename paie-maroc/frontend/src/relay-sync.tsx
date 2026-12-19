@@ -200,6 +200,8 @@ export function contactURL(email: string): string {
 }
 
 const formatTime = (ms: number) => (ms ? new Date(ms).toLocaleString("fr-MA") : "—");
+/** Table cells: date and time without seconds. */
+const formatShortTime = (ms: number) => (ms ? new Date(ms).toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return "0 o";
@@ -433,7 +435,6 @@ export function RelayBackupSectionView({
   const sortedBackups = useSortedRows(list?.backups ?? [], sort, {
     name: (b) => b.name,
     date: (b) => b.createdAt,
-    size: (b) => b.size,
   });
   if (!status.backupEnabled) {
     return (
@@ -487,22 +488,23 @@ export function RelayBackupSectionView({
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("relay.sauvegarde")}</SortableTh><SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh><SortableTh sortKey="size" sort={sort} onSort={onSort}>{t("relay.taille")}</SortableTh><th /></tr>
+            <tr><SortableTh sortKey="name" sort={sort} onSort={onSort}>{t("relay.sauvegarde")}</SortableTh><SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh><th className="col-actions"><span className="visually-hidden">{t("app.actions")}</span></th></tr>
           </thead>
           <tbody>
             {sortedBackups.map((backup) => (
               <tr key={backup.name}>
-                <td><code>{backup.name}</code>{backup.automatic && " (automatique)"}</td>
-                <td>{formatTime(backup.createdAt)}</td>
-                <td>{formatBytes(backup.size)}</td>
-                <td className="settings-actions">
-                  <button type="button" className="button secondary" disabled={busy !== ""} onClick={() => setConfirm({ action: "restore", backup })}>{t("wizard.restore")}</button>
-                  {manage && <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm({ action: "delete", backup })}>{t("common.delete")}</button>}
+                <td><span><code>{backup.name}</code><small>{formatBytes(backup.size)}{backup.automatic && " · automatique"}</small></span></td>
+                <td className="nowrap">{formatShortTime(backup.createdAt)}</td>
+                <td className="col-actions">
+                  <div className="row-actions">
+                    <button type="button" className="button secondary" disabled={busy !== ""} onClick={() => setConfirm({ action: "restore", backup })}>{t("wizard.restore")}</button>
+                    {manage && <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm({ action: "delete", backup })}>{t("common.delete")}</button>}
+                  </div>
                 </td>
               </tr>
             ))}
-            {list && list.backups.length === 0 && <tr><td colSpan={4} className="muted">{t("relay.aucuneSauvegardeSurLeRelais")}</td></tr>}
-            {!list && <tr><td colSpan={4} className="muted">{t("common.loading")}</td></tr>}
+            {list && list.backups.length === 0 && <tr><td colSpan={3} className="muted">{t("relay.aucuneSauvegardeSurLeRelais")}</td></tr>}
+            {!list && <tr><td colSpan={3} className="muted">{t("common.loading")}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -651,7 +653,7 @@ export function RelayKeyBackupSection({ status, onChanged }: { status: RelayStat
       {copied === "ok" && <p role="status">{t("relay.v2.kb.copied")}</p>}
       {copied === "fail" && <p className="form-error" role="alert">{t("relay.v2.kb.copyFailed")}</p>}
       <p className="rx-alert warning" role="note">{t("relay.v2.kb.warning")}</p>
-      <div className="settings-actions">
+      <div className="settings-grid">
         <label className="field pm-control">
           <span className="control-label">{t("relay.v2.kb.passphrase")}</span>
           <span className="control-shell">
@@ -803,7 +805,7 @@ export function RelaySetupSection({ status, busy, run }: {
             <p>{t("relay.cePosteDevientLInstance")}</p>
           </div>
         </header>
-        <div className="settings-actions">
+        <div className="settings-grid">
           <label className="field pm-control">
             <span className="control-label">{t("relay.adresseDuRelais")}</span>
             <span className="control-shell"><input value={relayUrl} onChange={(e) => setRelayUrl(e.target.value)} /></span>
@@ -841,7 +843,7 @@ export function RelaySetupSection({ status, busy, run }: {
             onChange={(e) => { setToken(e.target.value); setTokenError(""); }} /></span>
         </label>
         {tokenError && <p className="form-error" role="alert">{tokenError}</p>}
-        <div className="settings-actions">
+        <div className="settings-actions settings-inline">
           <label className="field pm-control">
             <span className="control-label">{t("wizard.instanceName")}</span>
             <span className="control-shell"><input value={joinLabel} maxLength={80} placeholder={t("relay.siteDeTanger")} onChange={(e) => setJoinLabel(e.target.value)} /></span>
@@ -870,7 +872,7 @@ export function RelaySetupSection({ status, busy, run }: {
             <p>{t("wizard.path.recoverText")}</p>
           </div>
         </header>
-        <div className="settings-actions">
+        <div className="settings-grid">
           <label className="field pm-control">
             <span className="control-label">{t("wizard.recoverRelay")}</span>
             <span className="control-shell"><input value={recovery.relayUrl} onChange={(e) => setRecovery({ ...recovery, relayUrl: e.target.value })} /></span>
@@ -998,7 +1000,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
           <p className="muted">{t("relay.v2.branchSitesHint")}</p>
         </fieldset>
       )}
-      <div className="settings-actions">
+      <div className="settings-actions settings-inline">
         <label className="field pm-control">
           <span className="control-label">{t("app.role")}</span>
           <span className="control-shell">
@@ -1059,7 +1061,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
           </div>
           {copied === "ok" && <p role="status">{t("relay.jetonCopieDansLePresse")}</p>}
           {copied === "fail" && <p className="form-error" role="alert">{t("relay.copieImpossibleSelectionnezLeJeton")}</p>}
-          <div className="settings-actions">
+          <div className="settings-actions settings-inline">
             <label className="field pm-control">
               <span className="control-label">{t("relay.eMailDuDestinataire")}</span>
               <span className="control-shell"><input type="email" value={recipient} placeholder={t("relay.responsableSiteMa")}
@@ -1145,9 +1147,7 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
     poste: (m) => m.label,
     kind: (m) => m.kind,
     role: (m) => m.role,
-    sites: (m) => sitesLabel(m.sites),
     status: (m) => m.status,
-    seen: (m) => m.lastSeenAt,
   });
   const current = upgrade ? parseSites(upgrade.member.sites) : [];
   const added = upgrade ? branchIds([...upgrade.picked, ...parseSites(upgrade.other)]).filter((id) => !current.includes(id)) : [];
@@ -1163,7 +1163,7 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><SortableTh sortKey="poste" sort={sort} onSort={onSort}>{t("relay.poste")}</SortableTh>{showKind && <SortableTh sortKey="kind" sort={sort} onSort={onSort}>{t("relay.v2.colKind")}</SortableTh>}<SortableTh sortKey="role" sort={sort} onSort={onSort}>{t("app.role")}</SortableTh><SortableTh sortKey="sites" sort={sort} onSort={onSort}>{t("relay.sites")}</SortableTh><SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("app.etat2")}</SortableTh><SortableTh sortKey="seen" sort={sort} onSort={onSort}>{t("relay.vu")}</SortableTh><th /></tr>
+            <tr><SortableTh sortKey="poste" sort={sort} onSort={onSort}>{t("relay.poste")}</SortableTh>{showKind && <SortableTh sortKey="kind" sort={sort} onSort={onSort}>{t("relay.v2.colKind")}</SortableTh>}<SortableTh sortKey="role" sort={sort} onSort={onSort}>{t("app.role")}</SortableTh><SortableTh sortKey="status" sort={sort} onSort={onSort}>{t("app.etat2")}</SortableTh><th className="col-actions"><span className="visually-hidden">{t("app.actions")}</span></th></tr>
           </thead>
           <tbody>
             {sortedMembers.map((member) => (
@@ -1175,14 +1175,13 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
                   <br /><code>{member.kid.slice(0, 12)}</code>
                 </td>
                 {showKind && <td>{member.kind ? <span className="badge neutral">{kindLabel(member.kind)}</span> : "—"}</td>}
-                <td>{relayRoleLabel[member.role] ?? member.role}</td>
-                <td>{sitesLabel(member.sites)}</td>
-                <td><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ?? member.status}</span></td>
-                <td>{formatTime(member.lastSeenAt)}</td>
-                <td className="settings-actions">
+                <td><span>{relayRoleLabel[member.role] ?? member.role}<small>{sitesLabel(member.sites)}</small></span></td>
+                <td><span><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ?? member.status}</span><small>{t("relay.vu")} {formatShortTime(member.lastSeenAt)}</small></span></td>
+                <td className="col-actions">
+                  <div className="row-actions">
                   {onSafetyNumber && !member.isSelf && member.status === "active" && (
-                    <button type="button" className="button secondary" disabled={busy !== ""} onClick={() => void openSafety(member)}>
-                      {t("relay.v3.safetyNumber")}
+                    <button type="button" className="button secondary" disabled={busy !== ""} title={t("relay.v3.safetyNumber")} onClick={() => void openSafety(member)}>
+                      {t("relay.v3.verify")}
                     </button>
                   )}
                   {canRegrant && onRegrant && member.kind === "branch" && member.status === "active" && (
@@ -1192,10 +1191,11 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
                   {canRevoke && !member.isSelf && member.role !== "owner" && member.status !== "revoked" && (
                     <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm(member)}>{t("relay.revoquer")}</button>
                   )}
+                  </div>
                 </td>
               </tr>
             ))}
-            {members.length === 0 && <tr><td colSpan={showKind ? 7 : 6} className="muted">{t("relay.aucuneAutreInstance")}</td></tr>}
+            {members.length === 0 && <tr><td colSpan={showKind ? 5 : 4} className="muted">{t("relay.aucuneAutreInstance")}</td></tr>}
           </tbody>
         </table>
       </div>

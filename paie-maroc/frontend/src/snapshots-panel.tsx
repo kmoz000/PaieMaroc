@@ -127,10 +127,7 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
     <div className="snapshots-panel" aria-labelledby="snapshots-title">
       <h4 id="snapshots-title">{t("snap.snapshotsAutomatiques")}</h4>
       <p className="settings-hint">
-        Une copie vérifiée de la base et de la configuration est prise chaque jour (les {status?.keepDaily ?? 15} derniers jours
-        sont conservés) et avant chaque opération risquée : restauration, clôture ou réouverture d'un mois, suppression d'un
-        mois, imports CSV et navette, report de la navette dans la paie, données de démonstration. Les mises à jour gardent
-        en plus leur propre sauvegarde avant migration.
+        Copie vérifiée chaque jour ({status?.keepDaily ?? 15} derniers jours conservés) et avant chaque opération risquée.
       </p>
       {status?.emptyWithSnapshot && (
         <div className="rx-alert warning" role="alert">
@@ -215,7 +212,7 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
               <SortableTh sortKey="date" sort={sort} onSort={onSort}>{t("app.date")}</SortableTh>
               <SortableTh sortKey="reason" sort={sort} onSort={onSort}>{t("snap.motif")}</SortableTh>
               <SortableTh sortKey="size" sort={sort} onSort={onSort}>{t("relay.taille")}</SortableTh>
-              <th aria-label={t("snap.action")} />
+              <th className="col-actions"><span className="visually-hidden">{t("snap.action")}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -231,11 +228,11 @@ export function SnapshotsPanel({ isAdmin, onRestored }: { isAdmin: boolean; onRe
                   )}
                 </td>
                 <td>{formatSize(item.size)}</td>
-                <td>
+                <td className="col-actions"><div className="row-actions">
                   <button type="button" className="button secondary small" aria-label={t("snap.restaurerCeSnapshot")} title={t("snap.restaurerCeSnapshot")} disabled={busy || Boolean(item.problem)} onClick={() => setConfirm(item)}>
                     {t("wizard.restore")}
                   </button>
-                </td>
+                </div></td>
               </tr>
             ))}
           </tbody>

@@ -242,14 +242,11 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
   }
 
   return (
-    <section className="panel settings-section" aria-labelledby="diagnostic-title">
+    <section className="panel settings-section settings-wide" aria-labelledby="diagnostic-title">
       <header className="settings-section-head">
         <div>
           <h3 id="diagnostic-title">{t("settings.tab.diagnostic")}</h3>
-          <p>
-            Les {20} derniers incidents sont conservés sur ce poste, déjà nettoyés (aucun nom, CIN, CNSS, RIB, montant ni chemin
-            personnel). Rien n’est envoyé sans votre accord.
-          </p>
+          <p>Les {20} derniers incidents, sans données personnelles ; rien n’est envoyé sans votre accord.</p>
         </div>
       </header>
       {!isAdmin ? (

@@ -129,13 +129,10 @@ export function ModificationsTab({
   const hasLocal = histories.some((h) => h.entries.length > 0);
 
   return (
-    <section className="panel settings-section modifications-tab" aria-label="Modifications">
+    <section className="panel settings-section settings-wide modifications-tab" aria-label="Modifications">
       <header>
         <h2>Modifications</h2>
-        <p>
-          Journal d'administration des comptes échangé entre les instances du groupe
-          et modifications locales en attente d'envoi. Vue en lecture seule.
-        </p>
+        <p>Journal des comptes du groupe et modifications locales en attente, en lecture seule.</p>
       </header>
 
       <div className="settings-body">
@@ -145,7 +142,7 @@ export function ModificationsTab({
             <span className="control-shell">
               <input
                 value={kind}
-                placeholder="ex. employee.save"
+                placeholder="employee.save"
                 spellCheck={false}
                 onChange={(e) => setKind(e.target.value)}
               />
@@ -156,7 +153,7 @@ export function ModificationsTab({
             <span className="control-shell">
               <input
                 value={site}
-                placeholder="ex. SITE-02"
+                placeholder="SITE-02"
                 spellCheck={false}
                 onChange={(e) => setSite(e.target.value)}
               />
@@ -167,7 +164,6 @@ export function ModificationsTab({
             <span className="control-shell">
               <input
                 value={author}
-                placeholder="nom ou appareil"
                 spellCheck={false}
                 onChange={(e) => setAuthor(e.target.value)}
               />
@@ -186,12 +182,7 @@ export function ModificationsTab({
 
         <h3>Dans le groupe</h3>
         {!loading && rows.length === 0 && !error ? (
-          <p className="banner" role="note">
-            Aucune modification à afficher pour ces filtres. Seuls le journal
-            d'administration des comptes (entre instances, sur l'instance
-            principale) et les changements locaux non encore envoyés sont
-            disponibles ici.
-          </p>
+          <p className="banner" role="note">Aucune modification à afficher pour ces filtres.</p>
         ) : (
           <div className="table-scroll">
           <table className="mcp-table modifications-table">
@@ -222,11 +213,7 @@ export function ModificationsTab({
 
         <h3>Mes modifications (cette session)</h3>
         {!hasLocal ? (
-          <p className="banner" role="note">
-            Aucun historique local. L'historique d'un écran n'existe que pendant
-            qu'il est ouvert ; il disparaît quand vous quittez l'écran et n'est
-            pas synchronisé.
-          </p>
+          <p className="banner" role="note">Aucun historique local pour cette session.</p>
         ) : (
           histories
             .filter((h) => h.entries.length > 0)

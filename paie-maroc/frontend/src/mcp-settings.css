@@ -4,16 +4,19 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
+/* Server: switch + state on one line, then Port and Adresse labelled above. */
+.mcp-server-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
 .mcp-state {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
   color: var(--text-secondary);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
 }
 .mcp-state i {
@@ -23,20 +26,37 @@
   background: var(--gray-300, #b8c2bb);
 }
 .mcp-state.on {
-  border-color: var(--green-200, var(--border));
   color: var(--green-700);
-  background: var(--green-50);
 }
 .mcp-state.on i {
   background: var(--accent);
 }
-.mcp-server-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3) var(--space-4);
+.mcp-server-fields {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 440px);
+  align-items: end;
+  gap: var(--space-3);
 }
-.mcp-switch,
+.mcp-url-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.mcp-url-field .mcp-code-row code {
+  display: flex;
+  align-items: center;
+  height: var(--control-h);
+  padding-block: 0;
+  background: var(--surface-muted);
+  direction: ltr;
+}
+.mcp-copy {
+  flex: none;
+  min-width: 76px;
+}
+.mcp-meta {
+  margin: 0;
+}
 .mcp-scope,
 .mcp-chip {
   display: inline-flex;
@@ -44,16 +64,11 @@
   gap: var(--space-2);
   cursor: pointer;
 }
-.mcp-switch input,
 .mcp-scope input,
 .mcp-chip input {
   accent-color: var(--accent);
   width: 16px;
   height: 16px;
-}
-.mcp-switch span {
-  font-weight: var(--fw-semibold);
-  color: var(--text-strong);
 }
 /* Port: label above its field, like every other form field. */
 .mcp-port {
@@ -71,7 +86,7 @@
   font: inherit;
 }
 .mcp-port input {
-  width: 84px;
+  width: 100%;
   height: var(--control-h);
   font-variant-numeric: tabular-nums;
 }
@@ -80,13 +95,6 @@
   outline: 0;
   border-color: var(--green-500);
   box-shadow: var(--focus-ring);
-}
-.mcp-url {
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  font-size: var(--fs-xs);
 }
 .mcp-meta,
 .mcp-note,
@@ -242,7 +250,9 @@
   margin: 0;
   padding: var(--space-3) var(--space-4);
   padding-inline-end: 96px;
-  overflow-x: auto;
+  /* Long commands wrap inside the box instead of scrolling under « Copier ». */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
@@ -280,8 +290,29 @@
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
-.mcp-table td > small {
+/* Keys: the date headers wrap and the dates stay on one line, so the table
+   fits the panel at 1100 px instead of scrolling sideways. */
+.mcp-table:not(.mcp-audit) th {
+  white-space: normal;
+}
+.mcp-table:not(.mcp-audit) td:nth-child(-n + 2),
+.mcp-audit td:nth-child(2) {
+  white-space: normal;
+}
+/* Key names wrap only at spaces and never below 14ch. */
+.mcp-table:not(.mcp-audit) td:first-child {
+  min-width: 14ch;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.mcp-table:not(.mcp-audit) td:nth-child(3),
+.mcp-table:not(.mcp-audit) td:nth-child(4),
+.mcp-table .mcp-actions {
+  white-space: nowrap;
+}
+.mcp-table td small {
   display: block;
+  margin-top: 4px;
   color: var(--text-muted);
   font-size: var(--fs-xs);
 }
@@ -366,6 +397,6 @@
   color: var(--text-strong);
   font-size: var(--fs-md);
 }
-.mcp-server-row .mcp-switch {
-  min-height: var(--control-h);
+.mcp-table .th-sort {
+  text-align: start;
 }

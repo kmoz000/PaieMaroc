@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { PayrollEmployeeTable } from "./App";
 import { navetteWindow as fromGrid } from "./navette-grid";
-import { VIRTUAL_ROW_THRESHOLD, VirtualTable, navetteWindow } from "./virtual-rows";
+import { MAX_LEAD_ROWS, VIRTUAL_ROW_THRESHOLD, VirtualTable, navetteWindow } from "./virtual-rows";
 
 type Rows = ComponentProps<typeof PayrollEmployeeTable>["rows"];
 
@@ -52,6 +52,12 @@ describe("virtual row window", () => {
     expect(navetteWindow(2000, 50, 50 * 1999, 500, 10)).toEqual({ start: 1989, end: 2000 });
     expect(navetteWindow(0, 50, 0, 500)).toEqual({ start: 0, end: 0 });
   });
+
+  it("mounts extra rows on the side the last scroll went, capped", () => {
+    expect(navetteWindow(2000, 50, 50 * 1000, 500, 10, 600)).toEqual({ start: 990, end: 1033 });
+    expect(navetteWindow(2000, 50, 50 * 1000, 500, 10, -600)).toEqual({ start: 978, end: 1021 });
+    expect(navetteWindow(2000, 50, 50 * 1000, 500, 10, 1e6)).toEqual({ start: 990, end: 1021 + MAX_LEAD_ROWS });
+  });
 });
 
 describe("Collaborateurs table virtualisation", () => {
@@ -86,6 +92,20 @@ describe("Collaborateurs table virtualisation", () => {
     expect(indexes).toContain(1001);
     expect(dataRows().some((row) => row.textContent?.includes("EMP-1001"))).toBe(true);
     expect(dataRows().length).toBeLessThan(100);
+  });
+
+  it("mounts the rows of a new scroll position within the scroll event (no blank frame)", () => {
+    const { scroller, dataRows } = renderTable(payRows(2000));
+    const act = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      scroller.scrollTop = 57 * 1000;
+      // Plain dispatch, outside act(): only a synchronous commit updates the DOM here.
+      scroller.dispatchEvent(new Event("scroll"));
+      expect(dataRows().map((row) => Number(row.getAttribute("aria-rowindex")))).toContain(1001);
+    } finally {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = act;
+    }
   });
 
   it("keeps the given order and row actions on rendered rows", () => {

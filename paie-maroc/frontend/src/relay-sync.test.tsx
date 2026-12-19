@@ -100,6 +100,14 @@ describe("encrypted relay backups", () => {
     expect(handlers.onRestore).toHaveBeenCalledWith(list.backups[0]);
   });
 
+  it("keeps the table narrow: size under the name, actions on one row in the pinned column", () => {
+    const { container } = render(<RelayBackupSectionView status={{ ...baseStatus, backupEnabled: true }} list={list} busy="" error="" {...handlers} />);
+    expect(screen.getByText("2 Ko · automatique")).toBeTruthy();
+    expect(screen.queryByText("Taille")).toBeNull();
+    const actions = container.querySelector("td.col-actions > .row-actions");
+    expect(actions?.textContent).toBe("RestaurerSupprimer");
+  });
+
   it("lets a site-limited instance restore but not upload or delete", () => {
     render(<RelayBackupSectionView status={{ ...baseStatus, role: "paie", sites: "SITE-02", isOwner: false, backupEnabled: true }}
       list={{ ...list, canManage: false }} busy="" error="" {...handlers} />);
@@ -428,7 +436,7 @@ describe("protocol v3: device verification, rotation, e2e test mode", () => {
     render(<RelayMembersSection members={members} canRevoke={false} busy="" onRevoke={vi.fn()} onSafetyNumber={onSafetyNumber} onSetVerified={onSetVerified} />);
     expect(screen.getByText("Vérifié")).toBeTruthy();
     expect(screen.getByText("Nouvel appareil")).toBeTruthy();
-    const buttons = screen.getAllByText("Numéro de sécurité");
+    const buttons = screen.getAllByTitle("Numéro de sécurité");
     expect(buttons).toHaveLength(3); // never on this computer's own row
     fireEvent.click(buttons[0]);
     await waitFor(() => expect(screen.getByTestId("safety-number").textContent).toContain("12345 67890"));
@@ -436,6 +444,17 @@ describe("protocol v3: device verification, rotation, e2e test mode", () => {
     fireEvent.click(screen.getByText("Marquer comme vérifié"));
     await waitFor(() => expect(onSetVerified).toHaveBeenCalledWith("a".repeat(32), true));
     await waitFor(() => expect(screen.getByText("Retirer la vérification")).toBeTruthy());
+  });
+
+  it("puts sites under the role and the last-seen time under the state, with one-line actions", () => {
+    const { container } = render(<RelayMembersSection members={members} canRevoke busy="" onRevoke={vi.fn()} onSafetyNumber={vi.fn()} />);
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers).not.toContain("Sites");
+    expect(headers).not.toContain("Vu");
+    expect(screen.getAllByText("Tous les sites").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Vu /).length).toBe(members.length);
+    expect(screen.getAllByRole("button", { name: "Vérifier" }).length).toBe(3);
+    expect(container.querySelectorAll("td.col-actions > .row-actions").length).toBe(members.length);
   });
 
   it("lists key alerts", () => {

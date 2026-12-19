@@ -146,11 +146,7 @@ export function DocumentAssets({
     <div className="doc-assets" aria-label="Cachet et signatures">
       <div className="doc-assets-head">
         <strong>Cachet et signatures</strong>
-        <p>
-          Insérés dans les modèles (Insertion › Cachet / Signature) et dans «
-          Bloc signature ». Un document n'affiche jamais une image manquante :
-          le nom et la qualité du signataire sont imprimés à la place.
-        </p>
+        <p>Utilisés par « Bloc signature » et Insertion › Cachet / Signature dans les modèles.</p>
       </div>
       <fieldset disabled={readOnly} className="doc-assets-body">
         <div className="doc-asset-row">
@@ -299,10 +295,7 @@ export function DocumentAssets({
             Ajouter un signataire
           </button>
           <small className="field-hint">
-            Le premier signataire est celui « par défaut ». « Bloc signature »
-            appose la signature du signataire indiqué sur le document (jamais
-            celle d'une autre personne) et le cachet. {MAX_SIGNATORIES}{" "}
-            signataires au maximum.
+            Le premier est le signataire par défaut ; {MAX_SIGNATORIES} au maximum.
           </small>
         </div>
       </fieldset>

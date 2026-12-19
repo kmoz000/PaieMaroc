@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import {
+  NavetteGrid,
+  type NavetteGridRow,
   keyToNavetteCode,
   navetteWindow,
   navetteWeekday,
@@ -101,5 +104,42 @@ describe("navetteWindow (row virtualisation)", () => {
     expect(navetteWindow(1500, 27, 27 * 1499, 540, 10)).toEqual({ start: 1489, end: 1500 });
     expect(navetteWindow(3, 27, 0, 540)).toEqual({ start: 0, end: 3 });
     expect(navetteWindow(0, 27, 0, 540)).toEqual({ start: 0, end: 0 });
+  });
+});
+
+describe("NavetteGrid scrolling", () => {
+  function gridRows(count: number): NavetteGridRow[] {
+    return Array.from({ length: count }, (_, i) => ({
+      employeeId: `E${i}`,
+      employeeName: `Salarié ${i}`,
+      siteId: "SITE-01",
+      restDay: "DIM",
+      days: { 1: "P" },
+      present: 1, rcp: 0, cge: 0, jf: 0, repos: 0, cgs: 0, mal: 0, abs: 0, mat: 0, cn: 0, paidDays: 1, total: 1,
+    }));
+  }
+
+  it("mounts the rows of a new scroll position within the scroll event (no blank frame)", () => {
+    const view = render(<NavetteGrid rows={gridRows(400)} onRowsChange={vi.fn()} month="2026-10" siteId="SITE-01" siteLabel="Siège" notify={vi.fn()} />);
+    const grid = view.container.querySelector<HTMLElement>(".ng-scroll")!;
+    Object.defineProperty(grid, "clientHeight", { configurable: true, value: 540 });
+    const mounted = () => [...grid.querySelectorAll("tbody tr[data-row]")].map((row) => Number(row.getAttribute("data-row")));
+    expect(mounted()).not.toContain(300);
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const act = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      grid.scrollTop = 27 * 300;
+      // Plain dispatch, outside act(): a window updated on the next animation
+      // frame (the former behaviour) would still show the old rows here.
+      grid.dispatchEvent(new Event("scroll", { bubbles: true }));
+      const rows = mounted();
+      expect(rows).toContain(300);
+      expect(rows).toContain(300 + Math.ceil(540 / 27));
+      // The step just scrolled is mounted ahead as well.
+      expect(Math.max(...rows)).toBeGreaterThan(300 + Math.ceil(540 / 27) + 12);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = act;
+    }
   });
 });
