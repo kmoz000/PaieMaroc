@@ -145,7 +145,9 @@
      titles · 18 KPI values, dialog titles, close glyphs · 22 page titles ·
      32 hero. Weights: 400 body · 500 medium · 600 labels/buttons · 650
      headings · 700 emphasis/figures · 800 eyebrows, KPIs. Arabic gets its own
-     stack and a looser line height (:lang(ar) below). */
+     stack, a looser line height and a 13 px floor (:lang(ar) below). Wide
+     windows step the scale up in whole pixels (see « Wide windows » below);
+     under 1680 px the values above hold. */
   --font-sans: Inter, "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-display: var(--font-sans);
   --font-serif: Georgia, serif; /* printed documents only */
@@ -174,6 +176,14 @@
   --fw-heading: 650;
   --fw-bold: 700;
   --fw-heavy: 800;
+  /* Tracking of uppercase micro-labels (table heads, KPI labels, badges)
+     and of eyebrows; lowercase text keeps the font's own spacing. */
+  --tracking-caps: 0.06em;
+  --tracking-eyebrow: 0.1em;
+  /* Page column: width cap and side padding (stepped with the window). */
+  --workspace-max: 1500px;
+  --workspace-pad-x: 28px;
+  --sidebar-w: 242px;
 
   /* ---- Controls ---- one height scale: sm 32 / md 36 / lg 40 */
   --control-h-sm: 32px;
@@ -283,10 +293,57 @@
    system UI font on macOS, Noto/Tahoma as fallbacks) so Latin digits and
    Arabic words come from the same family; a looser line height for the
    ascenders/descenders; letter-spacing off (it breaks the joined script). */
+/* Wide windows: the type scale and the page column step up in whole pixels
+   (no vw clamp: fractional sizes blur on 1x screens). Spacing tokens stay
+   fixed; printed documents re-pin their own --fs-* scale. */
+@media screen and (min-width: 1680px) {
+  :root {
+    --fs-xs: 13px;
+    --fs-sm: 14px;
+    --fs-base: 15px;
+    --fs-md: 16px;
+    --fs-lg: 17px;
+    --fs-xl: 20px;
+    --fs-2xl: 24px;
+    --workspace-max: 1680px;
+    --workspace-pad-x: 32px;
+    --sidebar-w: 256px;
+  }
+}
+@media screen and (min-width: 2200px) {
+  :root {
+    --fs-2xs: 13px;
+    --fs-xs: 14px;
+    --fs-sm: 15px;
+    --fs-base: 16px;
+    --fs-md: 17px;
+    --fs-lg: 18px;
+    --fs-xl: 22px;
+    --fs-2xl: 28px;
+    --control-h-sm: 34px;
+    --control-h: 40px;
+    --control-h-lg: 44px;
+    --workspace-max: 2040px;
+    --workspace-pad-x: 40px;
+    --sidebar-w: 280px;
+  }
+}
 :root:lang(ar) {
-  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans Arabic", "Geeza Pro", Tahoma, system-ui, sans-serif;
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Arabic", "Noto Sans Arabic", "Geeza Pro", Tahoma, system-ui, sans-serif;
   --lh-tight: 1.4;
   --lh-base: 1.6;
+}
+/* Arabic letterforms read small at 12 px: the micro steps start at 13. */
+@media screen {
+  :root:lang(ar) {
+    --fs-2xs: 13px;
+    --fs-xs: 13px;
+  }
+}
+@media screen and (min-width: 2200px) {
+  :root:lang(ar) {
+    --fs-xs: 14px;
+  }
 }
 body :lang(ar) {
   letter-spacing: 0 !important;
@@ -356,7 +413,7 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.12em;
+  letter-spacing: var(--tracking-eyebrow);
   text-transform: uppercase;
 }
 .brand {
@@ -659,7 +716,7 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.7px;
+  letter-spacing: var(--tracking-caps);
   pointer-events: none;
 }
 .select-glyph {
@@ -1029,7 +1086,7 @@ button:disabled {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.45px;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }
 .boot p {
@@ -1152,7 +1209,7 @@ button:disabled {
   background: var(--green-100);
   font-size: var(--fs-xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 1px;
+  letter-spacing: var(--tracking-caps);
 }
 .auth-card h2 {
   margin: 15px 0 6px;
@@ -1163,7 +1220,7 @@ button:disabled {
   margin: 0 0 22px;
   color: var(--muted);
   font-size: var(--fs-sm);
-  line-height: 1.55;
+  line-height: var(--lh-base);
 }
 .auth-card > .field {
   margin-top: 13px;
@@ -1218,14 +1275,14 @@ button:disabled {
   color: #93a89b;
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.06em;
+  letter-spacing: var(--tracking-caps);
 }
 .frame-center {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: var(--fs-xs);
-  letter-spacing: 0.25px;
+  letter-spacing: var(--tracking-caps);
   white-space: nowrap;
 }
 .frame-center svg {
@@ -1295,7 +1352,7 @@ button:disabled {
 .app-shell {
   height: 100%;
   display: grid;
-  grid-template-columns: 242px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   color: var(--ink);
   background: var(--bg);
   --wails-draggable: no-drag;
@@ -1358,7 +1415,7 @@ button:disabled {
   color: var(--sb-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
+  letter-spacing: var(--tracking-eyebrow);
 }
 .sidebar nav button {
   width: 100%;
@@ -1377,9 +1434,10 @@ button:disabled {
 }
 .sidebar nav button > span:last-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A long label (Arabic, narrow sidebar) takes a second line instead of
+     being cut: the full name always shows. */
+  padding-block: 4px;
+  overflow-wrap: anywhere;
 }
 .sidebar nav button:hover {
   color: var(--sb-strong);
@@ -1512,7 +1570,7 @@ button:disabled {
   font-size: var(--fs-2xs);
   font-style: normal;
   font-weight: var(--fw-bold);
-  letter-spacing: 0.06em;
+  letter-spacing: var(--tracking-caps);
 }
 .account {
   width: 100%;
@@ -1620,7 +1678,7 @@ button:disabled {
   --tb-guide-w: 84px;
   flex: none;
   min-height: 56px;
-  padding: var(--space-2) 28px;
+  padding: var(--space-2) var(--workspace-pad-x);
   border-bottom: 1px solid var(--line);
   display: grid;
   grid-template-columns: var(--tb-title-w) minmax(0, 1fr) auto;
@@ -1742,7 +1800,26 @@ button:disabled {
 .top-actions .button {
   white-space: nowrap;
 }
-/* Window-width steps (never value-driven). */
+/* Window-width steps (never value-driven). Wide windows: the slots grow
+   with the stepped type scale (see « Wide windows » in the tokens). */
+@media screen and (min-width: 1680px) {
+  .topbar {
+    --tb-title-w: 250px;
+    --tb-site-w: 250px;
+    --tb-period-w: 190px;
+    --tb-save-w: 100px;
+    --tb-guide-w: 90px;
+  }
+}
+@media screen and (min-width: 2200px) {
+  .topbar {
+    --tb-title-w: 280px;
+    --tb-site-w: 280px;
+    --tb-period-w: 210px;
+    --tb-save-w: 112px;
+    --tb-guide-w: 100px;
+  }
+}
 @media (max-width: 1599px) {
   .topbar {
     --tb-title-w: 170px;
@@ -1844,9 +1921,9 @@ button:disabled {
   flex: 1 0 auto;
   width: 100%;
   min-width: 0;
-  max-width: 1500px;
+  max-width: var(--workspace-max);
   margin: 0 auto;
-  padding: var(--space-6) 28px var(--space-3);
+  padding: var(--space-6) var(--workspace-pad-x) var(--space-3);
   display: flex;
   flex-direction: column;
   background: var(--workspace-bg);
@@ -1971,7 +2048,7 @@ button:disabled {
   line-height: 1.3;
   color: var(--text-muted);
   font-size: var(--fs-2xs);
-  letter-spacing: 0.06em;
+  letter-spacing: var(--tracking-caps);
   font-weight: var(--fw-bold);
 }
 .metric .metric-icon {
@@ -2195,7 +2272,7 @@ th {
   background: var(--surface-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -2290,6 +2367,18 @@ tbody tr:hover {
 th:has(.info-tip-button) {
   white-space: normal;
 }
+/* Text columns give way before figures: the meta line under a name (id,
+   CNSS, site chip) and the site / job cells of the directory wrap only when
+   the table would otherwise scroll sideways; amounts and dates never wrap. */
+.directory-table td:nth-child(2),
+.directory-table td:nth-child(3) {
+  white-space: normal;
+}
+@media (max-width: 1599px) {
+  .table-scroll .person-cell {
+    white-space: normal;
+  }
+}
 @media (max-width: 1365px) {
   .table-scroll :is(th, td) {
     padding-inline: var(--space-2);
@@ -2305,6 +2394,33 @@ th:has(.info-tip-button) {
   }
   .table-scroll .payroll-table td:first-child {
     min-width: 150px;
+  }
+}
+/* Minimum window (1120 px): the name column and the cell padding give the
+   last pixels so the month table fits without scrolling sideways. */
+@media (max-width: 1199px) {
+  .table-scroll :is(th, td),
+  .table-scroll .payroll-table :is(th, td):not(:first-child) {
+    padding-inline: 6px;
+  }
+  .table-scroll .payroll-table td:first-child {
+    min-width: 104px;
+  }
+  .table-scroll .payroll-table .row-actions {
+    gap: 2px;
+  }
+  .table-scroll .payroll-table .row-actions > .button.small {
+    padding-inline: 6px;
+  }
+  .table-scroll .payroll-table :is(th, td):first-child {
+    padding-inline-start: 10px;
+  }
+  /* The site chip sets the column's minimum: capped, full name in its title. */
+  .table-scroll .person-cell .site-chip {
+    max-width: 88px;
+  }
+  .table-scroll .payroll-table .col-status .badge {
+    min-width: 84px;
   }
 }
 tfoot th {
@@ -2439,7 +2555,7 @@ td span small {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: var(--lh-base);
 }
 .workspace > * {
   flex: none;
@@ -2483,7 +2599,7 @@ td span small {
 }
 .action-panel p {
   max-width: 650px;
-  line-height: 1.55;
+  line-height: var(--lh-base);
 }
 /* === page: payroll (Collaborateurs / Préparer la paie) === */
 .payroll-table td:first-child {
@@ -2609,7 +2725,7 @@ td span small {
 }
 .export-head p {
   max-width: 68ch;
-  line-height: 1.5;
+  line-height: var(--lh-base);
 }
 .format-picker {
   display: grid;
@@ -2667,7 +2783,7 @@ td span small {
   background: var(--gray-100);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.06em;
+  letter-spacing: var(--tracking-caps);
   white-space: nowrap;
 }
 .format-picker .selected small {
@@ -2762,7 +2878,7 @@ td span small {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.55;
+  line-height: var(--lh-base);
 }
 .bds-status {
   min-height: 31px;
@@ -2774,7 +2890,7 @@ td span small {
   gap: 7px;
   font-size: var(--fs-xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.5px;
+  letter-spacing: var(--tracking-caps);
   white-space: nowrap;
 }
 .bds-status.ready {
@@ -2821,7 +2937,7 @@ td span small {
   color: var(--text-secondary);
   background: var(--gray-0);
   font-size: var(--fs-xs);
-  letter-spacing: 0.5px;
+  letter-spacing: var(--tracking-caps);
 }
 .bds-steps li.complete > b,
 .bds-steps li.active > b {
@@ -2846,7 +2962,7 @@ td span small {
   margin-top: 4px;
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 .bds-steps em {
   grid-column: 2;
@@ -2858,7 +2974,7 @@ td span small {
   font-size: var(--fs-2xs);
   font-style: normal;
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.55px;
+  letter-spacing: var(--tracking-caps);
 }
 .bds-steps .complete em,
 .bds-steps .active em {
@@ -2894,7 +3010,7 @@ td span small {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.75px;
+  letter-spacing: var(--tracking-caps);
 }
 .bds-summary strong {
   margin-top: 6px;
@@ -2929,7 +3045,7 @@ td span small {
 .bds-notice small {
   font-size: var(--fs-2xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.65px;
+  letter-spacing: var(--tracking-caps);
 }
 .bds-notice strong {
   margin-top: 2px;
@@ -2940,7 +3056,7 @@ td span small {
   margin: 3px 0 0;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 .bds-notice em {
   margin-top: 5px;
@@ -3029,7 +3145,7 @@ td span small {
   margin-top: 3px;
   color: var(--text-muted);
   font-size: var(--fs-2xs);
-  line-height: 1.4;
+  line-height: var(--lh-base);
 }
 .empty-state {
   margin-top: 20px;
@@ -3060,7 +3176,7 @@ td span small {
   margin: 0 0 18px;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.6;
+  line-height: var(--lh-base);
 }
 .period-layout {
   margin-top: var(--space-4);
@@ -3177,7 +3293,7 @@ td span small {
   margin: 8px 0 0;
   color: var(--danger-fg);
   font-size: var(--fs-xs);
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 .access-layout {
   margin-top: 18px;
@@ -3296,7 +3412,7 @@ td span small {
   font-weight: var(--fw-heavy);
   text-align: center;
   text-transform: uppercase;
-  letter-spacing: 0.35px;
+  letter-spacing: var(--tracking-caps);
 }
 .pointer-service-state span.active {
   border-color: var(--success-border);
@@ -3322,7 +3438,7 @@ td span small {
 .pointer-paths b {
   color: var(--gray-400);
   font-size: var(--fs-xs);
-  letter-spacing: 0.5px;
+  letter-spacing: var(--tracking-caps);
 }
 .pointer-paths svg {
   color: var(--brand);
@@ -3339,7 +3455,7 @@ td span small {
   margin-top: 3px;
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 .pointer-error {
   margin: 0 18px 14px;
@@ -3517,7 +3633,7 @@ td span small {
   margin-top: 3px;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  line-height: 1.4;
+  line-height: var(--lh-base);
 }
 .wireguard-identity {
   margin-top: 12px;
@@ -3553,7 +3669,7 @@ td span small {
   margin-top: 3px;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  line-height: 1.4;
+  line-height: var(--lh-base);
 }
 .wireguard-import textarea {
   min-height: 84px;
@@ -3581,7 +3697,7 @@ td span small {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-heavy);
-  letter-spacing: 0.45px;
+  letter-spacing: var(--tracking-caps);
 }
 .wireguard-identity strong {
   max-width: 620px;
@@ -3707,7 +3823,7 @@ td span small {
   margin: 4px 0 0;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: var(--lh-base);
 }
 .attendance-title {
   align-items: center;
@@ -3808,7 +3924,7 @@ td span small {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.65px;
+  letter-spacing: var(--tracking-caps);
 }
 .attendance-metrics strong {
   color: var(--green-800);
@@ -3977,7 +4093,7 @@ td span small {
   margin-top: 3px;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  line-height: 1.5;
+  line-height: var(--lh-base);
 }
 .audit-strip {
   margin-top: 13px;
@@ -3992,7 +4108,7 @@ td span small {
   margin-bottom: 3px;
   color: var(--text-strong);
   font-size: var(--fs-xs);
-  letter-spacing: 0.5px;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }
 .audit-strip span {
@@ -4006,7 +4122,7 @@ td span small {
   margin: -8px 0 14px;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.5;
+  line-height: var(--lh-base);
 }
 .column-picker {
   display: grid;
@@ -4858,7 +4974,7 @@ td span small {
 
 .dash-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); }
 .dash-kpi { display: grid; gap: 4px; padding: var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow-xs); }
-.dash-kpi > span { font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); font-weight: var(--fw-semibold); }
+.dash-kpi > span { font-size: var(--fs-2xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-muted); font-weight: var(--fw-semibold); }
 .dash-kpi > strong { font-size: var(--fs-lg); color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dash-kpi > small { font-size: var(--fs-xs); color: var(--text-secondary); }
 .dash-delta.up { color: var(--warning-fg); }
@@ -4955,7 +5071,7 @@ td span small {
 @media (min-width: 1800px) { .dash-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dash-kpi { min-width: 0; align-content: start; }
-.dash-kpi > span { font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: 0.08em; }
+.dash-kpi > span { font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: var(--tracking-caps); }
 .dash-kpi > strong { margin-top: 2px; color: var(--heading); font: var(--fw-heading) var(--fs-xl)/1.3 var(--font-display); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .dash-kpi > small { line-height: 1.4; }
 .dash-card > header h2 { color: var(--heading); font: var(--fw-heading) var(--fs-md)/1.3 var(--font-display); }
@@ -4979,7 +5095,7 @@ td span small {
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-3); border: 0; margin: 0; padding: 0; min-width: 0; }
 .settings-accounts { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .settings-accounts th, .settings-accounts td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: start; vertical-align: top; }
-.settings-accounts thead th { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+.settings-accounts thead th { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--text-muted); }
 .settings-accounts input { width: 100%; height: var(--control-h-sm); padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--surface); }
 .settings-accounts input[aria-invalid="true"] { border-color: var(--danger-border); }
 .settings-actions { display: flex; justify-content: flex-end; }
@@ -5039,7 +5155,7 @@ td span small {
 
 /* Solde de tout compte details + the live running total. */
 .hrdocs-stc { display: grid; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); margin: 0; min-width: 0; }
-.hrdocs-stc legend { padding: 0 6px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary); text-transform: uppercase; letter-spacing: .05em; }
+.hrdocs-stc legend { padding: 0 6px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
 .hrdocs-stc-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
 .hrdocs-stc-table caption { text-align: start; font-weight: var(--fw-semibold); padding-bottom: 4px; color: var(--text-secondary); }
 .hrdocs-stc-table th, .hrdocs-stc-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: start; font-weight: var(--fw-regular); }
@@ -5076,7 +5192,7 @@ td span small {
 
 /* === page: parametres societe (layout pass) === */
 .settings-body { display: grid; gap: var(--space-4); min-width: 0; }
-.settings-section > header p { font-size: var(--fs-sm); line-height: 1.45; }
+.settings-section > header p { font-size: var(--fs-sm); line-height: var(--lh-base); }
 .settings-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: var(--space-4); row-gap: var(--space-3); }
 .settings-accounts td, .settings-accounts tbody th { vertical-align: middle; }
 .settings-accounts tbody th {
@@ -5087,6 +5203,13 @@ td span small {
   text-transform: none;
 }
 .settings-accounts td:nth-child(2) { color: var(--text-secondary); white-space: nowrap; }
+/* Fixed columns: the account inputs take their share of the panel instead of
+   their intrinsic width, and long rubrique names wrap (narrow windows). */
+.settings-accounts { table-layout: fixed; }
+.settings-accounts thead th:nth-child(1) { width: 38%; }
+.settings-accounts thead th:nth-child(2) { width: 14%; }
+.settings-accounts thead th,
+.settings-accounts tbody th { white-space: normal; }
 /* Wide screens: section intro on the left, every other block stacked on the
    right. Rows have no gap (empty implicit rows under the spanning header stay
    0 px); spacing comes from margins instead. */
@@ -5216,7 +5339,7 @@ td span small {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.12em;
+  letter-spacing: var(--tracking-eyebrow);
   text-transform: uppercase;
 }
 .pm-form-section + .field { margin-top: var(--space-2); }
@@ -5603,7 +5726,7 @@ td span small {
   gap: 4px 16px;
   margin: 0;
   font-size: var(--fs-sm);
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 .settings-facts dt { color: var(--muted, #63706a); font-weight: var(--fw-medium); }
 .settings-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--text-body); }
@@ -6028,6 +6151,25 @@ td.site-framed {
 .rx-live:empty {
   display: none;
 }
+.rx-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-self: start;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.rx-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.remembered-sessions-empty {
+  margin: 0;
+  padding: var(--space-3) 14px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
 .rx-alert {
   margin: 0;
   padding: 10px 12px;
@@ -6154,7 +6296,7 @@ td.site-framed {
   color: var(--text-muted);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
-  letter-spacing: 0.12em;
+  letter-spacing: var(--tracking-eyebrow);
   text-transform: uppercase;
 }
 .rx-choices {
@@ -6555,7 +6697,7 @@ td.site-framed {
 .close-scope-note.is-visible { visibility: visible; }
 .payroll-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); list-style: none; padding: 0; margin: var(--space-4) 0 0; }
 .payroll-steps li { border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
-.payroll-steps li b { font-size: var(--fs-xs); color: var(--text-muted); letter-spacing: .08em; }
+.payroll-steps li b { font-size: var(--fs-xs); color: var(--text-muted); letter-spacing: var(--tracking-caps); }
 .payroll-steps li.done { border-color: var(--accent); }
 @media (max-width: 900px) { .roster-filters, .payroll-steps { grid-template-columns: 1fr; } }
 
@@ -6589,9 +6731,6 @@ td.site-framed {
    <html dir="rtl" lang="ar"> is set by i18n/index.ts. Layout uses logical
    properties (margin-inline, inset-inline, text-align: start) so it mirrors
    on its own; this block only covers what logical properties cannot. */
-:root[lang="ar"] {
-  --font-sans: "Segoe UI", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", Tahoma, Inter, ui-sans-serif, system-ui, sans-serif;
-}
 /* Directional icons (arrows, chevrons) point the other way. */
 [dir="rtl"] .icon-directional { transform: scaleX(-1); }
 /* Edge shadows of sticky first columns move to the other side. */
@@ -6905,7 +7044,7 @@ select:not(.control-shell *):disabled {
 }
 
 /* Exports: the multi-period toggle keeps its own width in the page column. */
-.multi-period-toggle { align-self: flex-start; }
+.multi-period-toggle { align-self: flex-start; margin-top: var(--space-3); }
 .period-detail-actions {
   display: grid;
 }

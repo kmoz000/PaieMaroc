@@ -7,6 +7,8 @@ import type { PaletteHostProps } from "./types";
 import "./command-palette.css";
 
 const CommandPalette = lazy(() => import("./command-palette"));
+// Hidden: opened by the secret phrase typed in the palette (admin only).
+const ResetDatabaseDialog = lazy(() => import("../reset-database-dialog"));
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
 
@@ -17,10 +19,18 @@ export function isPaletteShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" |
 
 export function CommandPaletteHost(props: PaletteHostProps) {
   const [open, setOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => {
     setOpen(false);
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }, []);
+
+  // The palette closes without giving focus back to the header field: the
+  // reset dialog takes it.
+  const openReset = useCallback(() => {
+    setOpen(false);
+    setResetOpen(true);
   }, []);
 
   useEffect(() => {
@@ -59,7 +69,21 @@ export function CommandPaletteHost(props: PaletteHostProps) {
         // treats it as the topmost dialog (Escape, Tab trap).
         createPortal(
           <Suspense fallback={null}>
-            <CommandPalette {...props} onClose={close} />
+            <CommandPalette {...props} onClose={close} onResetDatabase={props.isAdmin ? openReset : undefined} />
+          </Suspense>,
+          document.body,
+        )}
+      {resetOpen &&
+        props.isAdmin &&
+        createPortal(
+          <Suspense fallback={null}>
+            <ResetDatabaseDialog
+              onClose={() => {
+                setResetOpen(false);
+                requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+              }}
+              onDone={() => window.location.reload()}
+            />
           </Suspense>,
           document.body,
         )}

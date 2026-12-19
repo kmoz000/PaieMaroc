@@ -53,8 +53,45 @@ func (store *Store) CreateInitialAdmin(ctx context.Context, input auth.CreateInp
 	return store.userByUsername(ctx, validated.Username)
 }
 
+// Authenticate checks a username and password. Unknown usernames, wrong
+// passwords and disabled accounts all return auth.ErrInvalidCredentials after
+// the same Argon2id cost; repeated failures lock the username, then every
+// login, with an exponential delay (*auth.LockedError, login_throttle.go).
 func (store *Store) Authenticate(ctx context.Context, username, password string) (auth.User, error) {
 	normalized := auth.NormalizeUsername(username)
+	// Refused before any password check while locked: not counted, not logged.
+	if err := store.checkLoginLock(ctx, normalized); err != nil {
+		return auth.User{}, err
+	}
+	user, err := store.verifyCredentials(ctx, normalized, password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		if failure := store.recordLoginFailure(ctx, normalized); failure != nil {
+			err = failure
+		}
+		store.auditLoginFailure(ctx, user.Username, err) // "" for an unknown username
+		return auth.User{}, err
+	}
+	if err != nil && user.ID == 0 {
+		return auth.User{}, err // database error: never counted as a failure
+	}
+	// Correct password (even on a paused account): forget this username's failures.
+	if clearErr := store.clearLoginFailures(ctx, store.db, normalized); clearErr != nil {
+		return auth.User{}, clearErr
+	}
+	if err != nil {
+		return auth.User{}, err
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = paie_now() WHERE id = ?`, user.ID); err != nil {
+		return auth.User{}, fmt.Errorf("mise à jour de la connexion: %w", err)
+	}
+	return user, nil
+}
+
+// verifyCredentials returns the account for a correct password. On
+// auth.ErrInvalidCredentials the returned user carries only the username of
+// an existing account (for the audit row), never anything else. A paused
+// account with a correct password returns the user and the pause error.
+func (store *Store) verifyCredentials(ctx context.Context, normalized, password string) (auth.User, error) {
 	var user auth.User
 	var hash string
 	var enabled, paused int
@@ -74,10 +111,10 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 		return auth.User{}, fmt.Errorf("lecture du compte: %w", err)
 	}
 	if !auth.VerifyPassword(hash, password) || enabled != 1 {
-		return auth.User{}, auth.ErrInvalidCredentials
+		return auth.User{Username: user.Username}, auth.ErrInvalidCredentials
 	}
 	if paused == 1 {
-		return auth.User{}, errors.New("compte mis en pause par l’administrateur")
+		return auth.User{ID: user.ID, Username: user.Username}, errors.New("compte mis en pause par l’administrateur")
 	}
 	user.Enabled = true
 	user.Paused = false
@@ -85,9 +122,6 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 	user.AllowedModules = decodeStringSlice(allowedModulesJSON, []string{"*"})
 	user.SiteIDs = decodeStringSlice(siteIDsJSON, []string{"*"})
 	user.LastLoginAt = lastLogin.String
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = paie_now() WHERE id = ?`, user.ID); err != nil {
-		return auth.User{}, fmt.Errorf("mise à jour de la connexion: %w", err)
-	}
 	return user, nil
 }
 
@@ -253,6 +287,14 @@ func (store *Store) ResetUserPassword(ctx context.Context, actorID, targetID int
 	}
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return errors.New("utilisateur introuvable")
+	}
+	// The administrator's reset also unlocks the account (login_throttle.go).
+	var username string
+	if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, targetID).Scan(&username); err != nil {
+		return fmt.Errorf("réinitialisation du mot de passe: %w", err)
+	}
+	if err := store.clearLoginFailures(ctx, tx, auth.NormalizeUsername(username)); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("validation du mot de passe: %w", err)

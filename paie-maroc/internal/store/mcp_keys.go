@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // MCP access keys (local MCP server, see mcp_server.go in the app package).
@@ -378,6 +380,8 @@ const MCPServerSettingsKey = "mcp_server"
 type MCPServerSettings struct {
 	Enabled bool `json:"enabled"`
 	Port    int  `json:"port"` // 0 = default (MCPDefaultPort)
+	// HTTPS: TLS only (the installation's local CA), plain HTTP refused.
+	HTTPS bool `json:"https"`
 }
 
 // MCPDefaultPort is the default local port of the MCP server.
@@ -414,8 +418,10 @@ type MCPSQLResult struct {
 
 // Tables whose structure the app owns: sql_execute refuses DDL on the
 // database (any DROP / TRUNCATE / ALTER / CREATE / GRANT …) and any write to
-// the MCP tables themselves (a key must not edit keys or the audit).
-var mcpForbiddenSQL = []string{"drop ", "truncate ", "alter ", "create ", "grant ", "revoke ", "comment ", "reindex ", "vacuum ", "cluster ", "copy ", "lock ", "set role", "reset ", "listen ", "notify ", "do ", "call ", "security ", "mcp_keys", "mcp_audit", "paie_schema", "app_users", "pg_"}
+// the MCP tables themselves (a key must not edit keys or the audit). This
+// word list is only a first, readable refusal: the real limit is the
+// PostgreSQL role the statement runs as (mcp_sql_roles.go).
+var mcpForbiddenSQL = []string{"drop ", "truncate ", "alter ", "create ", "grant ", "revoke ", "comment ", "reindex ", "vacuum ", "cluster ", "copy ", "lock ", "set role", "reset ", "listen ", "notify ", "do ", "call ", "security ", "mcp_keys", "mcp_audit", "paie_schema", "app_users", "users ", "users(", "remembered_sessions", "login_throttle", "user_admin_audit", "pg_", "u&", "lo_", "set_config", "dblink"}
 
 func normalizeSQL(statement string) string {
 	return " " + strings.Join(strings.Fields(strings.ToLower(statement)), " ") + " "
@@ -428,7 +434,7 @@ func CheckMCPWriteSQL(statement string) error {
 		return errors.New("une seule instruction SQL à la fois")
 	}
 	for _, word := range mcpForbiddenSQL {
-		if strings.Contains(text, " "+word) || strings.Contains(text, "("+word) || (strings.HasSuffix(word, "_") && strings.Contains(text, word)) || (!strings.HasSuffix(word, " ") && strings.Contains(text, word)) {
+		if strings.Contains(text, " "+word) || strings.Contains(text, "("+word) || strings.Contains(text, "."+word) || (!strings.HasSuffix(word, " ") && strings.Contains(text, word)) {
 			return fmt.Errorf("instruction refusée par la clé MCP (%s)", strings.TrimSpace(word))
 		}
 	}
@@ -437,46 +443,76 @@ func CheckMCPWriteSQL(statement string) error {
 		return errors.New("instruction SQL vide")
 	}
 	switch first[0] {
-	case "insert", "update", "delete", "with", "select":
+	case "insert", "update", "delete", "with":
 		return nil
 	}
-	return fmt.Errorf("instruction refusée: seules INSERT, UPDATE, DELETE (et WITH/SELECT) sont permises")
+	return fmt.Errorf("instruction refusée: seules INSERT, UPDATE, DELETE (et WITH) sont permises")
+}
+
+// CheckMCPReadSQL refuses what is not a query (sql_query).
+func CheckMCPReadSQL(statement string) error {
+	first := strings.Fields(normalizeSQL(strings.TrimLeft(statement, "( \t\r\n")))
+	if len(first) == 0 {
+		return errors.New("instruction SQL vide")
+	}
+	switch first[0] {
+	case "select", "with", "values", "table", "explain":
+		return nil
+	}
+	return errors.New("instruction refusée: sql_query n'accepte que SELECT, WITH, VALUES, TABLE ou EXPLAIN")
 }
 
 func (store *Store) runMCPSQL(ctx context.Context, readOnly bool, statement string, args []any, maxRows int) (MCPSQLResult, error) {
+	result, err := store.runMCPSQLOnce(ctx, readOnly, false, statement, args, maxRows)
+	if mcpPrivilegeError(err) {
+		// Tables recreated since the grants (restore): grant again, once.
+		result, err = store.runMCPSQLOnce(ctx, readOnly, true, statement, args, maxRows)
+	}
+	return result, err
+}
+
+func (store *Store) runMCPSQLOnce(ctx context.Context, readOnly, regrant bool, statement string, args []any, maxRows int) (MCPSQLResult, error) {
 	if maxRows <= 0 || maxRows > 5000 {
 		maxRows = 500
 	}
-	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+	access, err := store.ensureMCPSQLRoles(ctx, regrant)
 	if err != nil {
 		return MCPSQLResult{}, err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = '30s'`); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	conn, err := access.connect(ctx, !readOnly)
+	if err != nil {
+		return MCPSQLResult{}, fmt.Errorf("connexion SQL MCP: %w", err)
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	mode := pgx.ReadWrite
+	if readOnly {
+		mode = pgx.ReadOnly
+	}
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: mode})
+	if err != nil {
+		return MCPSQLResult{}, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '30s'`); err != nil {
 		return MCPSQLResult{}, err
 	}
 	result := MCPSQLResult{Columns: []string{}, Rows: [][]any{}}
-	rows, err := tx.QueryContext(ctx, statement, args...)
+	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return MCPSQLResult{}, err
 	}
-	columns, err := rows.Columns()
-	if err != nil {
-		rows.Close()
-		return MCPSQLResult{}, err
+	for _, field := range rows.FieldDescriptions() {
+		result.Columns = append(result.Columns, field.Name)
 	}
-	result.Columns = columns
 	for rows.Next() {
 		if len(result.Rows) >= maxRows {
 			result.Truncated = true
 			continue
 		}
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		if err := rows.Scan(pointers...); err != nil {
+		values, err := rows.Values()
+		if err != nil {
 			rows.Close()
 			return MCPSQLResult{}, err
 		}
@@ -487,19 +523,15 @@ func (store *Store) runMCPSQL(ctx context.Context, readOnly bool, statement stri
 		}
 		result.Rows = append(result.Rows, values)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return MCPSQLResult{}, err
 	}
-	rows.Close()
 	if readOnly {
 		return result, nil
 	}
-	// RowsAffected for statements without RETURNING: rerun is not possible,
-	// so report the rows returned (0 without RETURNING) and the command tag
-	// is not exposed by database/sql; callers add RETURNING when they need ids.
-	result.RowsAffected = int64(len(result.Rows))
-	if err := tx.Commit(); err != nil {
+	result.RowsAffected = rows.CommandTag().RowsAffected()
+	if err := tx.Commit(ctx); err != nil {
 		return MCPSQLResult{}, err
 	}
 	return result, nil
@@ -507,6 +539,9 @@ func (store *Store) runMCPSQL(ctx context.Context, readOnly bool, statement stri
 
 // MCPQuery runs a read-only SQL statement (READ ONLY transaction, 30 s, maxRows).
 func (store *Store) MCPQuery(ctx context.Context, statement string, args []any, maxRows int) (MCPSQLResult, error) {
+	if err := CheckMCPReadSQL(statement); err != nil {
+		return MCPSQLResult{}, err
+	}
 	return store.runMCPSQL(ctx, true, statement, args, maxRows)
 }
 

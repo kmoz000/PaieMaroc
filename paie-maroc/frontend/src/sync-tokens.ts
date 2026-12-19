@@ -31,7 +31,9 @@ export function validateSiteTokenFormat(token: string): string | null {
 // base64url (no padding) of a JSON object {u, r, t, s, m}: relay URL, room id
 // (32 chars), token id (16 bytes), relay secret and MAC secret (32 bytes each).
 // Whitespace is ignored, as ParseJoinToken does; whole token ≤ 2048 chars.
+// paie1. (protocol 1) or paie2. (protocol 2: clone or branch, field "k").
 const JOIN_PREFIX = "paie1.";
+const JOIN_PREFIX_V2 = "paie2.";
 const JOIN_MAX = 2048;
 
 function base64UrlBytes(text: string): Uint8Array | null {
@@ -50,15 +52,16 @@ function base64UrlBytes(text: string): Uint8Array | null {
 export function validateJoinToken(token: string): string | null {
   const text = token.replace(/\s+/g, "");
   if (!text) return "Collez le jeton d'invitation.";
-  if (!text.startsWith(JOIN_PREFIX)) {
-    return `Jeton d'invitation invalide : il doit commencer par « ${JOIN_PREFIX} ».`;
+  const prefix = text.startsWith(JOIN_PREFIX_V2) ? JOIN_PREFIX_V2 : JOIN_PREFIX;
+  if (!text.startsWith(prefix)) {
+    return `Jeton d'invitation invalide : il doit commencer par « ${JOIN_PREFIX} » ou « ${JOIN_PREFIX_V2} ».`;
   }
   if (text.length > JOIN_MAX) {
     return `Jeton d'invitation invalide : trop long (${text.length} caractères, ${JOIN_MAX} au maximum).`;
   }
-  const body = text.slice(JOIN_PREFIX.length);
+  const body = text.slice(prefix.length);
   if (!BASE64URL_RE.test(body)) {
-    return "Jeton d'invitation invalide : caractères non autorisés (seuls A–Z, a–z, 0–9, « - » et « _ » sont admis après « paie1. »).";
+    return `Jeton d'invitation invalide : caractères non autorisés (seuls A–Z, a–z, 0–9, « - » et « _ » sont admis après « ${prefix} »).`;
   }
   const raw = base64UrlBytes(body);
   if (!raw) return "Jeton d'invitation invalide : il semble tronqué (copie incomplète ?).";
@@ -84,6 +87,11 @@ export function validateJoinToken(token: string): string | null {
   if (base64UrlBytes(str("t"))?.length !== 16) return "Jeton d'invitation invalide : identifiant du jeton incorrect.";
   if (base64UrlBytes(str("s"))?.length !== 32 || base64UrlBytes(str("m"))?.length !== 32) {
     return "Jeton d'invitation invalide : secrets incomplets (copie tronquée ?).";
+  }
+  // Same rule as relaysync.ParseJoinToken: the kind goes with the prefix.
+  const kind = str("k");
+  if (prefix === JOIN_PREFIX_V2 ? kind !== "clone" && kind !== "branch" : kind !== "") {
+    return "Jeton d'invitation invalide : type d'invitation incorrect.";
   }
   return null;
 }

@@ -13,6 +13,7 @@ import { buildPaletteItems, type PaletteItem, type PaletteKind } from "./palette
 import { pt, type PaletteKey } from "./palette-messages";
 import { loadRecent, pushRecent, type RecentEntry } from "./recent";
 import { matchScore } from "./search-match";
+import { isResetSecret } from "./secret-phrase";
 import type { EmployeeHit, PaletteHostProps } from "./types";
 
 const GROUP_ORDER: PaletteKind[] = ["recent", "employee", "action", "page", "period", "site", "document", "setting", "guide"];
@@ -38,8 +39,8 @@ export function employeeItem(hit: EmployeeHit, open: (id: string) => void): Pale
   };
 }
 
-export default function CommandPalette(props: PaletteHostProps & { onClose: () => void }) {
-  const { onClose, username, siteId, openEmployee } = props;
+export default function CommandPalette(props: PaletteHostProps & { onClose: () => void; onResetDatabase?: () => void }) {
+  const { onClose, onResetDatabase, username, siteId, openEmployee } = props;
   useLocale();
   const guide = useGuide();
   const dark = useSyncExternalStore(subscribeTheme, () => resolveTheme() === "dark");
@@ -257,6 +258,11 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
       setActive((value) => Math.max(0, value - 5));
     } else if (event.key === "Enter") {
       event.preventDefault();
+      // Hidden command (never listed): the host closes the palette.
+      if (props.isAdmin && onResetDatabase && isResetSecret(query)) {
+        onResetDatabase();
+        return;
+      }
       choose(current);
     } else if (event.key === "Escape") {
       event.preventDefault();

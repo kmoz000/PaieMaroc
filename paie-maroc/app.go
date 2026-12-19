@@ -151,6 +151,8 @@ func (app *App) startup(ctx context.Context) {
 	app.ctx = ctx
 	// A failed safety snapshot is asked in the window (app_snapshots.go).
 	enableSnapshotPrompt(ctx)
+	// Join progress and live reloads after a group join (app_relay_join.go).
+	enableRelayEvents(ctx)
 	// <config>/RadexPaieRH (migrated from <config>/PaieMaroc by main), or a
 	// sandbox set by RADEXPAIERH_DATA_DIR / PAIEMAROC_DATA_DIR.
 	resolved, override, err := resolveDataDir(false)
@@ -222,7 +224,17 @@ func (app *App) GetAuthState() (AuthState, error) {
 		return AuthState{}, err
 	}
 	if !hasUsers {
+		// Empty base (reset, first run): no remembered session survives it.
+		if app.principal == nil {
+			_ = app.rememberVault().Clear()
+		}
 		return AuthState{SetupRequired: true}, nil
+	}
+	if !app.sessionStillOpen() {
+		// « Rester connecté »: reopen the session of this device's token.
+		if _, err := app.restoreRememberedSession(); err != nil {
+			return AuthState{}, err
+		}
 	}
 	user, err := app.currentUser()
 	if err != nil {
@@ -248,18 +260,14 @@ func (app *App) CreateInitialAdmin(input auth.CreateInput) (AuthState, error) {
 }
 
 func (app *App) Login(username, password string) (AuthState, error) {
-	if err := app.ready(); err != nil {
-		return AuthState{}, err
-	}
-	user, err := app.store.Authenticate(app.ctx, username, password)
-	if err != nil {
-		return AuthState{}, err
-	}
-	app.setSession(user.ID)
-	return AuthState{Authenticated: true, User: &user}, nil
+	return app.login(username, password, false)
 }
 
+// Logout ends the session and forgets this device's « Rester connecté ».
 func (app *App) Logout() {
+	if app.principal == nil {
+		app.forgetLocalRemembered()
+	}
 	app.setSession(0)
 }
 
@@ -291,7 +299,13 @@ func (app *App) SetUserEnabled(id int64, enabled bool) error {
 	if err != nil {
 		return err
 	}
-	return app.afterUserChange(app.store.SetUserEnabled(app.ctx, user.ID, id, enabled))
+	if err := app.store.SetUserEnabled(app.ctx, user.ID, id, enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		app.revokeRememberedFor(id)
+	}
+	return app.afterUserChange(nil)
 }
 
 func (app *App) ResetUserPassword(id int64, password string) error {
@@ -299,7 +313,11 @@ func (app *App) ResetUserPassword(id int64, password string) error {
 	if err != nil {
 		return err
 	}
-	return app.store.ResetUserPassword(app.ctx, user.ID, id, password)
+	if err := app.store.ResetUserPassword(app.ctx, user.ID, id, password); err != nil {
+		return err
+	}
+	app.revokeRememberedFor(id)
+	return nil
 }
 
 // ListEmployees lists employees in matricule order, paginated (cursor from the previous page, prefix filters the matricule, limit ≤ 500).
@@ -399,9 +417,9 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if path == "" {
 		return store.ImportStats{}, errors.New("import annulé")
 	}
-	input, err := os.Open(path)
+	input, err := openImportFile(path)
 	if err != nil {
-		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
+		return store.ImportStats{}, err
 	}
 	defer input.Close()
 	if err := app.snapshotBefore("import-salaries", "Avant import CSV des salariés"); err != nil {
@@ -431,9 +449,9 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	if path == "" {
 		return store.ImportStats{}, errors.New("import annulé")
 	}
-	input, err := os.Open(path)
+	input, err := openImportFile(path)
 	if err != nil {
-		return store.ImportStats{}, fmt.Errorf("ouverture CSV: %w", err)
+		return store.ImportStats{}, err
 	}
 	defer input.Close()
 	if err := app.snapshotBefore("import-paie", "Avant import CSV dans la paie "+period); err != nil {
@@ -1714,7 +1732,13 @@ func (app *App) SetUserPaused(id int64, paused bool) error {
 	if err != nil {
 		return err
 	}
-	return app.afterUserChange(app.store.SetUserPaused(app.ctx, actor.ID, id, paused))
+	if err := app.store.SetUserPaused(app.ctx, actor.ID, id, paused); err != nil {
+		return err
+	}
+	if paused {
+		app.revokeRememberedFor(id)
+	}
+	return app.afterUserChange(nil)
 }
 
 // SetUserPermissions sets the modules and sites a user may access.

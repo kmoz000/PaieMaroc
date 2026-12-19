@@ -12,6 +12,16 @@ const base = {
   activeKeys: 0,
   scopes: [],
   toolCount: 198,
+  https: false,
+  caPath: "",
+  certTrusted: false,
+  certExpires: "",
+};
+const tls = {
+  https: true,
+  url: "https://127.0.0.1:47811/mcp",
+  caPath: "/data/mcp-tls/radex-mcp-ca.pem",
+  certExpires: "2036-12-17T10:00:00Z",
 };
 
 const api = vi.hoisted(() => ({
@@ -22,6 +32,10 @@ const api = vi.hoisted(() => ({
   CreateMCPKey: vi.fn(),
   RevokeMCPKey: vi.fn(),
   SetMCPServer: vi.fn(),
+  SetMCPHTTPS: vi.fn(),
+  TrustMCPCertificate: vi.fn(),
+  UntrustMCPCertificate: vi.fn(),
+  ExportMCPCertificate: vi.fn(),
 }));
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
@@ -102,5 +116,38 @@ describe("McpSettingsPanel server switch", () => {
     await userEvent.click(copyUrl);
     expect(writeText).toHaveBeenCalledWith(base.url);
     expect(await screen.findByRole("button", { name: "Copié" })).toBeTruthy();
+  });
+});
+
+describe("McpSettingsPanel HTTPS", () => {
+  beforeEach(() => {
+    api.GetMCPStatus.mockResolvedValue({ ...base, enabled: true, running: true });
+    api.SetMCPHTTPS.mockImplementation(async (on: boolean) => ({ ...base, enabled: true, running: true, ...(on ? tls : {}) }));
+    api.TrustMCPCertificate.mockResolvedValue({ ...base, enabled: true, running: true, ...tls, certTrusted: true });
+  });
+  afterEach(() => vi.clearAllMocks());
+
+  it("switches to HTTPS: URL, snippet and certificate line change", async () => {
+    render(<McpSettingsPanel isAdmin />);
+    const toggle = await screen.findByRole("switch", { name: "HTTPS (certificat local)" });
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(/NODE_EXTRA_CA_CERTS/)).toBeNull();
+    await userEvent.click(toggle);
+    expect(api.SetMCPHTTPS).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByText(tls.url)).toBeTruthy();
+    expect(screen.getByText("Certificat non approuvé sur ce poste · expire le 2036-12-17")).toBeTruthy();
+    expect(screen.getByText(/claude mcp add .* https:\/\/127\.0\.0\.1:47811\/mcp/)).toBeTruthy();
+    expect(screen.getByText(/NODE_EXTRA_CA_CERTS/).textContent).toContain(tls.caPath);
+  });
+
+  it("trusts the certificate on request and shows it", async () => {
+    api.GetMCPStatus.mockResolvedValue({ ...base, enabled: true, running: true, ...tls });
+    render(<McpSettingsPanel isAdmin />);
+    await userEvent.click(await screen.findByRole("button", { name: "Faire confiance au certificat" }));
+    expect(api.TrustMCPCertificate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Certificat approuvé sur ce poste · expire le 2036-12-17")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retirer la confiance" })).toBeTruthy();
   });
 });

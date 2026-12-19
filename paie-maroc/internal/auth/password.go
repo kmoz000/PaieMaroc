@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -161,10 +162,17 @@ func VerifyPassword(encoded, password string) bool {
 // PerformDummyVerification keeps unknown-user logins close to the same cost as
 // known-user logins without exposing or creating a real credential.
 func PerformDummyVerification(password string) {
+	dummyVerifications.Add(1)
 	salt := []byte("PaieMaroc-dummy!")
 	digest := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	subtle.ConstantTimeCompare(digest, make([]byte, argonKeyLen))
 }
+
+var dummyVerifications atomic.Int64
+
+// DummyVerifications counts PerformDummyVerification calls (tests check that
+// unknown usernames take the same Argon2id path as known ones).
+func DummyVerifications() int64 { return dummyVerifications.Load() }
 
 type hashParams struct {
 	memory  uint32

@@ -92,6 +92,8 @@ export function ExportEmployeesCSV():Promise<number>;
 
 export function ExportLocalSyncSnapshot():Promise<store.SyncSnapshot>;
 
+export function ExportMCPCertificate():Promise<string>;
+
 export function ExportNavetteCSV(arg1:string,arg2:string):Promise<string>;
 
 export function FillNavetteDefaults(arg1:string,arg2:string,arg3:string):Promise<number>;
@@ -220,6 +222,8 @@ export function ListPeriodEmployees(arg1:string,arg2:string,arg3:string,arg4:num
 
 export function ListPeriods():Promise<Array<store.Period>>;
 
+export function ListRememberedSessions():Promise<Array<store.RememberedSession>>;
+
 export function ListSignatureTemplates():Promise<Array<signing.Template>>;
 
 export function ListSites():Promise<Array<store.Site>>;
@@ -231,6 +235,8 @@ export function ListUsers():Promise<Array<auth.User>>;
 export function LoadDemoData(arg1:number):Promise<store.DemoSeedResult>;
 
 export function Login(arg1:string,arg2:string):Promise<main.AuthState>;
+
+export function LoginRemember(arg1:string,arg2:string,arg3:boolean):Promise<main.AuthState>;
 
 export function Logout():Promise<void>;
 
@@ -283,6 +289,8 @@ export function RelayCreateGroup(arg1:main.RelayCreateInput):Promise<main.RelayS
 export function RelayIssueJoinToken(arg1:main.RelayInviteInput):Promise<main.RelayInvite>;
 
 export function RelayJoin(arg1:main.RelayJoinInput):Promise<main.RelayStatusView>;
+
+export function RelayJoinPreview(arg1:string):Promise<main.RelayJoinPreview>;
 
 export function RelayKeyBackupDelete():Promise<main.RelayStatusView>;
 
@@ -340,6 +348,8 @@ export function RequestSystemPermission(arg1:string):Promise<osperm.Check>;
 
 export function RescueDatabaseFromSnapshot(arg1:string,arg2:boolean):Promise<main.StartupStatus>;
 
+export function ResetDatabaseToZero(arg1:string,arg2:string):Promise<main.ResetResult>;
+
 export function ResetTelemetryID():Promise<main.TelemetrySettings>;
 
 export function ResetUserPassword(arg1:number,arg2:string):Promise<void>;
@@ -355,6 +365,8 @@ export function RestoreSnapshot(arg1:string):Promise<store.Snapshot>;
 export function RetryStartup():Promise<main.StartupStatus>;
 
 export function RevokeMCPKey(arg1:number):Promise<void>;
+
+export function RevokeRememberedSession(arg1:number):Promise<void>;
 
 export function SaveAllEmployeesExport(arg1:main.LargeExportInput):Promise<exporter.StreamResult>;
 
@@ -436,6 +448,8 @@ export function SetDefaultPrinter(arg1:string):Promise<main.PrinterState>;
 
 export function SetEmployeePhoto(arg1:string,arg2:string):Promise<string>;
 
+export function SetMCPHTTPS(arg1:boolean):Promise<main.MCPStatus>;
+
 export function SetMCPServer(arg1:boolean,arg2:number):Promise<main.MCPStatus>;
 
 export function SetMyLanguage(arg1:string):Promise<auth.User>;
@@ -473,6 +487,10 @@ export function TestPointerWireGuard(arg1:string):Promise<pointerservice.Connect
 export function TrackFeature(arg1:string):Promise<void>;
 
 export function TrackTiming(arg1:string,arg2:number):Promise<void>;
+
+export function TrustMCPCertificate():Promise<main.MCPStatus>;
+
+export function UntrustMCPCertificate():Promise<main.MCPStatus>;
 
 export function UpgradeTalentToEmployee(arg1:string,arg2:talents.UpgradeInput):Promise<main.TalentUpgradeResult>;
 

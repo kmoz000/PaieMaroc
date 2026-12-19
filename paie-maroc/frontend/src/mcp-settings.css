@@ -400,3 +400,27 @@
 .mcp-table .th-sort {
   text-align: start;
 }
+/* HTTPS: switch, certificate state and its actions on one line (wraps as a whole). */
+.mcp-https {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.mcp-https .button {
+  flex: none;
+  white-space: nowrap;
+}
+.mcp-swap-label {
+  display: inline-grid;
+}
+.mcp-swap-label > span {
+  grid-area: 1 / 1;
+}
+.mcp-swap-label > .off {
+  visibility: hidden;
+}
+.mcp-cert-line {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}

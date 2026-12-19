@@ -346,6 +346,11 @@ func (app *App) ChangeOwnPassword(current, next string) (AuthState, error) {
 	if err := app.store.ChangeOwnPassword(app.ctx, user.ID, current, next); err != nil {
 		return AuthState{}, err
 	}
+	// « Rester connecté » ends with the old password, on every device.
+	if app.principal == nil {
+		app.forgetLocalRemembered()
+	}
+	app.revokeRememberedFor(user.ID)
 	go app.relayPublishUserDirectory()
 	updated, err := app.currentUser()
 	if err != nil {

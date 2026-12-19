@@ -556,6 +556,16 @@ func (store *Store) restoreChecked(ctx context.Context, path, kind string) error
 	return nil
 }
 
+// ResetToZero empties every table in one transaction and keeps only the
+// default site: the base is back to a fresh install (first-run wizard).
+func (store *Store) ResetToZero(ctx context.Context) error {
+	err := store.replaceAll(ctx, false, func(pgx.Tx) (map[string]int64, error) { return nil, nil })
+	if err != nil {
+		return fmt.Errorf("remise à zéro: %w", err)
+	}
+	return nil
+}
+
 // ErrNotEmpty means an import was refused because the database already holds data.
 var ErrNotEmpty = errors.New("la base PostgreSQL contient déjà des données")
 

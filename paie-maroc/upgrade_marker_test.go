@@ -21,8 +21,8 @@ func TestVersionChangeTakesOnePreUpgradeBackup(t *testing.T) {
 	}
 	now := func() time.Time { return time.Date(2026, 12, 12, 9, 0, calls, 0, time.UTC) }
 	ctx := context.Background()
+	sandboxDataDir(t, dir)
 	readNotice := func() *UpgradeBackupNotice {
-		t.Setenv("PAIEMAROC_DATA_DIR", dir)
 		notice, _ := (&App{appCore: &appCore{}}).GetUpgradeBackupNotice()
 		return notice
 	}

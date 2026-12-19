@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   CreateMCPKey,
+  ExportMCPCertificate,
   GetMCPStatus,
   ListMCPAudit,
   ListMCPKeys,
   ListSites,
   RevokeMCPKey,
+  SetMCPHTTPS,
   SetMCPServer,
+  TrustMCPCertificate,
+  UntrustMCPCertificate,
 } from "../wailsjs/go/main/App";
 import { t, type MessageKey } from "./i18n";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
@@ -26,6 +30,10 @@ type Status = {
   activeKeys: number;
   scopes: string[];
   toolCount: number;
+  https: boolean;
+  caPath: string;
+  certTrusted: boolean;
+  certExpires: string;
 };
 type Key = {
   id: number;
@@ -153,6 +161,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
         key: secret?.value ?? PLACEHOLDER_KEY,
         exePath: status.exePath,
         platform: currentPlatform(),
+        caPath: status.https ? status.caPath : undefined,
       })
     : null;
 
@@ -213,6 +222,52 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
               </button>
             </div>
           </div>
+        </div>
+        <div className="mcp-https">
+          <Switch
+            checked={Boolean(status?.https)}
+            busy={busy}
+            disabled={!status}
+            onChange={(next) => void run(async () => setStatus((await SetMCPHTTPS(next)) as Status))}
+          >
+            {t("mcp.https")}
+          </Switch>
+          {status?.caPath ? (
+            <>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => setStatus((await (status.certTrusted ? UntrustMCPCertificate() : TrustMCPCertificate())) as Status))
+                }
+              >
+                {/* Both labels share one cell: the button keeps the wider width in either state. */}
+                <span className="mcp-swap-label">
+                  <span aria-hidden={!status.certTrusted} className={status.certTrusted ? "" : "off"}>{t("mcp.certUntrust")}</span>
+                  <span aria-hidden={status.certTrusted} className={status.certTrusted ? "off" : ""}>{t("mcp.certTrust")}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const path = await ExportMCPCertificate();
+                    if (path) setMessage(t("mcp.certExported", { path }));
+                  })
+                }
+              >
+                {t("mcp.certExport")}
+              </button>
+              <span className="mcp-cert-line">
+                {t(status.certTrusted ? "mcp.certTrusted" : "mcp.certUntrusted", { date: day(status.certExpires) })}
+              </span>
+            </>
+          ) : (
+            <span className="mcp-cert-line">{t("mcp.httpsHint")}</span>
+          )}
         </div>
         {status && <p className="mcp-meta">{t("mcp.toolCount", { count: status.toolCount })}</p>}
         {status?.error && <p className="rx-alert">{status.error}</p>}
@@ -346,6 +401,27 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
                 {copied === "snippet" ? t("mcp.copied") : t("mcp.copy")}
               </button>
             </div>
+            {snippet.ca && (
+              <>
+                <p className="mcp-where">
+                  {t("mcp.caExtra")}
+                  {snippet.ca.where !== "terminal" && (
+                    <>
+                      {" "}
+                      <code>{snippet.ca.where}</code>
+                    </>
+                  )}
+                </p>
+                <div className="mcp-code-block">
+                  <pre>
+                    <code>{snippet.ca.text}</code>
+                  </pre>
+                  <button type="button" className="button secondary small mcp-copy" onClick={() => void copyText("ca", snippet.ca!.text)}>
+                    {copied === "ca" ? t("mcp.copied") : t("mcp.copy")}
+                  </button>
+                </div>
+              </>
+            )}
             {!status?.running && <p className="mcp-note">{t("mcp.startFirst")}</p>}
           </div>
         )}

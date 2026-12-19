@@ -7,6 +7,7 @@ import {
   RelayCreateGroup,
   RelayIssueJoinToken,
   RelayJoin,
+  RelayJoinPreview,
   RelayKeyBackupDelete,
   RelayKeyBackupRestore,
   RelayKeyBackupUpload,
@@ -31,6 +32,14 @@ import { rawErrorText, translateError } from "./i18n/errors";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
 import { BusyButton } from "./form-controls";
+import {
+  RelayJoinChoice,
+  RelayJoinProgress,
+  emptyJoinChoice,
+  type RelayJoinChoiceValue,
+  type RelayJoinInfo,
+  type RelayJoinPreviewInfo,
+} from "./relay-join-choice";
 
 export type RelayStatusInfo = {
   configured: boolean;
@@ -73,6 +82,8 @@ export type RelayStatusInfo = {
   testMode?: boolean;
   testModeExpiresAt?: number;
   testCoordinators?: string[] | null;
+  /** Join with local data in progress or finished (app_relay_join.go). */
+  join?: RelayJoinInfo | null;
   defaultRelayUrl: string;
   contactEmail: string;
 };
@@ -770,6 +781,7 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
         </p>
       )}
       {status.backfilling && <p className="rx-alert unavailable" role="status">{t("relay.v2.backfilling")}</p>}
+      {status.join && <RelayJoinProgress join={status.join} lastSeq={status.lastSeq} headSeq={status.headSeq} />}
       {status.lastError && <p className="form-error" role="alert">{relayErrorText(status.lastError)}</p>}
       <div className="settings-actions">
         {status.state !== "revoked" && (
@@ -794,6 +806,27 @@ export function RelaySetupSection({ status, busy, run }: {
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState("");
   const [joinLabel, setJoinLabel] = useState("");
+  // Joining with local data: the preview, the user's choice and its error (inline).
+  const [joinPreview, setJoinPreview] = useState<RelayJoinPreviewInfo | null>(null);
+  const [joinChoice, setJoinChoice] = useState<RelayJoinChoiceValue>(emptyJoinChoice);
+  const [joinError, setJoinError] = useState("");
+  const resetJoin = () => {
+    setJoinPreview(null);
+    setJoinChoice(emptyJoinChoice);
+    setJoinError("");
+  };
+  const sendJoin = (choice: RelayJoinChoiceValue) =>
+    run("join", async () => {
+      try {
+        await RelayJoin({ token, instanceLabel: joinLabel, ...choice });
+      } catch (reason) {
+        setJoinError(errorText(reason));
+        return;
+      }
+      setToken("");
+      resetJoin();
+      return "Demande envoyée au groupe.";
+    });
   const [recovery, setRecovery] = useState({ relayUrl: status.defaultRelayUrl, room: "", passphrase: "" });
   const [recoveryError, setRecoveryError] = useState("");
   return (
@@ -840,7 +873,7 @@ export function RelaySetupSection({ status, busy, run }: {
         <label className="field pm-control">
           <span className="control-label">{t("relay.jetonDInvitation")}</span>
           <span className="control-shell"><textarea rows={3} value={token} spellCheck={false} aria-invalid={tokenError ? true : undefined}
-            onChange={(e) => { setToken(e.target.value); setTokenError(""); }} /></span>
+            onChange={(e) => { setToken(e.target.value); setTokenError(""); resetJoin(); }} /></span>
         </label>
         {tokenError && <p className="form-error" role="alert">{tokenError}</p>}
         <div className="settings-actions settings-inline">
@@ -848,22 +881,53 @@ export function RelaySetupSection({ status, busy, run }: {
             <span className="control-label">{t("wizard.instanceName")}</span>
             <span className="control-shell"><input value={joinLabel} maxLength={80} placeholder={t("relay.siteDeTanger")} onChange={(e) => setJoinLabel(e.target.value)} /></span>
           </label>
-          <BusyButton busy={busy === "join"} busyText={t("auth.signingIn")} type="button" className="button primary" disabled={busy !== "" || !token.trim()}
+          <BusyButton busy={busy === "join" && !joinPreview} busyText={t("auth.signingIn")} type="button" className="button primary"
+            disabled={busy !== "" || !token.trim() || joinPreview !== null}
             onClick={() => {
               const issue = validateJoinToken(token);
               if (issue) {
                 setTokenError(issue);
                 return;
               }
+              setJoinError("");
               void run("join", async () => {
-              await RelayJoin({ token, instanceLabel: joinLabel });
-              setToken("");
-              return "Demande envoyée au groupe.";
+                let preview: RelayJoinPreviewInfo;
+                try {
+                  preview = (await RelayJoinPreview(token)) as unknown as RelayJoinPreviewInfo;
+                } catch (reason) {
+                  setJoinError(errorText(reason));
+                  return;
+                }
+                if (preview.needsChoice) {
+                  setJoinPreview(preview); // the user chooses below
+                  return;
+                }
+                try {
+                  await RelayJoin({ token, instanceLabel: joinLabel, ...emptyJoinChoice });
+                } catch (reason) {
+                  setJoinError(errorText(reason));
+                  return;
+                }
+                setToken("");
+                return "Demande envoyée au groupe.";
               });
             }}>
             {t("relay.rejoindre")}
           </BusyButton>
         </div>
+        {joinPreview && (
+          <>
+            <RelayJoinChoice preview={joinPreview} value={joinChoice} onChange={setJoinChoice} disabled={busy !== ""} />
+            <div className="settings-actions">
+              <button type="button" className="button secondary" disabled={busy !== ""} onClick={resetJoin}>{t("common.cancel")}</button>
+              <BusyButton busy={busy === "join"} busyText={t("auth.signingIn")} type="button" className="button primary"
+                disabled={busy !== "" || joinChoice.mode === ""} onClick={() => void sendJoin(joinChoice)}>
+                {t("relay.join.confirm")}
+              </BusyButton>
+            </div>
+          </>
+        )}
+        {joinError && <p className="form-error" role="alert">{joinError}</p>}
       </section>
       <section className="panel settings-section" aria-labelledby="relay-recover-title">
         <header className="settings-section-head">

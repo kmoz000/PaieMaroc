@@ -723,6 +723,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       probe.onerror = () => setNotice({ kind: "error", text: "Image illisible." });
       probe.src = src;
     };
+    reader.onerror = () => setNotice({ kind: "error", text: "Lecture du fichier impossible." });
     reader.readAsDataURL(file);
   }
 

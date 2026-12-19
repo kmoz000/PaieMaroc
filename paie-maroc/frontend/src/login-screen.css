@@ -1,0 +1,221 @@
+/* Login screen (login-screen.tsx). Scoped to .rx-login so the shared auth
+   shell (.rx-auth: first-run wizard, password change, error screen) keeps its
+   own look. Tokens only (App.css); motion 50 ms on paint properties. */
+
+.rx-auth.rx-login {
+  /* Anchored from the top, not centred: a longer message or the « Mot de
+     passe oublié » note grows the panel downwards and nothing above moves. */
+  align-content: start;
+  justify-items: center;
+  padding: clamp(24px, 11vh, 136px) var(--space-6) var(--space-6);
+  background: var(--workspace-bg);
+}
+
+.rx-login-main {
+  width: min(780px, 100%);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rx-login-panel {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+/* Brand column: the dark chrome of the title bar continues into the panel. */
+.rx-login-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-6) var(--space-6);
+  color: var(--on-accent);
+  background: var(--chrome);
+}
+.rx-login-brand img {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
+}
+.rx-login-brand h1 {
+  margin: 0 0 var(--space-1);
+  color: var(--on-accent);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-heading);
+  line-height: var(--lh-tight);
+}
+.rx-login-brand p {
+  margin: 0;
+  color: color-mix(in srgb, var(--on-accent) 74%, transparent);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+
+.rx-login-form {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  padding: var(--space-8) 36px var(--space-6);
+}
+.rx-login-form h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-heading);
+  line-height: var(--lh-tight);
+}
+.rx-login-form h2:focus {
+  outline: none;
+}
+
+/* One slot, two lines tall: the lead sentence, replaced in place by the
+   error. Reserved height = two lines + the alert's padding and border. */
+.rx-login-message {
+  /* 1.7: Arabic glyphs make taller line boxes than the 1.45 line-height. */
+  min-height: calc(var(--fs-sm) * 1.7 * 2 + 18px);
+  margin-top: calc(-1 * var(--space-2));
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+.rx-login-message .rx-auth-lead {
+  margin: 0;
+  padding: 0;
+}
+.rx-login-message .rx-alert {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+.rx-alert.locked {
+  border-color: var(--warning-border);
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+}
+
+.rx-login .rx-field input {
+  min-height: var(--control-h-lg);
+  transition:
+    border-color 50ms linear,
+    box-shadow 50ms linear,
+    background-color 50ms linear;
+}
+.rx-login .rx-field input::placeholder {
+  color: var(--text-disabled);
+}
+.rx-login .button.wide {
+  width: 100%;
+  min-height: var(--control-h-lg);
+  margin-top: var(--space-1);
+  font-size: var(--fs-button);
+  white-space: nowrap;
+}
+/* « Rester connecté »: a plain checkbox line here, not a bordered chip. */
+.rx-login .rx-check {
+  justify-self: start;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.rx-login .rx-link {
+  justify-self: start;
+  margin: calc(-1 * var(--space-1)) 0 0;
+  margin-inline-start: calc(-1 * var(--space-1));
+  transition: color 50ms linear;
+}
+
+/* Password field (shared with the first-run wizard): the show/hide control
+   is an icon button inside the field; Caps Lock is a tag beside it. Neither
+   adds a row, so nothing below moves. */
+.rx-field .rx-password input {
+  padding-inline-end: 44px;
+}
+.rx-field .rx-password.caps input {
+  padding-inline-end: 128px;
+}
+.rx-password .rx-reveal {
+  inset-inline-end: 4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  color: var(--text-secondary);
+  transition:
+    color 50ms linear,
+    background-color 50ms linear;
+}
+.rx-password .rx-reveal:hover {
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+.rx-password .rx-reveal[aria-pressed="true"] {
+  color: var(--accent);
+}
+.rx-caps-tag {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 42px;
+  transform: translateY(-50%);
+  padding: 1px 7px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Footer: version and © on one side, the language on the other, centred
+   on one line (the select is taller than the text). */
+.rx-auth .rx-auth-footer {
+  align-items: center;
+}
+.rx-login .rx-auth-footer {
+  justify-content: flex-start;
+  padding-inline: var(--space-1);
+}
+.rx-login .rx-auth-footer > :last-child {
+  margin-inline-start: auto;
+}
+
+@media (min-width: 1600px) {
+  .rx-login-main {
+    width: min(840px, 100%);
+  }
+  .rx-login-panel {
+    grid-template-columns: 296px minmax(0, 1fr);
+  }
+  .rx-login-form {
+    padding-inline: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  .rx-login-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rx-login-brand {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-6);
+  }
+  .rx-login-form {
+    padding: var(--space-6);
+  }
+}

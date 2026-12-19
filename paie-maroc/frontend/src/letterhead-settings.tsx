@@ -8,6 +8,7 @@ import { Input, Select, Toggle } from "./form-controls";
 import { checkEmail, maLimits } from "./ma-validation";
 import "./document-output.css";
 import { t } from "./i18n";
+import { translateError } from "./i18n/errors";
 import { DocumentAssets, type NormalizeAsset } from "./letterhead-assets";
 
 export type Letterhead = {
@@ -156,7 +157,8 @@ export function LetterheadSection({
       set({ ...value, logoPng: await normalizeLogo(dataURL) });
       notify(t("lh.logoPretPensezAEnregistrer"));
     } catch (error) {
-      notify(String(error).replace(/^Error:\s*/, ""));
+      // The previous logo stays; never an empty message.
+      notify(translateError(error));
     } finally {
       setLoadingLogo(false);
     }

@@ -36,7 +36,9 @@ func TestMCPEveryMethodClassified(t *testing.T) {
 			t.Errorf("%s: classée mais n'existe plus", name)
 		}
 	}
-	for _, name := range []string{"Login", "Logout", "ChangeOwnPassword", "CreateMCPKey", "RevokeMCPKey", "ListMCPKeys", "SetMCPServer", "RestartToUpdate", "RescueDatabaseFromSnapshot"} {
+	for _, name := range []string{"Login", "Logout", "ChangeOwnPassword", "CreateMCPKey", "RevokeMCPKey", "ListMCPKeys", "SetMCPServer", "RestartToUpdate", "RescueDatabaseFromSnapshot",
+		"ResetDatabaseToZero", "LoginRemember", "ListRememberedSessions", "RevokeRememberedSession", "ResetUserPassword", "CreateInitialAdmin",
+		"SetMCPHTTPS", "TrustMCPCertificate", "UntrustMCPCertificate", "ExportMCPCertificate", "RelayUserCommand", "ListMCPAudit", "GetMCPStatus"} {
 		if mcpMethodScopes[name] != mcpExcluded {
 			t.Errorf("%s doit rester hors MCP", name)
 		}

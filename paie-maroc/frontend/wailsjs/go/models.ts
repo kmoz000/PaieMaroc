@@ -2076,6 +2076,10 @@ export namespace main {
 	    activeKeys: number;
 	    scopes: string[];
 	    toolCount: number;
+	    https: boolean;
+	    caPath: string;
+	    certTrusted: boolean;
+	    certExpires: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new MCPStatus(source);
@@ -2092,6 +2096,10 @@ export namespace main {
 	        this.activeKeys = source["activeKeys"];
 	        this.scopes = source["scopes"];
 	        this.toolCount = source["toolCount"];
+	        this.https = source["https"];
+	        this.caPath = source["caPath"];
+	        this.certTrusted = source["certTrusted"];
+	        this.certExpires = source["certExpires"];
 	    }
 	}
 	export class MatriculeNumbering {
@@ -2614,6 +2622,9 @@ export namespace main {
 	export class RelayJoinInput {
 	    token: string;
 	    instanceLabel: string;
+	    mode: string;
+	    targetSiteId: string;
+	    targetSiteName: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RelayJoinInput(source);
@@ -2623,7 +2634,106 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.token = source["token"];
 	        this.instanceLabel = source["instanceLabel"];
+	        this.mode = source["mode"];
+	        this.targetSiteId = source["targetSiteId"];
+	        this.targetSiteName = source["targetSiteName"];
 	    }
+	}
+	export class RelayJoinPreview {
+	    employees: number;
+	    periods: number;
+	    payrollEntries: number;
+	    navette: number;
+	    leaves: number;
+	    punches: number;
+	    talents: number;
+	    sites: store.JoinSiteCount[];
+	    hasData: boolean;
+	    kind: string;
+	    relayHost: string;
+	    needsChoice: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayJoinPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employees = source["employees"];
+	        this.periods = source["periods"];
+	        this.payrollEntries = source["payrollEntries"];
+	        this.navette = source["navette"];
+	        this.leaves = source["leaves"];
+	        this.punches = source["punches"];
+	        this.talents = source["talents"];
+	        this.sites = this.convertValues(source["sites"], store.JoinSiteCount);
+	        this.hasData = source["hasData"];
+	        this.kind = source["kind"];
+	        this.relayHost = source["relayHost"];
+	        this.needsChoice = source["needsChoice"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class RelayJoinView {
+	    mode: string;
+	    phase: string;
+	    safetySnapshot: string;
+	    parkedSnapshot: string;
+	    report?: store.JoinMergeReport;
+	    cleared?: store.JoinClearResult;
+	    unpublished: number;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayJoinView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.phase = source["phase"];
+	        this.safetySnapshot = source["safetySnapshot"];
+	        this.parkedSnapshot = source["parkedSnapshot"];
+	        this.report = this.convertValues(source["report"], store.JoinMergeReport);
+	        this.cleared = this.convertValues(source["cleared"], store.JoinClearResult);
+	        this.unpublished = source["unpublished"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class RelayKeyAlert {
 	    kind: string;
@@ -2781,6 +2891,7 @@ export namespace main {
 	    testModeExpiresAt: number;
 	    testCoordinators: string[];
 	    keyAlerts: RelayKeyAlert[];
+	    join?: RelayJoinView;
 	
 	    static createFrom(source: any = {}) {
 	        return new RelayStatusView(source);
@@ -2829,6 +2940,7 @@ export namespace main {
 	        this.testModeExpiresAt = source["testModeExpiresAt"];
 	        this.testCoordinators = source["testCoordinators"];
 	        this.keyAlerts = this.convertValues(source["keyAlerts"], RelayKeyAlert);
+	        this.join = this.convertValues(source["join"], RelayJoinView);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2970,6 +3082,20 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class ResetResult {
+	    snapshot: string;
+	    dir: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ResetResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.snapshot = source["snapshot"];
+	        this.dir = source["dir"];
+	    }
 	}
 	export class RestorableSnapshot {
 	    name: string;
@@ -4454,6 +4580,121 @@ export namespace store {
 	        this.durationMs = source["durationMs"];
 	    }
 	}
+	export class JoinClearResult {
+	    droppedOutbox: number;
+	    pausedUsers: string[];
+	    revokedKeys: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinClearResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.droppedOutbox = source["droppedOutbox"];
+	        this.pausedUsers = source["pausedUsers"];
+	        this.revokedKeys = source["revokedKeys"];
+	    }
+	}
+	export class JoinCollision {
+	    kind: string;
+	    id: string;
+	    name: string;
+	    field: string;
+	    with: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinCollision(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.field = source["field"];
+	        this.with = source["with"];
+	    }
+	}
+	export class JoinSiteRemap {
+	    from: string;
+	    to: string;
+	    name: string;
+	    existing: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinSiteRemap(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.from = source["from"];
+	        this.to = source["to"];
+	        this.name = source["name"];
+	        this.existing = source["existing"];
+	    }
+	}
+	export class JoinMergeReport {
+	    sites: JoinSiteRemap[];
+	    counts: Record<string, number>;
+	    collisions: JoinCollision[];
+	    skipped: Record<string, number>;
+	    employees: string[];
+	    talents: string[];
+	    periods: string[];
+	    monthsKept: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinMergeReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sites = this.convertValues(source["sites"], JoinSiteRemap);
+	        this.counts = source["counts"];
+	        this.collisions = this.convertValues(source["collisions"], JoinCollision);
+	        this.skipped = source["skipped"];
+	        this.employees = source["employees"];
+	        this.talents = source["talents"];
+	        this.periods = source["periods"];
+	        this.monthsKept = source["monthsKept"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class JoinSiteCount {
+	    id: string;
+	    name: string;
+	    employees: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinSiteCount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.employees = source["employees"];
+	    }
+	}
+	
 	export class LeaveBalance {
 	    employeeId: string;
 	    hireDate: string;
@@ -4793,6 +5034,32 @@ export namespace store {
 	    }
 	}
 	
+	export class RememberedSession {
+	    id: number;
+	    userId: number;
+	    userDisplayName: string;
+	    username: string;
+	    deviceName: string;
+	    createdAt: string;
+	    lastUsedAt: string;
+	    expiresAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RememberedSession(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.userId = source["userId"];
+	        this.userDisplayName = source["userDisplayName"];
+	        this.username = source["username"];
+	        this.deviceName = source["deviceName"];
+	        this.createdAt = source["createdAt"];
+	        this.lastUsedAt = source["lastUsedAt"];
+	        this.expiresAt = source["expiresAt"];
+	    }
+	}
 	export class SearchHit {
 	    id: string;
 	    firstName: string;

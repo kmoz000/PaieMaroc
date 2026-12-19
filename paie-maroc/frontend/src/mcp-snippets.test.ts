@@ -28,4 +28,16 @@ describe("MCP setup snippets", () => {
     expect(JSON.parse(text).mcpServers["radex-paie"].command).toBe("C:\\Radex\\RadexPaieRH.exe");
     expect(MCP_CLIENTS).toHaveLength(5);
   });
+  it("HTTPS: https URL everywhere, CA settings per client, none over HTTP", () => {
+    const tls = { ...input, url: "https://127.0.0.1:47811/mcp", caPath: "/x/radex-mcp-ca.pem" };
+    expect(mcpSnippet("claude-code", tls).text).toContain(" https://127.0.0.1:47811/mcp ");
+    expect(JSON.parse(mcpSnippet("claude-code", tls).ca!.text)).toEqual({ env: { NODE_EXTRA_CA_CERTS: "/x/radex-mcp-ca.pem" } });
+    expect(JSON.parse(mcpSnippet("claude-desktop", tls).text).mcpServers["radex-paie"].env.RADEX_MCP_CA).toBe("/x/radex-mcp-ca.pem");
+    expect(mcpSnippet("gemini", tls).ca!.text).toBe('export NODE_EXTRA_CA_CERTS="/x/radex-mcp-ca.pem"');
+    expect(mcpSnippet("gemini", { ...tls, platform: "windows" }).ca!.text).toBe('setx NODE_EXTRA_CA_CERTS "/x/radex-mcp-ca.pem"');
+    expect(mcpSnippet("codex", tls).text).toContain('url = "https://127.0.0.1:47811/mcp"');
+    expect(JSON.parse(mcpSnippet("antigravity", tls).text).mcpServers["radex-paie"].serverUrl).toBe(tls.url);
+    for (const client of MCP_CLIENTS) expect(mcpSnippet(client, input).ca).toBeUndefined();
+    expect(JSON.parse(mcpSnippet("claude-desktop", input).text).mcpServers["radex-paie"].env.RADEX_MCP_CA).toBeUndefined();
+  });
 });

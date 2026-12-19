@@ -59,6 +59,14 @@ describe("validateJoinToken", () => {
     expect(validateJoinToken(joinToken({ s: b64url(new Uint8Array(31)) }))).toMatch(/secrets incomplets/);
     expect(validateJoinToken("paie1." + "A".repeat(2100))).toMatch(/trop long/);
   });
+
+  it("accepts protocol 2 invitations (paie2., clone or branch) like the backend", () => {
+    const v2 = (kind: string) => "paie2." + joinToken({ k: kind }).slice("paie1.".length);
+    expect(validateJoinToken(v2("clone"))).toBeNull();
+    expect(validateJoinToken(v2("branch"))).toBeNull();
+    expect(validateJoinToken(v2("other"))).toMatch(/type d'invitation/);
+    expect(validateJoinToken(joinToken({ k: "clone" }))).toMatch(/type d'invitation/);
+  });
 });
 
 describe("copyText", () => {

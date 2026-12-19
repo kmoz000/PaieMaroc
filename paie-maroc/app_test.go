@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/appdata"
 	"os"
 	"strings"
 	"testing"
@@ -135,7 +136,17 @@ func TestGenerateCNSSBDSUsesOnlySelectedPeriodAndPreEstablishedFile(t *testing.T
 // TestMain gives the package a throwaway PostgreSQL cluster (one database per test).
 func TestMain(m *testing.M) {
 	snapshotFirstCheckDelay = 0 // tests wait for the start-up daily snapshot
-	os.Exit(pgtest.Main(m))
+	// Never the real data folder: journal, update state and notices written by
+	// any test land in a throw-away sandbox (tests needing their own folder use
+	// sandboxDataDir).
+	sandbox, err := os.MkdirTemp("", "paie-test-data-")
+	if err != nil {
+		panic(err)
+	}
+	dataDir.resolved, dataDir.result, dataDir.override = true, appdata.Result{Dir: sandbox}, true
+	code := pgtest.Main(m)
+	_ = os.RemoveAll(sandbox)
+	os.Exit(code)
 }
 
 func newTestApp(t *testing.T) *App {

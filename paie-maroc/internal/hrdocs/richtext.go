@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html"
+	"image"
 	"math"
 	"regexp"
 	"strconv"
@@ -326,9 +327,11 @@ func sanitizeImage(attrs map[string]string) []*nethtml.Node {
 		if err != nil || len(decoded) == 0 || len(decoded) > maxImageBytes {
 			return nil
 		}
-		kind := match[1]
-		if kind == "jpg" {
-			kind = "jpeg"
+		// The bytes must really be a PNG or JPEG (a renamed file would break
+		// the PDF writer); the declared type is replaced by the sniffed one.
+		_, kind, err := image.DecodeConfig(bytes.NewReader(decoded))
+		if err != nil || (kind != "png" && kind != "jpeg") {
+			return nil
 		}
 		out.Attr = append(out.Attr, nethtml.Attribute{Key: "src", Val: "data:image/" + kind + ";base64," + payload})
 	}

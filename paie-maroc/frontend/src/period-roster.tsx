@@ -379,7 +379,7 @@ export function EmployeesDirectory({
                       <strong>{name}</strong>
                     )}
                     <small>
-                      <bdi>{employee.id}</bdi> {t("app.cnss")} <bdi>{employee.cnss || "—"}</bdi>
+                      <bdi>{employee.id}</bdi> {t("app.cnss")}{"\u00a0"}<bdi>{employee.cnss || "—"}</bdi>
                       {remindersOnly && remindersOf.has(employee.id) && (
                         <span className="reminder-status" data-testid="reminder-status" title={(remindersOf.get(employee.id) ?? []).map(reminderStatus).join("\n")}>
                           {" · "}

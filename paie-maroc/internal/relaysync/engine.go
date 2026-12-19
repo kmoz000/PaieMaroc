@@ -96,6 +96,10 @@ type Engine struct {
 	logf     func(format string, args ...any)
 	enqueued func(ctx context.Context, author Member, changes []Change)
 	maxBatch int
+	// join prepares the database around the first catch-up (joinhook.go);
+	// joinReady: its BeforeApply succeeded.
+	join      JoinHook
+	joinReady bool
 
 	mu       sync.Mutex // serialises network rounds and config changes
 	cfg      *Config
@@ -145,6 +149,8 @@ type Options struct {
 	// this instance as author (kid, label) — the app's change log. It must not
 	// block nor call back into the engine; nil: nothing.
 	Enqueued func(ctx context.Context, author Member, changes []Change)
+	// Join runs around the first catch-up after admission (nil: nothing).
+	Join JoinHook
 }
 
 var (
@@ -170,7 +176,7 @@ func newEngine(options Options, cfg *Config) (*Engine, error) {
 	engine := &Engine{
 		cfgPath: options.ConfigPath, state: options.State, applier: options.Applier, httpc: options.HTTP,
 		now: options.Now, logf: options.Logf, maxBatch: 160 << 10, enqueued: options.Enqueued,
-		cfg: cfg, identity: identity, kick: make(chan struct{}, 1),
+		cfg: cfg, identity: identity, kick: make(chan struct{}, 1), join: options.Join,
 	}
 	if engine.now == nil {
 		engine.now = time.Now
@@ -558,12 +564,16 @@ func (engine *Engine) SyncOnce(ctx context.Context) error {
 		if err := engine.refresh(ctx); err != nil {
 			return err
 		}
+		if err := engine.joinBefore(ctx); err != nil {
+			return err
+		}
 		if err := engine.startBackfill(ctx); err != nil {
 			return err
 		}
 		if err := engine.catchUp(ctx); err != nil {
 			return err
 		}
+		engine.joinAfter(ctx)
 		if err := engine.admitPending(ctx); err != nil {
 			engine.recordError(err)
 		}
@@ -782,6 +792,12 @@ func (engine *Engine) catchUp(ctx context.Context) error {
 }
 
 func (engine *Engine) applyEvents(ctx context.Context, events []Event) error {
+	if len(events) > 0 {
+		// Never apply the group's chain before the join plan prepared the base.
+		if err := engine.joinBefore(ctx); err != nil {
+			return err
+		}
+	}
 	for _, event := range events {
 		if err := engine.applyEvent(ctx, event, true); err != nil {
 			return err

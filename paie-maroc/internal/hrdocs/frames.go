@@ -288,8 +288,12 @@ func (f *Frames) Validate() error {
 // frame (longest side 1800 px: a full-width banner stays sharp at 300 dpi
 // over ~150 mm).
 func NormalizeFrameImage(data []byte) ([]byte, error) {
-	return normalizeImage(data, maxFramePixels, maxFrameImageB64*3/4, 6<<20)
+	return normalizeImage(data, maxFramePixels, maxFrameImageB64*3/4, MaxFrameUploadBytes)
 }
+
+// MaxFrameUploadBytes is the largest header/footer image upload (before
+// normalisation).
+const MaxFrameUploadBytes = 6 << 20
 
 // ---------- values ----------
 

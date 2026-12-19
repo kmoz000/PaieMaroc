@@ -6,6 +6,11 @@
 //  - Codex: ~/.codex/config.toml [mcp_servers.<name>] url + http_headers
 //  - Gemini CLI: ~/.gemini/settings.json mcpServers.<name>.httpUrl + headers
 //  - Antigravity: mcp_config.json mcpServers.<name>.serverUrl + headers
+// HTTPS (local CA of the installation): Claude Code trusts the OS store and
+// NODE_EXTRA_CA_CERTS (env of ~/.claude/settings.json, code.claude.com/docs/en/network-config);
+// the Claude Desktop bridge pins the CA from RADEX_MCP_CA. NOT yet checked
+// against their docs: Gemini CLI (Node, assumed NODE_EXTRA_CA_CERTS), Codex and
+// Antigravity (assumed to use the OS trust store, i.e. « Faire confiance »).
 
 export type McpClient = "claude-code" | "claude-desktop" | "codex" | "gemini" | "antigravity";
 
@@ -20,9 +25,19 @@ export type McpSnippet = {
   where: string;
   language: "shell" | "json" | "toml";
   text: string;
+  /** HTTPS only: how this client trusts the local CA without the OS store. */
+  ca?: { where: string; language: "shell" | "json"; text: string };
 };
 
-export type McpSnippetInput = { url: string; port: number; key: string; exePath: string; platform: "mac" | "windows" | "linux" };
+export type McpSnippetInput = {
+  url: string;
+  port: number;
+  key: string;
+  exePath: string;
+  platform: "mac" | "windows" | "linux";
+  /** Path of the local CA certificate when HTTPS is on. */
+  caPath?: string;
+};
 
 function bearer(key: string) {
   return `Bearer ${key}`;
@@ -37,7 +52,15 @@ function tomlString(value: string) {
 }
 
 export function mcpSnippet(client: McpClient, input: McpSnippetInput): McpSnippet {
-  const { url, port, key, exePath, platform } = input;
+  const { url, port, key, exePath, platform, caPath } = input;
+  const https = Boolean(caPath) && url.startsWith("https://");
+  const nodeCA = https
+    ? {
+        where: "terminal",
+        language: "shell" as const,
+        text: platform === "windows" ? `setx NODE_EXTRA_CA_CERTS "${caPath}"` : `export NODE_EXTRA_CA_CERTS="${caPath}"`,
+      }
+    : undefined;
   switch (client) {
     case "claude-code":
       return {
@@ -45,6 +68,13 @@ export function mcpSnippet(client: McpClient, input: McpSnippetInput): McpSnippe
         where: "terminal",
         language: "shell",
         text: `claude mcp add --transport http --scope user ${MCP_SERVER_NAME} ${url} --header "Authorization: ${bearer(key)}"`,
+        ca: https
+          ? {
+              where: platform === "windows" ? "%USERPROFILE%\\.claude\\settings.json" : "~/.claude/settings.json",
+              language: "json",
+              text: json({ env: { NODE_EXTRA_CA_CERTS: caPath } }),
+            }
+          : undefined,
       };
     case "claude-desktop":
       return {
@@ -58,7 +88,13 @@ export function mcpSnippet(client: McpClient, input: McpSnippetInput): McpSnippe
         language: "json",
         text: json({
           mcpServers: {
-            [MCP_SERVER_NAME]: { command: exePath, args: ["mcp-stdio"], env: { RADEX_MCP_KEY: key, RADEX_MCP_PORT: String(port) } },
+            [MCP_SERVER_NAME]: {
+              command: exePath,
+              args: ["mcp-stdio"],
+              env: https
+                ? { RADEX_MCP_KEY: key, RADEX_MCP_PORT: String(port), RADEX_MCP_CA: caPath }
+                : { RADEX_MCP_KEY: key, RADEX_MCP_PORT: String(port) },
+            },
           },
         }),
       };
@@ -75,6 +111,7 @@ export function mcpSnippet(client: McpClient, input: McpSnippetInput): McpSnippe
         where: platform === "windows" ? "%USERPROFILE%\\.gemini\\settings.json" : "~/.gemini/settings.json",
         language: "json",
         text: json({ mcpServers: { [MCP_SERVER_NAME]: { httpUrl: url, headers: { Authorization: bearer(key) } } } }),
+        ca: nodeCA,
       };
     case "antigravity":
       return {

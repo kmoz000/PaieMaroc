@@ -32,6 +32,7 @@ type relayRuntime struct {
 	dataDir string
 	ctx     context.Context
 	e2e     relayE2E // « Mode test e2e » (memory only) and coordinator waiters
+	join    *relayJoinState // joining with local data (app_relay_join.go)
 }
 
 type RelayCreateInput struct {
@@ -43,6 +44,14 @@ type RelayCreateInput struct {
 type RelayJoinInput struct {
 	Token         string `json:"token"`
 	InstanceLabel string `json:"instanceLabel"`
+	// Mode is required when this poste already holds data: "migrate" (its
+	// data becomes its site in the group) or "replace" (the group's data
+	// replaces it). See app_relay_join.go.
+	Mode string `json:"mode"`
+	// TargetSiteID / TargetSiteName: the group site the local data becomes
+	// (migrate; optional, a free SITE-NN otherwise).
+	TargetSiteID   string `json:"targetSiteId"`
+	TargetSiteName string `json:"targetSiteName"`
 }
 
 type RelayInviteInput struct {
@@ -92,6 +101,8 @@ type RelayStatusView struct {
 	TestCoordinators  []string `json:"testCoordinators"`
 	// Key alerts (V3.2): « Nouvel appareil pour <label> », verified mark lost.
 	KeyAlerts []RelayKeyAlert `json:"keyAlerts"`
+	// Join: progress of a join with local data (nil: none).
+	Join *RelayJoinView `json:"join"`
 }
 
 // RelayKeyAlert is one key alert (kind: new_device or verification_lost).
@@ -105,18 +116,29 @@ type RelayKeyAlert struct {
 // startRelay loads the relay identity, if any, and starts syncing.
 func (app *App) startRelay(ctx context.Context, dataDir string) {
 	app.relay = &relayRuntime{dataDir: dataDir, ctx: ctx}
+	app.loadJoinPlan()
 	app.startRelayBackupSchedule(ctx)
 	app.startUserDirectoryPublisher(ctx)
 	engine, err := relaysync.NewEngine(app.relayOptions())
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			log.Printf("relais de synchronisation: %v", err)
+		} else if app.currentJoinView() != nil {
+			// A plan whose join never completed (crash before the identity).
+			log.Printf("relais: plan d'adhésion sans identité abandonné")
+			app.dropJoinPlan()
 		}
 		return
 	}
 	app.relay.engine = engine
 	if engine.Status(ctx).Enabled {
 		engine.Start(ctx)
+		if state := engine.Status(ctx).State; state != "pending" && state != "revoked" {
+			join := app.joinState()
+			join.mu.Lock()
+			join.activated = true // published just below
+			join.mu.Unlock()
+		}
 		// Accounts of this instance for the main administrator (user_admin).
 		go app.relayPublishUserDirectory()
 		// Installation code claim (idempotent; app_numbering.go).
@@ -184,6 +206,8 @@ func (app *App) relayOptions() relaysync.Options {
 		},
 		Logf:           log.Printf,
 		SignalHandlers: app.relaySignalHandlers(),
+		// Joining with local data: migrate or replace around the first catch-up.
+		Join: relayJoinHook{app: app},
 		// Every local emission (whatever the path) lands in the change log.
 		Enqueued: app.relayJournal,
 	}
@@ -201,6 +225,7 @@ func (app *App) relayEngine() *relaysync.Engine {
 func (app *App) relayStatus() RelayStatusView {
 	view := RelayStatusView{DefaultRelayURL: DefaultRelayURL, ContactEmail: RelayContactEmail}
 	view.TestCoordinators, view.KeyAlerts = []string{}, []RelayKeyAlert{}
+	view.Join = app.currentJoinView()
 	if engine := app.relayEngine(); engine != nil {
 		view.Status = engine.Status(app.ctx)
 		for _, alert := range view.Status.KeyAlerts {
@@ -316,39 +341,12 @@ func (app *App) RelayCreateGroup(input RelayCreateInput) (RelayStatusView, error
 	return app.relayStatus(), nil
 }
 
-// RelayJoin joins an existing group with a token issued by one of its administrators.
+// RelayJoin joins an existing group with a token issued by one of its
+// administrators. A poste that already holds data must choose mode "migrate"
+// (its data becomes its site in the group) or "replace" (the group's data
+// replaces it); a verified snapshot is taken first (app_relay_join.go).
 func (app *App) RelayJoin(input RelayJoinInput) (RelayStatusView, error) {
-	if _, err := app.requireAdmin(); err != nil {
-		return RelayStatusView{}, err
-	}
-	if err := app.requireRelayReady(); err != nil {
-		return RelayStatusView{}, err
-	}
-	if err := app.refuseIfConfigured(); err != nil {
-		return RelayStatusView{}, err
-	}
-	token, err := relaysync.ParseJoinToken(input.Token)
-	if err != nil {
-		return RelayStatusView{}, err
-	}
-	if _, err := checkRelayURL(token.RelayURL); err != nil {
-		return RelayStatusView{}, err
-	}
-	label, err := checkRelayLabel(input.InstanceLabel, "Site")
-	if err != nil {
-		return RelayStatusView{}, err
-	}
-	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
-	defer cancel()
-	engine, err := relaysync.JoinGroup(ctx, app.relayOptions(), input.Token, label)
-	if err != nil {
-		return RelayStatusView{}, err
-	}
-	app.relay.mu.Lock()
-	app.relay.engine = engine
-	app.relay.mu.Unlock()
-	engine.Start(app.relay.ctx)
-	return app.relayStatus(), nil
+	return app.relayJoin(input)
 }
 
 // RelayIssueJoinToken creates a join token for a twin instance. The token is
@@ -475,6 +473,7 @@ func (app *App) RelayReset() (RelayStatusView, error) {
 	app.relay.mu.Lock()
 	app.relay.engine = nil
 	app.relay.mu.Unlock()
+	app.dropJoinPlan()
 	if room != "" {
 		if err := app.store.ClearRelayState(app.ctx, room); err != nil {
 			return app.relayStatus(), fmt.Errorf("identité supprimée, mais l'état local n'a pas pu être effacé: %w", err)
@@ -488,6 +487,9 @@ func (app *App) RelayReset() (RelayStatusView, error) {
 // relayAllow refuses, before the local write, a change this instance's
 // group role could not publish (it would otherwise diverge from the group).
 func (app *App) relayAllow(kind, site string) error {
+	if err := app.joinWriteGate(); err != nil {
+		return err
+	}
 	engine := app.relayEngine()
 	if engine == nil {
 		return nil

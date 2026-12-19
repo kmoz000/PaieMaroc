@@ -1,0 +1,17 @@
+/* Hidden database reset dialog: the danger banner stays for the whole flow. */
+.reset-danger {
+  margin-bottom: var(--space-5);
+  padding: 10px 11px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  font-size: var(--fs-sm);
+}
+
+.reset-fields {
+  display: grid;
+  gap: var(--space-4);
+}

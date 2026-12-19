@@ -10,7 +10,7 @@
   background: none;
   color: var(--text-strong);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-button);
   font-weight: var(--fw-semibold);
   white-space: nowrap;
   cursor: pointer;

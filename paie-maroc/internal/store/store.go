@@ -35,6 +35,8 @@ type Store struct {
 	userLimit func() int
 	// live memoises the engine results of draft entries (live_calc_cache.go).
 	live liveCalcMemo
+	// mcpSQL: the restricted roles of the MCP SQL tools (mcp_sql_roles.go).
+	mcpSQL mcpSQLAccess
 }
 
 type Page struct {
@@ -370,6 +372,10 @@ func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) 
 // never loads the file in memory.
 func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
+	reader, err := csvUTF8Reader(reader)
+	if err != nil {
+		return ImportStats{}, err
+	}
 	buffered := bufio.NewReaderSize(reader, 64*1024)
 	csvReader := csv.NewReader(buffered)
 	csvReader.Comma = employeeCSVDelimiter(buffered)
@@ -378,12 +384,12 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 
 	header, err := csvReader.Read()
 	if err != nil {
-		return ImportStats{}, fmt.Errorf("lecture entête CSV: %w", err)
+		return ImportStats{}, csvHeaderError(err)
 	}
 	if len(header) > 0 {
 		header[0] = strings.TrimPrefix(header[0], "\uFEFF")
 	}
-	columns, err := mapColumns(header)
+	columns, err := mapColumns(header, csvReader.Comma)
 	if err != nil {
 		return ImportStats{}, err
 	}
@@ -401,18 +407,18 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 	defer transaction.Rollback()
 
 	stats := ImportStats{Errors: []string{}}
-	line := 1
+	seen := map[string]int{} // matricule → file line of its first row
 	for {
-		line++
 		record, readErr := csvReader.Read()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
 			stats.Rejected++
-			stats.addError(fmt.Sprintf("ligne %d: %v", line, readErr))
+			stats.addError(csvReadError(readErr))
 			continue
 		}
+		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		if parseErr != nil {
 			stats.Rejected++
@@ -427,6 +433,7 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 		for _, warning := range rowWarnings {
 			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
 		}
+		stats.warnDuplicate(seen, employee.ID, line)
 		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, execErr := statement.ExecContext(ctx, employeeArgs(employee)...); execErr != nil {
 			return stats, fmt.Errorf("import ligne %d: %w", line, execErr)
@@ -447,6 +454,10 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 // register and the selected draft month in one transaction (all or nothing).
 func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
+	reader, err := csvUTF8Reader(reader)
+	if err != nil {
+		return ImportStats{}, err
+	}
 	buffered := bufio.NewReaderSize(reader, 64*1024)
 	csvReader := csv.NewReader(buffered)
 	csvReader.Comma = employeeCSVDelimiter(buffered)
@@ -454,12 +465,12 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	csvReader.FieldsPerRecord = -1
 	header, err := csvReader.Read()
 	if err != nil {
-		return ImportStats{}, fmt.Errorf("lecture entête CSV: %w", err)
+		return ImportStats{}, csvHeaderError(err)
 	}
 	if len(header) > 0 {
 		header[0] = strings.TrimPrefix(header[0], "\uFEFF")
 	}
-	columns, err := mapColumns(header)
+	columns, err := mapColumns(header, csvReader.Comma)
 	if err != nil {
 		return ImportStats{}, err
 	}
@@ -519,18 +530,18 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	}()
 
 	stats := ImportStats{Errors: []string{}}
-	line := 1
+	seen := map[string]int{} // matricule → file line of its first row
 	for {
-		line++
 		record, readErr := csvReader.Read()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
 			stats.Rejected++
-			stats.addError(fmt.Sprintf("ligne %d: %v", line, readErr))
+			stats.addError(csvReadError(readErr))
 			continue
 		}
+		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		if parseErr != nil {
 			stats.Rejected++
@@ -545,6 +556,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 		for _, warning := range rowWarnings {
 			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
 		}
+		stats.warnDuplicate(seen, employee.ID, line)
 		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
 		if _, err := employeeStatement.ExecContext(ctx, employeeArgs(employee)...); err != nil {
 			return stats, fmt.Errorf("import salarié ligne %d: %w", line, err)
@@ -922,10 +934,12 @@ func (store *Store) prepare() error {
 	statements = append(statements, syncConflictSchemaStatements...)     // relay identity conflicts (sync_conflicts.go)
 	statements = append(statements, searchSchemaStatements...)           // global search (search.go)
 	statements = append(statements, mcpSchemaStatements...)              // MCP keys and audit (mcp_keys.go)
+	statements = append(statements, rememberSchemaStatements...)         // « Rester connecté » (remembered_sessions.go)
 	statements = append(statements, talentSchemaStatements...)           // talents & stagiaires (talents.go)
 	statements = append(statements, talentOnboardingSchemaStatements...) // talent onboarding (talent_onboarding.go)
 	statements = append(statements, changeLogSchemaStatements...)        // decoded cross-clone change log (change_log.go)
 	statements = append(statements, reminderMarkSchemaStatements...)     // annual reminders done/snooze (reminder_marks.go)
+	statements = append(statements, loginThrottleSchemaStatements...)    // failed-login lockout (login_throttle.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
@@ -985,6 +999,20 @@ func (stats *ImportStats) addError(message string) {
 	}
 }
 
+// warnDuplicate flags a matricule seen earlier in the same file: the row is
+// kept (it replaces the earlier one, as before) but never silently.
+func (stats *ImportStats) warnDuplicate(seen map[string]int, id string, line int) {
+	key := strings.ToUpper(strings.TrimSpace(id))
+	if key == "" {
+		return
+	}
+	if first, ok := seen[key]; ok {
+		stats.addWarning(fmt.Sprintf("ligne %d: matricule %s déjà présent ligne %d du fichier ; cette ligne remplace la précédente", line, id, first))
+		return
+	}
+	seen[key] = line
+}
+
 func (stats *ImportStats) addWarning(message string) {
 	if len(stats.Warnings) < 100 {
 		stats.Warnings = append(stats.Warnings, message)
@@ -1021,7 +1049,10 @@ func csvColumnKey(name string) string {
 	}), "_")
 }
 
-func mapColumns(header []string) (map[string]int, error) {
+func mapColumns(header []string, delimiter rune) (map[string]int, error) {
+	if strings.TrimSpace(strings.Join(header, "")) == "" {
+		return nil, csvHeaderError(io.EOF) // only a BOM or blanks
+	}
 	columns := make(map[string]int, len(header))
 	for index, name := range header {
 		columns[csvColumnKey(name)] = index
@@ -1029,10 +1060,18 @@ func mapColumns(header []string) (map[string]int, error) {
 	// matricule may be absent: rows without one are numbered by the
 	// matricule scheme (Paramètres › Numérotation des matricules).
 	required := []string{"prenom", "nom", "cin", "cnss", "rib", "jours", "personnes_a_charge", "salaire_brut_mad"}
+	missing := []string{}
 	for _, name := range required {
 		if _, exists := columns[name]; !exists {
-			return nil, fmt.Errorf("colonne obligatoire absente: %s", name)
+			missing = append(missing, name)
 		}
+	}
+	switch {
+	case len(missing) == 1:
+		return nil, fmt.Errorf("colonne obligatoire absente: %s (séparateur détecté : %s)", missing[0], delimiterName(delimiter))
+	case len(missing) > 1:
+		return nil, fmt.Errorf("colonnes obligatoires absentes: %s (séparateur détecté : %s ; la première ligne doit contenir les noms des colonnes)",
+			strings.Join(missing, ", "), delimiterName(delimiter))
 	}
 	return columns, nil
 }

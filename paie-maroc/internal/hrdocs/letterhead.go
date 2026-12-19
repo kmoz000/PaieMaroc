@@ -15,6 +15,7 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
@@ -236,28 +237,14 @@ func knockOutWhite(img *image.NRGBA) bool {
 // normalizeImage scales an upload down to maxPixels (longest side) and
 // re-encodes it as an 8-bit RGBA PNG of at most maxOut bytes.
 func normalizeImage(data []byte, maxPixels, maxOut, maxUpload int) ([]byte, error) {
-	if len(data) == 0 {
-		return nil, errors.New("fichier vide")
-	}
-	if len(data) > maxUpload {
-		return nil, fmt.Errorf("image trop volumineuse (%d Mo maximum)", maxUpload>>20)
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	// Shared checks (content sniffed, PNG or JPEG, French refusals); SVG is
+	// rasterised by the interface before it gets here.
+	source, _, err := imgasset.Decode(data, maxUpload)
 	if err != nil {
-		return nil, errors.New("format d'image non reconnu (PNG, JPEG ou SVG)")
-	}
-	if config.Width*config.Height > 40_000_000 {
-		return nil, errors.New("image trop grande")
-	}
-	source, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("lecture de l'image: %w", err)
+		return nil, err
 	}
 	bounds := source.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
-	if width == 0 || height == 0 {
-		return nil, errors.New("image vide")
-	}
 	scale := 1.0
 	if longest := max(width, height); longest > maxPixels {
 		scale = float64(maxPixels) / float64(longest)

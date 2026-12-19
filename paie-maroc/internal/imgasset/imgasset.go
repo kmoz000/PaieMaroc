@@ -37,18 +37,7 @@ const (
 
 // DecodeUpload accepts raw base64 or a data: URL and returns the bytes.
 func DecodeUpload(content string) ([]byte, error) {
-	content = strings.TrimSpace(content)
-	if comma := strings.Index(content, ","); strings.HasPrefix(content, "data:") && comma > 0 {
-		content = content[comma+1:]
-	}
-	if base64.StdEncoding.DecodedLen(len(content)) > MaxUploadBytes+3 {
-		return nil, fmt.Errorf("image trop volumineuse (%d Mo maximum)", MaxUploadBytes>>20)
-	}
-	data, err := base64.StdEncoding.DecodeString(content)
-	if err != nil {
-		return nil, errors.New("fichier illisible")
-	}
-	return data, nil
+	return DecodeUploadMax(content, MaxUploadBytes)
 }
 
 // SiteLogo normalises a logo upload: a 128 px square PNG (transparency kept).
@@ -117,22 +106,9 @@ func validateStored(b64, format string, side, maxBytes int, label string) error 
 }
 
 func squareFromUpload(data []byte, side int) (image.Image, error) {
-	if len(data) == 0 {
-		return nil, errors.New("fichier vide")
-	}
-	if len(data) > MaxUploadBytes {
-		return nil, fmt.Errorf("image trop volumineuse (%d Mo maximum)", MaxUploadBytes>>20)
-	}
-	config, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || (kind != "png" && kind != "jpeg") {
-		return nil, errors.New("format d'image non reconnu (PNG ou JPEG)")
-	}
-	if config.Width < 1 || config.Height < 1 || config.Width*config.Height > maxPixels {
-		return nil, errors.New("image trop grande")
-	}
-	source, _, err := image.Decode(bytes.NewReader(data))
+	source, kind, err := Decode(data, MaxUploadBytes)
 	if err != nil {
-		return nil, fmt.Errorf("lecture de l'image: %w", err)
+		return nil, err
 	}
 	square := scaleSquare(source, side)
 	if kind == "jpeg" {

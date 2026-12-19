@@ -1281,6 +1281,16 @@
     width: 210px;
   }
 }
+/* Very narrow page column (small window or large system text): a cluster
+   wider than the toolbar breaks inside rather than being cut off. */
+@media (max-width: 1100px) {
+  .wd-cluster {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 32px;
+    row-gap: 4px;
+  }
+}
 
 /* ---------- popover menus ---------- */
 .wd-menu {

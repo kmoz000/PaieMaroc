@@ -154,6 +154,10 @@ export function ExportLocalSyncSnapshot() {
   return window['go']['main']['App']['ExportLocalSyncSnapshot']();
 }
 
+export function ExportMCPCertificate() {
+  return window['go']['main']['App']['ExportMCPCertificate']();
+}
+
 export function ExportNavetteCSV(arg1, arg2) {
   return window['go']['main']['App']['ExportNavetteCSV'](arg1, arg2);
 }
@@ -410,6 +414,10 @@ export function ListPeriods() {
   return window['go']['main']['App']['ListPeriods']();
 }
 
+export function ListRememberedSessions() {
+  return window['go']['main']['App']['ListRememberedSessions']();
+}
+
 export function ListSignatureTemplates() {
   return window['go']['main']['App']['ListSignatureTemplates']();
 }
@@ -432,6 +440,10 @@ export function LoadDemoData(arg1) {
 
 export function Login(arg1, arg2) {
   return window['go']['main']['App']['Login'](arg1, arg2);
+}
+
+export function LoginRemember(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LoginRemember'](arg1, arg2, arg3);
 }
 
 export function Logout() {
@@ -536,6 +548,10 @@ export function RelayIssueJoinToken(arg1) {
 
 export function RelayJoin(arg1) {
   return window['go']['main']['App']['RelayJoin'](arg1);
+}
+
+export function RelayJoinPreview(arg1) {
+  return window['go']['main']['App']['RelayJoinPreview'](arg1);
 }
 
 export function RelayKeyBackupDelete() {
@@ -650,6 +666,10 @@ export function RescueDatabaseFromSnapshot(arg1, arg2) {
   return window['go']['main']['App']['RescueDatabaseFromSnapshot'](arg1, arg2);
 }
 
+export function ResetDatabaseToZero(arg1, arg2) {
+  return window['go']['main']['App']['ResetDatabaseToZero'](arg1, arg2);
+}
+
 export function ResetTelemetryID() {
   return window['go']['main']['App']['ResetTelemetryID']();
 }
@@ -680,6 +700,10 @@ export function RetryStartup() {
 
 export function RevokeMCPKey(arg1) {
   return window['go']['main']['App']['RevokeMCPKey'](arg1);
+}
+
+export function RevokeRememberedSession(arg1) {
+  return window['go']['main']['App']['RevokeRememberedSession'](arg1);
 }
 
 export function SaveAllEmployeesExport(arg1) {
@@ -842,6 +866,10 @@ export function SetEmployeePhoto(arg1, arg2) {
   return window['go']['main']['App']['SetEmployeePhoto'](arg1, arg2);
 }
 
+export function SetMCPHTTPS(arg1) {
+  return window['go']['main']['App']['SetMCPHTTPS'](arg1);
+}
+
 export function SetMCPServer(arg1, arg2) {
   return window['go']['main']['App']['SetMCPServer'](arg1, arg2);
 }
@@ -916,6 +944,14 @@ export function TrackFeature(arg1) {
 
 export function TrackTiming(arg1, arg2) {
   return window['go']['main']['App']['TrackTiming'](arg1, arg2);
+}
+
+export function TrustMCPCertificate() {
+  return window['go']['main']['App']['TrustMCPCertificate']();
+}
+
+export function UntrustMCPCertificate() {
+  return window['go']['main']['App']['UntrustMCPCertificate']();
 }
 
 export function UpgradeTalentToEmployee(arg1, arg2) {

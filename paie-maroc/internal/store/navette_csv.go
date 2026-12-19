@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 )
@@ -119,20 +120,44 @@ type NavetteCSVRow struct {
 	Name      string
 	Matricule string
 	Days      map[int]string
+	Line      int // file line, for the messages
 }
+
+// MaxNavetteCSVBytes caps a navette CSV (a 1 000-employee month is ~150 KB).
+const MaxNavetteCSVBytes = 10 << 20
 
 // ParseNavetteCSV reads the spreadsheet layout. The header row is the first
 // row whose first cell starts with "NOM"; day columns are the integer headers
 // 1..lastDay; synthesis columns are ignored. Codes are normalized.
 func ParseNavetteCSV(content string, lastDay int) ([]NavetteCSVRow, error) {
+	if strings.TrimSpace(strings.TrimPrefix(content, "\uFEFF")) == "" {
+		return nil, errors.New("fichier CSV vide")
+	}
+	if len(content) > MaxNavetteCSVBytes {
+		return nil, fmt.Errorf("fichier CSV trop volumineux (%d Mo maximum)", MaxNavetteCSVBytes>>20)
+	}
+	content, err := csvUTF8Text(content)
+	if err != nil {
+		return nil, err
+	}
 	content = strings.TrimPrefix(content, "\uFEFF")
 	reader := csv.NewReader(strings.NewReader(content))
 	reader.Comma = detectNavetteDelimiter(content)
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
-	records, err := reader.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("lecture CSV navette: %w", err)
+	records := [][]string{}
+	lines := []int{}
+	for {
+		record, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lecture CSV navette : %s", csvReadError(err))
+		}
+		line, _ := reader.FieldPos(0)
+		records = append(records, record)
+		lines = append(lines, line)
 	}
 	headerIndex := -1
 	for i, record := range records {
@@ -165,6 +190,7 @@ func ParseNavetteCSV(content string, lastDay int) ([]NavetteCSVRow, error) {
 	}
 	rows := []NavetteCSVRow{}
 	for i, record := range records[headerIndex+1:] {
+		line := lines[headerIndex+1+i]
 		name := ""
 		if len(record) > 0 {
 			name = strings.TrimSpace(record[0])
@@ -172,7 +198,7 @@ func ParseNavetteCSV(content string, lastDay int) ([]NavetteCSVRow, error) {
 		if name == "" || strings.EqualFold(name, "TOTAL") {
 			continue
 		}
-		row := NavetteCSVRow{Name: name, Days: map[int]string{}}
+		row := NavetteCSVRow{Name: name, Days: map[int]string{}, Line: line}
 		if matriculeColumn >= 0 && matriculeColumn < len(record) {
 			row.Matricule = strings.TrimSpace(record[matriculeColumn])
 		}
@@ -183,7 +209,7 @@ func ParseNavetteCSV(content string, lastDay int) ([]NavetteCSVRow, error) {
 			}
 			code, ok := NormalizeNavetteCode(value)
 			if !ok {
-				return nil, fmt.Errorf("ligne %d (%s), jour %d: code inconnu %q", headerIndex+i+2, name, day, strings.TrimSpace(value))
+				return nil, fmt.Errorf("ligne %d (%s), jour %d: code inconnu %q", line, name, day, strings.TrimSpace(value))
 			}
 			row.Days[day] = code
 		}
@@ -268,6 +294,7 @@ func (store *Store) ImportNavetteCSV(ctx context.Context, siteID, month, content
 	}
 	result := NavetteImportResult{Unmatched: []string{}}
 	entries := []NavetteEntry{}
+	firstLine := map[string]NavetteCSVRow{} // employee → its first row
 	for _, row := range parsed {
 		employeeID := byID[strings.ToUpper(row.Matricule)]
 		if employeeID == "" {
@@ -279,6 +306,13 @@ func (store *Store) ImportNavetteCSV(ctx context.Context, siteID, month, content
 			result.Unmatched = append(result.Unmatched, row.Name)
 			continue
 		}
+		// Two rows for one employee would silently overwrite each other's
+		// days: refuse the file (nothing is written) and name both lines.
+		if first, twice := firstLine[employeeID]; twice {
+			return NavetteImportResult{}, fmt.Errorf("ligne %d (%s) : salarié %s déjà présent ligne %d (%s) ; supprimez le doublon puis réimportez",
+				row.Line, row.Name, employeeID, first.Line, first.Name)
+		}
+		firstLine[employeeID] = row
 		result.Rows++
 		for day := 1; day <= lastDay; day++ {
 			code, ok := row.Days[day]

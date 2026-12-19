@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
@@ -16,6 +17,12 @@ import (
 // (internal/imgasset); stored with their record, backed up with it and
 // synchronised with site.save / employee.save.
 
+// refusedPicture prefixes an upload refusal with what was refused (« Logo
+// refusé : format HEIC non pris en charge… »); the stored picture is untouched.
+func refusedPicture(what string, err error) error {
+	return fmt.Errorf("%s : %w", what, err)
+}
+
 // SetSiteLogo sets a site's logo from an upload, or removes it when content
 // is empty (administrators only). Returns the saved site.
 func (app *App) SetSiteLogo(siteID string, contentBase64 string) (store.Site, error) {
@@ -27,11 +34,11 @@ func (app *App) SetSiteLogo(siteID string, contentBase64 string) (store.Site, er
 	if strings.TrimSpace(contentBase64) != "" {
 		data, err := imgasset.DecodeUpload(contentBase64)
 		if err != nil {
-			return store.Site{}, err
+			return store.Site{}, refusedPicture("Logo refusé", err)
 		}
 		normalized, err := imgasset.SiteLogo(data)
 		if err != nil {
-			return store.Site{}, err
+			return store.Site{}, refusedPicture("Logo refusé", err)
 		}
 		logo = base64.StdEncoding.EncodeToString(normalized)
 	}
@@ -66,11 +73,11 @@ func (app *App) SetEmployeePhoto(employeeID string, contentBase64 string) (strin
 	if strings.TrimSpace(contentBase64) != "" {
 		data, err := imgasset.DecodeUpload(contentBase64)
 		if err != nil {
-			return "", err
+			return "", refusedPicture("Photo refusée", err)
 		}
 		normalized, err := imgasset.EmployeePhoto(data)
 		if err != nil {
-			return "", err
+			return "", refusedPicture("Photo refusée", err)
 		}
 		photo = base64.StdEncoding.EncodeToString(normalized)
 	}

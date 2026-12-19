@@ -82,6 +82,7 @@ import {
   WindowToggleMaximise,
 } from "../wailsjs/runtime/runtime";
 import { SitePicker, siteLogoSrc, withLetterheadLogos } from "./site-picker";
+import { subscribeDataReload } from "./relay-data-reload";
 import { PersonAvatar, PhotoLightbox, PictureField, photoSrc } from "./picture";
 import { fetchEmployeePhoto, forgetEmployeeThumb, useEmployeeThumbLookup } from "./employee-photos";
 import brandLogo from "./assets/radex-paierh-logo.png";
@@ -137,6 +138,7 @@ import { fetchEmployeeById, patchPeriodRow, removePeriodRow, replaceEmployee } f
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { applySiteTheme, defaultSiteColor, siteColorOf, siteStyle } from "./site-colors";
 import { confirmDialog } from "./ui-dialogs";
+import { RememberedSessionsPanel } from "./remembered-sessions";
 import { removeUserState } from "./user-actions";
 import { SiteChip, SiteColorPicker, firstSiteDefaults } from "./site-ui";
 import { UpdateBanner, UpgradeBackupNoticeBanner } from "./updates";
@@ -165,6 +167,7 @@ import "./App.css";
 import "./motion.css";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
+import { employeeImportSummary } from "./import-summary";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
@@ -1250,6 +1253,29 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         .catch(() => {});
     }
   }, []);
+  // A group join emptied, merged or replaced the data (no restart): reload
+  // the sites, the site picker, the months, the lists and the dashboard
+  // (throttled). The settings page is not remounted (join progress stays).
+  const [dataEpoch, setDataEpoch] = useState(0);
+  useEffect(() => {
+    if (!isNative) return;
+    return subscribeDataReload(async () => {
+      const res = (await ListSites()) as Site[];
+      if (Array.isArray(res) && res.length > 0) {
+        setSites(res);
+        // A site-limited account keeps its site (its list is reloaded at the next sign-in).
+        setActiveSiteId((current) =>
+          current === "ALL" || userLimitedToSites(user) || res.some((site) => site.id === current) ? current : "ALL");
+      }
+      const result = (await ListPeriods()) as Period[];
+      setPeriods(result);
+      setActivePeriod((current) => (result.some((item) => item.period === current) ? current : result[0]?.period || ""));
+      setDirectory(null);
+      setRefresh((value) => value + 1);
+      setDataEpoch((value) => value + 1);
+      window.dispatchEvent(new Event("site-identities-changed"));
+    });
+  }, []);
   // Sites without a picker logo show their letterhead logo (Sites → identité).
   // Reloaded when the site list changes (sync, new site) and after a local save.
   const [letterheadLogos, setLetterheadLogos] = useState<Record<string, string>>({});
@@ -1585,12 +1611,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         return;
       }
       const result = canEdit && activePeriod ? await ImportEmployeesCSVToPeriod(activePeriod) : await ImportEmployeesCSV();
-      const warnings = (result.warnings ?? []) as string[];
-      setMessage(
-        t("app.collaborateurSImporteSRejet", { imported: result.imported.toLocaleString("fr"), rejected: result.rejected }) +
-          (canEdit && activePeriod ? t("app.ajoutesALaPaie", { activePeriod }) : "") +
-          (warnings.length ? ` — ${warnings.length} point(s) à vérifier : ${warnings.slice(0, 5).join(" ")}` : ""),
-      );
+      setMessage(employeeImportSummary(result, canEdit && activePeriod ? activePeriod : ""));
       setRefresh((value) => value + 1);
       await loadPeriods(activePeriod);
       void reloadDirectory();
@@ -1880,7 +1901,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               {route === "overview" ? (
                 <>
                   {user.role === "admin" && <SetupChecklistPanel placement="overview" />}
-                  <DashboardScreen navigate={goTo} sites={sites} />
+                  <DashboardScreen key={dataEpoch} navigate={goTo} sites={sites} />
                 </>
               ) : route === "settings" ? (
                 <CompanySettingsPage isAdmin={user.role === "admin"} notify={setMessage} />
@@ -2187,7 +2208,7 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
                     </strong>
                   )}
                   <small>
-                    <bdi>{row.employee.id}</bdi> {t("app.cnss")} <bdi>{row.employee.cnss}</bdi>
+                    <bdi>{row.employee.id}</bdi> {t("app.cnss")}{"\u00a0"}<bdi>{row.employee.cnss}</bdi>
                     {sites && sites.length > 1 && <> · <SiteChip sites={sites} siteId={row.employee.siteId} /></>}
                     {period && exitMonth(row.employee) === period && (
                       <> · <em className="badge warning" data-testid="exit-badge">{t("roster.exitBadge", { date: formatDisplayDate(row.employee.exitDate ?? "") })}</em></>
@@ -3663,6 +3684,7 @@ function AccessPage({
             {t("app.creerLeCompte")}
           </button>
         </form>
+        <RememberedSessionsPanel native={isNative} notify={notify} />
       </div>
       {reset && (
         <div className="backdrop">

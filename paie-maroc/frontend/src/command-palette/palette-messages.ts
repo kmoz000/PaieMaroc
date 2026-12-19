@@ -52,11 +52,39 @@ export const paletteFr = {
   "palette.doc.livre": "Livre de paie",
   "palette.doc.bds": "Déclaration CNSS e-BDS",
   "palette.doc.signature": "Signature électronique de documents",
+
+  "reset.title": "Remettre la base à zéro",
+  "reset.warning": "Toutes les données de ce poste seront effacées : collaborateurs, paies, pointages, comptes et paramètres.",
+  "reset.snapshot": "Un snapshot est pris d’abord ; l’assistant de démarrage proposera de le restaurer.",
+  "reset.password": "Mot de passe administrateur",
+  "reset.phrase": "Tapez « {phrase} »",
+  "reset.submit": "Effacer définitivement",
+  "reset.busy": "Effacement en cours…",
 } as const;
 
 export type PaletteKey = keyof typeof paletteFr;
 
-export const PALETTE_MESSAGES: Partial<Record<Locale, Partial<Record<PaletteKey, string>>>> = { fr: paletteFr };
+const paletteEn: Partial<Record<PaletteKey, string>> = {
+  "reset.title": "Reset the database",
+  "reset.warning": "All data on this computer will be erased: employees, payroll, attendance, accounts and settings.",
+  "reset.snapshot": "A snapshot is taken first; the setup wizard will offer to restore it.",
+  "reset.password": "Administrator password",
+  "reset.phrase": "Type « {phrase} »",
+  "reset.submit": "Erase permanently",
+  "reset.busy": "Erasing…",
+};
+
+const paletteAr: Partial<Record<PaletteKey, string>> = {
+  "reset.title": "إعادة تعيين قاعدة البيانات",
+  "reset.warning": "سيتم حذف جميع بيانات هذا الجهاز: المتعاونون، الأجور، الحضور، الحسابات والإعدادات.",
+  "reset.snapshot": "تُؤخذ نسخة لقطة أولاً، وسيقترح معالج البدء استعادتها.",
+  "reset.password": "كلمة مرور المسؤول",
+  "reset.phrase": "اكتب « {phrase} »",
+  "reset.submit": "حذف نهائي",
+  "reset.busy": "جارٍ الحذف…",
+};
+
+export const PALETTE_MESSAGES: Partial<Record<Locale, Partial<Record<PaletteKey, string>>>> = { fr: paletteFr, en: paletteEn, ar: paletteAr };
 
 export function pt(key: PaletteKey, params?: Record<string, string | number>): string {
   const text = PALETTE_MESSAGES[getLocale()]?.[key] ?? paletteFr[key];

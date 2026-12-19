@@ -2,11 +2,11 @@ package main
 
 import (
 	"encoding/base64"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -37,16 +37,13 @@ func (app *App) NormalizeLetterheadImage(contentBase64 string) (string, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
 	}
-	if comma := strings.Index(contentBase64, ","); strings.HasPrefix(contentBase64, "data:") && comma > 0 {
-		contentBase64 = contentBase64[comma+1:]
-	}
-	data, err := base64.StdEncoding.DecodeString(contentBase64)
+	data, err := imgasset.DecodeUploadMax(contentBase64, hrdocs.MaxFrameUploadBytes)
 	if err != nil {
-		return "", errors.New("fichier illisible")
+		return "", refusedPicture("Image refusée", err)
 	}
 	normalized, err := hrdocs.NormalizeFrameImage(data)
 	if err != nil {
-		return "", err
+		return "", refusedPicture("Image refusée", err)
 	}
 	return base64.StdEncoding.EncodeToString(normalized), nil
 }

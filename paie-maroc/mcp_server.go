@@ -37,7 +37,12 @@ import (
 	"time"
 	"unicode"
 
+	"crypto/tls"
+	"io"
+	"path/filepath"
+
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
@@ -66,8 +71,9 @@ const (
 // A new method must be added here; "" keeps it out of MCP.
 var mcpMethodScopes = map[string]string{
 	// Excluded: session, passwords, MCP keys, updates, rescue, window helpers.
-	"AnswerSnapshotWarning": mcpExcluded, "ChangeOwnPassword": mcpExcluded, "CreateInitialAdmin": mcpExcluded,
+	"AnswerSnapshotWarning": mcpExcluded, "ResetDatabaseToZero": mcpExcluded, "ChangeOwnPassword": mcpExcluded, "CreateInitialAdmin": mcpExcluded,
 	"GetAuthState": mcpExcluded, "Login": mcpExcluded, "Logout": mcpExcluded, "ResetUserPassword": mcpExcluded,
+	"LoginRemember": mcpExcluded, "ListRememberedSessions": mcpExcluded, "RevokeRememberedSession": mcpExcluded,
 	"SetMyLanguage": mcpExcluded, "CheckForUpdates": mcpExcluded, "DismissUpdateNotice": mcpExcluded,
 	"GetUpdateJournal": mcpExcluded, "GetUpdateStatus": mcpExcluded, "RestartToUpdate": mcpExcluded, "InstallWindowsUpdate": mcpExcluded,
 	"SetSilentUpdates": mcpExcluded, "RepairDatabase": mcpExcluded, "RescueDatabaseFromSnapshot": mcpExcluded,
@@ -76,6 +82,10 @@ var mcpMethodScopes = map[string]string{
 	"DismissDatabaseNotice": mcpExcluded, "DismissUpgradeBackupNotice": mcpExcluded,
 	"GetMCPStatus": mcpExcluded, "SetMCPServer": mcpExcluded, "ListMCPKeys": mcpExcluded, "CreateMCPKey": mcpExcluded,
 	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
+	"SetMCPHTTPS": mcpExcluded, "TrustMCPCertificate": mcpExcluded, "UntrustMCPCertificate": mcpExcluded, "ExportMCPCertificate": mcpExcluded,
+	// Creates accounts or resets passwords on other sites and returns the
+	// temporary password: like ResetUserPassword, never over MCP.
+	"RelayUserCommand": mcpExcluded,
 	// Owner key backup (passphrase-sealed sync identity): never over MCP.
 	"RelayKeyBackupUpload": mcpExcluded, "RelayKeyBackupDelete": mcpExcluded, "RelayKeyBackupRestore": mcpExcluded,
 	// Device trust and remote control (PROTOCOL.md V3.2–V3.3): an AI key can neither mark
@@ -125,9 +135,9 @@ var mcpMethodScopes = map[string]string{
 	"PrintHRDocument": mcpManage, "PrintLivre": mcpManage, "PrintPayslips": mcpManage, "PrintSignedDocument": mcpManage,
 	"PrintTalentDocument": mcpManage, "SaveTalentDocumentPDF": mcpManage,
 	"RelayBackupDelete": mcpManage, "RelayBackupRestore": mcpManage, "RelayBackupUpload": mcpManage,
-	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayReset": mcpManage,
+	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayJoinPreview": mcpExcluded, "RelayReset": mcpManage,
 	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
-	"RelaySetOwnerOnlyAdmit": mcpManage, "RelayUserCommand": mcpManage, "ReopenPeriod": mcpManage,
+	"RelaySetOwnerOnlyAdmit": mcpManage, "ReopenPeriod": mcpManage,
 	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
 	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnalyticsExport": mcpManage,
 	"SaveAnnualSummary": mcpManage, "SaveMultiPeriodExport": mcpManage,
@@ -286,6 +296,13 @@ type mcpService struct {
 	server   *http.Server
 	port     int
 	startErr string
+	https    bool // the running listener serves TLS only
+	// certDir holds the local CA and server certificate (mcp_tls.go); empty
+	// = <data folder>/mcp-tls. trust installs the CA for the current user;
+	// nil refuses (tests inject a fake, only startMCP sets the real one).
+	certDir string
+	trust   mcpTrustStore
+	certs   *mcpCerts
 	// servers caches the MCP server of each key (its tool list depends only
 	// on the key's id, scopes and sites): building one costs ~19 ms and
 	// ~10 MB of allocations. The key itself is still verified on every
@@ -351,21 +368,60 @@ type MCPStatus struct {
 	ActiveKeys int      `json:"activeKeys"`
 	Scopes     []string `json:"scopes"`
 	ToolCount  int      `json:"toolCount"`
+	// HTTPS: the saved switch; the certificate fields are filled once the
+	// local CA exists (CertTrusted: the OS accepts the server certificate).
+	HTTPS       bool   `json:"https"`
+	CAPath      string `json:"caPath"`
+	CertTrusted bool   `json:"certTrusted"`
+	CertExpires string `json:"certExpires"`
 }
 
 func mcpURL(port int) string { return "http://127.0.0.1:" + strconv.Itoa(port) + "/mcp" }
+
+// mcpServerURL: https (IP SAN 127.0.0.1 of the server certificate) or http.
+func mcpServerURL(port int, https bool) string {
+	if https {
+		return "https://127.0.0.1:" + strconv.Itoa(port) + "/mcp"
+	}
+	return mcpURL(port)
+}
 
 // startMCP applies the saved switch (after the database opened).
 func (app *App) startMCP(ctx context.Context) {
 	if app.mcp == nil { // tests build App without NewApp
 		app.mcp = &mcpService{app: &App{appCore: app.appCore}}
 	}
+	app.mcp.mu.Lock()
+	if app.mcp.trust == nil {
+		app.mcp.trust = systemTrustStore{}
+	}
+	if app.mcp.certDir == "" {
+		if dir, err := appDataDir(); err == nil && dir != "" {
+			app.mcp.certDir = filepath.Join(dir, mcpTLSDirName)
+		}
+	}
+	app.mcp.mu.Unlock()
 	settings, err := app.store.GetMCPServerSettings(ctx)
 	if err != nil {
 		log.Printf("mcp: réglages illisibles: %v", err)
 		return
 	}
 	app.mcp.apply(settings)
+}
+
+// certificates returns the installation's certificates, loaded (and made
+// the first time) on demand. Without a folder, HTTPS is unavailable.
+func (svc *mcpService) certificatesLocked() (*mcpCerts, error) {
+	if svc.certDir == "" {
+		return nil, errors.New("HTTPS indisponible : dossier des certificats inconnu")
+	}
+	if svc.certs == nil || svc.certs.dir != svc.certDir {
+		svc.certs = newMCPCerts(svc.certDir, nil)
+	}
+	if err := svc.certs.ensure(); err != nil {
+		return nil, err
+	}
+	return svc.certs, nil
 }
 
 func (app *App) stopMCP() {
@@ -377,7 +433,7 @@ func (app *App) stopMCP() {
 func (svc *mcpService) apply(settings store.MCPServerSettings) {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if svc.server != nil && (!settings.Enabled || settings.Port != svc.port) {
+	if svc.server != nil && (!settings.Enabled || settings.Port != svc.port || settings.HTTPS != svc.https) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = svc.server.Shutdown(ctx)
 		cancel()
@@ -391,13 +447,35 @@ func (svc *mcpService) apply(settings store.MCPServerSettings) {
 		svc.startErr = err.Error()
 		return
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(settings.Port))
+	var certs *mcpCerts
+	if settings.HTTPS {
+		var err error
+		if certs, err = svc.certificatesLocked(); err != nil {
+			// No silent fallback to plain HTTP.
+			svc.startErr = "HTTPS : " + err.Error()
+			return
+		}
+	}
+	// IPv4 loopback only: the URL given to clients is 127.0.0.1.
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(settings.Port))
 	if err != nil {
 		svc.startErr = fmt.Sprintf("le port %d est déjà utilisé ou indisponible (%v)", settings.Port, err)
 		return
 	}
-	svc.port = settings.Port
-	svc.server = &http.Server{Handler: svc.handler(settings.Port), ReadHeaderTimeout: 10 * time.Second}
+	if certs != nil {
+		// TLS only: a plain HTTP request gets « 400 Client sent an HTTP request to an HTTPS server ».
+		listener = tls.NewListener(listener, certs.tlsConfig())
+	}
+	svc.port, svc.https = settings.Port, settings.HTTPS
+	svc.server = &http.Server{
+		Handler:           svc.handler(settings.Port),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second, // the body (limited to 4 MiB by the MCP handler)
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		// No WriteTimeout: a tool (e2e_step, PDF rendering) may run up to 120 s.
+		ErrorLog: log.New(io.Discard, "", 0), // TLS handshake noise from port scans
+	}
 	go func(server *http.Server) {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("mcp: %v", err)
@@ -425,7 +503,8 @@ func (svc *mcpService) handler(port int) http.Handler {
 			http.Error(w, "hôte refusé", http.StatusForbidden)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && origin != "null" {
+		// Any Origin, "null" included (sandboxed frames, file:// pages): browsers only.
+		if _, browser := r.Header["Origin"]; browser {
 			http.Error(w, "origine refusée", http.StatusForbidden)
 			return
 		}
@@ -441,9 +520,20 @@ func (svc *mcpService) handler(port int) http.Handler {
 			return
 		}
 		key, err := st.VerifyMCPKey(r.Context(), strings.TrimSpace(secret), time.Now())
-		if err != nil {
+		if errors.Is(err, store.ErrMCPKeyInvalid) || errors.Is(err, store.ErrMCPKeyRevoked) || errors.Is(err, store.ErrMCPKeyExpired) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="radex-paie", error="invalid_token"`)
-			http.Error(w, usererr.Message(err), http.StatusUnauthorized)
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			log.Printf("mcp: vérification de clé: %v", err)
+			http.Error(w, "base locale indisponible, réessayez", http.StatusServiceUnavailable)
+			return
+		}
+		// Every tool (SQL and e2e included) needs the key's creator to still
+		// be an enabled, unpaused administrator.
+		if err := svc.creatorActive(key); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 		mcpHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpKeyContext{}, key)))
@@ -491,8 +581,10 @@ func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
 				"note": "siteIds vide = tous les sites ; une clé limitée à des sites n'a pas les fonctions réservées aux administrateurs."}, nil
 		})
 	})
-	if key.HasScope(mcpWrite) {
-		svc.addE2ETools(server, key) // e2e coordination (PROTOCOL.md V3.3)
+	if key.HasScope(mcpWrite) && len(key.SiteIDs) == 0 {
+		// e2e coordination (PROTOCOL.md V3.3): runs tools on other devices
+		// without this key's site limits, so all-sites keys only.
+		svc.addE2ETools(server, key)
 	}
 	if key.HasScope(store.MCPScopeSQLRead) && len(key.SiteIDs) == 0 {
 		server.AddTool(&mcp.Tool{Name: "sql_query", Description: "Requête SQL en lecture seule sur la base PostgreSQL de l'application " +
@@ -569,6 +661,21 @@ func orEmpty(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
+var errMCPCreatorInactive = errors.New("clé MCP inutilisable : l'administrateur qui l'a créée n'est plus actif")
+
+// creatorActive refuses a key whose creator is no longer an active administrator.
+func (svc *mcpService) creatorActive(key store.MCPKey) error {
+	st, err := svc.app.liveStore()
+	if err != nil {
+		return err
+	}
+	creator, err := st.GetUser(svc.app.ctx, key.CreatedBy)
+	if err != nil || !creator.Enabled || creator.Paused || creator.Role != auth.RoleAdmin {
+		return errMCPCreatorInactive
+	}
+	return nil
+}
+
 // view is the App seen by one MCP call: the key's identity over the shared core.
 func (svc *mcpService) view(key store.MCPKey, files *mcpFilePlan) (*App, error) {
 	st, err := svc.app.liveStore()
@@ -577,7 +684,7 @@ func (svc *mcpService) view(key store.MCPKey, files *mcpFilePlan) (*App, error) 
 	}
 	creator, err := st.GetUser(svc.app.ctx, key.CreatedBy)
 	if err != nil || !creator.Enabled || creator.Paused || creator.Role != auth.RoleAdmin {
-		return nil, errors.New("clé MCP inutilisable : l'administrateur qui l'a créée n'est plus actif")
+		return nil, errMCPCreatorInactive
 	}
 	principal := auth.User{
 		ID:          creator.ID,
@@ -636,7 +743,8 @@ func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMes
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			result, err = nil, fmt.Errorf("erreur interne: %v", recovered)
+			log.Printf("mcp: %s: erreur interne", name) // the panic value may carry data
+			result, err = nil, errors.New("erreur interne de l'application")
 		}
 	}()
 	out := method.Call(in)
@@ -684,13 +792,25 @@ func scrubSecrets(value any) any {
 	return value
 }
 
+// mcpAuditDetail: the journal keeps metadata only. A PostgreSQL error from
+// the SQL tools quotes row values (« Key (cin)=(…) »), so only its code is kept.
+func mcpAuditDetail(tool string, err error) string {
+	if tool == "sql_query" || tool == "sql_execute" {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return "SQLSTATE " + pgErr.Code
+		}
+	}
+	return usererr.Message(err)
+}
+
 // audit runs a tool, writes the audit row and shapes the MCP result.
 func (svc *mcpService) audit(ctx context.Context, key store.MCPKey, tool string, run func() (any, error)) (*mcp.CallToolResult, error) {
 	started := time.Now()
 	value, err := run()
 	entry := store.MCPAuditEntry{KeyID: key.ID, KeyName: key.Name, Tool: tool, OK: err == nil, DurationMs: time.Since(started).Milliseconds()}
 	if err != nil {
-		entry.Detail = usererr.Message(err)
+		entry.Detail = mcpAuditDetail(tool, err)
 	}
 	if st, storeErr := svc.app.liveStore(); storeErr == nil {
 		if auditErr := st.AppendMCPAudit(context.WithoutCancel(ctx), entry); auditErr != nil {

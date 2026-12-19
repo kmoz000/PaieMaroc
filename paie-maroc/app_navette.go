@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
@@ -151,12 +152,57 @@ func (app *App) OpenNavetteCSVFile(siteID, month string) (store.NavetteImportRes
 	if path == "" {
 		return store.NavetteImportResult{}, errors.New("import annulé")
 	}
-	content, err := os.ReadFile(path)
+	content, err := readImportFile(path, store.MaxNavetteCSVBytes)
 	if err != nil {
-		return store.NavetteImportResult{}, fmt.Errorf("ouverture CSV: %w", err)
+		return store.NavetteImportResult{}, err
 	}
 	if err := app.snapshotBefore("import-navette", "Avant import de l'état navette "+month); err != nil {
 		return store.NavetteImportResult{}, err
 	}
 	return app.store.ImportNavetteCSV(app.ctx, siteID, month, string(content))
+}
+
+// readImportFile reads a chosen import file (CSV), refusing folders and
+// files over maxBytes before loading them; errors are French.
+func readImportFile(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fileOpenError(err)
+	}
+	if info.IsDir() {
+		return nil, errors.New("ouverture du fichier impossible : c'est un dossier")
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("fichier trop volumineux (%d Mo maximum)", maxBytes>>20)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fileOpenError(err)
+	}
+	return content, nil
+}
+
+// fileOpenError says in French why a chosen file cannot be read.
+func fileOpenError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("ouverture du fichier impossible : fichier introuvable (déplacé ou supprimé ?)")
+	case errors.Is(err, fs.ErrPermission):
+		return errors.New("ouverture du fichier impossible : accès refusé (vérifiez les droits du fichier)")
+	}
+	return fmt.Errorf("ouverture du fichier impossible : %w", err)
+}
+
+// openImportFile opens a chosen import file for streaming (large employee
+// CSVs are never loaded in memory); folders are refused.
+func openImportFile(path string) (*os.File, error) {
+	input, err := os.Open(path)
+	if err != nil {
+		return nil, fileOpenError(err)
+	}
+	if info, err := input.Stat(); err != nil || info.IsDir() {
+		_ = input.Close()
+		return nil, errors.New("ouverture du fichier impossible : choisissez un fichier CSV, pas un dossier")
+	}
+	return input, nil
 }

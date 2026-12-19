@@ -15,6 +15,7 @@ import (
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/printing"
@@ -417,16 +418,13 @@ func (app *App) NormalizeLogo(contentBase64 string) (string, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
 	}
-	if comma := strings.Index(contentBase64, ","); strings.HasPrefix(contentBase64, "data:") && comma > 0 {
-		contentBase64 = contentBase64[comma+1:]
-	}
-	data, err := base64.StdEncoding.DecodeString(contentBase64)
+	data, err := imgasset.DecodeUploadMax(contentBase64, imgasset.MaxUploadBytes)
 	if err != nil {
-		return "", errors.New("fichier illisible")
+		return "", refusedPicture("Logo refusé", err)
 	}
 	normalized, err := hrdocs.NormalizeLogo(data)
 	if err != nil {
-		return "", err
+		return "", refusedPicture("Logo refusé", err)
 	}
 	return base64.StdEncoding.EncodeToString(normalized), nil
 }
@@ -438,24 +436,21 @@ func (app *App) NormalizeDocumentAsset(kind string, contentBase64 string) (strin
 	if _, err := app.requireAdmin(); err != nil {
 		return "", err
 	}
-	if comma := strings.Index(contentBase64, ","); strings.HasPrefix(contentBase64, "data:") && comma > 0 {
-		contentBase64 = contentBase64[comma+1:]
-	}
-	data, err := base64.StdEncoding.DecodeString(contentBase64)
-	if err != nil {
-		return "", errors.New("fichier illisible")
-	}
-	var normalized []byte
+	normalize, what := hrdocs.NormalizeStamp, "Cachet refusé"
 	switch kind {
 	case "cachet":
-		normalized, err = hrdocs.NormalizeStamp(data)
 	case "signature":
-		normalized, err = hrdocs.NormalizeSignature(data)
+		normalize, what = hrdocs.NormalizeSignature, "Signature refusée"
 	default:
 		return "", errors.New("type d'image inconnu")
 	}
+	data, err := imgasset.DecodeUploadMax(contentBase64, imgasset.MaxUploadBytes)
 	if err != nil {
-		return "", err
+		return "", refusedPicture(what, err)
+	}
+	normalized, err := normalize(data)
+	if err != nil {
+		return "", refusedPicture(what, err)
 	}
 	return base64.StdEncoding.EncodeToString(normalized), nil
 }
