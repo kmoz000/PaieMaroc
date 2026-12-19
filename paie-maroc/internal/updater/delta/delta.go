@@ -39,6 +39,9 @@ const headerSize = 8 + 4*8
 // header asking for an absurd allocation or write).
 const MaxOutput = 2 << 30
 
+// skipMatchLen: matches longer than this are skipped over (see generate).
+const skipMatchLen = 128
+
 // Diff writes a patch that turns old into new.
 func Diff(old, new []byte, w io.Writer) error {
 	sa, err := suffixArray(old)
@@ -125,9 +128,21 @@ func generate(old, new []byte, sa []int32, ctrl, diff, extra *bufio.Writer) erro
 			if (length == oldScore && length != 0) || length > oldScore+8 {
 				break
 			}
-			if scan+lastOffset < oldSize && scan+lastOffset >= 0 && old[scan+lastOffset] == new[scan] {
-				oldScore--
+			// Inside a long match that is barely better than the current
+			// alignment (long runs of zeros or repeated blocks), stepping one
+			// byte at a time re-compares the whole run at every step: quadratic,
+			// hours on a 190 MB bundle. Jump to near the end of the match
+			// instead; positions in between only yield shorter suffixes of it.
+			step := 1
+			if length > skipMatchLen {
+				step = length - skipMatchLen
 			}
+			for end := scan + step; scan < end; scan++ {
+				if scan+lastOffset < oldSize && scan+lastOffset >= 0 && old[scan+lastOffset] == new[scan] {
+					oldScore--
+				}
+			}
+			scan-- // the loop header adds the last byte
 		}
 
 		if length == oldScore && scan != newSize {

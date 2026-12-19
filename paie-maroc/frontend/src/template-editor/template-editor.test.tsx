@@ -95,7 +95,8 @@ describe("TemplateWorkspace", () => {
 
   it("inserts block placeholders in their own paragraph", async () => {
     await ready();
-    fireEvent.click(screen.getByRole("button", { name: /Bloc signature/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Champs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Bloc signature" }));
     fireEvent.click(await screen.findByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(api.SaveDocumentTemplate).toHaveBeenCalled());
     expect(api.SaveDocumentTemplate.mock.calls[0][0].body).toMatch(/<p><span data-placeholder="bloc_signature">\{\{bloc_signature\}\}<\/span><\/p>/);

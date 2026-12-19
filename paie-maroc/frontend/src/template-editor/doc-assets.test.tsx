@@ -176,7 +176,6 @@ async function ready(text = "Bonjour") {
   await waitFor(() =>
     expect(document.querySelector(".wd-doc")?.textContent).toContain(text),
   );
-  fireEvent.click(screen.getByRole("tab", { name: "Insertion" }));
 }
 
 async function savedBody() {
@@ -297,6 +296,18 @@ describe("stamp and signature blocks", () => {
     );
   });
 
+  it("closes a toolbar menu on an outside click and on Escape", async () => {
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Signature" }));
+    const menu = await screen.findByRole("menu", { name: "Choisir le signataire" });
+    fireEvent.pointerDown(document.querySelector(".wd-doc")!);
+    expect(menu).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Signature" }));
+    await screen.findByRole("menu", { name: "Choisir le signataire" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Choisir le signataire" })).toBeNull();
+  });
+
   it("shows the text fallback for a signatory without image", async () => {
     api.ListDocumentTemplates.mockResolvedValue(
       catalog(
@@ -358,7 +369,6 @@ describe("stamp and signature blocks", () => {
         assets={source}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Insertion" }));
     expect(
       screen.getByRole("group", { name: "Signature sélectionnée" }),
     ).toBeInTheDocument();
@@ -426,7 +436,6 @@ describe("stamp and signature blocks", () => {
         assets={source}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Insertion" }));
     expect(screen.getByRole("button", { name: "Cachet" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Image" })).toBeDisabled();
     unmount();
@@ -439,6 +448,9 @@ describe("stamp and signature blocks", () => {
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
     fireEvent.click(screen.getByRole("button", { name: "2 × 2" }));
+    // Editing commands sit under the grid once the caret is in a table.
+    await waitFor(() => expect(document.querySelector(".wd-doc table")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
     const borders = await screen.findByRole("button", {
       name: "Bordures du tableau",
     });

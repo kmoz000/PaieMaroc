@@ -240,26 +240,173 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface-muted);
 }
-.wd-tabs {
+/* Main editor toolbar: icon buttons in clusters separated by a hairline.
+   Clusters never break inside; on narrow windows whole clusters wrap. */
+.wd-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  padding: 6px 8px;
+  background: var(--surface);
+}
+.wd-cluster {
   display: flex;
   align-items: center;
+  gap: 1px;
+  padding-inline: 4px;
+  border-inline-start: 1px solid var(--border);
+  height: 32px;
+}
+.wd-cluster:first-child {
+  border-inline-start: 0;
+}
+.wd-cluster.end {
+  margin-inline-start: auto;
+}
+.wd-cluster > .wd-select + .wd-select {
+  margin-inline-start: 4px;
+}
+.wd-tb {
+  height: 32px;
+  min-width: 30px;
+  padding: 0 6px;
   gap: 2px;
-  padding: 4px 10px 0;
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-strong);
 }
-.wd-tabs [role="tab"] {
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  padding: 5px 12px;
+.wd-tb svg {
+  flex: none;
+}
+.wd-tb.no-caret .wd-caret {
+  display: none;
+}
+.wd-tb:disabled {
+  color: var(--text-muted);
+  opacity: 0.55;
+  cursor: default;
+}
+.wd-glyph {
+  display: inline-block;
+  width: 14px;
+  font-size: 15px; /* audit: allow (toolbar glyph) */
+  line-height: 1;
+  text-align: center;
+}
+.wd-glyph.b {
+  font-weight: var(--fw-bold);
+}
+.wd-glyph.i {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+}
+.wd-glyph.u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.wd-glyph.s {
+  text-decoration: line-through;
+}
+.wd-contextbar {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.wd-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.wd-context .wd-tb {
+  height: 28px;
+  min-width: 28px;
+}
+.wd-context-title {
   font-size: var(--fs-sm);
-  /* Same weight in every state: selecting a tab never resizes its neighbours. */
   font-weight: var(--fw-semibold);
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
+  color: var(--text-strong);
+  margin-inline-end: 4px;
 }
-.wd-tabs [role="tab"].active {
+.wd-context-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wd-form-pop {
+  display: grid;
+  gap: 14px;
+  width: 280px;
+  padding: 4px;
+}
+.wd-field {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.wd-field > .ds-select {
+  width: 100%;
+}
+.wd-field-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+.wd-field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wd-seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 6px);
+  overflow: hidden;
+}
+.wd-seg button {
+  border: 0;
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  padding: 5px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wd-seg button + button {
+  border-inline-start: 1px solid var(--border-strong);
+}
+.wd-seg button.on {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+.wd-table-pop {
+  display: grid;
+  gap: 2px;
+}
+.wd-menu-sep {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 4px 0;
+}
+.wd-menu-item.on {
+  font-weight: var(--fw-semibold);
   color: var(--accent);
-  border-bottom-color: var(--accent);
+}
+.wd-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wd-menu-icon {
+  display: inline-flex;
+  width: 18px;
+  justify-content: center;
 }
 .wd-panel {
   display: flex;
@@ -346,8 +493,8 @@
   font-size: var(--fs-sm);
 }
 .wd-caret {
-  font-size: var(--fs-2xs);
-  opacity: 0.7;
+  flex: none;
+  opacity: 0.65;
 }
 .wd-aa {
   font-weight: var(--fw-semibold);
@@ -368,20 +515,34 @@
   padding: 0 3px;
   border-radius: 2px;
 }
-.wd-select {
-  height: 26px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs, 3px);
-  background: var(--surface);
-  color: var(--text-body);
+/* Ribbon selects: the design-system trigger draws the single border. */
+.wd-select .ds-select-trigger {
+  height: 30px;
+  padding-inline: 8px 26px;
+  border-color: var(--border-strong);
+  border-radius: var(--radius-sm, 6px);
+  box-shadow: none;
   font-size: var(--fs-sm);
-  padding: 0 4px;
+  white-space: nowrap;
+}
+.wd-select .ds-select-chevron {
+  width: 24px;
+}
+.wd-select .ds-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wd-style-select {
+  width: 98px;
 }
 .wd-font {
-  width: 136px;
+  width: 124px;
 }
 .wd-size {
-  width: 58px;
+  width: 62px;
+}
+.wd-size-pt {
+  width: 84px;
 }
 .wd-lh {
   width: 120px;
@@ -418,6 +579,10 @@
 }
 .wd-pop-wrap {
   position: relative;
+}
+.wd-pop.end {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
 }
 .wd-pop {
   position: absolute;

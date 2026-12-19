@@ -162,3 +162,40 @@ func TestApplyRejectsCorruptPatch(t *testing.T) {
 		}
 	}
 }
+
+// A universal macOS binary embeds the same assets twice (one copy per
+// architecture). Two near-equal long matches made the scan advance one byte
+// at a time and re-compare the whole block at each step: v0.5.24's macOS
+// patch from 0.5.21 never finished in CI. Before the fix this case took ~9 s;
+// it must stay linear.
+func TestDiffDuplicatedBlocksStaysFast(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	text := func(k int) []byte {
+		b := make([]byte, k)
+		for i := range b {
+			b[i] = byte('a' + r.UintN(26))
+		}
+		return b
+	}
+	n := 1 << 19
+	block := text(n)
+	edit := func(b []byte, i int, v byte) []byte {
+		c := append([]byte{}, b...)
+		c[i] = v
+		return c
+	}
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	a1, a2 := block, edit(block, n/2, '!')
+	old := join(text(5000), a1, text(7000), a2, text(3000))
+	new := join(text(5003), edit(a1, n/4, '#'), text(7001), edit(a2, 3*n/4, '%'), text(3000))
+
+	start := time.Now()
+	patch := roundTrip(t, old, new)
+	elapsed := time.Since(start)
+	if !raceEnabled && elapsed > 3*time.Second {
+		t.Fatalf("diff took %s: quadratic scan is back", elapsed)
+	}
+	if len(patch) > 64<<10 {
+		t.Fatalf("patch %d bytes for four changed bytes and three short inserts", len(patch))
+	}
+}
