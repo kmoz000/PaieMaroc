@@ -45,6 +45,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { t } from "./i18n";
 
 // ---------------------------------------------------------------------------
 // Entry + public types
@@ -154,7 +155,7 @@ export function initHistory<T>(
   const baseline: HistoryEntry<T> = {
     id: opts.id,
     state: initial,
-    label: "Initial",
+    label: t("history.initial"),
     at: opts.at,
     author: opts.author,
   };
@@ -251,7 +252,7 @@ export function historyReducer<T>(
       const baseline: HistoryEntry<T> = {
         id: action.id,
         state: action.state,
-        label: action.meta.label ?? "Initial",
+        label: action.meta.label ?? t("history.initial"),
         at: action.at,
         author,
       };

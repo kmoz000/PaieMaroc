@@ -37,15 +37,43 @@ describe("CnssExportOptions", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Options enregistrées");
   });
 
-  it("validates the SMIG amount before saving", async () => {
+  it("auto-saves a valid SMIG amount, never an invalid one", async () => {
     render(<CnssExportOptions />);
     const input = await screen.findByPlaceholderText(/3.422,72/);
     fireEvent.change(input, { target: { value: "abc" } });
     expect(screen.getByRole("alert")).toHaveTextContent("Montant invalide");
-    expect(screen.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
     fireEvent.change(input, { target: { value: "3 500,00" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(api.SaveCNSSExportSettings).toHaveBeenCalledWith(expect.objectContaining({ smigMonthlyCentimes: 350_000 })));
+    expect(api.SaveCNSSExportSettings).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("status")).toHaveTextContent("Options enregistrées");
+  });
+
+  it("debounces quick changes, one save in flight, the latest value wins", async () => {
+    let release: () => void = () => undefined;
+    api.SaveCNSSExportSettings.mockImplementationOnce(
+      (next) => new Promise((resolve) => (release = () => resolve({ ...next, legalSmigMonthlyCentimes: 342_272 }))),
+    );
+    render(<CnssExportOptions />);
+    const input = await screen.findByPlaceholderText(/3.422,72/);
+    fireEvent.change(input, { target: { value: "3 600" } });
+    fireEvent.change(input, { target: { value: "3 700" } });
+    await waitFor(() => expect(api.SaveCNSSExportSettings).toHaveBeenCalledTimes(1));
+    expect(api.SaveCNSSExportSettings).toHaveBeenLastCalledWith(expect.objectContaining({ smigMonthlyCentimes: 370_000 }));
+    fireEvent.change(input, { target: { value: "3 800" } }); // while the first save is in flight
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(api.SaveCNSSExportSettings).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(api.SaveCNSSExportSettings).toHaveBeenCalledTimes(2));
+    expect(api.SaveCNSSExportSettings).toHaveBeenLastCalledWith(expect.objectContaining({ smigMonthlyCentimes: 380_000 }));
+    await waitFor(() => expect(input).toHaveValue("3 800"));
+  });
+
+  it("saves the legal SMIG (back to the default) like any other value", async () => {
+    api.GetCNSSExportSettings.mockResolvedValue({ ...base, smigMonthlyCentimes: 350_000 });
+    render(<CnssExportOptions />);
+    fireEvent.click(await screen.findByRole("button", { name: /SMIG légal/i }));
+    await waitFor(() => expect(api.SaveCNSSExportSettings).toHaveBeenCalledWith(expect.objectContaining({ smigMonthlyCentimes: 0 })));
   });
 
   it("shows a backend refusal without losing the form", async () => {
@@ -53,7 +81,6 @@ describe("CnssExportOptions", () => {
     render(<CnssExportOptions />);
     const input = await screen.findByPlaceholderText(/3.422,72/);
     fireEvent.change(input, { target: { value: "1000" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("montant anormalement bas");
     expect(input).toHaveValue("1000");
   });

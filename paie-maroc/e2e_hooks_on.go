@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/remembervault"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -105,3 +106,6 @@ func discoverScanOverride() (hosts []string, port int, ok bool) {
 	}
 	return hosts, port, len(hosts) > 0
 }
+
+// rememberKeychain: e2e instances never touch the Keychain (file only).
+func rememberKeychain() remembervault.Keychain { return nil }

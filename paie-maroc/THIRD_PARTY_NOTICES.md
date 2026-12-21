@@ -76,7 +76,7 @@ licence, whose text is distributed with the upstream binaries.
 
 | Font | Licence | URL |
 | --- | --- | --- |
-| Nunito | SIL Open Font License 1.1 | https://github.com/googlefonts/nunito |
+| Inter (variable, latin + latin-ext subsets, via @fontsource-variable/inter 5.3.2) | SIL Open Font License 1.1 | https://github.com/rsms/inter |
 
 The OFL text is shipped in `frontend/src/assets/fonts/OFL.txt`.
 

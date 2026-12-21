@@ -1,0 +1,31 @@
+/* Shared warnings list (warnings-list.tsx). The toast sits in the floating
+   .action-toast spot (fixed: never pushes the page); the detail opens in a
+   dialog with a scrollable table. */
+.banner.warnings-toast { gap: var(--space-3); }
+.banner.warnings-toast > div { display: flex; flex-direction: column; gap: 2px; }
+.banner.warnings-toast strong { overflow-wrap: anywhere; }
+.banner.warnings-toast small { color: inherit; opacity: 0.85; }
+.banner.warnings-toast .button { flex: none; white-space: nowrap; }
+.banner.warnings-toast.is-warning { color: var(--warning-fg); background: var(--warning-bg); border-color: var(--warning-border); }
+.banner.warnings-toast.is-error { color: var(--danger-fg); background: var(--danger-bg); border-color: var(--danger-border); }
+
+.dialog.compact.warnings-dialog { width: min(640px, 94vw); }
+.warnings-dialog .dialog-head h2 { overflow-wrap: anywhere; }
+.warnings-list { max-height: min(52vh, 420px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.warnings-list table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); line-height: var(--lh-base); }
+.warnings-list th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 10px;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-weight: var(--fw-semibold);
+  text-align: start;
+  white-space: nowrap;
+}
+/* The global td is nowrap: here a long reason (or name) wraps inside the
+   dialog instead of widening the table past its edge (clipped in RTL). */
+.warnings-list td { padding: 6px 10px; border-top: 1px solid var(--border); vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.warnings-list td.num { width: 1%; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: end; }
+.warnings-list td.nowrap { width: 1%; white-space: nowrap; }

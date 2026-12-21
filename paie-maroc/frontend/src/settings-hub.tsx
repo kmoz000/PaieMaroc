@@ -18,6 +18,7 @@ import { Select } from "./ds-select";
 import { McpSettingsPanel } from "./mcp-settings";
 import { ModificationsTab } from "./modifications-tab";
 import { ListChangeLog } from "../wailsjs/go/main/App";
+import { guardLeave } from "./unsaved-changes";
 
 // Labels are i18n keys, resolved at render (the language can change at runtime).
 const tabs = [
@@ -66,15 +67,17 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
   const [tab, setTab] = useState<Tab>(requested ?? "company");
   // Deep links from the setup checklist / help center while already here.
   useEffect(() => {
-    if (requested) setTab(requested);
+    if (requested) guardLeave(() => setTab(requested));
   }, [requested, settingsRequest]);
   // « Compléter » on the snapshots notice: the snapshots panel (Données).
   useEffect(
     () =>
-      onNoticeTarget("system", () => {
-        setTab("data");
-        focusFieldWhenReady("snapshotLimit");
-      }),
+      onNoticeTarget("system", () =>
+        guardLeave(() => {
+          setTab("data");
+          focusFieldWhenReady("snapshotLimit");
+        }),
+      ),
     [],
   );
   // The checklist is admin only (GetSetupChecklist refuses other roles).
@@ -86,7 +89,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
       <div className="settings-nav">
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={t("settings.aria")} data-tour="settings-tabs">
           {visibleTabs.map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} title={t(label)} onClick={() => setTab(id)}>
+            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} title={t(label)} onClick={() => guardLeave(() => setTab(id))}>
               {t(label)}
             </button>
           ))}

@@ -1,6 +1,7 @@
 // Small site-colour widgets: the frame colour assigned to each site
 // (établissement) is shown wherever data belongs to a site.
 import { SITE_COLORS, isSiteColor, siteColorOf, siteStyle } from "./site-colors";
+import { t } from "./i18n";
 
 type SiteLike = { id: string; name: string; color?: string };
 
@@ -28,7 +29,7 @@ export function firstSiteDefaults(sites: SiteWithDetails[], company?: CompanyDet
     rib: source?.rib?.trim() || (company?.rib ?? "").trim(),
   };
   if (!details.address && !details.cnssAffiliate && !details.rib) return null;
-  return { ...details, from: source?.name || "la société" };
+  return { ...details, from: source?.name || t("site.theCompany") };
 }
 
 /** Coloured dot (decorative: the site name is always shown next to it). */
@@ -69,7 +70,7 @@ export function SiteColorPicker({
       <div role="radiogroup" aria-label={legend}>
         {SITE_COLORS.map((color) => {
           const taken = usedBy[color.hex];
-          const label = taken ? `${color.name} (déjà utilisée par ${taken})` : color.name;
+          const label = taken ? t("site.colorTaken", { color: color.name, site: taken }) : color.name;
           return (
             <label key={color.hex} className={`site-swatch${current === color.hex ? " selected" : ""}`} title={label} style={siteStyle(color.hex)}>
               <input

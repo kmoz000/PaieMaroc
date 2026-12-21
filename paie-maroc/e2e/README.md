@@ -16,14 +16,17 @@ make e2e-clean                # leftovers of a run killed with SIGKILL
 
 Requirements:
 
-- `PAIEMAROC_PG_BIN`: directory with PostgreSQL 17 `initdb`, `pg_ctl` and
-  `postgres` (default `$TMPDIR/pgbin/x/bin`).
+- PostgreSQL 17 binaries: `PAIEMAROC_PG_BIN` (directory with `initdb`,
+  `pg_ctl` and `postgres`) when set; otherwise `run.sh` extracts them once into
+  `$TMPDIR/radex-e2e-pg` from `build/postgres/postgres-darwin.txz`
+  (`make postgres`) or, failing that, from the installed
+  `/Applications/Radex Paie & RH.app`. Never from a real data folder.
 - Go, Node, the frontend `node_modules`, the relay `node_modules` (installed by
   `npm ci` in `../relay` if missing; `wrangler` runs with `--local` only).
 - The cached Playwright headless shell
   `~/Library/Caches/ms-playwright/chromium_headless_shell-1254` (matches the
-  pinned `playwright-core` 1.65.0; no browser is downloaded). Override with
-  `E2E_CHROME`.
+  pinned `playwright-core` 1.65.0; no browser is downloaded), else
+  `/Applications/Chromium.app` or Google Chrome. Override with `E2E_CHROME`.
 
 Options: `E2E_KEEP=1` keeps the run dir (logs, screenshots) on success;
 `E2E_REUSE_BUILD=<dir>` reuses a previous build (`<dir>/bin`, `<dir>/dist`,
@@ -73,6 +76,7 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/15-guide.test.mjs` | fresh instance with first-visit tours opted in (`app.open({ guideTours: true })`; every other spec gets `radex.guide.autoTours = "off"`): wizard, overview tour from Suivant to Terminer (shown once), « Configuration de l’entreprise » progress, a site sub-checklist ticked from its CNSS affiliate and RIB, a manual step, the Sites page entry |
 | `specs/20-backup-migration.test.mjs` | SQLite → PostgreSQL import at first start, `.paiebak` backup and restore (UI), legacy `.db` restore |
 | `specs/30-sync.test.mjs` | relay group, 3-use join token, two-way sync (employees, settings, navette, monthly variables), revocation |
+| `specs/32-sync-challenge.test.mjs` | three postes through the local relay (`make e2e SPEC=challenge`, about 6 minutes): document models and site identities set before the group, live refresh of an open list, five rounds of simultaneous edits of the same employees / settings / navette cell, months and leaves (deletes included), a letterhead logo far above one event, templates, site logo and site identity, deletes racing edits, a poste switched off and restarted, a relay restart on the same state, 250 employees and a full month of navette, a poste joining with its own data while the group is busy, a site created then removed, a member revoked. Each step waits for the postes to agree and, on failure, prints the diverging values and each poste's sync state |
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
 | `specs/55-exports-letterhead.test.mjs` | seeder `year` (3 sites, 12 closed months) + an open month: « Contrôler et exporter » in every format for all sites and one site (scope, files saved, status message, cancel); « En-tête et pied de page » editor (image, text box with a field, save) used by a generated PDF. `RADEX_SHOTS=<dir>` copies the screenshots and the PDF there |

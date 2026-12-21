@@ -105,12 +105,14 @@ func ViewOf(slip Payslip) PayslipView {
 			line.Number = amountFR(share.Amount(row.ProfessionalExpense))
 		case line.Number != "":
 			// Days and hours (two decimals) are prorated in hundredths.
-			if v, err := strconv.ParseFloat(line.Number, 64); err == nil {
+			if v, err := strconv.ParseFloat(strings.Replace(line.Number, ",", ".", 1), 64); err == nil {
 				line.Number = fixed2(float64(share.Amount(int64(math.Round(v*100)))) / 100)
 			}
 		}
 		view.Lines[i] = line
 	}
+	// A small monthly amount can round to zero on a short slice.
+	view.Lines = withoutZeroLines(view.Lines)
 	part := PayslipCumuls{
 		Gross: share.Amount(month.Gross), NetTaxable: share.Amount(month.NetTaxable), EmployeeSocial: share.Amount(month.EmployeeSocial),
 		CNSSBase: share.Amount(month.CNSSBase), IncomeTax: share.Amount(month.IncomeTax), FamilyRelief: share.Amount(month.FamilyRelief),
@@ -153,6 +155,9 @@ type PayslipLine struct {
 
 const cnssCap = 600_000
 
+// PayslipFooter is the legal reminder printed at the foot of every bulletin.
+const PayslipFooter = "Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée."
+
 var frenchMonths = []string{"Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"}
 
 func amountFR(centimes int64) string {
@@ -166,7 +171,18 @@ func pctBP(bp int) string {
 	return strings.Replace(strconv.FormatFloat(float64(bp)/100, 'f', 3, 64), ".", ",", 1)
 }
 
-func fixed2(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+// base3FR prints a Base cell with three decimals: 3 431,270.
+func base3FR(centimes int64) string {
+	if s := amountFR(centimes); s != "" {
+		return s + "0"
+	}
+	return ""
+}
+
+// fixed2 prints days and hours with two decimals and the French comma: 26,00.
+func fixed2(v float64) string {
+	return strings.Replace(strconv.FormatFloat(v, 'f', 2, 64), ".", ",", 1)
+}
 
 func baseSalary(row payroll.Result) int64 {
 	if row.BaseProrated > 0 {
@@ -227,24 +243,22 @@ func PayslipLines(row payroll.Result) []PayslipLine {
 		lines = append(lines, PayslipLine{Code: "5010", Label: "Indemnité de Transport / Exonéré", Gain: legacy})
 	}
 	lines = append(lines, PayslipLine{Label: "Total Brut", Gain: e.GrossCentimes, Total: true})
+	// Employer side as printed: CNSS and the AMO 2,26 % share only. The AMO
+	// participation (1,85 %), allocations familiales and taxe de formation
+	// professionnelle stay in the calculation, accounting and exports; the
+	// bulletin does not print them (display only).
+	employerAMO := EmployerAMOShare(taxable)
 	lines = append(lines,
 		PayslipLine{Code: "7010", Label: "Cotisation CNSS", Base: cnssBase, Rate: "4,480", Deduction: row.EmployeeCNSS, EmployerRate: "8,980", Employer: row.EmployerCNSS},
-		PayslipLine{Code: "7020", Label: "Cotisation AMO", Base: taxable, Rate: "2,260", Deduction: row.EmployeeAMO, EmployerRate: "4,110", Employer: row.EmployerAMO})
+		PayslipLine{Code: "7020", Label: "Cotisation AMO", Base: taxable, Rate: "2,260", Deduction: row.EmployeeAMO, EmployerRate: "2,260", Employer: employerAMO})
 	if row.EmployeeCIMR > 0 {
-		lines = append(lines, PayslipLine{Code: "7030", Label: "Cotisation CIMR", Base: taxable, Rate: pctBP(e.CIMRRateBP), Deduction: row.EmployeeCIMR,
-			EmployerRate: pctBP(int(math.Round(float64(e.CIMRRateBP) * 13 / 10))), Employer: row.EmployerCIMR})
+		lines = append(lines, PayslipLine{Code: "7030", Label: "Cotisation CIMR", Base: taxable, Rate: pctBP(e.CIMRRateBP), Deduction: row.EmployeeCIMR})
 	}
-	if row.MutuelleEmployee > 0 || row.MutuelleEmployer > 0 {
-		lines = append(lines, PayslipLine{Code: "7040", Label: "Mutuelle", Deduction: row.MutuelleEmployee, Employer: row.MutuelleEmployer})
-	}
-	if row.FamilyAllowance > 0 {
-		lines = append(lines, PayslipLine{Code: "7050", Label: "Allocations familiales", Base: taxable, EmployerRate: "6,400", Employer: row.FamilyAllowance})
-	}
-	if row.TrainingTax > 0 {
-		lines = append(lines, PayslipLine{Code: "7060", Label: "Taxe de formation professionnelle", Base: taxable, EmployerRate: "1,600", Employer: row.TrainingTax})
+	if row.MutuelleEmployee > 0 {
+		lines = append(lines, PayslipLine{Code: "7040", Label: "Mutuelle", Deduction: row.MutuelleEmployee})
 	}
 	social := row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
-	lines = append(lines, PayslipLine{Label: "Total Cotisations", Deduction: social, Employer: row.EmployerCost - e.GrossCentimes, Total: true})
+	lines = append(lines, PayslipLine{Label: "Total Cotisations", Deduction: social, Employer: row.EmployerCNSS + employerAMO, Total: true})
 	if row.ProfessionalExpense > 0 {
 		lines = append(lines, PayslipLine{Code: "7950", Label: "Frais professionnels (déduits de l'IR)", Number: amountFR(row.ProfessionalExpense)})
 	}
@@ -261,7 +275,30 @@ func PayslipLines(row payroll.Result) []PayslipLine {
 			lines = append(lines, PayslipLine{Code: item.Code, Label: item.Label, Deduction: item.AmountCentimes})
 		}
 	}
-	return lines
+	return withoutZeroLines(lines)
+}
+
+// EmployerAMOShare is the employer AMO printed on the bulletin: the 2,26 %
+// share of the AMO base, rounded to the centime. The engine's EmployerAMO
+// (4,11 % = 2,26 % + 1,85 % participation) is unchanged; display only.
+func EmployerAMOShare(taxable int64) int64 {
+	if taxable <= 0 {
+		return 0
+	}
+	return (taxable*payroll.EmployeeAMORateBP + 5_000) / 10_000
+}
+
+// withoutZeroLines drops the rubrics with nothing to print for this employee
+// and month (IR at 0, no CIMR, no overtime…). Totals stay; the 7950 line
+// carries its amount in Number.
+func withoutZeroLines(lines []PayslipLine) []PayslipLine {
+	out := lines[:0]
+	for _, l := range lines {
+		if l.Total || l.Gain != 0 || l.Deduction != 0 || l.Employer != 0 || (l.Code == "7950" && l.Number != "") {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // PeriodCumuls are the monthly figures in the cumuls shape.
@@ -328,6 +365,10 @@ func RenderPayslipsPDF(company Company, letterhead Letterhead, slips []Payslip) 
 	return w.output(title)
 }
 
+// cellClipped is a test hook: called with the text of a bulletin cell that
+// did not fit its column and was cut.
+var cellClipped func(text string)
+
 type gridCell struct {
 	text  string
 	align string // L, C, R
@@ -352,11 +393,62 @@ func (w *writer) gridRow(x float64, widths []float64, cells []gridCell, height, 
 			align = "L"
 		}
 		text := w.text(c.text)
+		// A long value (bank name, RIB) shrinks down to 70 % before being cut.
+		for fit := size; w.f.GetStringWidth(text) > widths[i]-1.2 && fit > size*0.7; {
+			fit -= 0.25
+			w.setFont(resolvedStyle{family: "Helvetica", size: fit, bold: c.bold})
+		}
+		if cellClipped != nil && w.f.GetStringWidth(text) > widths[i]-1.2 {
+			cellClipped(c.text)
+		}
 		for w.f.GetStringWidth(text) > widths[i]-1.2 && len(text) > 1 {
 			text = text[:len(text)-1]
 		}
 		w.f.SetXY(x, w.y)
 		w.f.CellFormat(widths[i], height, text, "1", 0, align+"M", c.fill, 0, "")
+		x += widths[i]
+	}
+	w.y += height
+}
+
+// headRow draws header cells whose label may wrap on two lines (centred,
+// never cut): the cumuls titles are longer than their columns.
+func (w *writer) headRow(x float64, widths []float64, labels []string, height, size float64) {
+	w.setFont(resolvedStyle{family: "Helvetica", size: size, bold: true})
+	w.f.SetLineWidth(0.15)
+	w.setDrawColor(colorBorder)
+	w.setFillColor(colorHeadBg)
+	lineH := size * 0.3528 * 1.15
+	for i, label := range labels {
+		if i >= len(widths) {
+			break
+		}
+		w.f.Rect(x, w.y, widths[i], height, "FD")
+		// Greedy word wrap on the UTF-8 label, measured once encoded.
+		var lines []string
+		for _, word := range strings.Fields(label) {
+			if n := len(lines); n > 0 && w.f.GetStringWidth(w.text(lines[n-1]+" "+word)) <= widths[i]-1.2 {
+				lines[n-1] += " " + word
+			} else {
+				lines = append(lines, word)
+			}
+		}
+		for _, line := range lines {
+			if cellClipped != nil && w.f.GetStringWidth(w.text(line)) > widths[i]-1.2 {
+				cellClipped(label)
+			}
+		}
+		if len(lines) > 2 {
+			if cellClipped != nil {
+				cellClipped(label)
+			}
+			lines = lines[:2]
+		}
+		top := w.y + (height-float64(len(lines))*lineH)/2
+		for j, line := range lines {
+			w.f.SetXY(x, top+float64(j)*lineH)
+			w.f.CellFormat(widths[i], lineH, w.text(line), "", 0, "CM", false, 0, "")
+		}
 		x += widths[i]
 	}
 	w.y += height
@@ -434,12 +526,12 @@ func (w *writer) payslip(slip Payslip) {
 	w.y += 11
 	// Identification grid.
 	gender := map[string]string{"F": "Féminin", "M": "Masculin"}[e.Gender]
-	gridW := []float64{17, 13, 13, 14, 13, 33, 16, 11, 13, 12, 12, 7, 8, 8}
+	gridW := []float64{15, 11, 11, 13, 12, 35, 22, 11, 13, 12, 12, 6, 8, 9}
 	scale := width / sum(gridW)
 	for i := range gridW {
 		gridW[i] *= scale
 	}
-	head := []string{"C.N.SS", "Dt.Naiss.", "Dt.Emb.", "CIN", "M.Règ", "N° Compte", "Banque", "Contrat", "N° Mutuelle", "N° CIMR", "Sexe", "S.F", "Nb Enf", "Nb Ded"}
+	head := []string{"C.N.SS", "Dt.Naiss.", "Dt.Emb.", "CIN", "M.Rég", "N° Compte", "Banque", "Contrat", "N° Mutuelle", "N° CIMR", "Sexe", "S.F", "Nb Enf", "Nb Ded"}
 	cells := []gridCell{}
 	for _, h := range head {
 		cells = append(cells, gridCell{text: h, align: "C", bold: true, fill: true})
@@ -469,10 +561,10 @@ func (w *writer) payslip(slip Payslip) {
 	w.gridRow(groupX, []float64{lineW[4] + lineW[5] + lineW[6], lineW[7] + lineW[8]}, []gridCell{{text: "Part salariale", align: "C", bold: true, fill: true},
 		{text: "Part patronale", align: "C", bold: true, fill: true}}, 4.5, 7)
 	w.gridRow(groupX, lineW[4:], []gridCell{{text: "Taux", align: "C", bold: true, fill: true}, {text: "Gain", align: "C", bold: true, fill: true},
-		{text: "Retenue", align: "C", bold: true, fill: true}, {text: "Taux", align: "C", bold: true, fill: true}, {text: "Montant", align: "C", bold: true, fill: true}}, 4.5, 7)
+		{text: "Retenue", align: "C", bold: true, fill: true}, {text: "Taux", align: "C", bold: true, fill: true}, {text: "Retenue", align: "C", bold: true, fill: true}}, 4.5, 7)
 	for _, l := range view.Lines {
 		w.gridRow(x, lineW, []gridCell{{text: l.Code, align: "C", fill: l.Total}, {text: l.Label, bold: l.Total, fill: l.Total}, {text: l.Number, align: "R", fill: l.Total},
-			{text: amountFR(l.Base), align: "R", fill: l.Total}, {text: l.Rate, align: "R", fill: l.Total}, {text: amountFR(l.Gain), align: "R", bold: l.Total, fill: l.Total},
+			{text: base3FR(l.Base), align: "R", fill: l.Total}, {text: l.Rate, align: "R", fill: l.Total}, {text: amountFR(l.Gain), align: "R", bold: l.Total, fill: l.Total},
 			{text: amountFR(l.Deduction), align: "R", bold: l.Total, fill: l.Total}, {text: l.EmployerRate, align: "R", fill: l.Total},
 			{text: amountFR(l.Employer), align: "R", bold: l.Total, fill: l.Total}}, 5, 7.5)
 	}
@@ -484,13 +576,9 @@ func (w *writer) payslip(slip Payslip) {
 	for i := range cumW {
 		cumW[i] *= scale
 	}
-	heads := []string{"Cumuls", "Salaire brut", "Net imposable", "Charges sal.", "Base CNSS", "Retenue IGR", "Déd. ch. fam.", "Jours trav."}
-	cells = cells[:0]
-	for _, h := range heads {
-		cells = append(cells, gridCell{text: h, align: "C", bold: true, fill: true})
-	}
+	heads := []string{"Cumuls", "Salaire brut", "Net imposable", "Charges salariales", "Base CNSS", "Retenue IGR", "Déd. Charges Familiales", "Nbre jours travaillé"}
 	cumY := w.y
-	w.gridRow(x, cumW, cells, 5, 7)
+	w.headRow(x, cumW, heads, 7.5, 6.5)
 	for _, r := range view.Cumuls {
 		zero := func(v int64) string {
 			if v == 0 {
@@ -506,8 +594,8 @@ func (w *writer) payslip(slip Payslip) {
 	w.f.SetLineWidth(0.4)
 	w.setDrawColor(colorNavy)
 	w.setFillColor(colorHeadBg)
-	w.f.Rect(netX, cumY, netW, 15, "FD")
-	w.f.SetXY(netX, cumY+1.5)
+	w.f.Rect(netX, cumY, netW, 17.5, "FD")
+	w.f.SetXY(netX, cumY+2.5)
 	w.setFont(resolvedStyle{family: "Helvetica", size: 7.5, bold: true})
 	w.setTextColor(colorNavy)
 	w.f.CellFormat(netW, 4, w.text("NET À PAYER"), "", 2, "C", false, 0, "")
@@ -519,7 +607,7 @@ func (w *writer) payslip(slip Payslip) {
 	}
 	w.f.CellFormat(netW, 7, w.text(net+" MAD"), "", 2, "C", false, 0, "")
 	w.setTextColor(colorInk)
-	w.y = cumY + 17
+	w.y = cumY + 19.5
 	// Legal mention.
 	if view.Note != "" {
 		w.setFont(resolvedStyle{family: "Helvetica", size: 7.5, bold: true})
@@ -527,10 +615,7 @@ func (w *writer) payslip(slip Payslip) {
 		w.f.MultiCell(width, 3.6, w.text(view.Note), "", "L", false)
 		w.y = w.f.GetY() + 1
 	}
-	mention := "Code du travail art. 370 · Décret 2-04-422 · Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée."
-	if row.RulesVersion != "" {
-		mention += " · Barème " + row.RulesVersion
-	}
+	mention := PayslipFooter
 	w.setFont(resolvedStyle{family: "Helvetica", size: 7, italic: true})
 	w.setTextColor(colorMuted)
 	w.f.SetXY(x, w.y)

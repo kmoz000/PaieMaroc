@@ -845,7 +845,10 @@ function UpgradeDialog({ talent, close, done }: { talent: Talent; close: () => v
     let cancelled = false;
     PeekMatricule(talent.siteId || "SITE-01", today())
       .then((p) => {
-        if (!cancelled && !touched.current && p?.value) setForm((f) => ({ ...f, matricule: p.value }));
+        // Never written under the user's caret: a proposal arriving while a
+        // field of the form has focus would merge with what is being typed.
+        const typing = document.activeElement instanceof HTMLInputElement && document.activeElement.closest(".talents-upgrade");
+        if (!cancelled && !touched.current && !typing && p?.value) setForm((f) => ({ ...f, matricule: p.value }));
       })
       .catch(() => undefined);
     return () => {

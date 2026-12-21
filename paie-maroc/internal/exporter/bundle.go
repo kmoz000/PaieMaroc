@@ -26,6 +26,7 @@ type Bundle struct {
 	TotalCentimes int64         `json:"totalCentimes"`
 	Contract      string        `json:"contract"`
 	Entries       []BundleEntry `json:"entries"`
+	Warnings      []Warning     `json:"warnings"`
 }
 
 // GenerateBundle validates and generates one bank file per request and packs
@@ -39,9 +40,10 @@ type Bundle struct {
 // file per period keeps every file independently reconcilable, and matches the
 // ZIP the bulk SIMT export already produces.
 //
-// Validation is all-or-nothing: the first period that fails (missing RIB, bad
-// key, empty selection…) aborts the whole bundle before anything is written,
-// and the error names the period so the caller can point the user at it.
+// Nothing blocks the other periods: rows that would make a file invalid are
+// left out with a warning (Generate), and a period with nothing to write is
+// left out of the ZIP with a warning naming it. Only when no period has a file
+// is an error returned.
 func GenerateBundle(requests []Request) (Bundle, error) {
 	if len(requests) == 0 {
 		return Bundle{}, errors.New("aucune période à exporter")
@@ -49,13 +51,19 @@ func GenerateBundle(requests []Request) (Bundle, error) {
 	format := requests[0].Format
 	var buffer bytes.Buffer
 	archive := zip.NewWriter(&buffer)
-	bundle := Bundle{}
+	bundle := Bundle{Warnings: []Warning{}}
 	used := map[string]bool{}
+	failures := []string{}
 	for _, request := range requests {
 		file, err := Generate(request)
+		for _, warning := range file.Warnings {
+			warning.Message = request.Period + " · " + warning.Message
+			bundle.Warnings = AppendWarnings(bundle.Warnings, warning)
+		}
 		if err != nil {
-			_ = archive.Close()
-			return Bundle{}, fmt.Errorf("période %s : %w", request.Period, err)
+			failures = append(failures, fmt.Sprintf("période %s : %v", request.Period, err))
+			bundle.Warnings = AppendWarnings(bundle.Warnings, Warning{Field: "période " + request.Period, Message: err.Error(), Action: "période exclue de l'archive"})
+			continue
 		}
 		name := file.Name
 		if used[name] {
@@ -82,6 +90,9 @@ func GenerateBundle(requests []Request) (Bundle, error) {
 	}
 	if err := archive.Close(); err != nil {
 		return Bundle{}, err
+	}
+	if len(bundle.Entries) == 0 {
+		return Bundle{Warnings: bundle.Warnings}, errors.New(strings.Join(failures, " ; "))
 	}
 	first := bundle.Entries[0].Period
 	last := bundle.Entries[len(bundle.Entries)-1].Period

@@ -240,7 +240,7 @@ describe("Moroccan payroll & interactive manual pointing", () => {
     const bulletinButtons = await screen.findAllByRole("button", { name: "Bulletin" }, { timeout: 2000 });
     await user.click(bulletinButtons[0]);
     expect(screen.getByRole("dialog", { name: /Bulletin de paie/ })).toBeVisible();
-    expect(screen.getByText(/Code du travail Art. 370/)).toBeVisible();
+    expect(screen.getByText(/conservez ce bulletin de paie sans limitation de durée/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Fermer" }));
 
     await user.click(screen.getByRole("button", { name: /Exports bancaires/ }));

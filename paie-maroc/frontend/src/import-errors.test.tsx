@@ -10,7 +10,7 @@ vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({ ...(await importO
 import { BackupPanel } from "./system-settings";
 import { PictureField } from "./picture";
 import { LetterheadSection, normalizeLetterhead } from "./letterhead-settings";
-import { employeeImportSummary } from "./import-summary";
+import { employeeImportNotice } from "./import-summary";
 
 const OLD_LOGO = "data:image/png;base64,T0xE";
 const company = { name: "Atlas", address: "", city: "", ice: "", if: "", rc: "", patente: "", affiliateCnss: "" };
@@ -104,33 +104,44 @@ describe("letterhead logo upload", () => {
 });
 
 describe("employee CSV import summary", () => {
-  it("lists the rejected rows with their line numbers, not only a count", () => {
-    const text = employeeImportSummary({
+  it("keeps the counts in the headline and lists every rejected row with its line number", () => {
+    const notice = employeeImportNotice({
       imported: 1,
       rejected: 2,
       errors: ["ligne 3: jours invalides", "ligne 4 : guillemet ouvert mais jamais refermé (colonne 5)"],
       warnings: [],
     });
-    expect(text).toContain("1 collaborateur(s) importé(s) · 2 rejet(s)");
-    expect(text).toContain("lignes rejetées : ligne 3: jours invalides · ligne 4 : guillemet");
+    expect(notice.text).toBe("1 collaborateur(s) importé(s) · 2 rejet(s)");
+    expect(notice.items).toEqual([
+      { row: 3, reason: "jours invalides", status: "Rejetée" },
+      { row: 4, reason: "guillemet ouvert mais jamais refermé (colonne 5)", status: "Rejetée" },
+    ]);
+    expect(notice.total).toBe(2);
   });
 
-  it("caps long lists and keeps the period and the notices", () => {
+  it("keeps the period, every row (no cut at 5) and the notices of imported rows", () => {
     const errors = Array.from({ length: 8 }, (_, i) => `ligne ${i + 2}: cin invalide`);
-    const text = employeeImportSummary(
+    const notice = employeeImportNotice(
       { imported: 0, rejected: 8, errors, warnings: ["ligne 9: matricule EMP-1 déjà présent ligne 2 du fichier"] },
       "2026-10",
     );
-    expect(text).toContain("ajoutés à la paie 2026-10");
-    expect(text).toContain("ligne 6: cin invalide …");
-    expect(text).not.toContain("ligne 7: cin invalide");
-    expect(text).toContain("1 point(s) à vérifier : ligne 9: matricule EMP-1 déjà présent");
+    expect(notice.text).toContain("ajoutés à la paie 2026-10");
+    expect(notice.items).toHaveLength(9);
+    expect(notice.items[7]).toEqual({ row: 9, reason: "cin invalide", status: "Rejetée" });
+    expect(notice.items[8]).toEqual({ row: 9, reason: "matricule EMP-1 déjà présent ligne 2 du fichier", status: "Importée, à vérifier" });
+  });
+
+  it("counts the rejected rows the server did not list (lists capped at 100)", () => {
+    const errors = Array.from({ length: 100 }, (_, i) => `ligne ${i + 2}: cin invalide`);
+    expect(employeeImportNotice({ imported: 0, rejected: 140, errors, warnings: null }).total).toBe(140);
   });
 
   it("handles a result without lists (null from Go)", () => {
-    expect(employeeImportSummary({ imported: 3, rejected: 0, errors: null, warnings: null })).toBe(
-      "3 collaborateur(s) importé(s) · 0 rejet(s)",
-    );
+    expect(employeeImportNotice({ imported: 3, rejected: 0, errors: null, warnings: null })).toEqual({
+      text: "3 collaborateur(s) importé(s) · 0 rejet(s)",
+      items: [],
+      total: 0,
+    });
   });
 });
 

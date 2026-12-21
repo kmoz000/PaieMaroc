@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   DefaultSageConfig,
@@ -29,6 +29,7 @@ import type { Letterhead } from "./letterhead-settings";
 import { LegalTip } from "./rules/legal-tip";
 import { t } from "./i18n";
 import { isCancelled } from "./document-output";
+import { useUnsavedGuard } from "./unsaved-changes";
 
 export type SageAccount = { account: string; tiers: string };
 export type SageConfig = {
@@ -182,6 +183,23 @@ function normalize(raw: unknown): CompanySettings {
   return { ...blankCompany, ...value, sage };
 }
 
+/** The settings as they are sent to SaveCompanySettings (and compared with the saved ones). */
+export function companyPayload(settings: CompanySettings): CompanySettings {
+  return {
+    ...normalizeCompanyIdentifiers(settings),
+    sage: { ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() },
+  };
+}
+
+/**
+ * Whether the form differs from the last SAVED value. It is compared with what
+ * was saved, never with the defaults: setting an account back to its CGNC
+ * default is a change like any other and must be saved.
+ */
+export function companySettingsDirty(current: CompanySettings, saved: CompanySettings): boolean {
+  return JSON.stringify(companyPayload(current)) !== JSON.stringify(companyPayload(saved));
+}
+
 export default function CompanySettingsPage({
   isAdmin,
   notify,
@@ -190,6 +208,9 @@ export default function CompanySettingsPage({
   notify: (message: string) => void;
 }) {
   const [settings, setSettings] = useState<CompanySettings>(blankCompany);
+  // Last value read from or written to the database: the baseline of « Enregistrer ».
+  const [saved, setSaved] = useState<CompanySettings>(blankCompany);
+  const [savedLetterhead, setSavedLetterhead] = useState<Letterhead>(blankLetterhead);
   const [loading, setLoading] = useState(isNative());
   const [saving, setSaving] = useState(false);
   const [savingKit, setSavingKit] = useState(false);
@@ -198,17 +219,38 @@ export default function CompanySettingsPage({
   const [letterheadLoaded, setLetterheadLoaded] = useState(false);
   const errors = validateCompanySettings(settings);
   // The letterhead is saved with the company: its e-mail blocks the save too.
-  const hasErrors = Object.keys(errors).length > 0 || (letterheadLoaded && checkEmail(letterhead.email).error !== "");
+  const letterheadError = letterheadLoaded ? checkEmail(letterhead.email).error : "";
+  const errorCount = Object.keys(errors).length + (letterheadError ? 1 : 0);
+  const hasErrors = errorCount > 0;
+  const letterheadDirty = useMemo(
+    () => letterheadLoaded && letterhead !== savedLetterhead && JSON.stringify(letterhead) !== JSON.stringify(savedLetterhead),
+    [letterhead, savedLetterhead, letterheadLoaded],
+  );
+  const dirty = companySettingsDirty(settings, saved) || letterheadDirty;
+  useUnsavedGuard("company-settings", t("nav.settings"), isAdmin && dirty);
+  const saveState = saving
+    ? t("common.saving")
+    : !dirty
+      ? t("cs.saveStateSaved")
+      : hasErrors
+        ? t("cs.saveStateErrors", { count: errorCount })
+        : t("cs.saveStateDirty");
 
   useEffect(() => {
     if (!isNative()) return;
     GetCompanySettings()
-      .then((value) => setSettings(normalize(value)))
+      .then((value) => {
+        const loaded = normalize(value);
+        setSettings(loaded);
+        setSaved(loaded);
+      })
       .catch((error) => notify(String(error).replace(/^Error:\s*/, "")))
       .finally(() => setLoading(false));
     GetLetterhead()
       .then((value) => {
-        setLetterhead(normalizeLetterhead(value));
+        const loaded = normalizeLetterhead(value);
+        setLetterhead(loaded);
+        setSavedLetterhead(loaded);
         setLetterheadLoaded(true);
       })
       .catch((error) => notify(t("cs.enTeteDesDocuments", { s: String(error).replace(/^Error:\s*/, "") })));
@@ -263,16 +305,27 @@ export default function CompanySettingsPage({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!isAdmin || hasErrors) return;
+    if (!isAdmin) return;
+    if (hasErrors) {
+      // Never silent: say why nothing was saved (the fields are marked inline).
+      notify(t("cs.saveStateErrors", { count: errorCount }));
+      return;
+    }
     setSaving(true);
     try {
-      const payload = {
-        ...normalizeCompanyIdentifiers(settings),
-        sage: { ...settings.sage, journalCode: settings.sage.journalCode.trim().toUpperCase() },
-      };
+      const payload = companyPayload(settings);
       if (isNative()) {
-        setSettings(normalize(await SaveCompanySettings(payload as never)));
-        if (letterheadLoaded) setLetterhead(normalizeLetterhead(await SaveLetterhead(letterhead as never)));
+        const stored = normalize(await SaveCompanySettings(payload as never));
+        setSettings(stored);
+        setSaved(stored);
+        if (letterheadLoaded) {
+          const storedLetterhead = normalizeLetterhead(await SaveLetterhead(letterhead as never));
+          setLetterhead(storedLetterhead);
+          setSavedLetterhead(storedLetterhead);
+        }
+      } else {
+        setSaved(payload);
+        setSavedLetterhead(letterhead);
       }
       notify(t("cs.parametresSocieteEnregistres"));
     } catch (error) {
@@ -299,10 +352,17 @@ export default function CompanySettingsPage({
           <h1>{t("nav.settings")}</h1>
           <p>{t("cs.identiteLegaleRepriseSurLes")}</p>
         </div>
-        <div>
-          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+        <div className="settings-save">
+          {/* Enabled whenever the form differs from the saved value (a default
+              value included); with invalid fields it says why instead of saving. */}
+          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || !dirty}>
             {t("common.save")}
           </BusyButton>
+          {!ro && (
+            <small className={`settings-save-state${dirty ? " is-dirty" : ""}`} role="status" data-testid="settings-save-state">
+              {saveState}
+            </small>
+          )}
         </div>
       </div>
       {ro && (

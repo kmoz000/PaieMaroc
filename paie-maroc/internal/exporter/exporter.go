@@ -58,10 +58,23 @@ type File struct {
 	RecordCount   int    `json:"recordCount"`
 	TotalCentimes int64  `json:"totalCentimes"`
 	Contract      string `json:"contract"`
+	// Warnings lists what was left out or blanked so the file could be
+	// written anyway ("warn, never block").
+	Warnings []Warning `json:"warnings"`
 }
 
-// Generate validates common data and dispatches to the selected format.
+// Generate validates common data and dispatches to the selected format. Rows
+// that would make the file invalid are left out and reported in
+// File.Warnings; an error means no file can be written at all.
 func Generate(request Request) (File, error) {
+	file, err := generate(request)
+	if file.Warnings == nil {
+		file.Warnings = []Warning{}
+	}
+	return file, err
+}
+
+func generate(request Request) (File, error) {
 	if err := ValidateDaySlice(request.Format, request.Period, request.StartDay, request.EndDay); err != nil {
 		return File{}, err
 	}
@@ -74,26 +87,33 @@ func Generate(request Request) (File, error) {
 			return File{}, err
 		}
 	}
-	if err := validateRequest(request); err != nil {
-		return File{}, err
+	request, warnings, err := prepareRequest(request)
+	if err != nil {
+		return File{Warnings: warnings}, err
 	}
 
+	var file File
 	switch request.Format {
 	case FormatSIMT500:
-		return generateSIMT500(request)
+		file, err = generateSIMT500(request)
 	case FormatCSV:
-		return generateCSV(request)
+		file, err = generateCSV(request)
 	case FormatISO20022:
-		return generateISO20022(request)
+		file, err = generateISO20022(request)
 	case FormatCNSSControl:
-		return generateCNSSControl(request)
+		file, err = generateCNSSControl(request)
 	case FormatSage100:
-		return generateSage100(request)
+		file, err = generateSage100(request)
 	case FormatLivrePaie:
-		return generateLivrePaie(request)
+		file, err = generateLivrePaie(request)
 	default:
 		return File{}, fmt.Errorf("format d'export non pris en charge: %q", request.Format)
 	}
+	if err != nil {
+		return File{Warnings: warnings}, err
+	}
+	file.Warnings = AppendWarnings(warnings, file.Warnings...)
+	return file, nil
 }
 
 // transferRowsOnly keeps, in a bank transfer file, the employees paid by
@@ -117,62 +137,85 @@ func transferRowsOnly(request Request) Request {
 	return request
 }
 
-func validateRequest(request Request) error {
-	if len(request.Payroll.Rows) == 0 {
-		if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
-			return errors.New("aucun salarié payé par virement dans cette sélection (espèces et chèques ne figurent pas dans un fichier de virement)")
-		}
-		return errors.New("aucun salarié à exporter")
-	}
-	if len(compactDigits(request.Company.RIB)) != 24 {
-		return errors.New("le RIB de l'entreprise doit contenir 24 chiffres")
-	}
+// prepareRequest checks what no file can do without (a period, a date, a lot
+// number, and for a bank transfer the ordering account) and leaves out, with a
+// warning, every row that would make the file invalid: a transfer without a
+// valid RIB, a negative or (bank) zero net, a SIMT beneficiary name with no
+// Latin letter. The control total is recomputed from the rows kept. Data that
+// is only incomplete (CSV row of a transfer employee without RIB) is written
+// with a blank cell and a warning.
+func prepareRequest(request Request) (Request, []Warning, error) {
+	warnings := []Warning{}
 	if request.Period == "" {
-		return errors.New("la période de paie est obligatoire")
+		return request, nil, errors.New("la période de paie est obligatoire")
 	}
 	if request.ExecutionAt.IsZero() {
-		return errors.New("la date d'exécution est obligatoire")
+		return request, nil, errors.New("la date d'exécution est obligatoire")
 	}
 	if request.BatchNumber < 0 || request.BatchNumber > 9999 {
-		return errors.New("le numéro de lot doit être compris entre 0 et 9999")
+		return request, nil, errors.New("le numéro de lot doit être compris entre 0 et 9999")
 	}
-
-	bankTransfer := request.Format == FormatSIMT500 || request.Format == FormatISO20022
-	if bankTransfer && !ValidRIB(request.Company.RIB) {
-		return errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
-	}
-	// Every transfer employee needs a RIB: name them all at once.
-	missing := []string{}
-	for _, row := range request.Payroll.Rows {
-		if row.Employee.PaidByTransfer() && len(compactDigits(row.Employee.RIB)) != 24 {
-			missing = append(missing, strings.TrimSpace(row.Employee.FirstName+" "+row.Employee.LastName)+" ("+row.Employee.ID+")")
+	if len(request.Payroll.Rows) == 0 {
+		if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
+			return request, nil, errors.New("aucun salarié payé par virement dans cette sélection (espèces et chèques ne figurent pas dans un fichier de virement)")
 		}
+		return request, nil, errors.New("aucun salarié à exporter")
 	}
-	if len(missing) > 0 {
-		return fmt.Errorf("RIB manquant ou incomplet pour %d salarié(s) payé(s) par virement : %s. Saisissez leur RIB ou choisissez Espèces / Chèque comme mode de règlement",
-			len(missing), strings.Join(missing, ", "))
-	}
+	// The batch total must match its rows: a mismatch is a calculation bug,
+	// not missing data.
 	var total int64
 	for _, row := range request.Payroll.Rows {
-		if bankTransfer && !ValidRIB(row.Employee.RIB) {
-			return fmt.Errorf("clé RIB incorrecte pour %s (%s) : la banque rejetterait le virement", row.Employee.ID, row.Employee.RIB)
-		}
-		// A zero net (advance = net) is a legitimate accounting line; only a bank
-		// transfer needs a strictly positive amount.
-		if row.NetPay < 0 || (bankTransfer && row.NetPay == 0) {
-			return fmt.Errorf("net à payer invalide pour %s", row.Employee.ID)
-		}
 		total += row.NetPay
 	}
 	if total != request.Payroll.NetTotalCentimes {
-		return fmt.Errorf(
-			"total de contrôle incohérent: lignes=%d, lot=%d",
-			total,
-			request.Payroll.NetTotalCentimes,
-		)
+		return request, nil, fmt.Errorf("total de contrôle incohérent: lignes=%d, lot=%d", total, request.Payroll.NetTotalCentimes)
 	}
 
-	return nil
+	bankTransfer := request.Format == FormatSIMT500 || request.Format == FormatISO20022
+	if bankTransfer {
+		// The ordering account is in every line of the file: nothing can be
+		// written without it.
+		if len(compactDigits(request.Company.RIB)) != 24 {
+			return request, nil, errors.New("le RIB de l'entreprise doit contenir 24 chiffres (Paramètres société, ou RIB du site)")
+		}
+		if !ValidRIB(request.Company.RIB) {
+			return request, nil, errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
+		}
+	}
+	kept := make([]payroll.Result, 0, len(request.Payroll.Rows))
+	for _, row := range request.Payroll.Rows {
+		employee := row.Employee
+		rib := compactDigits(employee.RIB)
+		switch {
+		case bankTransfer && len(rib) != 24:
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "rib", "RIB manquant ou incomplet (24 chiffres) : saisissez le RIB ou choisissez Espèces / Chèque", ActionExcluded))
+			continue
+		case bankTransfer && !ValidRIB(rib):
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "rib", "clé RIB incorrecte : la banque rejetterait le virement", ActionExcluded))
+			continue
+		case bankTransfer && row.NetPay <= 0:
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "netPay", "net à payer nul ou négatif : rien à virer", ActionExcluded))
+			continue
+		case (request.Format == FormatSage100 || request.Format == FormatCSV) && row.NetPay < 0:
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "netPay", "net à payer négatif (avance supérieure au net)", ActionExcluded))
+			continue
+		case request.Format == FormatSIMT500:
+			if _, err := simtBeneficiaryName(employee); err != nil {
+				warnings = AppendWarnings(warnings, employeeWarning(employee, "lastName", "nom sans lettre latine : la banque exige un nom en caractères latins", ActionExcluded))
+				continue
+			}
+		case request.Format == FormatCSV && employee.PaidByTransfer() && len(rib) != 24:
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "rib", "RIB manquant ou incomplet (24 chiffres)", ActionBlank))
+		}
+		kept = append(kept, row)
+	}
+	if len(kept) == 0 {
+		return request, warnings, fmt.Errorf("aucune ligne exportable : %s", summarize(warnings))
+	}
+	if len(kept) != len(request.Payroll.Rows) {
+		request.Payroll = withRows(request.Payroll, kept)
+	}
+	return request, warnings, nil
 }
 
 func generateSIMT500(request Request) (File, error) {
@@ -268,7 +311,7 @@ func generateCSV(request Request) (File, error) {
 		record := []string{
 			safeSpreadsheetCell(row.Employee.ID),
 			safeSpreadsheetCell(row.Employee.FirstName + " " + row.Employee.LastName),
-			compactDigits(row.Employee.RIB),
+			completeRIB(row.Employee.RIB),
 			formatMAD(row.NetPay),
 			"SALAIRE " + request.Period,
 		}
@@ -430,7 +473,14 @@ func generateCNSSControl(request Request) (File, error) {
 	}); err != nil {
 		return File{}, fmt.Errorf("écriture entête CNSS: %w", err)
 	}
+	warnings := []Warning{}
+	if compactDigits(request.Company.AffiliateCNSS) == "" {
+		warnings = AppendWarnings(warnings, Warning{Field: "affiliateCnss", Message: "numéro d'affiliation CNSS de l'entreprise manquant (Paramètres société)", Action: ActionBlank})
+	}
 	for _, row := range request.Payroll.Rows {
+		if compactDigits(row.Employee.CNSS) == "" {
+			warnings = AppendWarnings(warnings, employeeWarning(row.Employee, "cnss", "numéro d'immatriculation CNSS manquant", ActionBlank))
+		}
 		record := []string{
 			compactDigits(request.Company.AffiliateCNSS),
 			request.Period,
@@ -457,6 +507,7 @@ func generateCNSSControl(request Request) (File, error) {
 		RecordCount:   len(request.Payroll.Rows),
 		TotalCentimes: request.Payroll.GrossTotalCentimes,
 		Contract:      "Fichier de rapprochement CNSS — ne remplace pas le préétabli Damancom",
+		Warnings:      warnings,
 	}, nil
 }
 
@@ -528,6 +579,15 @@ func simtBeneficiaryName(employee payroll.Employee) (string, error) {
 		return "", fmt.Errorf("nom du bénéficiaire %s non représentable en caractères latins : saisissez le nom en lettres latines pour le virement", employee.ID)
 	}
 	return name, nil
+}
+
+// completeRIB is the 24-digit RIB, or "" when it is missing or incomplete (a
+// partial RIB is never written into a transfer list).
+func completeRIB(rib string) string {
+	if digits := compactDigits(rib); len(digits) == 24 {
+		return digits
+	}
+	return ""
 }
 
 func leftPadDigits(value string, width int) string {

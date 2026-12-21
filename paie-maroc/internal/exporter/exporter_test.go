@@ -155,19 +155,38 @@ func TestBankTransferWithOnlyCashEmployees(t *testing.T) {
 	}
 }
 
-// Every transfer employee without a RIB is named at once.
-func TestBankTransferNamesEveryMissingRIB(t *testing.T) {
+// A transfer employee without a RIB is left out with a warning; the others
+// are still paid. Only when nobody is left is the export refused, naming them.
+func TestBankTransferSkipsMissingRIBWithWarnings(t *testing.T) {
 	t.Parallel()
-	request := validRequest(exporter.FormatSIMT500)
-	request.Payroll.Rows[0].Employee.RIB = ""
-	request.Payroll.Rows[1].Employee.RIB = "1234"
-	_, err := exporter.Generate(request)
-	if err == nil {
-		t.Fatal("missing RIB accepted")
-	}
-	for _, want := range []string{"2 salarié(s)", "EMP-001", "EMP-002", "Espèces"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q misses %q", err, want)
+	for _, format := range []exporter.Format{exporter.FormatSIMT500, exporter.FormatISO20022} {
+		request := validRequest(format)
+		request.Payroll.Rows[0].Employee.RIB = ""
+		file, err := exporter.Generate(request)
+		if err != nil {
+			t.Fatalf("%s: one missing RIB blocked the file: %v", format, err)
+		}
+		if file.RecordCount != 1 || file.TotalCentimes != 590_000 {
+			t.Fatalf("%s: records=%d total=%d, want 1 / 590000", format, file.RecordCount, file.TotalCentimes)
+		}
+		if len(file.Warnings) != 1 || file.Warnings[0].EmployeeID != "EMP-001" || file.Warnings[0].Field != "rib" || file.Warnings[0].Action != exporter.ActionExcluded {
+			t.Fatalf("%s: warnings = %+v", format, file.Warnings)
+		}
+
+		request = validRequest(format)
+		request.Payroll.Rows[0].Employee.RIB = ""
+		request.Payroll.Rows[1].Employee.RIB = "1234"
+		file, err = exporter.Generate(request)
+		if err == nil {
+			t.Fatalf("%s: a file with no transfer line was produced", format)
+		}
+		for _, want := range []string{"EMP-001", "EMP-002", "Espèces"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q misses %q", format, err, want)
+			}
+		}
+		if len(file.Warnings) != 2 {
+			t.Errorf("%s: warnings = %+v", format, file.Warnings)
 		}
 	}
 }

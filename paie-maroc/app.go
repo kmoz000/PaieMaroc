@@ -96,13 +96,16 @@ type ExportPreview struct {
 	RecordCount   int    `json:"recordCount"`
 	TotalCentimes int64  `json:"totalCentimes"`
 	Contract      string `json:"contract"`
+	// Warnings: rows left out or cells left blank so the file stays valid.
+	Warnings []exporter.Warning `json:"warnings"`
 }
 
 type ExportResult struct {
-	Path          string `json:"path"`
-	RecordCount   int    `json:"recordCount"`
-	TotalCentimes int64  `json:"totalCentimes"`
-	Contract      string `json:"contract"`
+	Path          string             `json:"path"`
+	RecordCount   int                `json:"recordCount"`
+	TotalCentimes int64              `json:"totalCentimes"`
+	Contract      string             `json:"contract"`
+	Warnings      []exporter.Warning `json:"warnings"`
 }
 
 type LargeExportInput struct {
@@ -286,6 +289,9 @@ func (app *App) CreateUser(input auth.CreateInput) (auth.User, error) {
 	if err != nil {
 		return auth.User{}, err
 	}
+	if err := app.mcpGuardNewUser(input); err != nil {
+		return auth.User{}, err
+	}
 	created, err := app.store.CreateUser(app.ctx, user.ID, input)
 	if err == nil {
 		go app.relayPublishUserDirectory()
@@ -297,6 +303,9 @@ func (app *App) CreateUser(input auth.CreateInput) (auth.User, error) {
 func (app *App) SetUserEnabled(id int64, enabled bool) error {
 	user, err := app.requireAdmin()
 	if err != nil {
+		return err
+	}
+	if err := app.mcpGuardUserTarget(id); err != nil {
 		return err
 	}
 	if err := app.store.SetUserEnabled(app.ctx, user.ID, id, enabled); err != nil {
@@ -509,6 +518,7 @@ func (app *App) PreviewExport(input ExportInput) (ExportPreview, error) {
 		RecordCount:   file.RecordCount,
 		TotalCentimes: file.TotalCentimes,
 		Contract:      file.Contract,
+		Warnings:      file.Warnings,
 	}, nil
 }
 
@@ -533,16 +543,8 @@ func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 		return ExportResult{}, errors.New("enregistrement annulé")
 	}
 
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return ExportResult{}, fmt.Errorf("création du fichier: %w", err)
-	}
-	if _, err := output.Write(file.Content); err != nil {
-		_ = output.Close()
-		return ExportResult{}, fmt.Errorf("écriture du fichier: %w", err)
-	}
-	if err := output.Close(); err != nil {
-		return ExportResult{}, fmt.Errorf("finalisation du fichier: %w", err)
+	if err := writeExportFile(path, file.Content); err != nil {
+		return ExportResult{}, err
 	}
 
 	return ExportResult{
@@ -550,6 +552,7 @@ func (app *App) SaveExport(input ExportInput) (ExportResult, error) {
 		RecordCount:   file.RecordCount,
 		TotalCentimes: file.TotalCentimes,
 		Contract:      file.Contract,
+		Warnings:      file.Warnings,
 	}, nil
 }
 
@@ -581,7 +584,12 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if err != nil {
 		return exporter.StreamResult{}, fmt.Errorf("création du fichier: %w", err)
 	}
-	walker := app.exportWalker(input.Period, input.SiteID)
+	var calcWarnings []exporter.Warning
+	var calcSkipped int64
+	walker := app.exportWalker(input.Period, input.SiteID, func(warning exporter.Warning) {
+		calcSkipped++
+		calcWarnings = exporter.AppendWarnings(calcWarnings, warning)
+	})
 	streamStart := time.Now() // after the save dialog: generation time only
 	result, streamErr := exporter.Stream(
 		app.ctx,
@@ -601,6 +609,11 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", closeErr)
 	}
 	telemetrySince("export", streamStart)
+	result.SkippedCount += calcSkipped
+	result.Warnings = exporter.AppendWarnings(calcWarnings, result.Warnings...)
+	if result.Warnings == nil {
+		result.Warnings = []exporter.Warning{}
+	}
 	return result, nil
 }
 
@@ -711,20 +724,18 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 			input.Employees[i].Period = input.Period
 		}
 	}
-	batch, issues := payroll.CalculateBatch(input.Employees)
-	if len(issues) > 0 {
-		return exporter.File{}, fmt.Errorf(
-			"corrigez %s (%s): %s",
-			issues[0].EmployeeID,
-			issues[0].Field,
-			issues[0].Message,
-		)
-	}
 	executionAt, err := time.Parse("2006-01-02", input.ExecutionDate)
 	if err != nil {
 		return exporter.File{}, errors.New("la date d'exécution doit respecter AAAA-MM-JJ")
 	}
-	return exporter.Generate(exporter.Request{
+	// An employee that cannot be calculated is left out with a warning; it
+	// never blocks the others.
+	batch, warnings := exporter.BuildBatch(input.Employees)
+	if len(batch.Rows) == 0 && len(warnings) > 0 {
+		return exporter.File{Warnings: warnings}, fmt.Errorf("aucun salarié calculable : corrigez %s (%s) : %s",
+			warnings[0].EmployeeID, warnings[0].Field, warnings[0].Message)
+	}
+	file, err := exporter.Generate(exporter.Request{
 		Format:      input.Format,
 		Company:     input.Company,
 		Payroll:     batch,
@@ -735,6 +746,8 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 		StartDay:    input.StartDay,
 		EndDay:      input.EndDay,
 	})
+	file.Warnings = exporter.AppendWarnings(warnings, file.Warnings...)
+	return file, err
 }
 
 func (app *App) ready() error {
@@ -1732,6 +1745,9 @@ func (app *App) SetUserPaused(id int64, paused bool) error {
 	if err != nil {
 		return err
 	}
+	if err := app.mcpGuardUserTarget(id); err != nil {
+		return err
+	}
 	if err := app.store.SetUserPaused(app.ctx, actor.ID, id, paused); err != nil {
 		return err
 	}
@@ -1745,6 +1761,9 @@ func (app *App) SetUserPaused(id int64, paused bool) error {
 func (app *App) SetUserPermissions(id int64, allowedModules, siteIDs []string) error {
 	actor, err := app.requireAdmin()
 	if err != nil {
+		return err
+	}
+	if err := app.mcpGuardUserTarget(id); err != nil {
 		return err
 	}
 	return app.afterUserChange(app.store.SetUserPermissions(app.ctx, actor.ID, id, allowedModules, siteIDs))

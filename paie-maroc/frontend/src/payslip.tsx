@@ -82,6 +82,15 @@ export const amount = (centimes?: number) =>
     ? ""
     : (centimes / 100).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Base column: three decimals, 3 431,270. */
+const base3 = (centimes?: number) =>
+  centimes == null || centimes === 0
+    ? ""
+    : (centimes / 100).toLocaleString("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+/** Days and hours: two decimals, French comma (26,00). */
+const fixed2 = (v: number) => v.toFixed(2).replace(".", ",");
+
 const pct = (bp: number) => (bp / 100).toLocaleString("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 const frenchMonths = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
@@ -119,7 +128,7 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   const cnssBase = Math.min(taxable, CNSS_CAP);
   const lines: PayslipLine[] = [];
   const base = baseSalaryCentimes(row);
-  lines.push({ code: "30", label: "Salaire de Base", number: e.daysWorked.toFixed(2), gain: base });
+  lines.push({ code: "30", label: "Salaire de Base", number: fixed2(e.daysWorked), gain: base });
   const hours = [
     ["110", "Heures sup. 25 %", e.overtimeHours25],
     ["120", "Heures sup. 50 %", e.overtimeHours50],
@@ -128,8 +137,8 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   const overtimeHours = hours.reduce((s, [, , h]) => s + (h ?? 0), 0);
   if ((row.overtimePay ?? 0) > 0) {
     const used = hours.filter(([, , h]) => (h ?? 0) > 0);
-    if (used.length === 1) lines.push({ code: used[0][0], label: used[0][1], number: (used[0][2] ?? 0).toFixed(2), gain: row.overtimePay });
-    else lines.push({ code: "100", label: "Heures supplémentaires", number: overtimeHours.toFixed(2), gain: row.overtimePay });
+    if (used.length === 1) lines.push({ code: used[0][0], label: used[0][1], number: fixed2(used[0][2] ?? 0), gain: row.overtimePay });
+    else lines.push({ code: "100", label: "Heures supplémentaires", number: fixed2(overtimeHours), gain: row.overtimePay });
   }
   if ((row.seniorityBonus ?? 0) > 0)
     lines.push({ code: "200", label: "Prime d'ancienneté", base: base + (row.overtimePay ?? 0), rate: pct(row.seniorityRateBp ?? 0), gain: row.seniorityBonus });
@@ -141,16 +150,16 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   if (legacyExempt > 0) lines.push({ code: "5010", label: "Indemnité de Transport / Exonéré", gain: legacyExempt });
   lines.push({ code: "", label: "Total Brut", gain: e.grossCentimes, total: true });
 
+  // Employer side as printed: CNSS and the AMO 2,26 % share only (display only;
+  // the AMO participation, allocations familiales and taxe de formation stay in
+  // the calculation, accounting and exports).
+  const employerAmo = employerAmoShare(taxable);
   lines.push({ code: "7010", label: "Cotisation CNSS", base: cnssBase, rate: "4,480", deduction: row.employeeCnss, employerRate: "8,980", employer: row.employerCnss });
-  lines.push({ code: "7020", label: "Cotisation AMO", base: taxable, rate: "2,260", deduction: row.employeeAmo, employerRate: "4,110", employer: row.employerAmo });
-  if ((row.employeeCimr ?? 0) > 0)
-    lines.push({ code: "7030", label: "Cotisation CIMR", base: taxable, rate: pct(e.cimrRateBp ?? 0), deduction: row.employeeCimr, employerRate: pct(((e.cimrRateBp ?? 0) * 13) / 10), employer: row.employerCimr });
-  if ((row.mutuelleEmployee ?? 0) > 0 || (row.mutuelleEmployer ?? 0) > 0)
-    lines.push({ code: "7040", label: "Mutuelle", deduction: row.mutuelleEmployee, employer: row.mutuelleEmployer });
-  if ((row.familyAllowance ?? 0) > 0) lines.push({ code: "7050", label: "Allocations familiales", base: taxable, employerRate: "6,400", employer: row.familyAllowance });
-  if ((row.trainingTax ?? 0) > 0) lines.push({ code: "7060", label: "Taxe de formation professionnelle", base: taxable, employerRate: "1,600", employer: row.trainingTax });
+  lines.push({ code: "7020", label: "Cotisation AMO", base: taxable, rate: "2,260", deduction: row.employeeAmo, employerRate: "2,260", employer: employerAmo });
+  if ((row.employeeCimr ?? 0) > 0) lines.push({ code: "7030", label: "Cotisation CIMR", base: taxable, rate: pct(e.cimrRateBp ?? 0), deduction: row.employeeCimr });
+  if ((row.mutuelleEmployee ?? 0) > 0) lines.push({ code: "7040", label: "Mutuelle", deduction: row.mutuelleEmployee });
   const employeeSocial = row.employeeCnss + row.employeeAmo + (row.employeeCimr ?? 0) + (row.mutuelleEmployee ?? 0);
-  lines.push({ code: "", label: "Total Cotisations", deduction: employeeSocial, employer: row.employerCost - e.grossCentimes, total: true });
+  lines.push({ code: "", label: "Total Cotisations", deduction: employeeSocial, employer: (row.employerCnss ?? 0) + employerAmo, total: true });
   if ((row.professionalExpense ?? 0) > 0) lines.push({ code: "7950", label: "Frais professionnels (déduits de l'IR)", number: amount(row.professionalExpense) });
   lines.push({
     code: "8010",
@@ -163,8 +172,17 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   for (const item of e.items ?? []) {
     if (item.kind === "deduction") lines.push({ code: item.code, label: item.label, deduction: item.amountCentimes });
   }
-  return lines;
+  return withoutZeroLines(lines);
 }
+
+/** Employer AMO printed on the bulletin: 2,26 % of the AMO base (hrdocs.EmployerAMOShare). */
+export const employerAmoShare = (taxable: number) => (taxable > 0 ? Math.floor((taxable * 226 + 5_000) / 10_000) : 0);
+
+/** Drops the rubrics with nothing to print (IR at 0, no CIMR…); totals stay. */
+export const withoutZeroLines = (lines: PayslipLine[]) =>
+  lines.filter((l) => l.total || (l.gain ?? 0) !== 0 || (l.deduction ?? 0) !== 0 || (l.employer ?? 0) !== 0 || (l.code === "7950" && Boolean(l.number)));
+
+export const PAYSLIP_FOOTER = "Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée.";
 
 /** Monthly figures in the same shape as year-to-date cumuls. */
 export function periodCumuls(row: PayslipRow): PayslipCumuls {
@@ -239,7 +257,7 @@ export function PayslipSheet({
       <table className="sp-grid">
         <thead>
           <tr>
-            <th>C.N.SS</th><th>Dt.Naissance</th><th>Dt.Embauche</th><th>CIN</th><th>M.Règ</th><th>N° Compte</th><th>Banque</th>
+            <th>C.N.SS</th><th>Dt.Naissance</th><th>Dt.Embauche</th><th>CIN</th><th>M.Rég</th><th>N° Compte</th><th>Banque</th>
             <th>Contrat</th><th>N° Mutuelle</th><th>N° CIMR</th><th>Sexe</th><th>S.F</th><th>Nb Enf</th><th>Nb Ded</th>
           </tr>
         </thead>
@@ -260,7 +278,7 @@ export function PayslipSheet({
             <th colSpan={3}>Part salariale</th><th colSpan={2}>Part patronale</th>
           </tr>
           <tr>
-            <th>Taux</th><th>Gain</th><th>Retenue</th><th>Taux</th><th>Montant</th>
+            <th>Taux</th><th>Gain</th><th>Retenue</th><th>Taux</th><th>Retenue</th>
           </tr>
         </thead>
         <tbody>
@@ -269,7 +287,7 @@ export function PayslipSheet({
               <td>{line.code}</td>
               <td>{line.label}</td>
               <td className="n">{line.number ?? ""}</td>
-              {cell(line.base)}
+              <td className="n">{base3(line.base)}</td>
               <td className="n">{line.rate ?? ""}</td>
               {cell(line.gain)}
               {cell(line.deduction)}
@@ -283,7 +301,7 @@ export function PayslipSheet({
         <thead>
           <tr>
             <th>Cumuls</th><th>Salaire brut</th><th>Net imposable</th><th>Charges salariales</th><th>Base CNSS</th>
-            <th>Retenue IGR</th><th>Déd. charges familiales</th><th>Jours travaillés</th><th className="sp-net-head">NET À PAYER</th>
+            <th>Retenue IGR</th><th>Déd. Charges Familiales</th><th>Nbre jours travaillé</th><th className="sp-net-head">NET À PAYER</th>
           </tr>
         </thead>
         <tbody>
@@ -296,17 +314,14 @@ export function PayslipSheet({
               <td className="n">{amount(c.cnssBase) || "0,00"}</td>
               <td className="n">{amount(c.incomeTax) || "0,00"}</td>
               <td className="n">{amount(c.familyRelief) || "0,00"}</td>
-              <td className="n">{days.toFixed(2)}</td>
+              <td className="n">{fixed2(days)}</td>
               {index === 0 && <td rowSpan={2} className="sp-net">{amount(net) || "0,00"} MAD</td>}
             </tr>
           ))}
         </tbody>
       </table>
       {view?.note && <p className="sp-partial-note">{view.note}</p>}
-      <footer className="sp-foot">
-        Code du travail Art. 370 · Décret 2-04-422 · Pour vous aider à faire valoir vos droits, conservez ce bulletin de paie sans limitation de durée.
-        {row.rulesVersion ? ` · Barème ${row.rulesVersion}` : ""}
-      </footer>
+      <footer className="sp-foot">{PAYSLIP_FOOTER}</footer>
     </article>
   );
 }

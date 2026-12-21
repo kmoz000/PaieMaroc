@@ -88,6 +88,11 @@
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
 }
+.cnss-options-error,
+.cnss-options-saved {
+  min-height: calc(var(--fs-xs) * 1.5);
+  line-height: 1.5;
+}
 .cnss-options-saved {
   margin: 0;
   color: var(--green-700);

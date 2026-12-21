@@ -47,20 +47,37 @@ func TestGenerateBundleOneFilePerPeriod(t *testing.T) {
 	}
 }
 
-func TestGenerateBundleFailsWholeBatchAndNamesPeriod(t *testing.T) {
+func TestGenerateBundleWarnsAndKeepsOtherPeriods(t *testing.T) {
 	t.Parallel()
 
 	october := validRequest(exporter.FormatSIMT500)
 	november := validRequest(exporter.FormatSIMT500)
 	november.Period = "2026-11"
-	november.Payroll.Rows[0].Employee.RIB = "" // one bad period aborts the bundle
-
-	_, err := exporter.GenerateBundle([]exporter.Request{october, november})
-	if err == nil {
-		t.Fatal("GenerateBundle() error = nil, want a per-period failure")
+	november.Payroll.Rows[0].Employee.RIB = "" // one row left out
+	december := validRequest(exporter.FormatSIMT500)
+	december.Period = "2026-12"
+	for i := range december.Payroll.Rows {
+		december.Payroll.Rows[i].Employee.RIB = "" // nothing to pay: period left out
 	}
-	if !strings.Contains(err.Error(), "2026-11") {
-		t.Fatalf("error %q should name the failing period", err)
+
+	bundle, err := exporter.GenerateBundle([]exporter.Request{october, november, december})
+	if err != nil {
+		t.Fatalf("GenerateBundle() error = %v, want the valid periods written", err)
+	}
+	if len(bundle.Entries) != 2 || bundle.RecordCount != 3 {
+		t.Fatalf("entries=%d records=%d, want 2 / 3", len(bundle.Entries), bundle.RecordCount)
+	}
+	var novemberRow, decemberPeriod bool
+	for _, warning := range bundle.Warnings {
+		novemberRow = novemberRow || (warning.EmployeeID == "EMP-001" && strings.HasPrefix(warning.Message, "2026-11"))
+		decemberPeriod = decemberPeriod || warning.Field == "période 2026-12"
+	}
+	if !novemberRow || !decemberPeriod {
+		t.Fatalf("warnings = %+v", bundle.Warnings)
+	}
+
+	if _, err := exporter.GenerateBundle([]exporter.Request{december}); err == nil || !strings.Contains(err.Error(), "2026-12") {
+		t.Fatalf("all periods empty: error = %v, want one naming 2026-12", err)
 	}
 }
 

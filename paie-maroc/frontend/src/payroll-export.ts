@@ -33,18 +33,23 @@ export function exportScope<E extends ExportEmployee>(employees: E[], sites: Exp
   };
 }
 
+/** Formats whose every line carries the ordering account (company RIB required). */
+export const BANK_TRANSFER_FORMATS = new Set(["simt500", "iso20022"]);
+
 /**
  * Issuing company of the file: the site's RIB and CNSS affiliation when it has
- * its own (24-digit RIB), else the company's (Paramètres société).
+ * its own (24-digit RIB), else the company's (Paramètres société). Only a bank
+ * transfer file needs the RIB (requireRib); the other exports (Sage, livre,
+ * CNSS, CSV) are written without it and the server reports what is missing.
  */
-export function exportCompanyFor(settings: ExportSettings, site?: ExportSite): ExportCompany {
+export function exportCompanyFor(settings: ExportSettings, site?: ExportSite, requireRib = true): ExportCompany {
   const siteRib = digits(site?.rib);
   const rib = siteRib.length === 24 ? siteRib : digits(settings.rib);
-  if (!settings.name.trim() || rib.length !== 24)
+  if (requireRib && (!(settings.name ?? "").trim() || rib.length !== 24))
     throw new Error("Renseignez la raison sociale et le RIB (24 chiffres) dans Paramètres société.");
   const ownAccount = siteRib.length === 24 && siteRib !== digits(settings.rib);
   return {
-    name: settings.name.trim(),
+    name: (settings.name ?? "").trim(),
     affiliateCnss: digits(site?.cnssAffiliate) || settings.affiliateCnss,
     rib,
     // The participant code is the issuing bank: a site account may be elsewhere.

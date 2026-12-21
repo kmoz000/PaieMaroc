@@ -160,14 +160,17 @@ import { CommandPaletteHost } from "./command-palette/palette-host";
 import { matchScore } from "./command-palette/search-match";
 import { ENGINE_RULES } from "./rules/engine-values.generated";
 import { formatRate, ruleForExportFormat, ruleForIssue, setLegalPeriod, type RuleId } from "./rules/legal-catalog";
-import { employeeSiteId, exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, isCancelledExport, scopeTotals } from "./payroll-export";
+import { BANK_TRANSFER_FORMATS, employeeSiteId, exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, scopeTotals } from "./payroll-export";
+import { ExportFeedback, useExportFeedback, type ExportWarning } from "./export-feedback";
+import { guardLeave, useUnsavedGuard } from "./unsaved-changes";
 import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
 import "./motion.css";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
-import { employeeImportSummary } from "./import-summary";
+import { employeeImportNotice } from "./import-summary";
+import { WarningsHost, clearWarnings, showWarnings } from "./warnings-list";
 
 // Page de signature chargée à la demande : ses bibliothèques (rendu PDF,
 // nettoyage d'image) ne pèsent pas sur le démarrage de l'application.
@@ -1058,7 +1061,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [employees, setEmployees] = useState<Employee[]>([]),
     [batch, setBatch] = useState<Batch>(blankBatch),
     [loading, setLoading] = useState(true),
-    [message, setMessage] = useState(() => t("shell.privateData")),
+    // "" = the default line, translated at render (the language may change after mount).
+    [message, setStatusText] = useState(""),
     [sites, setSites] = useState<Site[]>([
       {
         id: "SITE-01",
@@ -1100,6 +1104,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [refresh, setRefresh] = useState(0),
     // Re-checks the blocking notices after any change (full or one-row update).
     [noticesNonce, setNoticesNonce] = useState(0);
+  // A new status message makes the « Voir le détail » toast of an earlier save stale.
+  const setMessage = useCallback((text: string) => {
+    clearWarnings();
+    setStatusText(text);
+  }, []);
   // The batch is the engine's exact result for the whole roster (see period-patch.ts).
   const batchExactRef = useRef(false),
     // Latest roster/batch and full-load generation, read after the awaits of a
@@ -1158,7 +1167,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   }, [route]);
   // Page changes are transitions: the current page stays on screen until a
   // lazy page is ready, instead of flashing a loading panel of another size.
-  const goTo = useCallback((next: Route) => startTransition(() => setRoute(next)), []);
+  // Leaving a settings form with unsaved changes asks first (unsaved-changes.ts).
+  const goTo = useCallback((next: Route) => guardLeave(() => startTransition(() => setRoute(next))), []);
   // « Compléter » in the notifications centre: open the record and its field.
   async function completeNotice(target: NoticeTarget) {
     if (target.scope === "employee") {
@@ -1223,10 +1233,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       const target = (["employees", "payroll", "cnss", "exports"] as Route[]).find(hasModuleAccess);
       if (!target) return setMessage(`Fiche de ${found.firstName} ${found.lastName} : accès restreint au module Collaborateurs.`);
       const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      startTransition(() => {
-        setRoute(target);
-        setEmployeeFile({ employee: found, route: target, scrollTop: 0, opener });
-      });
+      guardLeave(() =>
+        startTransition(() => {
+          setRoute(target);
+          setEmployeeFile({ employee: found, route: target, scrollTop: 0, opener });
+        }),
+      );
     } catch (error) {
       setMessage(friendlyError(error));
     }
@@ -1428,7 +1440,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     const isNew = created || (!inMonth && !(directory ?? []).some((item) => item.id === employee.id));
     const toMonth = Boolean(activePeriod && canEdit && (mode === "month" || inMonth || isNew));
     if (mode === "month" && !toMonth) {
-      const reason = "Sélectionnez une période brouillon avant de saisir les variables du mois.";
+      const reason = t("app.selectDraftMonth");
       setMessage(reason);
       throw new Error(reason);
     }
@@ -1505,12 +1517,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             : toMonth
               ? t("app.ficheDeEnregistreePaieRecalculee", { name, activePeriod })
               : t("app.ficheDeEnregistree", { name });
-      // Surface the non-blocking warnings the server returned (saved anyway).
-      setMessage(
-        saveWarnings.length
-          ? `${savedMessage} — ${saveWarnings.length} point(s) à vérifier : ${saveWarnings.map((warning) => warning.message).join(" ")}`
-          : savedMessage,
-      );
+      // Surface the non-blocking warnings the server returned (saved anyway):
+      // a count in the status bar, the list behind « Voir le détail ».
+      setMessage(saveWarnings.length ? `${savedMessage} · ${t("warn.count", { count: saveWarnings.length })}` : savedMessage);
+      if (saveWarnings.length) {
+        const who = `${employee.firstName} ${employee.lastName}`.trim() + (employee.id ? ` (${employee.id})` : "");
+        showWarnings({ text: savedMessage, items: saveWarnings.map((warning) => ({ employee: who, reason: warning.message })) });
+      }
       setEditing(null);
     } catch (error) {
       const reason = friendlyError(error);
@@ -1611,7 +1624,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         return;
       }
       const result = canEdit && activePeriod ? await ImportEmployeesCSVToPeriod(activePeriod) : await ImportEmployeesCSV();
-      setMessage(employeeImportSummary(result, canEdit && activePeriod ? activePeriod : ""));
+      const notice = employeeImportNotice(result, canEdit && activePeriod ? activePeriod : "");
+      setMessage(notice.total ? `${notice.text} · ${t("warn.count", { count: notice.total })}` : notice.text);
+      if (notice.items.length) showWarnings(notice);
       setRefresh((value) => value + 1);
       await loadPeriods(activePeriod);
       void reloadDirectory();
@@ -1743,7 +1758,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const activeIndex = nav.findIndex((item) => item[0] === route) + 1;
 
   return (
-    <GuideProvider page={route} username={user.username} navigate={setRoute}>
+    <GuideProvider page={route} username={user.username} navigate={(next: Route) => guardLeave(() => setRoute(next))}>
     <div className="app-shell">
       <aside className="sidebar">
         <nav aria-label={t("nav.aria")} data-tour="nav">
@@ -2041,8 +2056,9 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             <span>
               {t("app.postgresqlPaginationBorneeCalculGo")}
             </span>
-            <strong>{message}</strong>
+            <strong>{message || t("shell.privateData")}</strong>
           </footer>
+          <WarningsHost />
         </div>
       </main>
       {editing && (
@@ -2360,6 +2376,7 @@ function PayrollPage({
     // « Période du virement » (bank transfers only): back to the whole month for each pay month.
     [transferSlice, setTransferSlice] = useState<TransferSlice>(WHOLE_MONTH);
   useEffect(() => setTransferSlice(WHOLE_MONTH), [period?.period]);
+  const exportFeedback = useExportFeedback(notify);
   // Typing stays responsive: the 2000-row filter re-runs at lower priority.
   const deferredSearch = useDeferredValue(search);
   // « Préparer la paie » lists only the site picked in the header (all when « Tous les sites »).
@@ -2470,80 +2487,72 @@ function PayrollPage({
   const scope = exportScope(employees, sites, activeSiteId);
   // On « Préparer la paie » and « Exports bancaires » the tiles show the picked site, not the company.
   const siteTiles = (route === "exports" || route === "payroll") && scope.siteId !== "ALL" ? scopeTotals(batch.rows, scope.siteId) : null;
-  async function exportCompany() {
+  async function exportCompany(exportFormat: string) {
     const fallback = { name: "Mon entreprise", affiliateCnss: "", rib: "", participant: "" };
     if (!isNative) return fallback;
-    return exportCompanyFor(await GetCompanySettings(), scope.site);
+    return exportCompanyFor(await GetCompanySettings(), scope.site, BANK_TRANSFER_FORMATS.has(exportFormat));
   }
+  // Every click ends in the floating result (export-feedback.tsx): success with
+  // the warnings listed, cancelled, or the error — never nothing.
+  const blocked = (title: string, detail?: string) => exportFeedback.show({ tone: "error", title, detail, warnings: [] });
   async function exportFile() {
-    if (!period) return;
-    if (!scope.employees.length) {
-      notify(t("app.aucunSalarieAExporterPour", { scopeLabel: scope.label, period: period.period }));
-      return;
-    }
+    if (!period) return blocked("Aucune période de paie ouverte", "Créez ou ouvrez une période avant d’exporter.");
+    if (!scope.employees.length) return blocked(t("app.aucunSalarieAExporterPour", { scopeLabel: scope.label, period: period.period }));
     const slice = transferSliceDays(transferSlice, format);
-    if (slice.error) {
-      notify(slice.error);
-      return;
-    }
+    if (slice.error) return blocked(slice.error);
     setBusy(true);
-    let company;
     try {
-      company = await exportCompany();
-    } catch (error) {
-      notify(friendlyError(error));
-      setBusy(false);
-      return;
-    }
-    const input = {
-      format,
-      company,
-      employees: scope.employees,
-      period: period.period,
-      executionDate: `${period.period}-28`,
-      batchNumber: 1,
-      startDay: slice.startDay,
-      endDay: slice.endDay,
-    };
-    try {
-      if (!isNative) {
-        notify(t("app.apercuPret", { format: format.toUpperCase() }));
-        return;
-      }
-      const preview = await PreviewExport(input as never);
-      notify(t("app.controleLigneSChoisissezOu", { name: preview.name, scopeLabel: scope.label, recordCount: preview.recordCount, format: exportTotalLabel(format), totalCentimes: money(preview.totalCentimes) }));
-      const saved = await SaveExport(input as never);
-      notify(exportSavedMessage(format, scope.label, { name: preview.name, ...saved }));
-    } catch (error) {
-      // Day-slice errors are prefixed by their field (startDay: …).
-      notify(
-        isCancelledExport(error)
-          ? t("app.exportAnnuleAucunFichierEnregistre")
-          : friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""),
+      await exportFeedback.run(
+        async () => {
+          const input = {
+            format,
+            company: await exportCompany(format),
+            employees: scope.employees,
+            period: period.period,
+            executionDate: `${period.period}-28`,
+            batchNumber: 1,
+            startDay: slice.startDay,
+            endDay: slice.endDay,
+          };
+          if (!isNative) return null;
+          const preview = await PreviewExport(input as never);
+          notify(t("app.controleLigneSChoisissezOu", { name: preview.name, scopeLabel: scope.label, recordCount: preview.recordCount, format: exportTotalLabel(format), totalCentimes: money(preview.totalCentimes) }));
+          const saved = (await SaveExport(input as never)) as { path: string; recordCount: number; totalCentimes: number; warnings?: ExportWarning[] };
+          return { name: preview.name, ...saved };
+        },
+        (saved) =>
+          saved
+            ? { title: exportSavedMessage(format, scope.label, saved), warnings: saved.warnings }
+            : { title: t("app.apercuPret", { format: format.toUpperCase() }) },
       );
     } finally {
       setBusy(false);
     }
   }
   async function exportStream(streamFormat: "csv" | "simt500") {
-    if (!period) return;
+    if (!period) return blocked("Aucune période de paie ouverte", "Créez ou ouvrez une période avant d’exporter.");
     setBusy(true);
     try {
-      if (!isNative) {
-        notify(t("app.exportMassifPretPour", { streamFormat: streamFormat.toUpperCase(), period: period.period }));
-        return;
-      }
-      const res = (await SaveAllEmployeesExport({
-        format: streamFormat,
-        company: await exportCompany(),
-        period: period.period,
-        executionDate: `${period.period}-28`,
-        batchNumber: 1,
-        siteId: scope.siteId,
-      } as never)) as { recordCount?: number; totalCentimes?: number };
-      notify(t("app.exportMassifTermineLigneS", { scopeLabel: scope.label, recordCount: res.recordCount ?? 0, totalCentimes: money(res.totalCentimes ?? 0) }));
-    } catch (error) {
-      notify(isCancelledExport(error) ? t("app.exportAnnuleAucunFichierEnregistre") : friendlyError(error));
+      await exportFeedback.run(
+        async () => {
+          if (!isNative) return null;
+          return (await SaveAllEmployeesExport({
+            format: streamFormat,
+            company: await exportCompany(streamFormat),
+            period: period.period,
+            executionDate: `${period.period}-28`,
+            batchNumber: 1,
+            siteId: scope.siteId,
+          } as never)) as { recordCount?: number; totalCentimes?: number; warnings?: ExportWarning[] };
+        },
+        (res) =>
+          res
+            ? {
+                title: t("app.exportMassifTermineLigneS", { scopeLabel: scope.label, recordCount: res.recordCount ?? 0, totalCentimes: money(res.totalCentimes ?? 0) }),
+                warnings: res.warnings,
+              }
+            : { title: t("app.exportMassifPretPour", { streamFormat: streamFormat.toUpperCase(), period: period.period }) },
+      );
     } finally {
       setBusy(false);
     }
@@ -2736,12 +2745,16 @@ function PayrollPage({
                 disabled={busy || !period}
                 title={t("app.cumulsAnnuelsParSalarieBase")}
                 onClick={async () => {
-                  if (!period || !isNative) return;
+                  if (!period) return;
+                  const year = period.period.slice(0, 4);
+                  setBusy(true);
                   try {
-                    const path = await SaveAnnualSummary(period.period.slice(0, 4));
-                    notify(t("app.etatAnnuelEnregistre", { path }));
-                  } catch (error) {
-                    notify(friendlyError(error));
+                    await exportFeedback.run(
+                      async () => (isNative ? await SaveAnnualSummary(year) : null),
+                      (path) => ({ title: path ? t("app.etatAnnuelEnregistre", { path }) : `Aperçu : état annuel ${year} disponible dans l’application bureau.` }),
+                    );
+                  } finally {
+                    setBusy(false);
                   }
                 }}
               >
@@ -2755,6 +2768,7 @@ function PayrollPage({
               </button>
               <PayslipExportActions period={active} notify={notify} disabled={!batch.rows.length} />
             </div>
+            <ExportFeedback feedback={exportFeedback.feedback} dismiss={exportFeedback.dismiss} />
             {siteTiles && (
               <p className="export-scope" data-testid="export-scope-note">
                 « Contrôler et exporter » et l’export massif suivent le site sélectionné ; le Livre de paie, les bulletins et
@@ -2768,8 +2782,9 @@ function PayrollPage({
             siteId={scope.siteId}
             scopeLabel={scope.label}
             defaultPeriod={active}
-            resolveCompany={exportCompany}
+            resolveCompany={() => exportCompany(format)}
             notify={notify}
+            feedback={exportFeedback}
           />
           {showLivre && (
             <section className="panel table-panel livre-panel">
@@ -3832,6 +3847,8 @@ function AttendancePage({
     [devices, setDevices] = useState<Device[]>([]),
     [holidays, setHolidays] = useState<Holiday[]>([]),
     [policy, setPolicy] = useState<WorkPolicy>(defaultWorkPolicy),
+    // Last saved rules: leaving with other values asks first (unsaved-changes.ts).
+    [savedPolicy, setSavedPolicy] = useState<WorkPolicy>(defaultWorkPolicy),
     [loadingJournal, setLoadingJournal] = useState(true),
     [syncing, setSyncing] = useState(false),
     [editing, setEditing] = useState<Punch | "new" | null>(null),
@@ -3862,6 +3879,7 @@ function AttendancePage({
       status: "confirmed",
       source: "Décision interne DRH",
     });
+  useUnsavedGuard("work-policy", t("app.tempsDeTravailEtMajorations"), JSON.stringify(policy) !== JSON.stringify(savedPolicy));
 
   const demoPunches: Punch[] = [
     { id: 3, employeeId: "AT-0018", employeeName: "Lina Benjelloun", deviceId: 1, deviceName: "Entrée principale", deviceUserId: "18", occurredAt: `${month}-10T17:34:00+01:00`, direction: "exit", verification: "face", source: "device", note: "", edited: false, updatedAt: "", unlinked: false },
@@ -3901,6 +3919,7 @@ function AttendancePage({
         setDevices(deviceRows as Device[]);
         setHolidays(holidayRows as Holiday[]);
         setPolicy(savedPolicy as WorkPolicy);
+        setSavedPolicy(savedPolicy as WorkPolicy);
         setLeaves(leaveRows as LeaveRecord[]);
         setPeriodSummary(summaryRows as PeriodSummaryRow[]);
       } else {
@@ -4032,6 +4051,7 @@ function AttendancePage({
     event.preventDefault();
     try {
       if (isNative) await SaveAttendanceWorkPolicy(policy as never);
+      setSavedPolicy(policy);
       notify(t("app.reglesDeTempsEnregistreesEt"));
     } catch (error) {
       notify(friendlyError(error));
@@ -4824,7 +4844,11 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
         notify(t("app.pointageSExporteSVers", { recordCount: result.recordCount.toLocaleString("fr"), path: result.path }));
       } else notify(t("app.exportPersonnalisePretEnMode"));
       close();
-    } catch (caught) { setError(friendlyError(caught)); }
+    } catch (caught) {
+      // A cancelled save dialog is not an error: say so and keep the dialog open.
+      if (/annulé/i.test(String(caught))) notify(t("app.exportAnnuleAucunFichierEnregistre"));
+      else setError(friendlyError(caught));
+    }
     finally { setBusy(false); }
   }
 

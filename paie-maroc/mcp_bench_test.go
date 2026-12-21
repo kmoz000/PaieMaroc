@@ -44,6 +44,9 @@ func BenchmarkMCPCallRoundTrip(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	app.mcp.guardMu.Lock()
+	app.mcp.limiter = newMCPRateLimiter(1e9, 1e9) // measure the call, not the per-key limit
+	app.mcp.guardMu.Unlock()
 	client := &http.Client{}
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sites","arguments":{}}}`)
 	b.ResetTimer()

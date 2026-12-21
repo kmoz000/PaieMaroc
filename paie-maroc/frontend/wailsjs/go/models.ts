@@ -532,11 +532,33 @@ export namespace exporter {
 		    return a;
 		}
 	}
+	export class Warning {
+	    employeeId?: string;
+	    employee?: string;
+	    field: string;
+	    message: string;
+	    action: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Warning(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.employee = source["employee"];
+	        this.field = source["field"];
+	        this.message = source["message"];
+	        this.action = source["action"];
+	    }
+	}
 	export class StreamResult {
 	    recordCount: number;
 	    totalCentimes: number;
 	    fileCount: number;
 	    contract: string;
+	    skippedCount: number;
+	    warnings: Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new StreamResult(source);
@@ -548,7 +570,27 @@ export namespace exporter {
 	        this.totalCentimes = source["totalCentimes"];
 	        this.fileCount = source["fileCount"];
 	        this.contract = source["contract"];
+	        this.skippedCount = source["skippedCount"];
+	        this.warnings = this.convertValues(source["warnings"], Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -1137,6 +1179,7 @@ export namespace main {
 	    path: string;
 	    rowCount: number;
 	    periodCount: number;
+	    warnings: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new AnalyticsExportResult(source);
@@ -1147,7 +1190,26 @@ export namespace main {
 	        this.path = source["path"];
 	        this.rowCount = source["rowCount"];
 	        this.periodCount = source["periodCount"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class AnnualReminder {
 	    employeeId: string;
@@ -1940,6 +2002,7 @@ export namespace main {
 	    recordCount: number;
 	    totalCentimes: number;
 	    contract: string;
+	    warnings: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ExportPreview(source);
@@ -1953,13 +2016,33 @@ export namespace main {
 	        this.recordCount = source["recordCount"];
 	        this.totalCentimes = source["totalCentimes"];
 	        this.contract = source["contract"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ExportResult {
 	    path: string;
 	    recordCount: number;
 	    totalCentimes: number;
 	    contract: string;
+	    warnings: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ExportResult(source);
@@ -1971,7 +2054,26 @@ export namespace main {
 	        this.recordCount = source["recordCount"];
 	        this.totalCentimes = source["totalCentimes"];
 	        this.contract = source["contract"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class FrontendError {
 	    kind: string;
@@ -2185,6 +2287,7 @@ export namespace main {
 	    fileCount: number;
 	    contract: string;
 	    entries: exporter.BundleEntry[];
+	    warnings: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new MultiPeriodExportResult(source);
@@ -2198,6 +2301,7 @@ export namespace main {
 	        this.fileCount = source["fileCount"];
 	        this.contract = source["contract"];
 	        this.entries = this.convertValues(source["entries"], exporter.BundleEntry);
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

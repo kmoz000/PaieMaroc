@@ -59,6 +59,7 @@ func TestMCPSQLSandbox(t *testing.T) {
 	}
 
 	for _, bad := range []string{
+		"UPDATE app_settings SET value_json = '{}' WHERE key = 'mcp_server'",
 		"UPDATE users SET role = 'admin'",
 		`UPDATE "users" SET role = 'admin'`,
 		`UPDATE U&"mcp\005Fkeys" SET revoked_at = ''`,
@@ -87,6 +88,8 @@ func TestMCPSQLSandbox(t *testing.T) {
 		{false, "SELECT pg_read_file('" + marker + "')"},
 		{false, "SELECT set_config('role', '" + db.mcpSQL.config.User + "', true)"},
 		{true, `UPDATE users SET role = 'admin'`}, {true, `DELETE FROM mcp_audit`}, {true, `DELETE FROM change_log`},
+		{true, `UPDATE app_settings SET value_json = '{}'`}, {true, `DELETE FROM app_settings`},
+		{true, `INSERT INTO app_settings (key, value_json) VALUES ('mcp_server', '{}')`},
 		{true, `INSERT INTO relay_installation_codes (member_kid, code) VALUES ('k', 'c')`},
 		{true, "COPY (SELECT 1) TO PROGRAM 'touch " + ran + "'"},
 	} {

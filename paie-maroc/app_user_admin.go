@@ -377,6 +377,9 @@ func (app *App) DeleteUser(id int64) error {
 	if err != nil {
 		return err
 	}
+	if err := app.mcpGuardUserTarget(id); err != nil {
+		return err
+	}
 	if _, err := app.store.DeleteUser(app.ctx, actor.ID, id, actor.DisplayName); err != nil {
 		log.Printf("comptes: suppression du compte %d refusée ou échouée (%s): %v", id, actor.Username, err)
 		return err

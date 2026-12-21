@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/remembervault"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/updater"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -39,3 +40,13 @@ func openFileDialog(ctx context.Context, options runtime.OpenDialogOptions) (str
 
 // discoverScanOverride: release builds always scan the local /24 networks.
 func discoverScanOverride() (hosts []string, port int, ok bool) { return nil, 0, false }
+
+// rememberKeychain keeps « Rester connecté » in the macOS login Keychain
+// (nil elsewhere). A sandbox data folder (RADEXPAIERH_DATA_DIR) stays on the
+// file, so test and demo folders never add Keychain items.
+func rememberKeychain() remembervault.Keychain {
+	if dataDirOverride() != "" {
+		return nil
+	}
+	return remembervault.SystemKeychain()
+}

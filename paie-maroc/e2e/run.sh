@@ -7,7 +7,28 @@ E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$E2E_DIR/.." && pwd)"
 TMP="${TMPDIR:-/tmp}"
 TMP="${TMP%/}"
-export PAIEMAROC_PG_BIN="${PAIEMAROC_PG_BIN:-$TMP/pgbin/x/bin}"
+# PostgreSQL 17 binaries: PAIEMAROC_PG_BIN when it holds pg_ctl, otherwise a
+# cache under $TMPDIR extracted once from the pinned archive (build/postgres,
+# `make postgres`) or, failing that, from the installed app bundle. Never the
+# data folder of a real installation.
+pg_cache="$TMP/radex-e2e-pg"
+if [ -z "${PAIEMAROC_PG_BIN:-}" ] || [ ! -x "$PAIEMAROC_PG_BIN/pg_ctl" ]; then
+  if [ ! -x "$pg_cache/bin/pg_ctl" ]; then
+    archive=""
+    for candidate in "$ROOT/build/postgres/postgres-darwin.txz" \
+      "/Applications/Radex Paie & RH.app/Contents/Resources/postgres/postgres-darwin.txz"; do
+      [ -f "$candidate" ] && { archive="$candidate"; break; }
+    done
+    if [ -z "$archive" ]; then
+      echo "e2e: no PostgreSQL archive found: run \`make postgres\` (or set PAIEMAROC_PG_BIN)"; exit 1
+    fi
+    echo "e2e: extracting PostgreSQL from $archive into $pg_cache"
+    rm -rf "$pg_cache.tmp" && mkdir -p "$pg_cache.tmp" && tar -xJf "$archive" -C "$pg_cache.tmp" \
+      && rm -rf "$pg_cache" && mv "$pg_cache.tmp" "$pg_cache" || { rm -rf "$pg_cache.tmp"; echo "e2e: PostgreSQL extraction failed"; exit 1; }
+  fi
+  PAIEMAROC_PG_BIN="$pg_cache/bin"
+fi
+export PAIEMAROC_PG_BIN
 export GOCACHE="${E2E_GOCACHE:-$TMP/paie-gocache-e2e}"
 if [ "${1:-}" = "--cleanup" ]; then
   # Leftovers of a run killed with SIGKILL (no trap): processes then clusters.
@@ -28,6 +49,9 @@ KEEP="${E2E_KEEP:-0}"         # 1: keep the run dir (logs, screenshots) on succe
 REUSE="${E2E_REUSE_BUILD:-}"   # dir of a previous build (bin/, dist/) to skip building
 # A kept run dir (E2E_KEEP=1) holds its build in build/: accept either path.
 [ -n "$REUSE" ] && [ -d "$REUSE/build/bin" ] && REUSE="$REUSE/build"
+if [ -n "$REUSE" ] && [ ! -x "$REUSE/bin/RadexPaieRH" ]; then
+  echo "e2e: E2E_REUSE_BUILD must be the dir of a previous build or of an E2E_KEEP=1 run dir (no bin/RadexPaieRH in $REUSE)"; exit 1
+fi
 
 export E2E_RUN_DIR="$(mktemp -d "$TMP/paie-e2e-run.XXXXXX")"
 BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"

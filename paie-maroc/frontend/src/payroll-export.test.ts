@@ -30,6 +30,8 @@ describe("Contrôler et exporter: scope and issuing account", () => {
   it("accepts a RIB typed with spaces and refuses a missing one", () => {
     expect(exportCompanyFor({ ...settings, rib: "007 780 0001234567890123 45" }).rib).toBe(settings.rib);
     expect(() => exportCompanyFor({ ...settings, rib: "" })).toThrow(/RIB \(24 chiffres\)/);
+    // Sage, livre, CNSS and CSV do not need the RIB: never blocked by it.
+    expect(exportCompanyFor({ ...settings, name: "", rib: "" }, undefined, false)).toMatchObject({ name: "", rib: "" });
   });
 
   it("names the total each format controls and reports where the file went", () => {

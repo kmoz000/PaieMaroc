@@ -29,7 +29,7 @@ var rememberMu sync.Mutex
 var rememberNow = time.Now
 
 func (app *App) rememberVault() remembervault.Vault {
-	return remembervault.Vault{Dir: app.dbAppDir}
+	return remembervault.Vault{Dir: app.dbAppDir, Keychain: rememberKeychain()}
 }
 
 // rememberDevice identifies this installation: the host and its data folder.

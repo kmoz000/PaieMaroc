@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { SuggestValues } from "../wailsjs/go/main/App";
 import "./combobox.css";
+import { t } from "./i18n";
 
 /**
  * Free-text fields whose values repeat across records (SuggestValues on the
@@ -326,7 +327,7 @@ export function SearchSelect({
   options,
   name,
   hint,
-  placeholder = "Rechercher…",
+  placeholder = t("common.searchEllipsis"),
   required = false,
   compact = false,
   disabled = false,

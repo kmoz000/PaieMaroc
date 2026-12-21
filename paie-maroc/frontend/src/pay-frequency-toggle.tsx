@@ -1,4 +1,5 @@
 import { Toggle } from "./form-controls";
+import { t } from "./i18n";
 
 /**
  * Standalone, controlled toggle for the payroll pay-frequency switch
@@ -30,8 +31,8 @@ export function PayFrequencyToggle({
   const twiceMonthly = (value ?? "").toLowerCase() === "quinzaine";
   return (
     <Toggle
-      label="Paie deux fois par mois (quinzaine)"
-      hint="Deux bulletins par mois : 1–15 (acompte) puis 16–fin (solde). Par défaut, un seul bulletin mensuel."
+      label={t("payfreq.label")}
+      hint={t("payfreq.hint")}
       checked={twiceMonthly}
       set={(on) => onChange(on ? "quinzaine" : "monthly")}
       disabled={disabled}

@@ -2,6 +2,12 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8"/>
+    <!-- Content Security Policy (first in <head>). 'unsafe-inline' is for styles only (TipTap
+         style attributes, docx-preview and document HTML <style> blocks); scripts and the
+         Wails runtime (/wails/*.js, IPC over 'self') load from the app origin. frame-ancestors
+         is ignored in a meta tag and meaningless in the desktop window. `vite` dev relaxes
+         script-src and connect-src (vite.config.ts); builds keep this policy. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"/>
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
     <meta name="theme-color" content="#0b1d31"/>
     <meta name="description" content="Radex Paie &amp; RH, gestion locale de la paie, de la CNSS et des virements au Maroc."/>

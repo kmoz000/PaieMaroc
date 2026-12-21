@@ -5,7 +5,8 @@
 // a per-site / per-period summary CSV alongside the raw virement file.
 import { useEffect, useRef, useState } from "react";
 import { ListPeriods, SaveAnalyticsExport, SaveMultiPeriodExport } from "../wailsjs/go/main/App";
-import { friendlyError, isCancelled } from "./document-output";
+import { friendlyError } from "./document-output";
+import { ExportFeedback, useExportFeedback, type ExportWarning } from "./export-feedback";
 import { formatMAD } from "./format";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
@@ -24,6 +25,7 @@ export function BatchExportActions({
   defaultPeriod,
   resolveCompany,
   notify,
+  feedback,
   disabled = false,
 }: {
   /** Current format of the exports screen (used by the bank batch export). */
@@ -36,8 +38,13 @@ export function BatchExportActions({
   /** Resolves the ordering-party company (RIB of the selected site), like the single-period export. */
   resolveCompany: () => Promise<unknown>;
   notify: (message: string) => void;
+  /** Shared result panel of the exports screen (else this panel shows its own). */
+  feedback?: ReturnType<typeof useExportFeedback>;
   disabled?: boolean;
 }) {
+  const ownFeedback = useExportFeedback(notify);
+  const result = feedback ?? ownFeedback;
+  const fail = (title: string) => result.show({ tone: "error", title, warnings: [] });
   const [open, setOpen] = useState(false);
   const [periods, setPeriods] = useState<ExportPeriod[]>([]);
   const [selected, setSelected] = useState<string[]>(defaultPeriod ? [defaultPeriod] : []);
@@ -79,45 +86,60 @@ export function BatchExportActions({
   const busy = disabled || Boolean(working);
 
   async function exportBundle() {
-    if (!bankFormat) return notify("L’export multi-périodes est réservé aux formats SIMT 500, ISO 20022 et CSV.");
-    if (!selected.length) return notify("Sélectionnez au moins une période.");
-    if (!isNative()) return notify(`Aperçu : lot ${format.toUpperCase()} de ${selected.length} période(s).`);
+    if (!bankFormat) return fail("L’export multi-périodes est réservé aux formats SIMT 500, ISO 20022 et CSV.");
+    if (!selected.length) return fail("Sélectionnez au moins une période.");
     setWorking("Génération du lot…");
     try {
-      const company = await resolveCompany();
-      const result = (await SaveMultiPeriodExport({
-        format,
-        company,
-        periods: selected,
-        batchNumber: 1,
-        siteId,
-      } as never)) as { recordCount?: number; totalCentimes?: number; fileCount?: number };
-      notify(
-        `Lot ${format.toUpperCase()} enregistré (${scopeLabel}) · ${result.fileCount ?? selected.length} fichier(s) · ` +
-          `${result.recordCount ?? 0} ligne(s) · ${formatMAD(result.totalCentimes ?? 0)}`,
+      await result.run(
+        async () => {
+          if (!isNative()) return null;
+          const company = await resolveCompany();
+          return (await SaveMultiPeriodExport({
+            format,
+            company,
+            periods: selected,
+            batchNumber: 1,
+            siteId,
+          } as never)) as { recordCount?: number; totalCentimes?: number; fileCount?: number; warnings?: ExportWarning[] };
+        },
+        (saved) =>
+          saved
+            ? {
+                title:
+                  `Lot ${format.toUpperCase()} enregistré (${scopeLabel}) · ${saved.fileCount ?? selected.length} fichier(s) · ` +
+                  `${saved.recordCount ?? 0} ligne(s) · ${formatMAD(saved.totalCentimes ?? 0)}`,
+                warnings: saved.warnings,
+              }
+            : { title: `Aperçu : lot ${format.toUpperCase()} de ${selected.length} période(s).` },
       );
-    } catch (error) {
-      notify(isCancelled(error) ? "Export annulé, aucun fichier enregistré." : friendlyError(error));
     } finally {
       setWorking("");
     }
   }
 
   async function exportAnalytics() {
-    if (!selected.length) return notify("Sélectionnez au moins une période.");
-    if (!isNative()) return notify(`Aperçu : synthèse analytique de ${selected.length} période(s).`);
+    if (!selected.length) return fail("Sélectionnez au moins une période.");
     setWorking("Génération de la synthèse…");
     try {
-      const result = (await SaveAnalyticsExport({ periods: selected, siteId } as never)) as {
-        rowCount?: number;
-        periodCount?: number;
-      };
-      notify(
-        `Synthèse analytique enregistrée (${scopeLabel}) · ${result.periodCount ?? selected.length} période(s) · ` +
-          `${result.rowCount ?? 0} ligne(s).`,
+      await result.run(
+        async () =>
+          isNative()
+            ? ((await SaveAnalyticsExport({ periods: selected, siteId } as never)) as {
+                rowCount?: number;
+                periodCount?: number;
+                warnings?: ExportWarning[];
+              })
+            : null,
+        (saved) =>
+          saved
+            ? {
+                title:
+                  `Synthèse analytique enregistrée (${scopeLabel}) · ${saved.periodCount ?? selected.length} période(s) · ` +
+                  `${saved.rowCount ?? 0} ligne(s).`,
+                warnings: saved.warnings,
+              }
+            : { title: `Aperçu : synthèse analytique de ${selected.length} période(s).` },
       );
-    } catch (error) {
-      notify(isCancelled(error) ? "Export annulé, aucun fichier enregistré." : friendlyError(error));
     } finally {
       setWorking("");
     }
@@ -186,6 +208,7 @@ export function BatchExportActions({
           </div>
         </section>
       )}
+      {!feedback && <ExportFeedback feedback={ownFeedback.feedback} dismiss={ownFeedback.dismiss} />}
     </>
   );
 }

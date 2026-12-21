@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -31,7 +34,7 @@ type relayRuntime struct {
 	engine  *relaysync.Engine
 	dataDir string
 	ctx     context.Context
-	e2e     relayE2E // « Mode test e2e » (memory only) and coordinator waiters
+	e2e     relayE2E        // « Mode test e2e » (memory only) and coordinator waiters
 	join    *relayJoinState // joining with local data (app_relay_join.go)
 }
 
@@ -203,6 +206,8 @@ func (app *App) relayOptions() relaysync.Options {
 				return relaysync.Member{}
 			},
 			Journal: app.store,
+			// Open screens follow the other postes' changes (throttled).
+			RemoteApplied: func(relaysync.Change) { relayLive.changed() },
 		},
 		Logf:           log.Printf,
 		SignalHandlers: app.relaySignalHandlers(),
@@ -782,6 +787,13 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	}
 	// Numbering scheme (the creator is the main site) and installation code.
 	changes = append(changes, app.relayNumberingChanges(ctx, engine.Status(ctx))...)
+	// Document models (letterhead with its logo, templates) and the sites' own
+	// identities: without them a poste joining the group starts with none.
+	models, err := app.relayDocumentModelChanges(ctx)
+	if err != nil {
+		return err
+	}
+	changes = append(changes, models...)
 	if err := app.relayEmitMany(ctx, engine, changes); err != nil {
 		return err
 	}
@@ -833,6 +845,52 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 		}
 	}
 	return nil
+}
+
+// relayDocumentModelChanges builds the shared document models of a group
+// seed: the letterhead and the templates set when they were ever saved, and
+// each site identity (chunked when a logo exceeds one event).
+func (app *App) relayDocumentModelChanges(ctx context.Context) ([]relaysync.Change, error) {
+	var changes []relaysync.Change
+	add := func(kind, site string, data any) error {
+		chunked, err := relaysync.ChunkedChanges(kind, site, data)
+		changes = append(changes, chunked...)
+		return err
+	}
+	letterhead, err := app.store.GetLetterhead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(letterhead, hrdocs.Letterhead{}) {
+		if err := add(relaysync.KindLetterheadSave, "*", letterhead); err != nil {
+			return nil, err
+		}
+	}
+	templates, err := app.store.SyncedDocumentTemplates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(templates) > 0 {
+		if err := add(relaysync.KindDocTemplatesSave, "*", templates); err != nil {
+			return nil, err
+		}
+	}
+	identities, err := app.store.GetSiteIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(identities))
+	for id := range identities {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		site := relaySite(id)
+		if err := add(relaysync.KindSiteIdentitySave, site, relaysync.SiteIdentityData{SiteID: site, Identity: identities[id]}); err != nil {
+			return nil, err
+		}
+	}
+	return changes, nil
 }
 
 func siteData(site store.Site) relaysync.SiteData {

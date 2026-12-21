@@ -67,6 +67,19 @@ type DocumentModelTarget interface {
 	ApplyDocumentTemplatesSet(ctx context.Context, templates []hrdocs.Template) error
 }
 
+// SiteIdentityTarget handles site_identity.save. A Target without it records
+// the change as not applicable.
+type SiteIdentityTarget interface {
+	SaveSiteIdentity(ctx context.Context, siteID string, identity store.SiteIdentity) (store.SiteIdentity, error)
+}
+
+// SiteIdentityData is the data of site_identity.save: the whole identity of
+// one site (an empty identity removes the override, as locally).
+type SiteIdentityData struct {
+	SiteID   string             `json:"siteId"`
+	Identity store.SiteIdentity `json:"identity"`
+}
+
 // MatriculeTarget handles matricule_scheme.save and installation.code.
 type MatriculeTarget interface {
 	SaveSharedMatriculeScheme(ctx context.Context, scheme store.MatriculeScheme) error
@@ -283,6 +296,9 @@ type StoreApplier struct {
 	// default writer of rows last saved locally, for the talent conflict
 	// tie-break. Nil: Self() with an unknown rank.
 	SelfMember func() Member
+	// RemoteApplied is called after a change authored by another member was
+	// applied here (the app refreshes its open screens, throttled). Nil: none.
+	RemoteApplied func(change Change)
 	// Journal records the decoded metadata (kind, entity id, summary — never
 	// the data) of every remote change applied here. Nil: no change log.
 	Journal ChangeJournal
@@ -405,6 +421,10 @@ func (applier StoreApplier) Apply(ctx context.Context, author Member, change Cha
 		return err
 	}
 	applier.recordApplied(ctx, author, change)
+	if applier.RemoteApplied != nil && change.Kind != KindBlobChunk && change.Kind != KindUserDirectory &&
+		(applier.Self == nil || author.Kid == "" || author.Kid != applier.Self()) {
+		applier.RemoteApplied(change)
+	}
 	return nil
 }
 
@@ -470,6 +490,22 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			return err
 		}
 		return docTarget.ApplyDocumentTemplatesSet(ctx, templates)
+	case KindSiteIdentitySave:
+		identityTarget, ok := target.(SiteIdentityTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		var data SiteIdentityData
+		if err := json.Unmarshal(change.Data, &data); err != nil {
+			return err
+		}
+		// Also checked here: a chunked change is reassembled past the engine's
+		// per-change site check.
+		if err := covers(data.SiteID); err != nil {
+			return err
+		}
+		_, err := identityTarget.SaveSiteIdentity(ctx, data.SiteID, data.Identity)
+		return err
 	case KindSiteSave:
 		var data SiteData
 		if err := json.Unmarshal(change.Data, &data); err != nil {

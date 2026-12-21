@@ -11,6 +11,7 @@ import {
   type MatriculeScheme,
 } from "./matricule-scheme";
 import { t } from "./i18n";
+import { useUnsavedGuard } from "./unsaved-changes";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const message = (error: unknown) => String(error).replace(/^Error:\s*/, "");
@@ -27,6 +28,8 @@ const noSync: NumberingSync = { syncActive: false, sharedLocked: false, proposed
  */
 export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; notify: (message: string) => void }) {
   const [scheme, setScheme] = useState<MatriculeScheme>(defaultMatriculeScheme);
+  // Last saved scheme: « Enregistrer » compares with it, never with the defaults.
+  const [saved, setSaved] = useState<MatriculeScheme>(defaultMatriculeScheme);
   const [sites, setSites] = useState<SiteRef[]>([]);
   const [loaded, setLoaded] = useState(!isNative());
   const [saving, setSaving] = useState(false);
@@ -36,7 +39,9 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
     if (!isNative()) return;
     GetMatriculeNumbering()
       .then((value) => {
-        setScheme(normalizeMatriculeScheme(value.scheme));
+        const loadedScheme = normalizeMatriculeScheme(value.scheme);
+        setScheme(loadedScheme);
+        setSaved(loadedScheme);
         setSync({ syncActive: value.syncActive, sharedLocked: value.sharedLocked, proposedCode: value.proposedCode, codeConflict: value.codeConflict });
         setLoaded(true);
       })
@@ -50,8 +55,16 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
   const errors = validateMatriculeScheme(scheme, siteIds);
   if (sync.syncActive && scheme.mode === "auto" && !scheme.installationCode.trim() && !errors.installationCode)
     errors.installationCode = t("mat.codeRequired");
-  const hasErrors = Object.keys(errors).length > 0;
+  const errorCount = Object.keys(errors).length;
+  const hasErrors = errorCount > 0;
   const ro = !isAdmin || !loaded;
+  const payloadOf = (value: MatriculeScheme) => ({
+    ...value,
+    prefix: value.prefix.trim().toUpperCase(),
+    installationCode: value.installationCode.trim().toUpperCase(),
+  });
+  const dirty = JSON.stringify(payloadOf(scheme)) !== JSON.stringify(payloadOf(saved));
+  useUnsavedGuard("matricule-settings", t("mat.numerotationDesMatricules"), !ro && dirty);
   // Shared part of the scheme: set by the main site while sync is on.
   const sharedRo = ro || sync.sharedLocked;
   const auto = scheme.mode === "auto";
@@ -62,15 +75,17 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (ro || hasErrors) return;
+    if (ro) return;
+    if (hasErrors) {
+      notify(t("cs.saveStateErrors", { count: errorCount }));
+      return;
+    }
     setSaving(true);
     try {
-      const payload = {
-        ...scheme,
-        prefix: scheme.prefix.trim().toUpperCase(),
-        installationCode: scheme.installationCode.trim().toUpperCase(),
-      };
-      if (isNative()) setScheme(normalizeMatriculeScheme(await SaveMatriculeScheme(payload as never)));
+      const payload = payloadOf(scheme);
+      const stored = isNative() ? normalizeMatriculeScheme(await SaveMatriculeScheme(payload as never)) : payload;
+      setScheme(stored);
+      setSaved(stored);
       notify(t("mat.numerotationDesMatriculesEnregistree"));
     } catch (error) {
       notify(message(error));
@@ -192,7 +207,12 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
           </div>
         </div>
         <div className="dialog-actions">
-          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || hasErrors}>
+          {!ro && (
+            <small className={`settings-save-state${dirty ? " is-dirty" : ""}`} role="status">
+              {saving ? t("common.saving") : !dirty ? t("cs.saveStateSaved") : hasErrors ? t("cs.saveStateErrors", { count: errorCount }) : t("cs.saveStateDirty")}
+            </small>
+          )}
+          <BusyButton busy={saving} busyText={t("common.saving")} className="button primary" type="submit" disabled={ro || saving || !dirty}>
             {t("mat.enregistrerLaNumerotation")}
           </BusyButton>
         </div>

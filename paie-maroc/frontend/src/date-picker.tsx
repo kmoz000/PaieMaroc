@@ -1,5 +1,5 @@
 import {useEffect, useId, useMemo, useRef, useState} from "react";
-import { t } from "./i18n";
+import { intlLocale, t, useLocale } from "./i18n";
 import type { RuleId } from "./rules/legal-catalog";
 import { FieldLabel } from "./rules/rule-field";
 
@@ -15,12 +15,19 @@ type PickerProps = {
   name?: string;
 };
 
-const monthNames = [
-  "janvier", "février", "mars", "avril", "mai", "juin",
-  "juillet", "août", "septembre", "octobre", "novembre", "décembre",
-];
-const monthShort = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-const weekDays = ["L", "M", "M", "J", "V", "S", "D"];
+// Month and weekday names in the interface language (Intl; French gives
+// « janvier », « janv. », « L M M J V S D » as before). Weeks start on Monday.
+function calendarNames() {
+  const locale = intlLocale();
+  const month = (style: "long" | "short") => {
+    const format = new Intl.DateTimeFormat(locale, { month: style, timeZone: "UTC" });
+    return Array.from({ length: 12 }, (_, index) => format.format(Date.UTC(2024, index, 1)));
+  };
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "narrow", timeZone: "UTC" });
+  // 2024-01-01 is a Monday.
+  const days = Array.from({ length: 7 }, (_, index) => weekday.format(Date.UTC(2024, 0, 1 + index)));
+  return { monthNames: month("long"), monthShort: month("short"), weekDays: days };
+}
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -93,6 +100,8 @@ function CalendarIcon() {
 
 export function DateField({label, value, set, compact = false, required = true, min, max, name, rule}: PickerProps & { /** Legal tooltip (« ? ») of the rule behind this date. */ rule?: RuleId }) {
   const id = useId();
+  const locale = useLocale();
+  const { monthNames, weekDays } = useMemo(calendarNames, [locale]);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const selected = dateFromISO(value);
@@ -234,6 +243,8 @@ export function DateField({label, value, set, compact = false, required = true, 
 
 export function MonthField({label, value, set, required = true}: Omit<PickerProps, "compact" | "min" | "max">) {
   const id = useId();
+  const locale = useLocale();
+  const { monthNames, monthShort } = useMemo(calendarNames, [locale]);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const currentYear = /^\d{4}-\d{2}$/.test(value) ? Number(value.slice(0, 4)) : new Date().getFullYear();

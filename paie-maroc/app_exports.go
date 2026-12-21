@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
@@ -35,6 +36,7 @@ type MultiPeriodExportResult struct {
 	FileCount     int                    `json:"fileCount"`
 	Contract      string                 `json:"contract"`
 	Entries       []exporter.BundleEntry `json:"entries"`
+	Warnings      []exporter.Warning     `json:"warnings"`
 }
 
 // AnalyticsExportInput selects the pay months (and optional site) of a payroll
@@ -46,9 +48,10 @@ type AnalyticsExportInput struct {
 
 // AnalyticsExportResult is the outcome of an analytics summary export.
 type AnalyticsExportResult struct {
-	Path        string `json:"path"`
-	RowCount    int    `json:"rowCount"`
-	PeriodCount int    `json:"periodCount"`
+	Path        string             `json:"path"`
+	RowCount    int                `json:"rowCount"`
+	PeriodCount int                `json:"periodCount"`
+	Warnings    []exporter.Warning `json:"warnings"`
 }
 
 // employeeSite is the site of an employee as the payroll pages show it (a
@@ -62,15 +65,21 @@ func employeeSite(e payroll.Employee) string {
 
 // exportWalker yields the calculated payroll rows of the streaming export:
 // one period (or the master file when period is blank), limited to one site
-// unless site is blank or "ALL".
-func (app *App) exportWalker(period, site string) func(context.Context, func(payroll.Result) error) error {
+// unless site is blank or "ALL". In a period, an employee that cannot be
+// calculated is reported to skipped (may be nil) and left out instead of
+// aborting the whole file.
+func (app *App) exportWalker(period, site string, skipped func(exporter.Warning)) func(context.Context, func(payroll.Result) error) error {
 	walker := app.store.WalkPayroll
 	if period = strings.TrimSpace(period); period != "" {
 		walker = func(ctx context.Context, yield func(payroll.Result) error) error {
 			return app.store.WalkPeriodEmployees(ctx, period, func(emp payroll.Employee) error {
 				res, calcErr := payroll.Calculate(emp)
 				if calcErr != nil {
-					return calcErr
+					if skipped != nil {
+						skipped(exporter.Warning{EmployeeID: emp.ID, Employee: strings.TrimSpace(emp.LastName + " " + emp.FirstName),
+							Field: "grossCentimes", Message: calcErr.Error(), Action: exporter.ActionExcluded})
+					}
+					return nil
 				}
 				return yield(res)
 			})
@@ -141,17 +150,25 @@ func (app *App) collectPeriodEmployees(period, siteID string) ([]payroll.Employe
 }
 
 // periodBatch computes a saved pay month (optionally one site) into a
-// BatchResult, exactly like a single-period export. Read-only.
-func (app *App) periodBatch(period, siteID string) (payroll.BatchResult, error) {
+// BatchResult, exactly like a single-period export: employees that cannot be
+// calculated are left out and returned as warnings. Read-only.
+func (app *App) periodBatch(period, siteID string) (payroll.BatchResult, []exporter.Warning, error) {
 	employees, err := app.collectPeriodEmployees(period, siteID)
 	if err != nil {
-		return payroll.BatchResult{}, err
+		return payroll.BatchResult{}, nil, err
 	}
-	batch, issues := payroll.CalculateBatch(employees)
-	if len(issues) > 0 {
-		return payroll.BatchResult{}, fmt.Errorf("corrigez %s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
+	batch, warnings := exporter.BuildBatch(employees)
+	return batch, warnings, nil
+}
+
+// periodWarnings prefixes warnings with their pay period (multi-period exports).
+func periodWarnings(period string, warnings []exporter.Warning) []exporter.Warning {
+	out := make([]exporter.Warning, 0, len(warnings))
+	for _, warning := range warnings {
+		warning.Message = period + " · " + warning.Message
+		out = append(out, warning)
 	}
-	return batch, nil
+	return out
 }
 
 // SaveMultiPeriodExport generates one bank transfer file per selected pay period
@@ -174,11 +191,13 @@ func (app *App) SaveMultiPeriodExport(input MultiPeriodExportInput) (MultiPeriod
 	}
 	generationStart := time.Now()
 	requests := make([]exporter.Request, 0, len(periods))
+	warnings := []exporter.Warning{}
 	for index, period := range periods {
-		batch, batchErr := app.periodBatch(period, input.SiteID)
+		batch, batchWarnings, batchErr := app.periodBatch(period, input.SiteID)
 		if batchErr != nil {
 			return MultiPeriodExportResult{}, fmt.Errorf("période %s : %w", period, batchErr)
 		}
+		warnings = exporter.AppendWarnings(warnings, periodWarnings(period, batchWarnings)...)
 		executionAt, parseErr := time.Parse("2006-01-02", period+"-28")
 		if parseErr != nil {
 			return MultiPeriodExportResult{}, fmt.Errorf("période %s : date d'exécution invalide", period)
@@ -197,12 +216,14 @@ func (app *App) SaveMultiPeriodExport(input MultiPeriodExportInput) (MultiPeriod
 			Sage:        app.sageConfig(),
 		})
 	}
-	// Validate and build the whole ZIP before the save dialog, so a rejected
-	// period (missing RIB, bad key…) surfaces without asking for a path.
+	// Build the whole ZIP before the save dialog: rows that would make a file
+	// invalid (missing RIB, bad key…) are left out with a warning; only a
+	// selection with nothing to write at all is refused, without asking for a path.
 	bundle, err := exporter.GenerateBundle(requests)
 	if err != nil {
 		return MultiPeriodExportResult{}, err
 	}
+	warnings = exporter.AppendWarnings(warnings, bundle.Warnings...)
 	telemetrySince("export", generationStart) // generation only, before the save dialog
 	path, err := app.saveFileDialog(runtime.SaveDialogOptions{
 		Title:           "Enregistrer l'export multi-périodes",
@@ -214,8 +235,8 @@ func (app *App) SaveMultiPeriodExport(input MultiPeriodExportInput) (MultiPeriod
 	if path == "" {
 		return MultiPeriodExportResult{}, errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, bundle.Content, 0o600); err != nil {
-		return MultiPeriodExportResult{}, fmt.Errorf("écriture de l'archive: %w", err)
+	if err := writeExportFile(path, bundle.Content); err != nil {
+		return MultiPeriodExportResult{}, err
 	}
 	return MultiPeriodExportResult{
 		Path:          path,
@@ -224,6 +245,7 @@ func (app *App) SaveMultiPeriodExport(input MultiPeriodExportInput) (MultiPeriod
 		FileCount:     len(bundle.Entries),
 		Contract:      bundle.Contract,
 		Entries:       bundle.Entries,
+		Warnings:      warnings,
 	}, nil
 }
 
@@ -241,6 +263,7 @@ func (app *App) SaveAnalyticsExport(input AnalyticsExportInput) (AnalyticsExport
 	}
 	generationStart := time.Now()
 	rows := []exporter.AnalyticsRow{}
+	warnings := []exporter.Warning{}
 	for _, period := range periods {
 		employees, collectErr := app.collectPeriodEmployees(period, input.SiteID)
 		if collectErr != nil {
@@ -257,11 +280,8 @@ func (app *App) SaveAnalyticsExport(input AnalyticsExportInput) (AnalyticsExport
 		}
 		sort.Strings(order)
 		for _, site := range order {
-			batch, issues := payroll.CalculateBatch(bySite[site])
-			if len(issues) > 0 {
-				return AnalyticsExportResult{}, fmt.Errorf("période %s, site %s : corrigez %s (%s): %s",
-					period, site, issues[0].EmployeeID, issues[0].Field, issues[0].Message)
-			}
+			batch, batchWarnings := exporter.BuildBatch(bySite[site])
+			warnings = exporter.AppendWarnings(warnings, periodWarnings(period, batchWarnings)...)
 			var transfer, cash int64
 			for _, row := range batch.Rows {
 				if row.Employee.PaidByTransfer() {
@@ -305,8 +325,20 @@ func (app *App) SaveAnalyticsExport(input AnalyticsExportInput) (AnalyticsExport
 	if path == "" {
 		return AnalyticsExportResult{}, errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, file.Content, 0o600); err != nil {
-		return AnalyticsExportResult{}, fmt.Errorf("écriture de la synthèse: %w", err)
+	if err := writeExportFile(path, file.Content); err != nil {
+		return AnalyticsExportResult{}, err
 	}
-	return AnalyticsExportResult{Path: path, RowCount: len(rows), PeriodCount: len(periods)}, nil
+	return AnalyticsExportResult{Path: path, RowCount: len(rows), PeriodCount: len(periods), Warnings: warnings}, nil
+}
+
+// writeExportFile writes a generated export where the user chose, with a
+// message that says what to do when the system refuses the folder.
+func writeExportFile(path string, content []byte) error {
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		if osperm.IsPermissionError(err) {
+			return errors.New("écriture refusée par le système dans ce dossier : autorisez l'accès aux fichiers dans Paramètres › Autorisations système, ou choisissez un autre dossier")
+		}
+		return fmt.Errorf("écriture du fichier: %w", err)
+	}
+	return nil
 }

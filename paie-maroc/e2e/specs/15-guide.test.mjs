@@ -101,12 +101,17 @@ describe("guide: setup checklist and tours", () => {
     await page.locator('.site-setup-dialog li[data-item="rib"].done').waitFor();
     await page.locator(".site-setup-dialog").getByRole("button", { name: "Fermer la fenêtre" }).click();
 
-    // Saving the company page unchanged keeps the default Sage mapping unticked.
+    // Saving the company page with the default Sage accounts keeps the Sage
+    // mapping unticked. « Enregistrer » is enabled only once the form differs
+    // from the saved one, so another field is changed first.
     await ui.nav("Paramètres société");
     await tour.waitFor({ timeout: 10000 });
     await page.keyboard.press("Escape");
     await tour.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    const save = page.getByRole("button", { name: "Enregistrer", exact: true });
+    assert.equal(await save.isDisabled(), true, "formulaire inchangé : Enregistrer désactivé");
+    await page.getByLabel("Ville", { exact: true }).fill("Casablanca");
+    await save.click();
     await page.waitForTimeout(800);
     assert.equal((await ui.call("GetSetupChecklist")).facts.sageMapped, false);
     assert.deepEqual(ui.errors(), []);

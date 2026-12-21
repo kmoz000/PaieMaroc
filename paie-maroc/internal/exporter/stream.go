@@ -36,6 +36,15 @@ type StreamResult struct {
 	TotalCentimes int64  `json:"totalCentimes"`
 	FileCount     int    `json:"fileCount"`
 	Contract      string `json:"contract"`
+	// SkippedCount rows were left out (see Warnings, capped) so the file stays valid.
+	SkippedCount int64     `json:"skippedCount"`
+	Warnings     []Warning `json:"warnings"`
+}
+
+// skip records a row left out of a bulk export.
+func (result *StreamResult) skip(warning Warning) {
+	result.SkippedCount++
+	result.Warnings = AppendWarnings(result.Warnings, warning)
 }
 
 // Stream writes large exports without accumulating rows or file contents.
@@ -43,8 +52,14 @@ func Stream(ctx context.Context, request StreamRequest, walk RowWalker, output i
 	if walk == nil {
 		return StreamResult{}, errors.New("source de lignes absente")
 	}
-	if len(compactDigits(request.Company.RIB)) != 24 {
-		return StreamResult{}, errors.New("le RIB de l'entreprise doit contenir 24 chiffres")
+	if request.Format == FormatSIMT500 {
+		// The ordering account is in every SIMT line.
+		if len(compactDigits(request.Company.RIB)) != 24 {
+			return StreamResult{}, errors.New("le RIB de l'entreprise doit contenir 24 chiffres (Paramètres société, ou RIB du site)")
+		}
+		if !ValidRIB(request.Company.RIB) {
+			return StreamResult{}, errors.New("la clé du RIB de l'entreprise est incorrecte (2 derniers chiffres)")
+		}
 	}
 	if request.Period == "" || request.ExecutionAt.IsZero() {
 		return StreamResult{}, errors.New("période et date d'exécution obligatoires")
@@ -70,18 +85,22 @@ func streamCSV(ctx context.Context, request StreamRequest, walk RowWalker, outpu
 	if err := writer.Write([]string{"Matricule", "Bénéficiaire", "RIB", "Montant MAD", "Motif"}); err != nil {
 		return StreamResult{}, err
 	}
-	result := StreamResult{FileCount: 1, Contract: "CSV universel UTF-8, séparateur point-virgule"}
+	result := StreamResult{FileCount: 1, Contract: "CSV universel UTF-8, séparateur point-virgule", Warnings: []Warning{}}
 	err := walk(ctx, func(row payroll.Result) error {
 		if row.NetPay == 0 {
 			return nil // nothing to transfer (advance = net)
 		}
 		if row.NetPay < 0 {
-			return fmt.Errorf("net à payer invalide pour %s", row.Employee.ID)
+			result.skip(employeeWarning(row.Employee, "netPay", "net à payer négatif (avance supérieure au net)", ActionExcluded))
+			return nil
+		}
+		if row.Employee.PaidByTransfer() && completeRIB(row.Employee.RIB) == "" {
+			result.Warnings = AppendWarnings(result.Warnings, employeeWarning(row.Employee, "rib", "RIB manquant ou incomplet (24 chiffres)", ActionBlank))
 		}
 		if err := writer.Write([]string{
 			safeSpreadsheetCell(row.Employee.ID),
 			safeSpreadsheetCell(row.Employee.FirstName + " " + row.Employee.LastName),
-			compactDigits(row.Employee.RIB),
+			completeRIB(row.Employee.RIB),
 			formatMAD(row.NetPay),
 			"SALAIRE " + request.Period,
 		}); err != nil {
@@ -106,7 +125,7 @@ func streamCSV(ctx context.Context, request StreamRequest, walk RowWalker, outpu
 
 func streamSIMTZip(ctx context.Context, request StreamRequest, walk RowWalker, output io.Writer) (StreamResult, error) {
 	archive := zip.NewWriter(output)
-	result := StreamResult{Contract: "SIMT500 segmenté à 99 999 opérations par fichier"}
+	result := StreamResult{Contract: "SIMT500 segmenté à 99 999 opérations par fichier", Warnings: []Warning{}}
 	var current io.Writer
 	var chunkCount int
 	var chunkTotal int64
@@ -135,8 +154,12 @@ func streamSIMTZip(ctx context.Context, request StreamRequest, walk RowWalker, o
 	}
 
 	err := walk(ctx, func(row payroll.Result) error {
-		if row.NetPay == 0 {
-			return nil // nothing to transfer (advance = net)
+		if row.NetPay == 0 || !row.Employee.PaidByTransfer() {
+			return nil // nothing to transfer (advance = net), or paid in cash / by cheque
+		}
+		if warning, ok := simtRowProblem(row); !ok {
+			result.skip(warning)
+			return nil
 		}
 		if current == nil || chunkCount == simtMaxRows {
 			if err := closeChunk(); err != nil {
@@ -165,6 +188,9 @@ func streamSIMTZip(ctx context.Context, request StreamRequest, walk RowWalker, o
 	}
 	if result.RecordCount == 0 {
 		_ = archive.Close()
+		if result.SkippedCount > 0 {
+			return StreamResult{Warnings: result.Warnings}, fmt.Errorf("aucune ligne exportable : %s", summarize(result.Warnings))
+		}
 		return StreamResult{}, errors.New("aucun salarié à exporter")
 	}
 	if err := closeChunk(); err != nil {
@@ -213,6 +239,24 @@ func simtDetail(request StreamRequest, row payroll.Result, sequence int) (string
 		return "", errors.New("erreur interne de longueur SIMT500")
 	}
 	return line, nil
+}
+
+// simtRowProblem reports why a row cannot be a valid SIMT transfer line (it is
+// then left out with this warning); ok is true for a writable row.
+func simtRowProblem(row payroll.Result) (Warning, bool) {
+	rib := compactDigits(row.Employee.RIB)
+	switch {
+	case len(rib) != 24:
+		return employeeWarning(row.Employee, "rib", "RIB manquant ou incomplet (24 chiffres) : saisissez le RIB ou choisissez Espèces / Chèque", ActionExcluded), false
+	case !ValidRIB(rib):
+		return employeeWarning(row.Employee, "rib", "clé RIB incorrecte : la banque rejetterait le virement", ActionExcluded), false
+	case row.NetPay <= 0:
+		return employeeWarning(row.Employee, "netPay", "net à payer nul ou négatif : rien à virer", ActionExcluded), false
+	}
+	if _, err := simtBeneficiaryName(row.Employee); err != nil {
+		return employeeWarning(row.Employee, "lastName", "nom sans lettre latine : la banque exige un nom en caractères latins", ActionExcluded), false
+	}
+	return Warning{}, true
 }
 
 func simtFooter(count int, total int64) string {

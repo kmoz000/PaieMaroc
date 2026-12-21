@@ -421,7 +421,7 @@ type MCPSQLResult struct {
 // the MCP tables themselves (a key must not edit keys or the audit). This
 // word list is only a first, readable refusal: the real limit is the
 // PostgreSQL role the statement runs as (mcp_sql_roles.go).
-var mcpForbiddenSQL = []string{"drop ", "truncate ", "alter ", "create ", "grant ", "revoke ", "comment ", "reindex ", "vacuum ", "cluster ", "copy ", "lock ", "set role", "reset ", "listen ", "notify ", "do ", "call ", "security ", "mcp_keys", "mcp_audit", "paie_schema", "app_users", "users ", "users(", "remembered_sessions", "login_throttle", "user_admin_audit", "pg_", "u&", "lo_", "set_config", "dblink"}
+var mcpForbiddenSQL = []string{"drop ", "truncate ", "alter ", "create ", "grant ", "revoke ", "comment ", "reindex ", "vacuum ", "cluster ", "copy ", "lock ", "set role", "reset ", "listen ", "notify ", "do ", "call ", "security ", "mcp_keys", "mcp_audit", "paie_schema", "app_users", "app_settings", "users ", "users(", "remembered_sessions", "login_throttle", "user_admin_audit", "pg_", "u&", "lo_", "set_config", "dblink"}
 
 func normalizeSQL(statement string) string {
 	return " " + strings.Join(strings.Fields(strings.ToLower(statement)), " ") + " "

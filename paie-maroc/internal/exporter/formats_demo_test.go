@@ -116,7 +116,7 @@ func TestDemoSIMT500Contract(t *testing.T) {
 	}
 }
 
-func TestDemoBankExportsRejectWrongRIBKey(t *testing.T) {
+func TestDemoBankExportsSkipWrongRIBKey(t *testing.T) {
 	t.Parallel()
 	for _, format := range []exporter.Format{exporter.FormatSIMT500, exporter.FormatISO20022} {
 		request := demoRequest(t, format, 3)
@@ -125,8 +125,16 @@ func TestDemoBankExportsRejectWrongRIBKey(t *testing.T) {
 		if exporter.ValidRIB(request.Payroll.Rows[1].Employee.RIB) {
 			continue // key happened to be 00
 		}
-		if _, err := exporter.Generate(request); err == nil || !strings.Contains(err.Error(), "clé RIB") {
-			t.Errorf("%s: wrong RIB key not rejected (err=%v)", format, err)
+		bad := request.Payroll.Rows[1].Employee
+		file, err := exporter.Generate(request)
+		if err != nil {
+			t.Fatalf("%s: one wrong RIB key blocked the file: %v", format, err)
+		}
+		if file.RecordCount != 2 || strings.Contains(string(file.Content), bad.RIB) {
+			t.Errorf("%s: the wrong-key RIB reached the file (records=%d)", format, file.RecordCount)
+		}
+		if len(file.Warnings) != 1 || file.Warnings[0].EmployeeID != bad.ID || !strings.Contains(file.Warnings[0].Message, "clé RIB") {
+			t.Errorf("%s: warnings = %+v", format, file.Warnings)
 		}
 	}
 }

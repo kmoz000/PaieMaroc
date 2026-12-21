@@ -74,13 +74,13 @@
     {
       "code": "30",
       "label": "Salaire de Base",
-      "number": "26.00",
+      "number": "26,00",
       "gain": 1200000
     },
     {
       "code": "110",
       "label": "Heures sup. 25 %",
-      "number": "6.00",
+      "number": "6,00",
       "gain": 47120
     },
     {
@@ -121,43 +121,26 @@
       "base": 1514188,
       "rate": "2,260",
       "deduction": 34221,
-      "employerRate": "4,110",
-      "employer": 62233
+      "employerRate": "2,260",
+      "employer": 34221
     },
     {
       "code": "7030",
       "label": "Cotisation CIMR",
       "base": 1514188,
       "rate": "6,000",
-      "deduction": 90851,
-      "employerRate": "7,800",
-      "employer": 118107
+      "deduction": 90851
     },
     {
       "code": "7040",
       "label": "Mutuelle",
-      "deduction": 15000,
-      "employer": 15000
-    },
-    {
-      "code": "7050",
-      "label": "Allocations familiales",
-      "base": 1514188,
-      "employerRate": "6,400",
-      "employer": 96908
-    },
-    {
-      "code": "7060",
-      "label": "Taxe de formation professionnelle",
-      "base": 1514188,
-      "employerRate": "1,600",
-      "employer": 24227
+      "deduction": 15000
     },
     {
       "code": "",
       "label": "Total Cotisations",
       "deduction": 166952,
-      "employer": 370355,
+      "employer": 88101,
       "total": true
     },
     {

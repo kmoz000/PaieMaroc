@@ -1,6 +1,9 @@
 package main
 
-import "github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+import (
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
+)
 
 // GetSiteIdentities returns the legal identity (and letterhead) of every site
 // that is a separate company; sites without one use the company settings.
@@ -18,10 +21,18 @@ func (app *App) SaveSiteIdentity(siteID string, identity store.SiteIdentity) (st
 	if _, err := app.requireAdmin(); err != nil {
 		return store.SiteIdentity{}, err
 	}
+	if err := app.relayAllow(relaysync.KindSiteIdentitySave, siteID); err != nil {
+		return store.SiteIdentity{}, err
+	}
 	if err := app.snapshotBefore("site-identity", "Identité légale du site "+siteID); err != nil {
 		return store.SiteIdentity{}, err
 	}
-	return app.store.SaveSiteIdentity(app.ctx, siteID, identity)
+	saved, err := app.store.SaveSiteIdentity(app.ctx, siteID, identity)
+	if err == nil {
+		// The whole identity (letterhead logo included, chunked when large).
+		app.relayEmitChunked(relaysync.KindSiteIdentitySave, siteID, relaysync.SiteIdentityData{SiteID: relaySite(siteID), Identity: saved})
+	}
+	return saved, err
 }
 
 // GetSiteLetterheadLogos returns each site's letterhead logo (base64 PNG) for

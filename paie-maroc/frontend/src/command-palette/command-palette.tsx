@@ -313,7 +313,7 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
             onKeyDown={onKeyDown}
           />
           <button type="button" className="palette-close" data-dialog-close onClick={onClose} aria-label={pt("palette.close")}>
-            <kbd>Esc</kbd>
+            <kbd>{"Esc"}</kbd>
           </button>
         </div>
         <div className="palette-results" ref={list} role="listbox" id={listboxId} aria-label={pt("palette.dialogAria")}>
@@ -358,7 +358,7 @@ export default function CommandPalette(props: PaletteHostProps & { onClose: () =
           <span className="palette-hint" title={pt("palette.hint")}>
             <span><kbd>↑</kbd><kbd>↓</kbd></span>
             <span><kbd>↵</kbd></span>
-            <span><kbd>Esc</kbd></span>
+            <span><kbd>{"Esc"}</kbd></span>
           </span>
         </div>
       </div>

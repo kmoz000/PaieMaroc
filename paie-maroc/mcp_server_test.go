@@ -66,7 +66,8 @@ func TestMCPWriteSQLGuard(t *testing.T) {
 	}
 	for _, bad := range []string{"DROP TABLE employees", "TRUNCATE employees", "ALTER TABLE x ADD COLUMN y int",
 		"UPDATE mcp_keys SET revoked_at = ''", "DELETE FROM mcp_audit", "UPDATE app_users SET role = 'admin'",
-		"select 1; delete from employees", "COPY employees TO '/tmp/x'", "SELECT pg_read_file('/etc/passwd')"} {
+		"select 1; delete from employees", "COPY employees TO '/tmp/x'", "SELECT pg_read_file('/etc/passwd')",
+		"UPDATE app_settings SET value_json = '{}' WHERE key = 'mcp_server'", "DELETE FROM public.app_settings"} {
 		if err := store.CheckMCPWriteSQL(bad); err == nil {
 			t.Errorf("%q accepté", bad)
 		}
@@ -232,7 +233,8 @@ func TestMCPServerEndToEnd(t *testing.T) {
 	}
 }
 
-// The window session and MCP calls run side by side, each with its own identity.
+// MCP calls run as the window's user, never open or close the window session,
+// and stop while nobody is signed in.
 func TestMCPDoesNotTouchWindowSession(t *testing.T) {
 	app := newTestApp(t)
 	if _, err := app.CreateInitialAdmin(auth.CreateInput{Username: "admin.mcp", DisplayName: "Admin", Password: "phrase secrète robuste"}); err != nil {
@@ -251,7 +253,6 @@ func TestMCPDoesNotTouchWindowSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Logout() // the window signs out: MCP keeps working, the window stays signed out
 	session, err := connectMCP(t, port, key.Secret, "")
 	if err != nil {
 		t.Fatal(err)
@@ -268,8 +269,18 @@ func TestMCPDoesNotTouchWindowSession(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	if user, err := app.currentUser(); err != nil || user.Username != "admin.mcp" {
+		t.Fatalf("un appel MCP a changé la session de la fenêtre: %+v %v", user, err)
+	}
+	app.Logout()
+	if text, isErr := callText(t, session, "list_periods", nil); !isErr || !strings.Contains(text, "aucune session") {
+		t.Fatalf("appel accepté sans session: %s", text)
+	}
 	if _, err := app.currentUser(); err == nil {
 		t.Fatal("un appel MCP a ouvert la session de la fenêtre")
+	}
+	if _, err := app.Login("admin.mcp", "phrase secrète robuste"); err != nil {
+		t.Fatal(err)
 	}
 	// A site-limited key is not an administrator.
 	if text, isErr := callText(t, session, "mcp_whoami", nil); isErr || !strings.Contains(text, "SITE-01") {

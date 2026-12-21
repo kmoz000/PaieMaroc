@@ -245,6 +245,8 @@ func DescribeChange(change Change) (entityID, summary string) {
 		return "", "En-tête des documents modifié"
 	case KindDocTemplatesSave:
 		return "", "Modèles de documents modifiés"
+	case KindSiteIdentitySave:
+		return clean(ids.SiteID), "Identité du site " + clean(ids.SiteID) + " modifiée"
 	case KindTalentSave:
 		return clean(ids.ID), "Talent " + clean(ids.ID) + " enregistré"
 	case KindTalentDelete:

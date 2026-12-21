@@ -13,10 +13,14 @@ package main
 // Every exported *App function is a tool (snake_case name), classified in
 // mcpMethodScopes below: read, write, manage, or excluded (login and
 // passwords, MCP key management, updates, database rescue, window-only
-// helpers). A call runs on an App view whose principal is the key, so the
-// app's own checks (requireAdmin, module and site checks, safety snapshots)
-// apply exactly as in the window, and the signed-in window session is never
-// touched. File dialogs are replaced by the savePaths / openPaths arguments.
+// helpers). A call runs on an App view whose principal is the user signed in
+// to the window, limited by the key (its sites): the app's own checks
+// (requireAdmin, module and site checks, safety snapshots) apply exactly as
+// in the window, and the window session is never touched. While nobody is
+// signed in, every call is refused (mcp_guards.go). File dialogs are
+// replaced by savePaths / openPaths, confined to the MCP exports / imports
+// folders. Each key is rate limited (10/s, burst 30) and heavy tools run one
+// call at a time.
 //
 // Two SQL tools complete it: sql_query (db.read, READ ONLY transaction) and
 // sql_execute (db.write, one statement, snapshot first, no DDL, never the
@@ -83,6 +87,9 @@ var mcpMethodScopes = map[string]string{
 	"GetMCPStatus": mcpExcluded, "SetMCPServer": mcpExcluded, "ListMCPKeys": mcpExcluded, "CreateMCPKey": mcpExcluded,
 	"RevokeMCPKey": mcpExcluded, "ListMCPAudit": mcpExcluded,
 	"SetMCPHTTPS": mcpExcluded, "TrustMCPCertificate": mcpExcluded, "UntrustMCPCertificate": mcpExcluded, "ExportMCPCertificate": mcpExcluded,
+	// Replaces the whole base (its users and passwords included) by any dump:
+	// a crafted file would bring its own administrator. Window only.
+	"RestoreDatabase": mcpExcluded,
 	// Creates accounts or resets passwords on other sites and returns the
 	// temporary password: like ResetUserPassword, never over MCP.
 	"RelayUserCommand": mcpExcluded,
@@ -119,8 +126,8 @@ var mcpMethodScopes = map[string]string{
 	// Write (create / update / compute; no month closing, export or delete).
 	"AddEmployeesToPeriod": mcpWrite, "ApplyNavetteToPeriod": mcpWrite, "CreateEmployee": mcpWrite, "CreatePeriod": mcpWrite,
 	"FillNavetteDefaults": mcpWrite, "GenerateHRDocument": mcpWrite, "ImportNavetteCSV": mcpWrite,
-	"SaveTalent": mcpWrite, "DeleteTalent": mcpWrite, "SaveTalentOnboarding": mcpWrite, "DeleteTalentOnboarding": mcpWrite, "UpgradeTalentToEmployee": mcpWrite,
-	"LinkAttendanceEmployee": mcpWrite, "RemoveEmployeeFromPeriod": mcpWrite, "SaveAttendancePunch": mcpWrite,
+	"SaveTalent": mcpWrite, "SaveTalentOnboarding": mcpWrite, "UpgradeTalentToEmployee": mcpWrite,
+	"LinkAttendanceEmployee": mcpWrite, "SaveAttendancePunch": mcpWrite,
 	"SaveEmployee": mcpWrite, "SaveEmployeeLeave": mcpWrite, "SaveNavetteBulk": mcpWrite, "SaveNavetteEntry": mcpWrite,
 	"SavePeriodEmployee": mcpWrite, "SaveSetupChecklist": mcpWrite, "SyncAttendanceDevice": mcpWrite, "TakeSnapshotNow": mcpWrite,
 
@@ -128,6 +135,7 @@ var mcpMethodScopes = map[string]string{
 	"BackupDatabase": mcpManage, "ChooseBackupToRestore": mcpManage, "ClearCrashReports": mcpManage, "ClosePeriod": mcpManage,
 	"CreateUser": mcpManage, "DeleteAttendanceHoliday": mcpManage, "DeleteDocumentTemplate": mcpManage,
 	"DeleteEmployee": mcpManage, "DeleteEmployeeLeave": mcpManage, "DeletePeriod": mcpManage,
+	"DeleteTalent": mcpManage, "DeleteTalentOnboarding": mcpManage, "RemoveEmployeeFromPeriod": mcpManage,
 	"DeleteSignatureTemplate": mcpManage, "DeleteSite": mcpManage, "DeleteUser": mcpManage, "ExportEmployeesCSV": mcpManage,
 	"ExportLocalSyncSnapshot": mcpManage, "GenerateCNSSBDS": mcpManage, "GeneratePointerWireGuardIdentity": mcpManage,
 	"GenerateSiteSyncToken": mcpManage, "ImportEmployeesCSV": mcpManage, "ImportEmployeesCSVToPeriod": mcpManage,
@@ -138,7 +146,7 @@ var mcpMethodScopes = map[string]string{
 	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayJoinPreview": mcpExcluded, "RelayReset": mcpManage,
 	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
 	"RelaySetOwnerOnlyAdmit": mcpManage, "ReopenPeriod": mcpManage,
-	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage, "RestoreDatabase": mcpManage,
+	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage,
 	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnalyticsExport": mcpManage,
 	"SaveAnnualSummary": mcpManage, "SaveMultiPeriodExport": mcpManage,
 	"SaveAttendanceDevice": mcpManage, "DiscoverAttendanceDevices": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
@@ -154,7 +162,8 @@ var mcpMethodScopes = map[string]string{
 }
 
 // Methods that ask for a file in the window: over MCP the paths are given as
-// savePaths / openPaths (absolute paths, used in order).
+// savePaths / openPaths (used in order), inside the MCP exports / imports
+// folders only (mcpConfinePath).
 var mcpFileMethods = map[string]bool{
 	"BackupDatabase": true, "ChooseBackupToRestore": true, "SaveNavetteCSVFile": true, "OpenNavetteCSVFile": true,
 	"ExportEmployeesCSV": true, "SaveAnnualSummary": true, "ImportEmployeesCSV": true, "ImportEmployeesCSVToPeriod": true,
@@ -173,7 +182,7 @@ type mcpFilePlan struct {
 
 func (plan *mcpFilePlan) next(kind string) (string, error) {
 	if plan == nil {
-		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (chemins absolus)", kind)
+		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (noms de fichiers du dossier MCP, voir mcp_whoami)", kind)
 	}
 	plan.mu.Lock()
 	defer plan.mu.Unlock()
@@ -182,7 +191,7 @@ func (plan *mcpFilePlan) next(kind string) (string, error) {
 		list = &plan.open
 	}
 	if len(*list) == 0 {
-		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (chemins absolus)", kind)
+		return "", fmt.Errorf("cette fonction choisit un fichier : passez %sPaths (noms de fichiers du dossier MCP, voir mcp_whoami)", kind)
 	}
 	path := (*list)[0]
 	*list = (*list)[1:]
@@ -269,10 +278,10 @@ func buildMCPTools() ([]mcpTool, error) {
 				required = append(required, name)
 			}
 			if mcpFileMethods[method.Name] {
-				paths := &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string"},
-					Description: "Chemins absolus utilisés à la place de la fenêtre de choix de fichier, dans l'ordre."}
-				properties["savePaths"] = paths
-				properties["openPaths"] = paths
+				properties["savePaths"] = &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string"},
+					Description: "Fichiers à écrire, dans l'ordre, à la place de la fenêtre de choix : noms (ou chemins) dans le dossier MCP « exports » (voir mcp_whoami). Tout autre emplacement est refusé."}
+				properties["openPaths"] = &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string"},
+					Description: "Fichiers à lire, dans l'ordre, à la place de la fenêtre de choix : noms (ou chemins) dans le dossier MCP « imports » (voir mcp_whoami). Tout autre emplacement est refusé."}
 			}
 			description := meta.Doc
 			if description == "" {
@@ -314,6 +323,17 @@ type mcpService struct {
 	// first) instead of writing a full dump per statement.
 	sqlSnapshotMu   sync.Mutex
 	lastSQLSnapshot map[int64]time.Time
+	// guardMu guards filesDir and limiter (never svc.mu: apply holds it
+	// while the server shuts down and waits for running requests).
+	guardMu sync.Mutex
+	// filesDir holds the exports / imports folders of the file tools
+	// (mcp_guards.go); empty = <data folder>/mcp-fichiers, set on first use.
+	filesDir string
+	// limiter: token bucket per key (nil = 10/s, burst 30).
+	limiter *mcpRateLimiter
+	// heavyBusy: heavy tools running now (one call at a time each).
+	heavyMu   sync.Mutex
+	heavyBusy map[string]bool
 }
 
 const mcpSQLSnapshotWindow = 10 * time.Minute
@@ -536,6 +556,10 @@ func (svc *mcpService) handler(port int) http.Handler {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
+		if ok, wait := svc.rateLimiter().allow(key.ID); !ok {
+			writeMCPRateLimited(w, wait)
+			return
+		}
 		mcpHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpKeyContext{}, key)))
 	})
 	return mux
@@ -570,15 +594,27 @@ func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
 		entry := entry
 		server.AddTool(entry.tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return svc.audit(ctx, key, entry.tool.Name, func() (any, error) {
-				return svc.callMethod(key, entry.method, req.Params.Arguments)
+				return svc.callTool(key, entry.method, req.Params.Arguments)
 			})
 		})
 	}
 	server.AddTool(&mcp.Tool{Name: "mcp_whoami", Description: "Nom, permissions et sites de la clé MCP utilisée.",
 		InputSchema: &jsonschema.Schema{Type: "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return svc.audit(ctx, key, "mcp_whoami", func() (any, error) {
+			view, err := svc.sessionView(key, nil)
+			if err != nil {
+				return nil, err
+			}
+			exports, imports, err := svc.fileFolders()
+			if err != nil {
+				exports, imports = "", ""
+			}
 			return map[string]any{"name": key.Name, "scopes": key.Scopes, "siteIds": key.SiteIDs, "expiresAt": key.ExpiresAt,
-				"note": "siteIds vide = tous les sites ; une clé limitée à des sites n'a pas les fonctions réservées aux administrateurs."}, nil
+				"user": view.principal.Username, "role": view.principal.Role, "userSiteIds": view.principal.SiteIDs,
+				"exportsDir": exports, "importsDir": imports,
+				"note": "Les appels s'exécutent au nom du compte connecté dans la fenêtre de l'application (refusés si personne n'est connecté). " +
+					"siteIds vide = tous les sites ; une clé limitée à des sites n'a pas les fonctions réservées aux administrateurs. " +
+					"Les fichiers (savePaths / openPaths) sont écrits dans exportsDir et lus dans importsDir uniquement."}, nil
 		})
 	})
 	if key.HasScope(mcpWrite) && len(key.SiteIDs) == 0 {
@@ -605,7 +641,7 @@ func (svc *mcpService) serverFor(key store.MCPKey) *mcp.Server {
 	}
 	if key.HasScope(store.MCPScopeSQLWrite) && len(key.SiteIDs) == 0 {
 		server.AddTool(&mcp.Tool{Name: "sql_execute", Description: "Une instruction INSERT / UPDATE / DELETE (avec RETURNING si besoin) " +
-			"dans sa propre transaction, après un snapshot de sécurité. Refusé : DDL, tables mcp_*, app_users, paie_schema, catalogues pg_. " +
+			"dans sa propre transaction, après un snapshot de sécurité. Refusé : DDL, tables mcp_*, users, app_settings, paie_schema, catalogues pg_. " +
 			"Préférez les fonctions de l'application, qui valident les données. [portée : db.write]",
 			InputSchema: sqlSchema(false)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return svc.audit(ctx, key, "sql_execute", func() (any, error) {
@@ -676,7 +712,10 @@ func (svc *mcpService) creatorActive(key store.MCPKey) error {
 	return nil
 }
 
-// view is the App seen by one MCP call: the key's identity over the shared core.
+// view is the App of an e2e test step (mcp_e2e.go, test mode turned on by
+// an administrator) and of the sql_execute snapshot: the key creator's
+// identity over the shared core. Tools of MCP clients use sessionView (the
+// user signed in to the window).
 func (svc *mcpService) view(key store.MCPKey, files *mcpFilePlan) (*App, error) {
 	st, err := svc.app.liveStore()
 	if err != nil {
@@ -702,7 +741,17 @@ func (svc *mcpService) view(key store.MCPKey, files *mcpFilePlan) (*App, error) 
 	return &App{appCore: svc.app.appCore, principal: &principal, files: files}, nil
 }
 
-func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMessage) (result any, err error) {
+// callMethod runs an e2e test step (as the administrator who turned test mode on).
+func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMessage) (any, error) {
+	return svc.invoke(name, raw, func(files *mcpFilePlan) (*App, error) { return svc.view(key, files) })
+}
+
+// callTool runs a tool of an MCP client, as the user signed in to the window.
+func (svc *mcpService) callTool(key store.MCPKey, name string, raw json.RawMessage) (any, error) {
+	return svc.invoke(name, raw, func(files *mcpFilePlan) (*App, error) { return svc.sessionView(key, files) })
+}
+
+func (svc *mcpService) invoke(name string, raw json.RawMessage, viewFor func(*mcpFilePlan) (*App, error)) (result any, err error) {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(orEmpty(raw), &args); err != nil {
 		return nil, fmt.Errorf("arguments JSON invalides: %w", err)
@@ -720,8 +769,11 @@ func (svc *mcpService) callMethod(key store.MCPKey, name string, raw json.RawMes
 				}
 			}
 		}
+		if err := svc.confine(files); err != nil {
+			return nil, err
+		}
 	}
-	view, err := svc.view(key, files)
+	view, err := viewFor(files)
 	if err != nil {
 		return nil, err
 	}
@@ -807,7 +859,7 @@ func mcpAuditDetail(tool string, err error) string {
 // audit runs a tool, writes the audit row and shapes the MCP result.
 func (svc *mcpService) audit(ctx context.Context, key store.MCPKey, tool string, run func() (any, error)) (*mcp.CallToolResult, error) {
 	started := time.Now()
-	value, err := run()
+	value, err := svc.guardedRun(tool, run)
 	entry := store.MCPAuditEntry{KeyID: key.ID, KeyName: key.Name, Tool: tool, OK: err == nil, DurationMs: time.Since(started).Milliseconds()}
 	if err != nil {
 		entry.Detail = mcpAuditDetail(tool, err)
@@ -833,4 +885,18 @@ func (svc *mcpService) audit(ctx context.Context, key store.MCPKey, tool string,
 		return nil, err
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(clean)}}}, nil
+}
+
+// guardedRun: nobody signed in to the window refuses; a heavy tool already
+// running refuses.
+func (svc *mcpService) guardedRun(tool string, run func() (any, error)) (any, error) {
+	if err := svc.checkSession(tool); err != nil {
+		return nil, err
+	}
+	release, err := svc.startHeavy(tool)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return run()
 }

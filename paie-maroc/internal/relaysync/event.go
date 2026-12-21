@@ -80,6 +80,11 @@ const (
 	// by the employee's site (older clients skip it). Last-writer-wins on the
 	// origin UTC updatedAt, rank then kid on a tie (store/reminder_marks.go).
 	KindReminderMarkSave = "reminder_mark.save"
+	// A site's own legal identity and letterhead (Sites › identité, with its
+	// logo): keyed by the site, in the common domain so every poste shows the
+	// same site picker logos and documents. Site-gated on write; chunked like
+	// the letterhead when the logo exceeds one event. Older clients skip it.
+	KindSiteIdentitySave = "site_identity.save"
 )
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
@@ -118,6 +123,8 @@ var kindScope = map[string]string{
 	KindTalentOnboardingDelete: ScopePayroll,
 
 	KindReminderMarkSave: ScopePayroll,
+
+	KindSiteIdentitySave: ScopeSettings,
 }
 
 // globalConfigKinds are company-wide config kinds that any owner/admin may set
@@ -240,7 +247,7 @@ const MainSite = "SITE-01"
 var commonKinds = map[string]bool{
 	KindSettingsSave: true, KindMatriculeScheme: true, KindInstallationCode: true, KindPeriodCreate: true,
 	KindPeriodReopen: true, KindPeriodDelete: true, KindPeriodClose: true, KindUserDirectory: true, KindUserCommand: true,
-	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true,
+	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true, KindSiteIdentitySave: true,
 }
 
 // IsCommonKind reports whether a change kind belongs to the common domain.

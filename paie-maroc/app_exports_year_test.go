@@ -78,7 +78,7 @@ func TestYearExportsEveryFormatEveryMonth(t *testing.T) {
 			execution, _ := time.Parse("2006-01-02", period+"-28")
 			var streamed bytes.Buffer
 			stream, err := exporter.Stream(app.ctx, exporter.StreamRequest{Format: exporter.FormatCSV, Company: company, Period: period,
-				ExecutionAt: execution, BatchNumber: 1}, app.exportWalker(period, scope), &streamed)
+				ExecutionAt: execution, BatchNumber: 1}, app.exportWalker(period, scope, nil), &streamed)
 			if err != nil || stream.RecordCount != int64(len(employees)) || stream.TotalCentimes != net {
 				t.Errorf("%s %s export massif: %d lignes, total %d (attendu %d / %d), %v", period, scope, stream.RecordCount, stream.TotalCentimes, len(employees), net, err)
 			}

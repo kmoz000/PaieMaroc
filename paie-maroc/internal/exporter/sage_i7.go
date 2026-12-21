@@ -116,7 +116,39 @@ func truncateRunes(value string, limit int) string {
 // generateSage100 produces a balanced Moroccan CGNC OD de Paie file for the
 // Sage 100 Comptabilité i7 "format paramétrable" import (délimité « ; »).
 // Columns: Journal;Date(JJMMAA);Pièce;Compte;Tiers;Section;Libellé;Sens;Montant;Débit;Crédit.
+// sageDefaultWarnings names the accounts left blank in the settings, which the
+// export replaces by the CGNC default.
+func sageDefaultWarnings(config SageConfig) []Warning {
+	warnings := []Warning{}
+	if strings.TrimSpace(config.JournalCode) == "" {
+		warnings = append(warnings, Warning{Field: "journalCode", Message: "code journal non renseigné : « OD » utilisé", Action: ActionDefault})
+	}
+	d := DefaultSageConfig()
+	for _, item := range []struct {
+		label   string
+		value   SageAccount
+		account string
+	}{
+		{"Salaires bruts", config.Gross, d.Gross.Account},
+		{"Charges patronales", config.EmployerSocial, d.EmployerSocial.Account},
+		{"Net à payer", config.NetPay, d.NetPay.Account},
+		{"Avances", config.Advances, d.Advances.Account},
+		{"CNSS", config.CNSS, d.CNSS.Account},
+		{"AMO", config.AMO, d.AMO.Account},
+		{"CIMR", config.CIMR, d.CIMR.Account},
+		{"Mutuelle", config.Mutuelle, d.Mutuelle.Account},
+		{"IR", config.IncomeTax, d.IncomeTax.Account},
+		{"Retenues diverses", config.OtherDeductions, d.OtherDeductions.Account},
+	} {
+		if strings.TrimSpace(item.value.Account) == "" {
+			warnings = append(warnings, Warning{Field: "compte " + item.label, Message: "compte non renseigné dans Paramètres › Comptabilité Sage : compte CGNC " + item.account + " utilisé", Action: ActionDefault})
+		}
+	}
+	return warnings
+}
+
 func generateSage100(request Request) (File, error) {
+	warnings := sageDefaultWarnings(request.Sage)
 	config := request.Sage.withDefaults()
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
@@ -289,6 +321,7 @@ func generateSage100(request Request) (File, error) {
 		RecordCount:   lines,
 		TotalCentimes: totalDebit,
 		Contract:      "Sage 100 Comptabilité i7 — OD Paie CGNC Maroc, format paramétrable « ; » (JJMMAA)",
+		Warnings:      warnings,
 	}, nil
 }
 

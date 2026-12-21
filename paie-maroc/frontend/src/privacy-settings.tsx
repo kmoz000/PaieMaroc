@@ -36,23 +36,21 @@ export type LocalCrash = {
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const errorText = (reason: unknown) => (reason ? translateError(reason) : t("common.operationFailed"));
 
-export const CRASH_LABEL = "Envoyer les rapports de plantage";
-export const USAGE_LABEL = "Statistiques d’utilisation anonymes";
+// Read at render time (never frozen at import): the language can change after load.
+const KIND_KEYS = {
+  go_panic: "priv.kind.go_panic",
+  go_fatal: "priv.kind.go_fatal",
+  js_error: "priv.kind.js_error",
+  react_render: "priv.kind.react_render",
+  pg_start: "priv.kind.pg_start",
+  updater: "priv.kind.updater",
+  error: "priv.kind.error",
+} as const;
 
-export const CRASH_HELP =
-  "En cas d’erreur : version, système, type d’installation, type d’erreur et emplacement dans le code. Aucun texte libre : ni noms, ni montants, ni données saisies.";
-export const USAGE_HELP =
-  "Une fois par jour : pages et fonctions utilisées (nombres), durées (démarrage, calcul de paie, PDF, exports), tailles par tranches (ex. 10–49 salariés). Identifiant aléatoire, sans nom de société.";
-
-export const KIND_LABELS: Record<string, string> = {
-  go_panic: "Erreur interne",
-  go_fatal: "Arrêt inattendu",
-  js_error: "Erreur de l’interface",
-  react_render: "Erreur d’affichage",
-  pg_start: "Démarrage de la base",
-  updater: "Mise à jour",
-  error: "Erreur",
-};
+/** Readable name of a crash kind (the raw kind when unknown). */
+export function kindLabel(kind: string): string {
+  return kind in KIND_KEYS ? t(KIND_KEYS[kind as keyof typeof KIND_KEYS]) : kind;
+}
 
 /** The two opt-in checkboxes, shared by the wizard, the banner and the settings page. */
 export function PrivacyChoices({
@@ -71,16 +69,16 @@ export function PrivacyChoices({
         <input type="checkbox" checked={value.crashReports} disabled={disabled}
           onChange={(event) => onChange({ ...value, crashReports: event.target.checked })} />
         <span>
-          {CRASH_LABEL}
-          <small>{CRASH_HELP}</small>
+          {t("priv.crashLabel")}
+          <small>{t("priv.crashHelp")}</small>
         </span>
       </label>
       <label className="pm-toggle">
         <input type="checkbox" checked={value.usageStats} disabled={disabled}
           onChange={(event) => onChange({ ...value, usageStats: event.target.checked })} />
         <span>
-          {USAGE_LABEL}
-          <small>{USAGE_HELP}</small>
+          {t("priv.usageLabel")}
+          <small>{t("priv.usageHelp")}</small>
         </span>
       </label>
       <small className="rx-hint">
@@ -134,15 +132,12 @@ export function PrivacyPanel() {
       <header className="settings-section-head">
         <div>
           <h3 id="privacy-title">{t("settings.tab.privacy")}</h3>
-          <p>
-            Rapports de plantage et statistiques anonymes, envoyés à Radex (service hébergé par Cloudflare) uniquement si un
-            administrateur l’accepte. Vos données de paie ne quittent jamais ce poste.
-          </p>
+          <p>{t("priv.panelIntro")}</p>
         </div>
       </header>
       {settings?.policy && (
         <p className="settings-message" role="status">
-          Désactivé par votre service informatique ({settings.policy}) : rien n’est envoyé.
+          {t("priv.policyDisabled", { policy: settings.policy })}
         </p>
       )}
       {settings && !settings.canEdit && <p className="settings-message">{t("priv.seulUnAdministrateurPeutModifier")}</p>}
@@ -163,14 +158,14 @@ export function PrivacyPanel() {
         <dd>
           <code>{settings?.installId || "—"}</code>{" "}
           <button type="button" className="button secondary" disabled={!settings?.canEdit || busy}
-            onClick={() => void run(() => ResetTelemetryID(), "Nouvel identifiant aléatoire généré.")}>
+            onClick={() => void run(() => ResetTelemetryID(), t("priv.newIdGenerated"))}>
             {t("priv.reinitialiserLidentifiant")}
           </button>
         </dd>
         <dt>{t("priv.pourLeServiceInformatique")}</dt>
         <dd>
-          Stratégie <code>{t("priv.hklmSoftwarePoliciesRadexpaierh")}</code> <code>{t("priv.telemetrydisabled")}</code> = 1 (DWORD), ou variable
-          d’environnement <code>RADEXPAIERH_TELEMETRY=0</code>.
+          {t("priv.policyLabel")} <code>{t("priv.hklmSoftwarePoliciesRadexpaierh")}</code> <code>{t("priv.telemetrydisabled")}</code>{" "}
+          {t("priv.policyOrEnv")} <code>RADEXPAIERH_TELEMETRY=0</code>.
         </dd>
       </dl>
       {message && <p className="settings-message" role="status">{message}</p>}
@@ -246,7 +241,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
       <header className="settings-section-head">
         <div>
           <h3 id="diagnostic-title">{t("settings.tab.diagnostic")}</h3>
-          <p>Les {20} derniers incidents, sans données personnelles ; rien n’est envoyé sans votre accord.</p>
+          <p>{t("priv.lastIncidents", { count: 20 })}</p>
         </div>
       </header>
       {!isAdmin ? (
@@ -259,7 +254,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
             {crashes.map((crash) => (
               <li key={crash.id}>
                 <button type="button" className={crash === current ? "active" : ""} aria-pressed={crash === current} onClick={() => setSelected(crash.id)}>
-                  <strong>{KIND_LABELS[crash.report.kind] ?? crash.report.kind}</strong>
+                  <strong>{kindLabel(crash.report.kind)}</strong>
                   <small>
                     {formatDate(crash.report.occurredAt)} · version {crash.report.app?.version}
                   </small>
@@ -293,10 +288,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
       {preview && (
         <div className="settings-confirm" role="alertdialog" aria-label={t("priv.confirmerLenvoiAuSupport")}>
           <p>
-            <strong>{t("priv.envoyerCeRapportAuSupport")}</strong> Voici exactement ce qui sera transmis à paie-telemetry.radex.ma
-            (service hébergé par Cloudflare), conservé 90 jours. Aucun texte libre n’est transmis : seuls le type d’erreur,
-            les emplacements dans le code et des codes techniques générés par l’application le sont ; tout autre texte
-            apparaît comme « [texte retiré] ».
+            <strong>{t("priv.envoyerCeRapportAuSupport")}</strong> {t("priv.previewBody")}
           </p>
           <pre className="diagnostic-payload" tabIndex={0}>{preview.body}</pre>
           <div className="settings-actions">

@@ -45,7 +45,7 @@ export function CommandPaletteHost(props: PaletteHostProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const shortcut = isMac ? "⌘K" : "Ctrl K";
+  const shortcut = isMac ? "⌘K" : "Ctrl K"; // i18n-ignore (key caps)
   return (
     <>
       <button

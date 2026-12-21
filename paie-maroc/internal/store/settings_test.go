@@ -41,6 +41,41 @@ func TestCompanySettingsRoundTrip(t *testing.T) {
 	_ = store.CompanySettings{}
 }
 
+// A Sage setting changed and then set back to its default value is saved
+// like any other value (the user report: « the accounts do not save after
+// being changed back to the default »), booleans included.
+func TestCompanySettingsSaveBackToDefault(t *testing.T) {
+	t.Parallel()
+	database := openStore(t)
+	ctx := context.Background()
+	settings, err := database.GetCompanySettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := settings.Sage
+	settings.Sage.Gross.Account = "61719999"
+	settings.Sage.JournalCode = "PAI"
+	settings.Sage.DecimalComma = !defaults.DecimalComma
+	settings.Sage.AccountLength = 10
+	if _, err := database.SaveCompanySettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := database.GetCompanySettings(ctx); got.Sage.Gross.Account != "61719999" || got.Sage.DecimalComma == defaults.DecimalComma {
+		t.Fatalf("custom values not stored: %+v", got.Sage)
+	}
+	settings.Sage = defaults
+	if _, err := database.SaveCompanySettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	got, err := database.GetCompanySettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sage != defaults {
+		t.Fatalf("back to default: stored %+v, want %+v", got.Sage, defaults)
+	}
+}
+
 func TestDocumentTemplatesLifecycle(t *testing.T) {
 	t.Parallel()
 	database := openStore(t)

@@ -171,10 +171,8 @@ function BellIcon() {
   );
 }
 
-const severityTitle: Record<NoticeSeverity, string> = {
-  blocking: "Bloquant pour la paie / les exports",
-  todo: "À compléter",
-};
+const severityTitle = (severity: NoticeSeverity) =>
+  severity === "blocking" ? t("notices.severity.blocking") : t("notices.severity.todo");
 
 function NoticeItem({
   notice,
@@ -355,7 +353,7 @@ export function NotificationBell({
               ({ severity, items }) =>
                 items.length > 0 && (
                   <section key={severity} className={`notice-section ${severity}`}>
-                    <h4>{severityTitle[severity]}</h4>
+                    <h4>{severityTitle(severity)}</h4>
                     <ul>
                       {items.map((notice) => (
                         <NoticeItem key={notice.id} notice={notice} onComplete={complete} onResolve={resolve} />

@@ -44,10 +44,11 @@ var mcpSecretColumns = map[string][]string{
 	"sites": {"sync_token"},
 }
 
-// Tables the write role may read but never write: accounts, journals,
+// Tables the write role may read but never write: accounts, application
+// settings (MCP server switch, HTTPS, sync and security settings), journals,
 // schema, and the sync bookkeeping (an outbox row would be sent to the
 // other sites as an order).
-var mcpReadOnlyTables = []string{"users", "mcp_audit", "paie_schema", "user_admin_audit", "change_log", "sync_conflicts",
+var mcpReadOnlyTables = []string{"users", "app_settings", "mcp_audit", "paie_schema", "user_admin_audit", "change_log", "sync_conflicts",
 	"relay_cursor", "relay_installation_codes", "relay_user_directory"}
 
 type mcpSQLAccess struct {

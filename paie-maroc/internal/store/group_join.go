@@ -324,9 +324,9 @@ type JoinCollision struct {
 
 // JoinMergeReport is the outcome of a migration.
 type JoinMergeReport struct {
-	Sites      []JoinSiteRemap `json:"sites"`
+	Sites      []JoinSiteRemap  `json:"sites"`
 	Counts     map[string]int64 `json:"counts"`
-	Collisions []JoinCollision `json:"collisions"`
+	Collisions []JoinCollision  `json:"collisions"`
 	// Skipped counts parked rows left out per table (they belong to a
 	// colliding record, or their month already exists in the group).
 	Skipped map[string]int64 `json:"skipped"`
@@ -428,7 +428,7 @@ type joinMerger struct {
 	localStatus map[string]string
 	newPeriods  map[string]bool
 	devices     map[int64]bool
-	users     map[int64]bool
+	users       map[int64]bool
 }
 
 // prepare reads the parked sites and the group's state, then plans the sites.

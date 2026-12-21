@@ -113,6 +113,38 @@ describe("exports and letterhead on a seeded year", () => {
     await waitFor("annulation", async () => /annulé/i.test(await status()));
   }));
 
+  it("an employee missing data never blocks the export: file written, warnings listed", withShots("exports-warnings", async () => {
+    const { page } = ui;
+    const period = "2027-01";
+    const first = (await ui.call("ListPeriodEmployees", period, "", "", 5)).items[0];
+    // No RIB (paid by transfer) and no matricule CNSS.
+    await ui.call("SavePeriodEmployee", period, { ...first, rib: "", cnss: "", paymentMethod: "" });
+    await ui.reload();
+    await page.waitForSelector(".sidebar nav button", { timeout: 20000 });
+    await ui.nav("Exports bancaires");
+    await pickOption(page, "Période active", period);
+    await pickSite(page, "ALL");
+    for (const [label, pattern] of [["Sage 100 Compta i7", /SAGE100.*\.txt$/i], ["SIMT 500", /SIMT500.*\.txt$/i], ["Bordereau CNSS", /CNSS.*\.txt$/i]]) {
+      const before = new Set(readdirSync(app.dialogs));
+      await page.getByRole("group", { name: "Format d’export" }).getByRole("button", { name: new RegExp(label) }).click();
+      await page.getByRole("button", { name: "Contrôler et exporter" }).click();
+      const file = await waitFor(`${label} with missing data`, async () =>
+        readdirSync(app.dialogs).find((f) => !before.has(f) && pattern.test(f) && !f.startsWith("next-") && !f.startsWith("done-")));
+      assert.ok(readFileSync(join(app.dialogs, file)).length > 50, `${file} vide`);
+      const panel = page.getByTestId("export-feedback");
+      await panel.waitFor({ timeout: 10000 });
+      const text = await panel.innerText();
+      assert.match(text, /contrôlé et enregistré/, text);
+      if (label !== "Sage 100 Compta i7") assert.match(text, new RegExp(`point\\(s\\) à vérifier[\\s\\S]*${first.id}`), text);
+      if (label === "SIMT 500") {
+        const content = readFileSync(join(app.dialogs, file), "latin1");
+        assert.ok(content.replace(/\r\n$/, "").split("\r\n").every((l) => l.length === 500), "SIMT valide");
+      }
+      renameSync(join(app.dialogs, file), join(app.dialogs, `done-warn-${file}`));
+    }
+    await shot("exports-warnings");
+  }));
+
   it("En-tête et pied de page: editor, image, save, used by the PDF", withShots("letterhead", async () => {
     const { page } = ui;
     await page.setViewportSize({ width: 1600, height: 1000 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { GetCNSSExportSettings, SaveCNSSExportSettings } from "../wailsjs/go/main/App";
 import { t } from "./i18n";
+import { useAutoSave } from "./auto-save";
 import "./cnss-export-options.css";
 
 const CURRENCY = "MAD";
@@ -30,13 +31,28 @@ function errorText(error: unknown) {
   return text.replace(/^smigMonthlyCentimes:\s*/, "");
 }
 
-/** e-BDS options: declare 26 days for everyone; never under the SMIG (amount settable, legal by default). */
+/**
+ * e-BDS options: declare 26 days for everyone; never under the SMIG (amount
+ * settable, legal by default). Auto-saved (auto-save.ts): each change is saved
+ * ~500 ms later, the latest value winning; no « Enregistrer » button.
+ */
 export function CnssExportOptions() {
   const [settings, setSettings] = useState<CnssExportSettings | null>(null);
   const [amount, setAmount] = useState("");
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const autoSave = useAutoSave(
+    (next: CnssExportSettings) => SaveCNSSExportSettings(next as never) as unknown as Promise<CnssExportSettings>,
+    {
+      // Only the server's answer to the latest change is applied (never an older one).
+      onSaved: (stored) => {
+        setSettings(stored);
+        setAmount((typedNow) => {
+          const current = typedNow.trim() === "" ? 0 : parseMadToCentimes(typedNow);
+          return current === stored.smigMonthlyCentimes ? typedNow : stored.smigMonthlyCentimes ? formatCentimes(stored.smigMonthlyCentimes) : "";
+        });
+      },
+      describeError: errorText,
+    },
+  );
 
   useEffect(() => {
     let live = true;
@@ -62,23 +78,20 @@ export function CnssExportOptions() {
   const typed = amount.trim() === "" ? 0 : parseMadToCentimes(amount);
   const amountError = typed === null ? t("cnssopt.amountInvalid") : "";
 
-  async function save(next: CnssExportSettings) {
-    setBusy(true);
-    setError("");
-    setSaved(false);
-    try {
-      const stored = (await SaveCNSSExportSettings(next as never)) as unknown as CnssExportSettings;
-      setSettings(stored);
-      setAmount(stored.smigMonthlyCentimes ? formatCentimes(stored.smigMonthlyCentimes) : "");
-      setSaved(true);
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setBusy(false);
-    }
+  /** Shows the change at once and saves it shortly after. */
+  function change(next: CnssExportSettings) {
+    setSettings(next);
+    autoSave.schedule(next);
+  }
+  function changeAmount(text: string) {
+    setAmount(text);
+    const centimes = text.trim() === "" ? 0 : parseMadToCentimes(text);
+    if (centimes !== null) change({ ...settings!, smigMonthlyCentimes: centimes });
   }
 
   const effective = settings.smigMonthlyCentimes || legal;
+  const problem = amountError || (autoSave.state === "error" ? autoSave.error : "");
+  const status = autoSave.state === "saving" || autoSave.state === "pending" ? t("common.saving") : autoSave.state === "saved" ? t("cnssopt.saved") : "";
 
   return (
     <section className="cnss-options" aria-labelledby="cnss-options-title">
@@ -87,8 +100,7 @@ export function CnssExportOptions() {
         <input
           type="checkbox"
           checked={settings.forceFullMonth}
-          disabled={busy}
-          onChange={(event) => void save({ ...settings, forceFullMonth: event.target.checked })}
+          onChange={(event) => change({ ...settings, forceFullMonth: event.target.checked })}
         />
         <span>
           <strong>{t("cnssopt.force26")}</strong>
@@ -99,8 +111,7 @@ export function CnssExportOptions() {
         <input
           type="checkbox"
           checked={settings.smigFloor}
-          disabled={busy}
-          onChange={(event) => void save({ ...settings, smigFloor: event.target.checked })}
+          onChange={(event) => change({ ...settings, smigFloor: event.target.checked })}
         />
         <span>
           <strong>{t("cnssopt.smigFloor", { amount: formatCentimes(effective) })}</strong>
@@ -111,8 +122,7 @@ export function CnssExportOptions() {
         className="cnss-smig"
         onSubmit={(event) => {
           event.preventDefault();
-          if (typed === null) return;
-          void save({ ...settings, smigMonthlyCentimes: typed });
+          void autoSave.flush();
         }}
       >
         <label>
@@ -123,35 +133,22 @@ export function CnssExportOptions() {
               value={amount}
               placeholder={formatCentimes(legal)}
               aria-invalid={Boolean(amountError)}
-              disabled={busy}
-              onChange={(event) => {
-                setAmount(event.target.value);
-                setSaved(false);
-              }}
+              onChange={(event) => changeAmount(event.target.value)}
             />
             <em>{CURRENCY}</em>
           </span>
         </label>
-        <button type="submit" className="button secondary small" disabled={busy || typed === null || typed === settings.smigMonthlyCentimes}>
-          {t("cnssopt.save")}
-        </button>
         {settings.smigMonthlyCentimes > 0 && (
-          <button type="button" className="link-button" disabled={busy} onClick={() => void save({ ...settings, smigMonthlyCentimes: 0 })}>
+          <button type="button" className="link-button" onClick={() => changeAmount("")}>
             {t("cnssopt.useLegal")}
           </button>
         )}
         <small className="cnss-smig-legal">{t("cnssopt.legal", { amount: formatCentimes(legal) })}</small>
       </form>
-      {(amountError || error) && (
-        <p className="cnss-options-error" role="alert">
-          {amountError || error}
-        </p>
-      )}
-      {saved && !error && (
-        <p className="cnss-options-saved" role="status">
-          {t("cnssopt.saved")}
-        </p>
-      )}
+      {/* One line always present: the state changes, the layout does not. */}
+      <p className={problem ? "cnss-options-error" : "cnss-options-saved"} role={problem ? "alert" : "status"}>
+        {problem || status}
+      </p>
     </section>
   );
 }

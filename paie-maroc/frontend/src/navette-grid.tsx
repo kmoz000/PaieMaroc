@@ -14,6 +14,7 @@ import {
 } from "../wailsjs/go/main/App";
 import { HelpTip } from "./guide/help-tip";
 import { t } from "./i18n";
+import { showWarnings } from "./warnings-list";
 
 /* ---------- Pure helpers (unit-tested in navette-grid.test.tsx) ---------- */
 
@@ -708,11 +709,18 @@ export function NavetteGrid({
         <button type="button" className="button secondary" disabled={busy} onClick={exportCsv}>
           {t("ng.exporterCsv")}
         </button>
-        <button type="button" className="button secondary" disabled={busy} onClick={() => serverAction("Importer CSV", async () => {
-          const result = await OpenNavetteCSVFile(siteId, month);
-          const unmatched = result.unmatched?.length ? t("ng.nonReconnus", { slice: result.unmatched.slice(0, 5).join(", ") }) : "";
-          return t("ng.salarieSCaseSImportes", { rows: result.rows, cells: result.cells, unmatched });
-        })}>
+        <button type="button" className="button secondary" disabled={busy} onClick={async () => {
+          // Unrecognised names: a count here, the list behind « Voir le détail ».
+          let unmatched: string[] = [];
+          let summary = "";
+          await serverAction("Importer CSV", async () => {
+            const result = await OpenNavetteCSVFile(siteId, month);
+            unmatched = result.unmatched ?? [];
+            summary = t("ng.salarieSCaseSImportes", { rows: result.rows, cells: result.cells, unmatched: unmatched.length ? t("ng.nonReconnus", { slice: unmatched.length }) : "" });
+            return summary;
+          });
+          if (unmatched.length) showWarnings({ text: summary, items: unmatched.map((name) => ({ employee: name, reason: t("ng.unmatchedReason") })) });
+        }}>
           {t("ng.importerCsv")}
         </button>
         <button type="button" className="button secondary" disabled={busy || !lastUndo} onClick={undoLast} title={t("ng.ctrlZ")}>
