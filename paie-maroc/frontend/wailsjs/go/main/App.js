@@ -742,8 +742,16 @@ export function SaveCNSSExportSettings(arg1) {
   return window['go']['main']['App']['SaveCNSSExportSettings'](arg1);
 }
 
+export function SaveCNSSSituation(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveCNSSSituation'](arg1, arg2, arg3);
+}
+
 export function SaveCompanySettings(arg1) {
   return window['go']['main']['App']['SaveCompanySettings'](arg1);
+}
+
+export function SaveCompanySettingsEdit(arg1, arg2) {
+  return window['go']['main']['App']['SaveCompanySettingsEdit'](arg1, arg2);
 }
 
 export function SaveDocumentTemplate(arg1) {
@@ -752,6 +760,10 @@ export function SaveDocumentTemplate(arg1) {
 
 export function SaveEmployee(arg1) {
   return window['go']['main']['App']['SaveEmployee'](arg1);
+}
+
+export function SaveEmployeeEdit(arg1, arg2) {
+  return window['go']['main']['App']['SaveEmployeeEdit'](arg1, arg2);
 }
 
 export function SaveEmployeeLeave(arg1) {
@@ -768,6 +780,10 @@ export function SaveHRDocumentPDF(arg1) {
 
 export function SaveLetterhead(arg1) {
   return window['go']['main']['App']['SaveLetterhead'](arg1);
+}
+
+export function SaveLetterheadEdit(arg1, arg2) {
+  return window['go']['main']['App']['SaveLetterheadEdit'](arg1, arg2);
 }
 
 export function SaveLivrePDF(arg1) {
@@ -826,8 +842,16 @@ export function SaveSite(arg1) {
   return window['go']['main']['App']['SaveSite'](arg1);
 }
 
+export function SaveSiteEdit(arg1, arg2) {
+  return window['go']['main']['App']['SaveSiteEdit'](arg1, arg2);
+}
+
 export function SaveSiteIdentity(arg1, arg2) {
   return window['go']['main']['App']['SaveSiteIdentity'](arg1, arg2);
+}
+
+export function SaveSiteIdentityEdit(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveSiteIdentityEdit'](arg1, arg2, arg3);
 }
 
 export function SaveTalent(arg1) {

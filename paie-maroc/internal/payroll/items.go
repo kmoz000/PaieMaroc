@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -31,6 +32,73 @@ type PayItem struct {
 	Kind           string `json:"kind"`
 	AmountCentimes int64  `json:"amountCentimes"`
 	Taxable        bool   `json:"taxable"`
+	// Seniority (« soumis ancienneté »): the gain enters the base of the
+	// seniority bonus (Code du travail art. 350-353). nil = the default of
+	// the item type (DefaultSeniorityBase); the store fills it on read.
+	Seniority *bool `json:"seniority,omitempty"`
+}
+
+// Item codes excluded from the seniority base by default although taxable
+// (Code du travail art. 351): gratifications and bonuses tied to profit,
+// tips, indemnités de responsabilité, pénibilité or intérim of a higher job.
+var seniorityExcludedCodes = map[string]bool{
+	"3040": true, // Gratification / 13e mois
+	"3060": true, // Prime de 13e mois (demo company)
+	"3065": true, // Pourboires
+	"3070": true, // Indemnité de responsabilité
+	"3080": true, // Indemnité de pénibilité
+	"3090": true, // Participation aux bénéfices
+	"3095": true, // Indemnité d'intérim d'un poste supérieur
+}
+
+// SeniorityExcludedCodes lists the item codes kept out of the seniority base
+// by default (sorted; the UI reads it from the rules snapshot).
+func SeniorityExcludedCodes() []string {
+	codes := make([]string, 0, len(seniorityExcludedCodes))
+	for code := range seniorityExcludedCodes {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
+// DefaultSeniorityBase is the « soumis ancienneté » default of an item type:
+// taxable salary gains (primes, indemnités that are salary) are in the base;
+// deductions, exempt gains (expense indemnities, family allowances, occasional
+// gifts) and the excluded codes above are not.
+func DefaultSeniorityBase(item PayItem) bool {
+	return item.Kind == ItemGain && item.Taxable && !seniorityExcludedCodes[strings.TrimSpace(item.Code)]
+}
+
+// InSeniorityBase reports whether the item enters the seniority bonus base:
+// its flag when set, otherwise the default of its type. A deduction never does.
+func (item PayItem) InSeniorityBase() bool {
+	if item.Kind != ItemGain {
+		return false
+	}
+	if item.Seniority != nil {
+		return *item.Seniority
+	}
+	return DefaultSeniorityBase(item)
+}
+
+// WithSeniorityFlags returns items with every missing « soumis ancienneté »
+// flag set: to the default of the item type (fill true), or to false (fill
+// false, for payslips frozen before the flag existed, whose seniority bonus
+// was computed on base salary and overtime only). The input is not modified.
+func WithSeniorityFlags(items []PayItem, derive bool) []PayItem {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]PayItem, len(items))
+	copy(out, items)
+	for i := range out {
+		if out[i].Seniority == nil {
+			value := derive && DefaultSeniorityBase(out[i])
+			out[i].Seniority = &value
+		}
+	}
+	return out
 }
 
 // Itemized reports whether gross pay is built from base salary and rubrics
@@ -93,9 +161,11 @@ func solveTargetNet(employee Employee) (Result, error) {
 
 // Composition details how gross pay was built.
 type Composition struct {
-	BaseProrated    int64
-	OvertimePay     int64
-	SeniorityBonus  int64
+	BaseProrated   int64
+	OvertimePay    int64
+	SeniorityBonus int64
+	// SeniorityBase is the amount the seniority rate applies to.
+	SeniorityBase   int64
 	TaxableGains    int64
 	ExemptGains     int64
 	OtherDeductions int64
@@ -126,18 +196,23 @@ func ComposedGross(employee Employee) (gross int64, ok bool) {
 	if employee.TargetNetCentimes > 0 {
 		return 0, false
 	}
+	rules := periodRules(employee)
 	refDate := employee.PeriodReferenceDate().Format("2006-01-02")
-	rate := SeniorityRateBasisPoints(SeniorityYears(employee.HireDate, refDate))
-	return compose(employee, rate).Gross, true
+	rate := rules.SeniorityRateBP(SeniorityYears(employee.HireDate, refDate))
+	return compose(employee, rules, rate).Gross, true
 }
 
-func compose(employee Employee, seniorityRateBP int) Composition {
+func compose(employee Employee, rules *RuleSet, seniorityRateBP int) Composition {
 	var c Composition
+	seniorityItems := int64(0)
 	for _, item := range employee.Items {
 		switch item.Kind {
 		case ItemDeduction:
 			c.OtherDeductions += item.AmountCentimes
 		default:
+			if item.InSeniorityBase() {
+				seniorityItems += item.AmountCentimes
+			}
 			if item.Taxable {
 				c.TaxableGains += item.AmountCentimes
 			} else {
@@ -154,28 +229,17 @@ func compose(employee Employee, seniorityRateBP int) Composition {
 	days := int64(min(max(employee.DaysWorked, 0), StandardMonthlyDays))
 	c.BaseProrated = roundDiv(base*days, StandardMonthlyDays)
 	// Overtime: hourly rate = base / 191 h, majorations 25 %, 50 %, 100 % (Code du travail art. 201).
-	overtimeUnits := hundredths(employee.OvertimeHours25)*overtimeMultiplierPercent(OvertimeMajoration25BP) +
-		hundredths(employee.OvertimeHours50)*overtimeMultiplierPercent(OvertimeMajoration50BP) +
-		hundredths(employee.OvertimeHours100)*overtimeMultiplierPercent(OvertimeMajoration100BP)
+	overtimeUnits := hundredths(employee.OvertimeHours25)*overtimeMultiplierPercent(rules.Overtime.Majoration25BP) +
+		hundredths(employee.OvertimeHours50)*overtimeMultiplierPercent(rules.Overtime.Majoration50BP) +
+		hundredths(employee.OvertimeHours100)*overtimeMultiplierPercent(rules.Overtime.Majoration100BP)
 	c.OvertimePay = roundDiv(base*overtimeUnits, StandardMonthlyHours*100*100)
-	// Prime d'ancienneté (art. 350): rate applied to base salary and overtime.
-	c.SeniorityBonus = percentage(c.BaseProrated+c.OvertimePay, int64(seniorityRateBP))
+	// Prime d'ancienneté (art. 350-351): rate applied to base salary, overtime
+	// and the items « soumis ancienneté » (taxable salary elements by default).
+	c.SeniorityBase = c.BaseProrated + c.OvertimePay + seniorityItems
+	c.SeniorityBonus = percentage(c.SeniorityBase, int64(seniorityRateBP))
 	c.Gross = c.BaseProrated + c.OvertimePay + c.SeniorityBonus + c.TaxableGains + c.ExemptGains + employee.ExemptCentimes
 	c.Exempt = c.ExemptGains + employee.ExemptCentimes
 	return c
-}
-
-// familyReliefPerDependantAnnual returns the annual IR reduction per dependant
-// (CGI art. 74): 360 MAD before 2025, 500 MAD in 2025 (LF 60-24), 600 MAD from 2026 (LF 50-25).
-func familyReliefPerDependantAnnual(year int) int64 {
-	switch {
-	case year <= 2024:
-		return 36_000
-	case year == 2025:
-		return 50_000
-	default:
-		return 60_000
-	}
 }
 
 func validateItems(employee Employee, add func(field, message string)) {

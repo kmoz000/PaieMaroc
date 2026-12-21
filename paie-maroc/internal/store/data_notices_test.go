@@ -149,3 +149,34 @@ func TestDataNoticesArePaginatedAndScoped(t *testing.T) {
 		t.Fatalf("périmètre = %+v / %v", page, err)
 	}
 }
+
+// A draft month whose year has no confirmed rules file is flagged « à
+// compléter » with the rules applied; a confirmed year is not.
+func TestDataNoticesFlagUnconfirmedRulesYear(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	database := openStore(t)
+	for _, period := range []string{"2019-06", "2023-06", "2026-11"} {
+		if _, err := database.CreatePeriod(ctx, store.CreatePeriodInput{Period: period}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := database.DataNotices(ctx, store.DataNoticeQuery{Periods: true, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := noticeFor(result.General, "2019-06")
+	if fieldSeverity(old, "rules") != store.NoticeTodo {
+		t.Fatalf("2019-06 = %+v", old)
+	}
+	for _, field := range old.Fields {
+		if field.Field == "rules" && field.Message != "Barème 2019 non confirmé : règles de MA-2020-01-01 appliquées." {
+			t.Fatalf("message %q", field.Message)
+		}
+	}
+	for _, period := range []string{"2023-06", "2026-11"} {
+		if fieldSeverity(noticeFor(result.General, period), "rules") != "" {
+			t.Fatalf("%s flagged", period)
+		}
+	}
+}

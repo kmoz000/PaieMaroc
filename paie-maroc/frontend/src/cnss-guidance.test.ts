@@ -25,14 +25,15 @@ describe("CNSS readiness", () => {
     expect(result.errors[0].code).toBe("BDS-001");
   });
 
-  it("detects duplicate CNSS numbers before opening a file", () => {
+  it("warns about duplicate CNSS numbers but never blocks the declaration", () => {
     const result = buildCNSSReadiness(
       [employee(), employee({ id: "EMP-0002" })],
       "closed",
     );
 
-    expect(result.canGenerate).toBe(false);
-    expect(result.errors).toEqual(
+    expect(result.canGenerate).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           code: "BDS-002",
@@ -40,6 +41,16 @@ describe("CNSS readiness", () => {
         }),
       ]),
     );
+  });
+
+  it("warns about invalid numbers, identities and monthly values without blocking", () => {
+    const result = buildCNSSReadiness(
+      [employee({ cnss: "12AB" }), employee({ id: "EMP-0002", cnss: "223456784", cin: "" }), employee({ id: "EMP-0003", cnss: "323456784", daysWorked: 0 })],
+      "closed",
+    );
+
+    expect(result.canGenerate).toBe(true);
+    expect(result.warnings.map((notice) => notice.code)).toEqual(expect.arrayContaining(["BDS-003", "BDS-004", "BDS-005"]));
   });
 
   it("warns that a missing CNSS number creates a B04 entrant", () => {

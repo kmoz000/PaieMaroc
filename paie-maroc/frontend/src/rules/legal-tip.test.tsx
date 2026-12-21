@@ -14,6 +14,7 @@ import {
   ruleForExportFormat,
   ruleForIssue,
   ruleTextKey,
+  yearRules,
   setLegalPeriod,
   type LegalKey,
   type RuleId,
@@ -67,9 +68,10 @@ describe("legal catalog", () => {
   it("gives every engine value used by the UI a tooltip entry", () => {
     const all = new Set<string>();
     leaves(ENGINE_RULES, "", all);
-    const used = new Set(textKeys.flatMap((key) => placeholders(legalFr[key]).map((p) => p.path)));
+    const sourceKeys = (Object.keys(legalFr) as LegalKey[]).filter((key) => key.endsWith(".source"));
+    const used = new Set([...textKeys, ...sourceKeys].flatMap((key) => placeholders(legalFr[key]).map((p) => p.path)));
     // Used by the tooltip footer and the text variants, not by a placeholder.
-    const structural = ["rulesVersion", "firstYear", "lastYear", "year.professionalExpense.hasHighIncomeThreshold"];
+    const structural = ["rulesVersion", "rulesFiles", "seniorityExcludedCodes", "year.smigMonthlyCentimes", "firstYear", "lastYear", "year.rulesId", "year.professionalExpense.hasHighIncomeThreshold"];
     const missing = [...all].filter((path) => !used.has(path) && !structural.includes(path));
     expect(missing).toEqual([]);
   });
@@ -91,12 +93,38 @@ describe("legal catalog", () => {
 
   it("follows the rules of the payroll year", () => {
     const first = ENGINE_RULES.firstYear;
+    // 20 % before LF 2023; LF 2023 split rate (35 % / 25 % above 78 000 MAD) until 2026; single 45 % rate from LF 2027.
     expect(ruleTextKey("professionalExpense", first)).toBe("legal.professionalExpense.textFlat");
-    expect(ruleTextKey("professionalExpense", ENGINE_RULES.lastYear)).toBe("legal.professionalExpense.text");
+    expect(ruleTextKey("professionalExpense", 2022)).toBe("legal.professionalExpense.textFlat");
+    expect(ruleTextKey("professionalExpense", 2023)).toBe("legal.professionalExpense.text");
+    expect(ruleTextKey("professionalExpense", 2026)).toBe("legal.professionalExpense.text");
+    expect(ruleTextKey("professionalExpense", 2027)).toBe("legal.professionalExpense.textFlat");
+    expect(ruleTextKey("professionalExpense", ENGINE_RULES.lastYear)).toBe("legal.professionalExpense.textFlat");
     const family = (y: number) => legalContent("family", y, "fr").text;
     expect(family(2024)).not.toEqual(family(2026));
     // Outside the snapshot, the nearest regime applies (only the quoted year differs).
     expect(family(2099)).toEqual(family(ENGINE_RULES.lastYear).replaceAll(String(ENGINE_RULES.lastYear), "2099"));
+  });
+
+  it("cites the finance law of each year's rules file, per rule", () => {
+    const source = (id: "irScale" | "professionalExpense" | "family", y: number) => legalContent(id, y, "fr").source;
+    for (const year of YEARS) {
+      const { citations } = yearRules(year);
+      expect(source("irScale", year)).toContain(citations.incomeTax);
+      expect(source("professionalExpense", year)).toContain(citations.professionalExpense);
+      expect(source("family", year)).toContain(citations.familyRelief);
+      for (const id of ["irScale", "professionalExpense", "family"] as const) expect(source(id, year)).not.toMatch(/[{}]/);
+    }
+    for (const id of ["irScale", "professionalExpense", "family"] as const) {
+      for (const year of [2027, 2028, 2031]) {
+        expect(source(id, year)).toContain("60.26");
+        expect(source(id, year)).not.toMatch(/2025|2023/);
+      }
+    }
+    expect(source("irScale", 2026)).toContain("LF 2025");
+    expect(source("professionalExpense", 2026)).toContain("LF 2023");
+    expect(source("family", 2026)).toContain("LF 2026");
+    expect(source("professionalExpense", 2022)).toContain("avant la LF 2023");
   });
 
   it("maps every « Contrôler » field and export format to a rule", () => {

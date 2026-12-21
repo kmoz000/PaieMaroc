@@ -91,42 +91,65 @@ func (source *PayrollSource) Close() error {
 	return nil
 }
 
+// Existing returns the payroll line of a préétabli employee. A CNSS number
+// carried by several employees of the period is returned with a problem (the
+// line is left out of the declaration with a warning naming them); all of
+// them are consumed so that none becomes an entrant B04.
 func (source *PayrollSource) Existing(number string) (Declaration, bool, error) {
-	rows, err := source.db.QueryContext(source.ctx, `SELECT id, cnss, full_name, cin, days,
-		gross_centimes, capped_centimes, situation, af_reversal
-		FROM declarations WHERE cnss = ? ORDER BY id LIMIT 2`, number)
+	rows, err := source.db.QueryContext(source.ctx, `SELECT cnss, full_name, cin, days,
+		gross_centimes, capped_centimes, situation, af_reversal, employee_id, problem
+		FROM declarations WHERE cnss = ? ORDER BY id`, number)
 	if err != nil {
 		return Declaration{}, false, err
 	}
 	defer rows.Close()
-	var id int64
 	var declaration Declaration
-	if !rows.Next() {
-		return Declaration{}, false, rows.Err()
+	ids := []string{}
+	for rows.Next() {
+		var row Declaration
+		if err := scanPayrollDeclaration(rows, &row); err != nil {
+			return Declaration{}, false, err
+		}
+		if len(ids) == 0 {
+			declaration = row
+		}
+		ids = append(ids, row.EmployeeID)
 	}
-	if err := rows.Scan(
-		&id, &declaration.CNSS, &declaration.FullName, &declaration.CIN,
-		&declaration.Days, &declaration.GrossCentimes, &declaration.CappedGrossCentimes,
-		&declaration.Situation, &declaration.FamilyAllowanceReversal,
-	); err != nil {
+	if err := rows.Err(); err != nil {
 		return Declaration{}, false, err
 	}
-	if rows.Next() {
-		return Declaration{}, false, fmt.Errorf("plusieurs salariés portent le numéro CNSS %s", number)
+	if len(ids) == 0 {
+		return Declaration{}, false, nil
 	}
-	if err := rows.Close(); err != nil {
-		return Declaration{}, false, err
+	if len(ids) > 1 {
+		declaration.EmployeeID = strings.Join(ids, ", ")
+		declaration.problem = fmt.Sprintf("numéro CNSS %s porté par plusieurs salariés de la période (%s)", number, strings.Join(ids, ", "))
 	}
-	if _, err := source.db.ExecContext(source.ctx, `UPDATE declarations SET matched = 1 WHERE id = ?`, id); err != nil {
+	if _, err := source.db.ExecContext(source.ctx, `UPDATE declarations SET matched = 1 WHERE cnss = ?`, number); err != nil {
 		return Declaration{}, false, err
 	}
 	return declaration, true, nil
 }
 
+// cnssSeparators are those payroll.Employee normalisation removes.
+var cnssSeparators = strings.NewReplacer(" ", "", "-", "", ".", "")
+
+func scanPayrollDeclaration(scanner interface{ Scan(...any) error }, declaration *Declaration) error {
+	return scanner.Scan(
+		&declaration.CNSS, &declaration.FullName, &declaration.CIN, &declaration.Days,
+		&declaration.GrossCentimes, &declaration.CappedGrossCentimes, &declaration.Situation,
+		&declaration.FamilyAllowanceReversal, &declaration.EmployeeID, &declaration.problem,
+	)
+}
+
 func (source *PayrollSource) WalkEntrants(yield func(Declaration) error) error {
-	rows, err := source.db.QueryContext(source.ctx, `SELECT cnss, full_name, cin, days,
-		gross_centimes, capped_centimes, situation, af_reversal
-		FROM declarations WHERE matched = 0 ORDER BY cnss, id`)
+	// A real CNSS number (not 000000000 / 999999999) carried by several
+	// entrants is left out for each of them.
+	rows, err := source.db.QueryContext(source.ctx, `SELECT d.cnss, d.full_name, d.cin, d.days,
+		d.gross_centimes, d.capped_centimes, d.situation, d.af_reversal, d.employee_id, d.problem,
+		CASE WHEN d.cnss IN ('000000000', '999999999') THEN 1
+			ELSE (SELECT COUNT(*) FROM declarations o WHERE o.cnss = d.cnss) END
+		FROM declarations d WHERE d.matched = 0 ORDER BY d.cnss, d.id`)
 	if err != nil {
 		return err
 	}
@@ -136,8 +159,16 @@ func (source *PayrollSource) WalkEntrants(yield func(Declaration) error) error {
 			return err
 		}
 		var declaration Declaration
-		if err := scanDeclaration(rows, &declaration); err != nil {
+		var carriers int64
+		if err := rows.Scan(
+			&declaration.CNSS, &declaration.FullName, &declaration.CIN, &declaration.Days,
+			&declaration.GrossCentimes, &declaration.CappedGrossCentimes, &declaration.Situation,
+			&declaration.FamilyAllowanceReversal, &declaration.EmployeeID, &declaration.problem, &carriers,
+		); err != nil {
 			return err
+		}
+		if carriers > 1 && declaration.problem == "" {
+			declaration.problem = fmt.Sprintf("numéro CNSS %s porté par plusieurs salariés de la période", declaration.CNSS)
 		}
 		if err := yield(declaration); err != nil {
 			return err
@@ -161,6 +192,8 @@ func (source *PayrollSource) prepare() error {
 			capped_centimes INTEGER NOT NULL,
 			situation TEXT NOT NULL,
 			af_reversal INTEGER NOT NULL,
+			employee_id TEXT NOT NULL DEFAULT '',
+			problem TEXT NOT NULL DEFAULT '',
 			matched INTEGER NOT NULL DEFAULT 0 CHECK (matched IN (0, 1))
 		) STRICT`,
 	}
@@ -179,8 +212,8 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker, options Declarati
 	}
 	defer tx.Rollback()
 	statement, err := tx.PrepareContext(source.ctx, `INSERT INTO declarations
-		(cnss, full_name, cin, days, gross_centimes, capped_centimes, situation, af_reversal)
-		VALUES (?, ?, ?, ?, ?, ?, '', 0)`)
+		(cnss, full_name, cin, days, gross_centimes, capped_centimes, situation, af_reversal, employee_id, problem)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)`)
 	if err != nil {
 		return ImportStats{}, err
 	}
@@ -188,17 +221,23 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker, options Declarati
 
 	var stats ImportStats
 	err = walk(func(employee payroll.Employee) error {
-		cnssNumber := strings.TrimSpace(employee.CNSS)
+		// Written as the payroll reads it (« 170 000 001 » = 170000001), so a
+		// number typed with separators still matches the préétabli and its
+		// duplicates on another site are found.
+		cnssNumber := cnssSeparators.Replace(strings.TrimSpace(employee.CNSS))
 		if cnssNumber == "" {
 			cnssNumber = "000000000"
 		}
 		// Salaire réel déclaré = brut soumis (hors indemnités exonérées), built from
 		// rubrics for itemized employees.
 		declared := employee.GrossCentimes - employee.ExemptCentimes
+		problem := ""
 		if result, err := payroll.Calculate(employee); err == nil {
 			declared = result.TaxableGross
 		} else if employee.Itemized() {
-			return fmt.Errorf("calcul impossible pour %s: %w", employee.ID, err)
+			// Faulty, not absent: the line is left out with a warning.
+			problem = "salaire déclarable non calculable : " + err.Error()
+			declared = 0
 		}
 		// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
 		days := max(employee.DaysWorked, 0)
@@ -216,7 +255,9 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker, options Declarati
 			employee.CIN,
 			days,
 			declared,
-			min(declared, monthlyCap),
+			min(declared, monthlyCeiling(employee.Period)),
+			strings.TrimSpace(employee.ID),
+			problem,
 		); err != nil {
 			return fmt.Errorf("indexation du salarié %s: %w", employee.ID, err)
 		}

@@ -281,7 +281,8 @@ func (app *App) SaveAnalyticsExport(input AnalyticsExportInput) (AnalyticsExport
 		sort.Strings(order)
 		for _, site := range order {
 			batch, batchWarnings := exporter.BuildBatch(bySite[site])
-			warnings = exporter.AppendWarnings(warnings, periodWarnings(period, batchWarnings)...)
+			// One rules warning per period, not one per site.
+			warnings = exporter.AppendNewWarnings(warnings, periodWarnings(period, batchWarnings)...)
 			var transfer, cash int64
 			for _, row := range batch.Rows {
 				if row.Employee.PaidByTransfer() {

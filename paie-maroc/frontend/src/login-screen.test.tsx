@@ -35,6 +35,13 @@ describe("LoginScreen", () => {
     expect(screen.getByText("© Radex")).toBeInTheDocument();
   });
 
+  it("says why the session ended when the user signed in on another poste", () => {
+    render(<LoginScreen onSuccess={vi.fn()} notice="Session ouverte sur un autre poste" />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Session ouverte sur un autre poste");
+    expect(alert).toHaveAttribute("data-kind", "session");
+  });
+
   it("focuses the username when none is remembered", () => {
     render(<LoginScreen onSuccess={vi.fn()} />);
     expect(screen.getByLabelText("Identifiant")).toHaveFocus();

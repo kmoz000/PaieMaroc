@@ -49,7 +49,7 @@ var mcpSecretColumns = map[string][]string{
 // schema, and the sync bookkeeping (an outbox row would be sent to the
 // other sites as an order).
 var mcpReadOnlyTables = []string{"users", "app_settings", "mcp_audit", "paie_schema", "user_admin_audit", "change_log", "sync_conflicts",
-	"relay_cursor", "relay_installation_codes", "relay_user_directory"}
+	"relay_cursor", "relay_installation_codes", "relay_user_directory", "paie_sage_defaults"}
 
 type mcpSQLAccess struct {
 	mu          sync.Mutex

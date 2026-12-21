@@ -268,9 +268,9 @@ export function PreviewTalentDocumentPDF(arg1:main.TalentDocumentInput,arg2:hrdo
 
 export function PrintHRDocument(arg1:main.HRDocumentInput,arg2:main.PrintOptions):Promise<void>;
 
-export function PrintLivre(arg1:string,arg2:main.PrintOptions):Promise<void>;
+export function PrintLivre(arg1:string,arg2:main.PrintOptions):Promise<Array<exporter.Warning>>;
 
-export function PrintPayslips(arg1:main.PayslipExportRequest,arg2:main.PrintOptions):Promise<void>;
+export function PrintPayslips(arg1:main.PayslipExportRequest,arg2:main.PrintOptions):Promise<Array<exporter.Warning>>;
 
 export function PrintSignedDocument(arg1:printing.Request):Promise<void>;
 
@@ -386,11 +386,17 @@ export function SaveAttendanceWorkPolicy(arg1:attendance.WorkPolicy):Promise<voi
 
 export function SaveCNSSExportSettings(arg1:store.CNSSExportSettings):Promise<store.CNSSExportSettings>;
 
+export function SaveCNSSSituation(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function SaveCompanySettings(arg1:store.CompanySettings):Promise<store.CompanySettings>;
+
+export function SaveCompanySettingsEdit(arg1:store.CompanySettings,arg2:store.CompanySettings):Promise<store.CompanySettings>;
 
 export function SaveDocumentTemplate(arg1:hrdocs.Template):Promise<hrdocs.Template>;
 
 export function SaveEmployee(arg1:payroll.Employee):Promise<main.EmployeeSaveResult>;
+
+export function SaveEmployeeEdit(arg1:payroll.Employee,arg2:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
 export function SaveEmployeeLeave(arg1:store.LeaveInput):Promise<store.LeaveRecord>;
 
@@ -399,6 +405,8 @@ export function SaveExport(arg1:main.ExportInput):Promise<main.ExportResult>;
 export function SaveHRDocumentPDF(arg1:main.HRDocumentInput):Promise<main.SavedFile>;
 
 export function SaveLetterhead(arg1:hrdocs.Letterhead):Promise<hrdocs.Letterhead>;
+
+export function SaveLetterheadEdit(arg1:hrdocs.Letterhead,arg2:hrdocs.Letterhead):Promise<hrdocs.Letterhead>;
 
 export function SaveLivrePDF(arg1:string):Promise<main.SavedFile>;
 
@@ -428,7 +436,11 @@ export function SaveSignedDocument(arg1:string,arg2:string):Promise<main.SignedD
 
 export function SaveSite(arg1:store.Site):Promise<store.Site>;
 
+export function SaveSiteEdit(arg1:store.Site,arg2:store.Site):Promise<store.Site>;
+
 export function SaveSiteIdentity(arg1:string,arg2:store.SiteIdentity):Promise<store.SiteIdentity>;
+
+export function SaveSiteIdentityEdit(arg1:string,arg2:store.SiteIdentity,arg3:store.SiteIdentity):Promise<store.SiteIdentity>;
 
 export function SaveTalent(arg1:talents.Talent):Promise<main.TalentSaveResult>;
 

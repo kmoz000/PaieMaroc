@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -25,7 +26,28 @@ const (
 	ActionBlank    = "cellule laissée vide"
 	ActionDefault  = "valeur par défaut utilisée"
 	ActionKept     = "ligne conservée, à vérifier"
+	// ActionRules: the period's year has no confirmed rules file; the rows
+	// were computed with the latest rules (payroll.RulesWarning).
+	ActionRules = "calculé avec ces règles, à vérifier"
 )
+
+// RulesWarnings turns the unconfirmed-year warnings of a batch (or of a
+// period: RulesWarningsFor) into export warnings, without employee.
+func RulesWarnings(messages []string) []Warning {
+	out := []Warning{}
+	for _, message := range messages {
+		out = append(out, Warning{Message: message, Action: ActionRules})
+	}
+	return out
+}
+
+// RulesWarningsFor is RulesWarnings for one pay period (AAAA-MM).
+func RulesWarningsFor(period string) []Warning {
+	if _, message := payroll.RulesFor(period); message != "" && strings.TrimSpace(period) != "" {
+		return RulesWarnings([]string{message})
+	}
+	return []Warning{}
+}
 
 // maxWarnings bounds the list returned to the interface (a 100 000-row bulk
 // export with one problem per row must not ship 100 000 warnings).
@@ -59,6 +81,17 @@ func AppendWarnings(list []Warning, extra ...Warning) []Warning {
 	return list
 }
 
+// AppendNewWarnings is AppendWarnings without repeating a warning already in
+// list (the same rules warning from several sites of one period).
+func AppendNewWarnings(list []Warning, extra ...Warning) []Warning {
+	for _, warning := range extra {
+		if !slices.Contains(list, warning) {
+			list = AppendWarnings(list, warning)
+		}
+	}
+	return list
+}
+
 // summarize names the first warnings in an error message, for the case where
 // every row was left out and there is no file to write.
 func summarize(warnings []Warning) string {
@@ -84,7 +117,7 @@ func summarize(warnings []Warning) string {
 // already in the batch is left out with a warning; a RIB shared by two
 // employees is only reported.
 func BuildBatch(employees []payroll.Employee) (payroll.BatchResult, []Warning) {
-	result := payroll.BatchResult{Rows: []payroll.Result{}, RulesVersion: payroll.RulesVersion}
+	result := payroll.BatchResult{Rows: []payroll.Result{}, RulesVersion: payroll.RulesVersion, RulesIDs: []string{}, RulesWarnings: []string{}}
 	warnings := []Warning{}
 	seenIDs := map[string]bool{}
 	seenRIBs := map[string]string{}
@@ -114,6 +147,8 @@ func BuildBatch(employees []payroll.Employee) (payroll.BatchResult, []Warning) {
 			}
 		}
 		result.Rows = append(result.Rows, row)
+		result.RulesIDs = appendDistinct(result.RulesIDs, row.RulesID)
+		result.RulesWarnings = appendDistinct(result.RulesWarnings, row.RulesWarning)
 		result.GrossTotalCentimes += row.Employee.GrossCentimes
 		result.NetTotalCentimes += row.NetPay
 		result.EmployeeSocialTotal += row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
@@ -121,7 +156,20 @@ func BuildBatch(employees []payroll.Employee) (payroll.BatchResult, []Warning) {
 		result.EmployerChargesTotal += row.EmployerCost - row.Employee.GrossCentimes
 		result.EmployerCostCentimes += row.EmployerCost
 	}
-	return result, warnings
+	// The unconfirmed-year warning comes first: it concerns every row.
+	return result, AppendWarnings(RulesWarnings(result.RulesWarnings), warnings...)
+}
+
+func appendDistinct(list []string, value string) []string {
+	if value == "" {
+		return list
+	}
+	for _, existing := range list {
+		if existing == value {
+			return list
+		}
+	}
+	return append(list, value)
 }
 
 // withRows replaces the rows of a batch and recomputes its totals.

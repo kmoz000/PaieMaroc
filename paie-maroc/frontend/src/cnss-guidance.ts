@@ -48,12 +48,14 @@ export function buildCNSSReadiness(
   const duplicateEmployees = [...duplicates.values()]
     .filter((matches) => matches.length > 1)
     .flat();
+  // Data problems never block the declaration: the lines concerned are left
+  // out of the file (listed after generation) and the others are declared.
   if (duplicateEmployees.length) {
-    errors.push({
+    warnings.push({
       code: "BDS-002",
       title: "Numéro CNSS utilisé plusieurs fois",
       detail:
-        "Chaque numéro CNSS doit appartenir à un seul salarié dans la période.",
+        "Chaque numéro CNSS doit appartenir à un seul salarié dans la période. Ces salariés seront exclus du BDS ; les autres seront déclarés.",
       employeeIDs: employeeList(duplicateEmployees),
     });
   }
@@ -63,11 +65,11 @@ export function buildCNSSReadiness(
     return value !== "" && !/^\d{9}$/.test(value);
   });
   if (invalidCNSS.length) {
-    errors.push({
+    warnings.push({
       code: "BDS-003",
       title: "Numéro CNSS incomplet",
       detail:
-        "Saisissez exactement 9 chiffres ou laissez le champ vide pour un entrant.",
+        "Saisissez exactement 9 chiffres ou laissez le champ vide pour un entrant. Sinon ces salariés seront exclus du BDS.",
       employeeIDs: employeeList(invalidCNSS),
     });
   }
@@ -79,11 +81,11 @@ export function buildCNSSReadiness(
       !/^[A-Z]{1,2}\d{3,8}$/.test(employee.cin.replaceAll(" ", "")),
   );
   if (invalidIdentity.length) {
-    errors.push({
+    warnings.push({
       code: "BDS-004",
       title: "Identité incomplète",
       detail:
-        "Renseignez le prénom, le nom et un CIN valide pour chaque salarié.",
+        "Renseignez le prénom, le nom et un CIN valide pour chaque salarié. Un entrant sans numéro CNSS, nom ou CIN sera exclu du BDS.",
       employeeIDs: employeeList(invalidIdentity),
     });
   }
@@ -95,11 +97,11 @@ export function buildCNSSReadiness(
       employee.grossCentimes <= 0,
   );
   if (invalidPayroll.length) {
-    errors.push({
+    warnings.push({
       code: "BDS-005",
       title: "Valeurs mensuelles incompatibles",
       detail:
-        "Le BDS normal exige 1 à 26 jours et un salaire brut supérieur à zéro.",
+        "Le BDS normal exige 1 à 26 jours et un salaire brut supérieur à zéro : au-delà de 26 jours la déclaration est plafonnée à 26, sans jour ou sans salaire le salarié est exclu du BDS.",
       employeeIDs: employeeList(invalidPayroll),
     });
   }

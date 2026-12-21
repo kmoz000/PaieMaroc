@@ -1,0 +1,44 @@
+/* Sidebar show/hide (sidebar-toggle.tsx). No transition: the sidebar is
+   either there or not, the workspace simply takes the freed width. */
+.sidebar-toggle,
+.sidebar-toggle-slot {
+  width: 28px;
+  height: 24px;
+  flex: none;
+}
+/* The empty slot keeps the title-bar layout; it is not a chip. */
+.frame-origin > .sidebar-toggle-slot {
+  padding: 0;
+  border: 0;
+}
+.sidebar-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  display: grid;
+  place-items: center;
+  color: #9fb5a7;
+  background: transparent;
+  cursor: default;
+  --wails-draggable: no-drag;
+}
+.sidebar-toggle:hover {
+  color: #eef5f0;
+  background: #ffffff14;
+}
+.sidebar-toggle:active {
+  background: #ffffff20;
+}
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 0;
+}
+.sidebar-toggle[aria-expanded="false"] {
+  color: #eef5f0;
+}
+.app-shell.sidebar-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell.sidebar-closed > .sidebar {
+  display: none;
+}

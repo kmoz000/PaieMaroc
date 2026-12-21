@@ -471,6 +471,11 @@ func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
 			builder.add(NoticeTodo, "daysWorked", "Jours travaillés",
 				fmt.Sprintf("%d salarié(s) sans jour travaillé saisi : variables du mois à compléter.", item.noDay))
 		}
+		// Fail closed: a year without a confirmed rules file is computed with
+		// the latest rules and flagged here (warn, never block).
+		if _, warning := payroll.RulesFor(item.period); warning != "" {
+			builder.add(NoticeTodo, "rules", "Barème", warning+".")
+		}
 		if item.exits > 0 {
 			builder.add(NoticeTodo, "exits", "Sorties du mois",
 				fmt.Sprintf("%d salarié(s) sortant(s) ce mois : établir le solde de tout compte (Documents RH).", item.exits))

@@ -13,6 +13,9 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
+// RulesVersion names the calculation engine (formulas and roundings). The
+// legal values come from the versioned rules files: every Result also carries
+// RulesID, the file applied (ruleset.go).
 const RulesVersion = "MA-2026.2"
 
 var (
@@ -113,10 +116,17 @@ type Result struct {
 	SeniorityYears      int      `json:"seniorityYears"`
 	SeniorityRateBP     int      `json:"seniorityRateBp"`
 	RulesVersion        string   `json:"rulesVersion"`
+	// RulesID is the rules file applied (MA-<effective date>); RulesWarning is
+	// set when the period's year has no confirmed rules (warn, never block).
+	RulesID      string `json:"rulesId,omitempty"`
+	RulesWarning string `json:"rulesWarning,omitempty"`
 
-	BaseProrated     int64 `json:"baseProrated"`
-	OvertimePay      int64 `json:"overtimePay"`
-	SeniorityBonus   int64 `json:"seniorityBonus"`
+	BaseProrated   int64 `json:"baseProrated"`
+	OvertimePay    int64 `json:"overtimePay"`
+	SeniorityBonus int64 `json:"seniorityBonus"`
+	// SeniorityBase: base salary, overtime and the items « soumis ancienneté »
+	// (set when a seniority bonus is computed).
+	SeniorityBase    int64 `json:"seniorityBase,omitempty"`
 	TaxableGains     int64 `json:"taxableGains"`
 	ExemptGains      int64 `json:"exemptGains"`
 	OtherDeductions  int64 `json:"otherDeductions"`
@@ -136,6 +146,10 @@ type BatchResult struct {
 	EmployerChargesTotal int64    `json:"employerChargesTotal"`
 	EmployerCostCentimes int64    `json:"employerCostCentimes"`
 	RulesVersion         string   `json:"rulesVersion"`
+	// RulesIDs lists the rules files applied (one per year in the batch) and
+	// RulesWarnings the distinct unconfirmed-year warnings.
+	RulesIDs      []string `json:"rulesIds,omitempty"`
+	RulesWarnings []string `json:"rulesWarnings,omitempty"`
 }
 
 // Severity classifies a ValidationIssue for the "warn, never block" save model.
@@ -312,8 +326,8 @@ func Validate(employee Employee) []ValidationIssue {
 			add("birthDate", "La date de naissance doit être au format AAAA-MM-JJ.")
 		}
 	}
-	if employee.CIMRRateBP < 0 || employee.CIMRRateBP > MaxCIMRRateBP {
-		add("cimrRateBp", "Le taux CIMR doit être compris entre 0% et 12%.")
+	if maxCIMR := periodRules(employee).CIMR.MaxEmployeeRateBP; employee.CIMRRateBP < 0 || employee.CIMRRateBP > maxCIMR {
+		add("cimrRateBp", fmt.Sprintf("Le taux CIMR doit être compris entre 0%% et %d%%.", maxCIMR/100))
 	}
 
 	return issues
@@ -351,11 +365,12 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	if compactDigits(employee.RIB) == "" {
 		add("rib", "RIB manquant : paiement en espèces ou par chèque (pas d'export virement).")
 	}
-	// A roughly full month (26+ days) paid under the monthly SMIG is worth a look
-	// but legitimate (apprenticeship, partial start); it must save.
-	if !employee.Itemized() && employee.GrossCentimes > 0 && employee.DaysWorked >= 26 &&
-		employee.GrossCentimes < SMIGHourlyCentimes*StandardMonthlyHours {
-		add("grossCentimes", "Salaire mensuel inférieur au SMIG : à vérifier.")
+	smigWarnings(employee, add)
+	// Fail closed: the payroll year has no confirmed rules file (warn, never block).
+	if strings.TrimSpace(employee.Period) != "" {
+		if _, warning := rulesAt(periodStart(employee.Period)); warning != "" {
+			add("period", warning+".")
+		}
 	}
 	// The CNSS e-BDS counts 26 days for a full month; more is plausible (extra
 	// days, a correction) but worth confirming.
@@ -431,6 +446,39 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	return issues
 }
 
+// smigWarnings adds the advisory checks tied to the pay mode: a monthly salary
+// under the SMIG of the period's rules (typed gross for a roughly full month,
+// the contractual base salary, or the base solved from the target net), and
+// in typed-gross mode the seniority bonus the engine does not compute.
+// Pay under the SMIG is legitimate (apprenticeship, partial start): it saves.
+func smigWarnings(employee Employee, add func(field, message string)) {
+	rules := periodRules(employee)
+	// No verified SMIG for the period (older years): no SMIG warning.
+	smig, smigKnown := rules.SMIGMonthlyOn(periodStart(employee.Period))
+	const underSMIG = "Salaire mensuel inférieur au SMIG : à vérifier."
+	switch {
+	case employee.TargetNetCentimes > 0:
+		if smigKnown && len(Validate(employee)) == 0 {
+			if result, err := Calculate(employee); err == nil && result.Employee.BaseSalaryCentimes < smig {
+				add("targetNetCentimes", "Salaire de base obtenu pour ce net cible inférieur au SMIG : à vérifier.")
+			}
+		}
+	case employee.BaseSalaryCentimes > 0:
+		if smigKnown && employee.BaseSalaryCentimes < smig {
+			add("baseSalaryCentimes", "Salaire de base mensuel inférieur au SMIG : à vérifier.")
+		}
+	default:
+		if smigKnown && employee.GrossCentimes > 0 && employee.DaysWorked >= StandardMonthlyDays && employee.GrossCentimes < smig {
+			add("grossCentimes", underSMIG)
+		}
+		refDate := employee.PeriodReferenceDate().Format("2006-01-02")
+		years := SeniorityYears(employee.HireDate, refDate)
+		if rate := rules.SeniorityRateBP(years); rate > 0 && employee.GrossCentimes > 0 {
+			add("grossCentimes", fmt.Sprintf("Brut saisi : la prime d'ancienneté (%d %%, %d ans de service) n'est pas calculée. Incluez-la dans le brut.", rate/100, years))
+		}
+	}
+}
+
 // HasInvalidRIBKey reports whether value is a well-formed 24-digit RIB whose
 // key (2 last digits) is wrong. Malformed values are left to Validate.
 func HasInvalidRIBKey(value string) bool {
@@ -456,7 +504,7 @@ func ValidCheckNumber(value string) bool {
 	return mavalid.CheckDigit(value)
 }
 
-// Calculate returns the monthly payroll result using the MA-2026 ruleset.
+// Calculate returns the monthly payroll result with the rules file of the employee's period.
 func Calculate(employee Employee) (Result, error) {
 	if issues := Validate(employee); len(issues) > 0 {
 		return Result{}, fmt.Errorf("invalid employee %q: %s", employee.ID, issues[0].Message)
@@ -468,42 +516,42 @@ func Calculate(employee Employee) (Result, error) {
 }
 
 func calculate(employee Employee) (Result, error) {
-
+	rules, rulesWarning := rulesAt(periodStart(employee.Period))
 	refDate := employee.PeriodReferenceDate()
 	seniorityYears := SeniorityYears(employee.HireDate, refDate.Format("2006-01-02"))
-	seniorityRateBP := SeniorityRateBasisPoints(seniorityYears)
-	comp := compose(employee, seniorityRateBP)
+	seniorityRateBP := rules.SeniorityRateBP(seniorityYears)
+	comp := compose(employee, rules, seniorityRateBP)
 	gross := comp.Gross
 	if gross <= 0 {
 		return Result{}, errors.New("le salaire brut calculé doit être supérieur à zéro")
 	}
 	taxableGross := gross - comp.Exempt
-	cnssBase := min(taxableGross, CNSSMonthlyCeilingCentimes)
-	employeeCNSS := percentage(cnssBase, EmployeeCNSSRateBP)
-	employeeAMO := percentage(taxableGross, EmployeeAMORateBP)
+	cnssBase := min(taxableGross, rules.CNSS.MonthlyCeilingCentimes)
+	employeeCNSS := percentage(cnssBase, rules.CNSS.EmployeeRateBP)
+	employeeAMO := percentage(taxableGross, rules.AMO.EmployeeRateBP)
 	employeeCIMR := int64(0)
 	employerCIMR := int64(0)
 	if employee.CIMRRateBP > 0 {
 		employeeCIMR = percentage(taxableGross, int64(employee.CIMRRateBP))
 		// Standard Moroccan CIMR employer share is 1.3x employee share (e.g., 3% / 3.9% or 6% / 7.8%).
 		// Employer share = 1.3 × employee rate, without truncating the rate (3.75% → 4.875%).
-		employerCIMR = roundDiv(taxableGross*int64(employee.CIMRRateBP)*CIMREmployerFactorTenths, 100_000)
+		employerCIMR = roundDiv(taxableGross*int64(employee.CIMRRateBP)*rules.CIMR.EmployerFactorTenths, 100_000)
 	}
 	mutuelleEmployee := employee.MutuelleEmployeeCentimes
 	mutuelleEmployer := employee.MutuelleEmployerCentimes
-	professionalExpense := monthlyProfessionalExpense(taxableGross, refDate.Year())
+	professionalExpense := monthlyProfessionalExpense(taxableGross, rules.ProfessionalExpense)
 	netTaxable := max(int64(0), taxableGross-employeeCNSS-employeeAMO-employeeCIMR-mutuelleEmployee-professionalExpense)
-	incomeTaxAnnual := annualIncomeTax(netTaxable*12, refDate.Year())
-	// CGI art. 74: per-dependant reduction (year-dependent), capped at 6 dependants.
-	familyReliefAnnual := int64(min(employee.Dependants, MaxFamilyReliefDependants)) * familyReliefPerDependantAnnual(refDate.Year())
+	incomeTaxAnnual := annualIncomeTax(netTaxable*12, rules.IncomeTaxBrackets)
+	// CGI art. 74: per-dependant reduction, capped at the rules' number of dependants.
+	familyReliefAnnual := int64(min(employee.Dependants, rules.FamilyRelief.MaxDependants)) * rules.FamilyRelief.PerDependantAnnualCentimes
 	incomeTax := max(int64(0), roundDiv(incomeTaxAnnual-familyReliefAnnual, 12))
 	familyRelief := roundDiv(incomeTaxAnnual, 12) - incomeTax
 
-	employerCNSS := percentage(cnssBase, EmployerCNSSRateBP)
-	// Employer AMO combines the 2.26% share and 1.85% employer-only increase.
-	employerAMO := percentage(taxableGross, EmployerAMORateBP)
-	familyAllowance := percentage(taxableGross, FamilyAllowanceRateBP)
-	trainingTax := percentage(taxableGross, TrainingTaxRateBP)
+	employerCNSS := percentage(cnssBase, rules.CNSS.EmployerRateBP)
+	// Employer AMO combines the employee-rate share and the employer-only participation.
+	employerAMO := percentage(taxableGross, rules.EmployerAMORateBP())
+	familyAllowance := percentage(taxableGross, rules.FamilyAllowanceRateBP)
+	trainingTax := percentage(taxableGross, rules.TrainingTaxRateBP)
 	employerCharges := employerCNSS + employerAMO + employerCIMR + mutuelleEmployer + familyAllowance + trainingTax
 	netPay := gross - employeeCNSS - employeeAMO - employeeCIMR - mutuelleEmployee - incomeTax -
 		employee.AdvanceCentimes - comp.OtherDeductions
@@ -533,9 +581,12 @@ func calculate(employee Employee) (Result, error) {
 		SeniorityYears:      seniorityYears,
 		SeniorityRateBP:     seniorityRateBP,
 		RulesVersion:        RulesVersion,
+		RulesID:             rules.ID,
+		RulesWarning:        rulesWarning,
 		BaseProrated:        comp.BaseProrated,
 		OvertimePay:         comp.OvertimePay,
 		SeniorityBonus:      comp.SeniorityBonus,
+		SeniorityBase:       seniorityBaseOf(comp),
 		TaxableGains:        comp.TaxableGains,
 		ExemptGains:         comp.ExemptGains,
 		OtherDeductions:     comp.OtherDeductions,
@@ -549,8 +600,10 @@ func calculate(employee Employee) (Result, error) {
 // CalculateBatch validates the complete set and rejects duplicate identifiers.
 func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 	result := BatchResult{
-		Rows:         []Result{},
-		RulesVersion: RulesVersion,
+		Rows:          []Result{},
+		RulesVersion:  RulesVersion,
+		RulesIDs:      []string{},
+		RulesWarnings: []string{},
 	}
 	issues := []ValidationIssue{}
 	seenIDs := map[string]struct{}{}
@@ -594,6 +647,8 @@ func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 			continue
 		}
 		result.Rows = append(result.Rows, row)
+		result.RulesIDs = appendDistinct(result.RulesIDs, row.RulesID)
+		result.RulesWarnings = appendDistinct(result.RulesWarnings, row.RulesWarning)
 		result.GrossTotalCentimes += row.Employee.GrossCentimes
 		result.NetTotalCentimes += row.NetPay
 		result.EmployeeSocialTotal += row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
@@ -605,8 +660,32 @@ func CalculateBatch(employees []Employee) (BatchResult, []ValidationIssue) {
 	return result, issues
 }
 
-func annualIncomeTax(taxableAnnual int64, year int) int64 {
-	brackets := IncomeTaxBrackets(year)
+func seniorityBaseOf(comp Composition) int64 {
+	if comp.SeniorityBonus == 0 {
+		return 0
+	}
+	return comp.SeniorityBase
+}
+
+func appendDistinct(list []string, value string) []string {
+	if value == "" {
+		return list
+	}
+	for _, existing := range list {
+		if existing == value {
+			return list
+		}
+	}
+	return append(list, value)
+}
+
+// periodRules returns the rules file applied to the employee's period.
+func periodRules(employee Employee) *RuleSet {
+	rules, _ := rulesAt(periodStart(employee.Period))
+	return rules
+}
+
+func annualIncomeTax(taxableAnnual int64, brackets []TaxBracket) int64 {
 	for _, bracket := range brackets {
 		if bracket.UpToAnnualCentimes == 0 || taxableAnnual <= bracket.UpToAnnualCentimes {
 			return percentage(taxableAnnual, bracket.RateBP) - bracket.DeductionAnnualCentimes
@@ -616,9 +695,8 @@ func annualIncomeTax(taxableAnnual int64, year int) int64 {
 	return percentage(taxableAnnual, last.RateBP) - last.DeductionAnnualCentimes
 }
 
-func monthlyProfessionalExpense(taxableGross int64, year int) int64 {
+func monthlyProfessionalExpense(taxableGross int64, rule ProfessionalExpenseRule) int64 {
 	annualGross := taxableGross * 12
-	rule := ProfessionalExpense(year)
 	rateBasisPoints := rule.RateBP
 	if rule.HasHighIncomeThreshold && annualGross > rule.HighIncomeThresholdAnnual {
 		rateBasisPoints = rule.HighIncomeRateBP
@@ -681,15 +759,18 @@ func isLeapYear(year int) bool {
 	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
-// SeniorityRateBasisPoints returns the Moroccan Code du travail Art. 350 seniority bonus rate in basis points.
+// SeniorityRateBasisPoints returns the Code du travail art. 350 seniority
+// bonus rate (basis points) of the rules in force this month.
 func SeniorityRateBasisPoints(years int) int {
-	rate := 0
-	for _, tier := range SeniorityTiers {
-		if years >= tier.MinYears {
-			rate = tier.RateBP
-		}
-	}
-	return rate
+	rules, _ := rulesAt(periodStart(""))
+	return rules.SeniorityRateBP(years)
+}
+
+// SeniorityRateBasisPointsOn is SeniorityRateBasisPoints with the rules in
+// force on day (a reminder's due date, not today).
+func SeniorityRateBasisPointsOn(day time.Time, years int) int {
+	rules, _ := rulesAt(time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC))
+	return rules.SeniorityRateBP(years)
 }
 
 // AnnualLeaveEntitlementDays returns the Moroccan Code du travail Art. 231-232 annual paid leave days

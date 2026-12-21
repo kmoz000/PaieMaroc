@@ -15,7 +15,9 @@ export type PrinterState = { printers: Printer[]; defaultPrinter: string; config
 
 /** Server error for display, in the interface language (French unchanged). */
 export const friendlyError = (error: unknown) => {
-  const clean = rawErrorText(error);
+  // A rejection without a reason (undefined, null, "") still says something.
+  const clean = error === undefined || error === null ? "" : rawErrorText(error).trim();
+  if (!clean) return t("err.unknown");
   if (/operation not permitted|permission denied|EPERM|EACCES/i.test(clean))
     return t("err.permissionHint", { message: translateError(clean) });
   return translateError(clean);

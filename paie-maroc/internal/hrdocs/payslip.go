@@ -226,7 +226,11 @@ func PayslipLines(row payroll.Result) []PayslipLine {
 		}
 	}
 	if row.SeniorityBonus > 0 {
-		lines = append(lines, PayslipLine{Code: "200", Label: "Prime d'ancienneté", Base: base + row.OvertimePay, Rate: pctBP(row.SeniorityRateBP), Gain: row.SeniorityBonus})
+		seniorityBase := row.SeniorityBase
+		if seniorityBase == 0 { // rows computed before v0.5.30
+			seniorityBase = base + row.OvertimePay
+		}
+		lines = append(lines, PayslipLine{Code: "200", Label: "Prime d'ancienneté", Base: seniorityBase, Rate: pctBP(row.SeniorityRateBP), Gain: row.SeniorityBonus})
 	}
 	itemExempt := int64(0)
 	for _, item := range e.Items {

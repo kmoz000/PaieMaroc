@@ -1975,6 +1975,11 @@ button:disabled {
   font-size: var(--fs-sm);
   line-height: var(--lh-base);
 }
+/* Unconfirmed-year rules warning: inline in the page sentence (no extra row). */
+.page-title p .rules-warning {
+  color: var(--warning-fg);
+  font-weight: 600;
+}
 .page-title > div:last-child {
   display: flex;
   flex-wrap: wrap;
@@ -2419,8 +2424,16 @@ th:has(.info-tip-button) {
   .table-scroll .person-cell .site-chip {
     max-width: 88px;
   }
+  /* Same box for every state (no re-measure), compact enough that the month
+     table fits at 1100 px without the pinned actions covering the badge. */
   .table-scroll .payroll-table .col-status .badge {
-    min-width: 84px;
+    min-width: 76px;
+    padding-inline: 5px;
+  }
+  /* The month table fits at 1100 px: the pinned actions column then never
+     covers the state badge (no sideways scroll under it). */
+  .table-scroll .payroll-table :is(th, td):not(:first-child) {
+    padding-inline: 4px;
   }
 }
 tfoot th {
@@ -2654,6 +2667,7 @@ td span small {
 .payroll-table .col-status .badge {
   min-width: 92px;
   justify-content: center;
+  white-space: nowrap;
 }
 /* Actions column: shrink to its content (fixed slots, see PayrollEmployeeTable). */
 .payroll-table .col-actions {
@@ -2852,6 +2866,14 @@ td span small {
   color: var(--text-strong);
 }
 /* === end page: exports === */
+/* e-BDS situations (cnss-situations.tsx): name and reason wrap so the
+   table fits its column at 1100-1440 px; the select stays on one line. */
+.cnss-situations td:not(:last-child) {
+  white-space: normal;
+}
+.cnss-situations td:nth-child(2) {
+  min-width: 12rem;
+}
 .bds-workbench {
   margin-top: 15px;
   overflow: hidden;
@@ -4821,6 +4843,34 @@ td span small {
 .pay-items-table td {
   padding: var(--space-1) var(--space-2);
 }
+/* The label column takes the room left by the fixed-size columns (code, type,
+   the two checkboxes, amount): labels stay readable at 1100 px. */
+.pay-items-table {
+  width: 100%;
+}
+.pay-items-table th {
+  padding-inline: var(--space-2);
+  white-space: normal;
+}
+.pay-items-table th:nth-child(2) {
+  width: 100%;
+}
+.pay-items-table th:nth-child(4),
+.pay-items-table th:nth-child(5),
+.pay-items-table td:nth-child(4),
+.pay-items-table td:nth-child(5) {
+  padding-inline: var(--space-1);
+  letter-spacing: 0;
+  text-align: center;
+}
+.pay-items-table td:nth-child(1) input {
+  width: 64px;
+  min-width: 64px;
+}
+.pay-items-table td:nth-child(6) input {
+  width: 96px;
+  min-width: 96px;
+}
 
 /* === sage payslip === */
 .sage-payslip {
@@ -6194,6 +6244,7 @@ td.site-framed {
   margin: 4px 0 0;
 }
 .rx-alert.paused,
+.rx-alert.session,
 .rx-alert.warning {
   border-color: var(--warning-border);
   color: var(--warning-fg);
@@ -7084,3 +7135,15 @@ select:not(.control-shell *):disabled {
 .settings-save { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
 .settings-save-state { min-height: calc(var(--fs-xs) * 1.5); font-size: var(--fs-xs); line-height: 1.5; color: var(--text-muted); white-space: nowrap; }
 .settings-save-state.is-dirty { color: var(--warning-fg); }
+
+/* Sync off: quiet count of the edits waiting to be sent (Synchronisation). */
+.relay-paused-pending {
+  align-self: center;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+/* Sync on: the slot keeps its place (no layout shift) but shows nothing. */
+.relay-paused-pending[data-on] {
+  visibility: hidden;
+}

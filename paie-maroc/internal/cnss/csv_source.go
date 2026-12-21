@@ -232,7 +232,10 @@ func declarationFromRecord(record []string, columns map[string]int) (Declaration
 		return Declaration{}, false, fmt.Errorf("salaire réel: %w", err)
 	}
 	cappedText := value("salaire_plafonne_mad")
-	capped := min(gross, monthlyCap)
+	// The CSV has no period: the current month's ceiling (the generation
+	// checks every line again against the préétabli's month).
+	ceiling := monthlyCeiling("")
+	capped := min(gross, ceiling)
 	if cappedText != "" {
 		capped, err = parseMAD(cappedText)
 		if err != nil {
@@ -255,7 +258,7 @@ func declarationFromRecord(record []string, columns map[string]int) (Declaration
 	if declaration.CNSS == "" && entrant {
 		declaration.CNSS = "000000000"
 	}
-	if err := validateDeclaration(declaration, entrant); err != nil {
+	if err := validateDeclaration(declaration, entrant, ceiling); err != nil {
 		return Declaration{}, false, err
 	}
 	return declaration, entrant, nil

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,27 +42,56 @@ func normalizedSite(site string) string {
 // of covered sites absent from the snapshots are removed, other sites'
 // entries are left alone) and is closed.
 func (store *Store) ApplyPeriodCloseSites(ctx context.Context, closeID, period, closedAt string, sites map[string]SiteCloseDigest, covers func(site string) bool) error {
+	_, err := store.applyCloseSites(ctx, closeID, period, closedAt, sites, covers, false)
+	return err
+}
+
+// ApplyPeriodArchive closes a month received for a poste that joined later
+// (period.archive_close): like ApplyPeriodCloseSites, except that a month
+// already closed here is left exactly as it is (its staged snapshots are
+// dropped) and that a frozen pay whose employee is unknown here (moved to a
+// site this poste does not hold) is skipped. It reports whether the month was
+// written.
+func (store *Store) ApplyPeriodArchive(ctx context.Context, closeID, period, closedAt string, sites map[string]SiteCloseDigest, covers func(site string) bool) (bool, error) {
+	return store.applyCloseSites(ctx, closeID, period, closedAt, sites, covers, true)
+}
+
+func (store *Store) applyCloseSites(ctx context.Context, closeID, period, closedAt string, sites map[string]SiteCloseDigest, covers func(site string) bool, archive bool) (bool, error) {
 	if !periodPattern.MatchString(period) {
-		return errors.New("la période doit respecter AAAA-MM")
+		return false, errors.New("la période doit respecter AAAA-MM")
 	}
 	if covers == nil {
 		covers = func(string) bool { return true }
 	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
+	if archive {
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM payroll_periods WHERE period = ? FOR UPDATE`, period).Scan(&status)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if status == PeriodClosed {
+			// A closed month stays as it is: drop the staged copy.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM relay_close_staging WHERE close_id = ?`, closeID); err != nil {
+				return false, err
+			}
+			return false, tx.Commit()
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT employee_id, snapshot_json FROM relay_close_staging WHERE close_id = ? AND period = ?`, closeID, period)
 	if err != nil {
-		return err
+		return false, err
 	}
 	bySite := map[string]map[string]string{}
 	for rows.Next() {
 		var id, snapshot string
 		if err := rows.Scan(&id, &snapshot); err != nil {
 			rows.Close()
-			return err
+			return false, err
 		}
 		site := normalizedSite(SnapshotSite(snapshot))
 		if bySite[site] == nil {
@@ -70,7 +100,7 @@ func (store *Store) ApplyPeriodCloseSites(ctx context.Context, closeID, period, 
 		bySite[site][id] = snapshot
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	selected := map[string]string{}
 	for site, want := range sites {
@@ -80,7 +110,7 @@ func (store *Store) ApplyPeriodCloseSites(ctx context.Context, closeID, period, 
 		}
 		got := bySite[site]
 		if len(got) != want.Count || (want.Count > 0 && SnapshotDigest(got) != want.Digest) {
-			return fmt.Errorf("clôture %s : instantanés du site %s incomplets (%d reçus sur %d)", period, site, len(got), want.Count)
+			return false, fmt.Errorf("clôture %s : instantanés du site %s incomplets (%d reçus sur %d)", period, site, len(got), want.Count)
 		}
 		for id, snapshot := range got {
 			selected[id] = snapshot
@@ -90,29 +120,40 @@ func (store *Store) ApplyPeriodCloseSites(ctx context.Context, closeID, period, 
 	entries, err := tx.QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
 		LEFT JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, period)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var drop []string
 	for entries.Next() {
 		var id, site string
 		if err := entries.Scan(&id, &site); err != nil {
 			entries.Close()
-			return err
+			return false, err
 		}
 		if _, kept := selected[id]; !kept && covers(normalizedSite(site)) {
 			drop = append(drop, id)
 		}
 	}
 	if err := entries.Close(); err != nil {
-		return err
+		return false, err
 	}
 	for _, id := range drop {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM payroll_entries WHERE period = ? AND employee_id = ?`, period, id); err != nil {
-			return fmt.Errorf("clôture %s: %w", period, err)
+			return false, fmt.Errorf("clôture %s: %w", period, err)
+		}
+	}
+	if archive {
+		for id := range selected {
+			var known bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM employees WHERE id = ?)`, id).Scan(&known); err != nil {
+				return false, err
+			}
+			if !known {
+				delete(selected, id) // moved to a site this poste does not hold
+			}
 		}
 	}
 	if err := writeClosedMonth(ctx, tx, closeID, period, closedAt, selected); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }

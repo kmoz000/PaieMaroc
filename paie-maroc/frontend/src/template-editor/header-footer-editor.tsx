@@ -10,7 +10,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/r
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { GetLetterheadDesigner, NormalizeLetterheadImage, PreviewLetterheadPDF, SaveLetterhead } from "../../wailsjs/go/main/App";
+import { GetLetterheadDesigner, NormalizeLetterheadImage, PreviewLetterheadPDF, SaveLetterheadEdit } from "../../wailsjs/go/main/App";
 import { confirmDialog } from "../ui-dialogs";
 import { TemplateField, WordTextStyle, type FieldContext } from "./extensions";
 import { AlignIcon, Btn, FONT_SIZES, Group, I, Popover, Swatches } from "./ribbon";
@@ -625,7 +625,9 @@ export default function HeaderFooterEditor({
   async function save() {
     setBusy(true);
     try {
-      const next = await SaveLetterhead({ ...letterhead, layout: frames } as never);
+      // Only the layout is written over the stored letterhead (its other
+      // fields may have changed meanwhile on another poste).
+      const next = await SaveLetterheadEdit(letterhead as never, { ...letterhead, layout: frames } as never);
       saved(next as unknown as DesignerLetterhead);
       setDirty(false);
       setNotice({ kind: "success", text: frames.enabled ? "En-tête et pied de page enregistrés : ils s’appliquent à tous les documents PDF." : "Enregistré (désactivé : l’en-tête classique reste utilisé)." });

@@ -2,7 +2,7 @@
 
 ## CNSS e-BDS
 
-Le moteur transforme le fichier préétabli `A00`–`A03` en déclaration `B00`–`B06`. Chaque enregistrement contient exactement 260 caractères ASCII et se termine par LF. Tous les salariés `A02` doivent produire un `B02`; un salarié absent bloque la génération. Les nouveaux salariés sont émis en `B04` et une ligne `B04` vide reste obligatoire lorsqu’il n’y a aucun entrant.
+Le moteur transforme le fichier préétabli `A00`–`A03` en déclaration `B00`–`B06`. Chaque enregistrement contient exactement 260 caractères ASCII et se termine par LF. Chaque salarié `A02` produit un `B02`. Une ligne qui ne peut pas être déclarée ne bloque plus la génération : salarié du préétabli absent de la paie (la déclaration à 0 jour / 0 salaire exige un code situation que l'employeur doit choisir), numéro CNSS porté par plusieurs salariés, valeurs refusées par les règles e-BDS, paie non calculable. Elle est laissée hors du fichier avec un avertissement (salarié, champ, action), et `B03` (effectif, enfants, AF, total des immatriculations et totaux déclarés), `B05` et `B06` sont recalculés sur les lignes écrites. Damancom attend tous les salariés du préétabli : ceux laissés de côté sont à déclarer avec leur situation (SO, CS…) ou à corriger avant régénération. Les nouveaux salariés sont émis en `B04` et une ligne `B04` vide reste obligatoire lorsqu’il n’y a aucun entrant.
 
 Cas gérés : `SO`, `DE`, `IT`, `IL`, `AT`, `CS`, `MS`, `MP`, entrant sans immatriculation (`000000000`) et main-d’œuvre occasionnelle (`999999999`). Les contrôles portent sur l’ordre, les plafonds, les jours, les identifiants, les totaux verticaux et horizontaux et les sommes de contrôle.
 

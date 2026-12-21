@@ -207,7 +207,14 @@ func (app *App) relayOptions() relaysync.Options {
 			},
 			Journal: app.store,
 			// Open screens follow the other postes' changes (throttled).
-			RemoteApplied: func(relaysync.Change) { relayLive.changed() },
+			RemoteApplied: func(change relaysync.Change) {
+				app.markClosedFromChain(change)
+				relayLive.changed()
+			},
+			// One session per user across the group (app_session_group.go).
+			SessionClaimed: app.relaySessionClaimed,
+			// A closed month replacing an open one here: snapshot, then notice.
+			ArchiveClosing: app.relayArchiveClosing,
 		},
 		Logf:           log.Printf,
 		SignalHandlers: app.relaySignalHandlers(),
@@ -377,6 +384,9 @@ func (app *App) RelayIssueJoinToken(input RelayInviteInput) (RelayInvite, error)
 	if err != nil {
 		return RelayInvite{}, err
 	}
+	// The invited poste replays the chain: make sure it holds the closed
+	// months (groups created before they were part of the seed).
+	go app.relayBackfillClosedMonths()
 	return RelayInvite{Token: token, Kind: info.Kind, Role: info.Role, Sites: info.Sites, MaxUses: info.MaxUses, ExpiresAt: info.ExpiresAt}, nil
 }
 
@@ -500,7 +510,12 @@ func (app *App) relayAllow(kind, site string) error {
 		return nil
 	}
 	status := engine.Status(app.ctx)
-	if !status.Enabled || status.State == "pending" || status.State == "revoked" {
+	// Sync turned off still checks: the edit is queued and sent when sync is
+	// turned back on, so it must be one this poste may publish.
+	// Not (or no longer) admitted: no group role to check, whatever the state
+	// (sync off keeps State "off" while the membership is pending or revoked).
+	if status.State == "pending" || status.State == "revoked" || status.Role == "" ||
+		status.Membership == "pending" || status.Membership == "revoked" {
 		return nil
 	}
 	return relaysync.CheckWrite(status.Role, status.Sites, relaysync.Change{Kind: kind, Site: relaySite(site)})
@@ -519,11 +534,19 @@ func relaySite(site string) string {
 
 // relayEmit queues one change after a successful local write.
 func (app *App) relayEmit(kind, site string, data any) {
+	app.relayEmitEdited(kind, site, data, nil)
+}
+
+// relayEmitEdited is relayEmit for a form save whose edited fields are
+// known: only they are sent as changed (nil: every field differing from the
+// last value known here).
+func (app *App) relayEmitEdited(kind, site string, data any, edited []string) {
 	engine := app.relayEngine()
 	if engine == nil {
 		return
 	}
 	change, err := relaysync.NewChange(kind, relaySite(site), data)
+	change.Edited = edited
 	if err == nil {
 		err = engine.Enqueue(app.ctx, change)
 	}
@@ -586,11 +609,20 @@ func (app *App) relayJournal(ctx context.Context, author relaysync.Member, chang
 // it into blob.chunk changes when it exceeds the per-event budget (a letterhead
 // with a logo, a large template set). Used for the company-wide document models.
 func (app *App) relayEmitChunked(kind, site string, data any) {
+	app.relayEmitChunkedEdited(kind, site, data, nil)
+}
+
+// relayEmitChunkedEdited is relayEmitChunked for a form save whose edited
+// fields are known (nil: unknown, every field differing is sent as changed).
+func (app *App) relayEmitChunkedEdited(kind, site string, data any, edited []string) {
 	engine := app.relayEngine()
 	if engine == nil {
 		return
 	}
 	changes, err := relaysync.ChunkedChanges(kind, relaySite(site), data)
+	for i := range changes {
+		changes[i].Edited = edited
+	}
 	if err == nil {
 		err = engine.Enqueue(app.ctx, changes...)
 	}
@@ -762,8 +794,9 @@ func (app *App) relayEmitAfter(what string, emit func(context.Context, *relaysyn
 }
 
 // relaySeed queues the current synchronised data when a group is created:
-// company settings, sites, employees, draft periods and their navette.
-// Closed periods stay local.
+// company settings, sites, employees, draft periods and their navette, then
+// the closed months (compressed, chunked per site: app_relay_closed.go), so
+// a poste joining later receives them too.
 func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	var changes []relaysync.Change
 	add := func(kind, site string, data any) error {
@@ -774,6 +807,15 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	if settings, err := app.store.GetCompanySettings(ctx); err == nil && strings.TrimSpace(settings.Name) != "" {
 		if err := add(relaysync.KindSettingsSave, "*", settings); err != nil {
 			return err
+		}
+	}
+	// Situations chosen for préétabli CNSS employees.
+	if situations, err := app.store.AllCNSSSituations(ctx); err == nil {
+		for _, row := range situations {
+			if err := add(relaysync.KindCNSSSituationSave, app.cnssSituationSite(row.CNSS),
+				relaysync.CNSSSituation{Period: row.Period, CNSS: row.CNSS, Code: row.Code}); err != nil {
+				return err
+			}
 		}
 	}
 	sites, err := app.store.ListSites(ctx)
@@ -844,7 +886,8 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 			return err
 		}
 	}
-	return nil
+	_, err = app.relayEmitClosedMonths(ctx, engine, nil)
+	return err
 }
 
 // relayDocumentModelChanges builds the shared document models of a group

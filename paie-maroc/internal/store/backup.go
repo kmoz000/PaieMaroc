@@ -76,6 +76,8 @@ var appTables = []string{
 	// re-applied from that point. The outbox is not backed up: unsent local
 	// edits survive a restore and are still sent.
 	"relay_cursor",
+	// Situation codes chosen for préétabli CNSS employees (cnss_situations.go).
+	"cnss_situations",
 }
 
 // dataTables are the tables whose content means "this database is in use".
@@ -559,7 +561,10 @@ func (store *Store) restoreChecked(ctx context.Context, path, kind string) error
 // ResetToZero empties every table in one transaction and keeps only the
 // default site: the base is back to a fresh install (first-run wizard).
 func (store *Store) ResetToZero(ctx context.Context) error {
-	err := store.replaceAll(ctx, false, func(pgx.Tx) (map[string]int64, error) { return nil, nil })
+	err := store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
+		_, err := tx.Exec(ctx, reseedSageDefaults)
+		return nil, err
+	})
 	if err != nil {
 		return fmt.Errorf("remise à zéro: %w", err)
 	}

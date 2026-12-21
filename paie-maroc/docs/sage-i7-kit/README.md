@@ -41,16 +41,16 @@ simulation *ATLAS LOGISTIQUE ET DISTRIBUTION SARL* (3 sites : Casablanca siège,
 
    | Compte | Intitulé |
    |---|---|
-   | 343100 | Avances et acomptes au personnel |
-   | 443200 | Rémunérations dues au personnel |
-   | 444100 | Caisse nationale de sécurité sociale |
-   | 444300 | Caisses de retraite (CIMR) |
-   | 444500 | Assurance maladie obligatoire (AMO) |
-   | 444800 | Mutuelles |
-   | 445250 | État, IR retenu à la source |
-   | 448700 | Créditeurs divers, retenues salaires |
-   | 617100 | Rémunérations du personnel |
-   | 617400 | Charges sociales |
+   | 34310000 | Avances et acomptes au personnel |
+   | 44320000 | Rémunérations dues au personnel |
+   | 44410000 | Caisse nationale de sécurité sociale / Assurance maladie obligatoire (AMO) |
+   | 44430000 | Caisses de retraite (CIMR) |
+   | 44480000 | Mutuelles |
+   | 44525000 | État, IR retenu à la source |
+   | 44870000 | Créditeurs divers, retenues salaires |
+   | 47100000 | Compte d'attente (écart de paie) |
+   | 61710000 | Rémunérations du personnel |
+   | 61740000 | Charges sociales |
 
    *Import du plan comptable* : nous n'avons pas pu vérifier si la i7 permet d'importer des comptes généraux
    (par un format paramétrable ou par l'import au format Sage) ; la création manuelle des 10 comptes est donc
@@ -61,9 +61,9 @@ simulation *ATLAS LOGISTIQUE ET DISTRIBUTION SARL* (3 sites : Casablanca siège,
      `TANGER` (*Structure ▸ Plan analytique*) et rattachez la colonne 6 à la section analytique dans le format ;
    - **sans analytique** : ne rattachez pas la colonne 6 à un champ Sage (voir le guide du format, « colonnes
      non importées »). Les sites restent visibles dans le libellé de chaque ligne (`… 12/26 SIEGE`).
-6. **Longueur des comptes** : si le dossier Sage impose des comptes de longueur fixe (ex. 8 caractères),
-   réglez la même longueur dans Radex (*Paramètres société ▸ Comptabilité Sage ▸ Longueur des comptes* = 8) :
-   `617100` devient `61710000`. Créez alors les comptes à 8 caractères et régénérez le fichier.
+6. **Longueur des comptes** : Radex écrit par défaut des comptes de 8 caractères (*Paramètres société ▸
+   Comptabilité Sage ▸ Longueur des comptes* = 8 : `617100` devient `61710000`). Si le dossier Sage utilise une
+   autre longueur, réglez-la dans Radex (0 = tel que saisi), créez les comptes à cette longueur et régénérez le fichier.
 
 ## 2. Créer le format d'import (une seule fois)
 
@@ -89,46 +89,50 @@ Ouvrez le journal OD de décembre 2026 (*Traitement ▸ Saisie par pièce* ou *S
 *Journal* / *Balance générale* filtré sur 12/2026) et comparez avec les totaux ci-dessous
 (identiques à `TOTAUX_CONTROLE_202612.csv` et au livre de paie).
 
-**Total du journal : débit 2030585,89 = crédit 2030585,89** (coût employeur total de décembre).
+**Total du journal : débit 2034815,11 = crédit 2034815,11** (coût employeur total de décembre).
 
 | Compte | Intitulé | Sens | Montant (MAD) | Rapprochement livre de paie |
 |---|---|---|---:|---|
-| 617100 | Rémunérations du personnel | Débit | 1709330,09 | Total brut |
-| 617400 | Charges sociales | Débit | 321255,80 | Cotisations patronales (CNSS, AF, TFP, AMO, CIMR, mutuelle) |
-| 343100 | Avances et acomptes au personnel | Crédit | 11300,00 | Avances sur salaire |
-| 444100 | CNSS | Crédit | 219516,83 | CNSS salariale 29823,91 + patronale 59780,94 + AF 103929,62 + TFP 25982,36 |
-| 444500 | AMO | Crédit | 103442,40 | AMO salariale 36700,12 + patronale 66742,28 |
-| 444300 | CIMR | Crédit | 86905,71 | CIMR salariale 37785,11 + patronale 49120,60 |
-| 444800 | Mutuelles | Crédit | 28040,00 | Mutuelle salariale 12340,00 + patronale 15700,00 |
-| 445250 | État, IR retenu à la source | Crédit | 236795,58 | Prélèvement IGR |
-| 448700 | Créditeurs divers, retenues | Crédit | 3100,00 | Retenues diverses (remboursements de prêts) |
-| 443200 | Rémunérations dues au personnel | Crédit | 1341485,37 | Net à payer |
+| 61710000 | Rémunérations du personnel | Débit | 1713057,59 | Total brut |
+| 61740000 | Charges sociales | Débit | 321757,52 | Cotisations patronales (CNSS, AF, TFP, AMO, CIMR, mutuelle) |
+| 34310000 | Avances et acomptes au personnel | Crédit | 11300,00 | Avances sur salaire |
+| 44410000 | CNSS et AMO | Crédit | 323494,87 | CNSS 219815,03 (salariale 29823,91 + patronale 59780,94 + AF 104168,18 + TFP 26042,00) + AMO 103679,84 (salariale 36784,36 + patronale 66895,48) |
+| 44430000 | CIMR | Crédit | 86994,73 | CIMR salariale 37823,81 + patronale 49170,92 |
+| 44480000 | Mutuelles | Crédit | 28040,00 | Mutuelle salariale 12340,00 + patronale 15700,00 |
+| 44525000 | État, IR retenu à la source | Crédit | 237900,66 | Prélèvement IGR |
+| 44870000 | Créditeurs divers, retenues | Crédit | 3100,00 | Retenues diverses (remboursements de prêts) |
+| 44320000 | Rémunérations dues au personnel | Crédit | 1343984,85 | Net à payer |
+| 47100000 | Compte d'attente | — | 0,00 | Écart de l'OD (aucun ici) |
+
+Par défaut, l'AMO (versée à la CNSS) est créditée sur le 44410000 avec la CNSS (deux lignes par site, « CNSS AF TFP » et
+« AMO »). Les paramètres enregistrés jusqu’à la v0.5.29 gardent leur compte AMO (44450000). Un écart éventuel de l'OD est
+passé au compte d'attente 47100000, avec un avertissement à l'export.
 
 Par section (site), chaque bloc est équilibré :
 
 | Section | Débit = Crédit (MAD) |
 |---|---:|
-| SIEGE | 975893,57 |
-| AGADIR | 564291,73 |
-| TANGER | 490400,59 |
+| SIEGE | 977792,38 |
+| AGADIR | 565712,66 |
+| TANGER | 491310,07 |
 
 Détail par site (MAD) :
 
 | Compte | SIEGE | AGADIR | TANGER |
 |---|---:|---:|---:|
-| 617100 (D) | 820233,57 | 477168,20 | 411928,32 |
-| 617400 (D) | 155660,00 | 87123,53 | 78472,27 |
-| 343100 (C) | 5200,00 | 1100,00 | 5000,00 |
-| 444100 (C) | 99726,34 | 64303,98 | 55486,51 |
-| 444500 (C) | 49744,22 | 28760,42 | 24937,76 |
-| 444300 (C) | 50666,20 | 17238,93 | 19000,58 |
-| 444800 (C) | 13540,00 | 6980,00 | 7520,00 |
-| 445250 (C) | 132296,30 | 56910,61 | 47588,67 |
-| 448700 (C) | 2300,00 | — | 800,00 |
-| 443200 (C) | 622420,51 | 388997,79 | 330067,07 |
+| 61710000 (D) | 821906,07 | 478425,70 | 412725,82 |
+| 61740000 (D) | 155886,31 | 87286,96 | 78584,25 |
+| 34310000 (C) | 5200,00 | 1100,00 | 5000,00 |
+| 44410000 CNSS (C) | 99860,14 | 64404,58 | 55550,31 |
+| 44410000 AMO (C) | 49850,71 | 28840,54 | 24988,59 |
+| 44430000 (C) | 50708,29 | 17258,60 | 19027,84 |
+| 44480000 (C) | 13540,00 | 6980,00 | 7520,00 |
+| 44525000 (C) | 132823,39 | 57276,04 | 47801,23 |
+| 44870000 (C) | 2300,00 | — | 800,00 |
+| 44320000 (C) | 623509,85 | 389852,90 | 330622,10 |
 
-Contrôle rapide : `617100 + 617400 = 2030585,89` et la somme des crédits est égale au même montant.
-Le solde de 443200 (1341485,37) doit ensuite être soldé par le règlement des salaires (virement bancaire).
+Contrôle rapide : `61710000 + 61740000 = 2034815,11` et la somme des crédits est égale au même montant.
+Le solde de 44320000 (1343984,85) doit ensuite être soldé par le règlement des salaires (virement bancaire).
 
 ## 5. Dépannage
 
@@ -138,8 +142,8 @@ Le solde de 443200 (1341485,37) doit ensuite être soldé par le règlement des 
 | Toutes les données dans une seule colonne / « nombre de champs incorrect » | Mauvais séparateur | Format **délimité**, séparateur **point-virgule** `;` (pas tabulation, pas virgule). |
 | Première ligne rejetée | En-tête présent | Le fichier n'a **pas** d'en-tête. Si vous activez « Inclure l'en-tête » dans Radex, indiquez dans le format qu'il faut ignorer la première ligne. |
 | « Date invalide » ou écritures en 2012/2031 | Format de date | Date sur 6 caractères **JJMMAA** (`311226` = 31/12/2026). Exercice 2026 ouvert et période non clôturée. |
-| Montants ×100 ou décimales perdues | Séparateur décimal | Montants avec **virgule** (`1709330,09`), sans séparateur de milliers. Si vous désactivez « Décimales à la virgule » dans Radex, le point est utilisé : réglez le format en conséquence. |
-| « Compte inexistant » | Compte non créé ou longueur différente | Créez les 10 comptes ; si le dossier impose une longueur fixe, alignez **Paramètres société Radex ▸ Comptabilité Sage ▸ Longueur des comptes** (ex. 8 → `61710000`). |
+| Montants ×100 ou décimales perdues | Séparateur décimal | Montants avec **virgule** (`1713057,59`), sans séparateur de milliers. Si vous désactivez « Décimales à la virgule » dans Radex, le point est utilisé : réglez le format en conséquence. |
+| « Compte inexistant » | Compte non créé ou longueur différente | Créez les 10 comptes ; si le dossier impose une longueur fixe, alignez **Paramètres société Radex ▸ Comptabilité Sage ▸ Longueur des comptes** (8 par défaut → `61710000`). |
 | « Section inexistante » | Colonne 6 rattachée sans plan analytique | Créez les sections `SIEGE`, `AGADIR`, `TANGER` ou ne rattachez pas la colonne 6. |
 | « Tiers inexistant » | Compte tiers saisi dans Radex qui n'existe pas dans Sage | Laissez les tiers vides dans Radex ou créez-les dans Sage. |
 | Écriture déséquilibrée | Fichier modifié à la main, ou une des deux paires Sens/Montant et Débit/Crédit rattachée deux fois | N'utilisez qu'**une** paire de colonnes montant (voir le guide). Le fichier fourni est équilibré par pièce et par site. |
@@ -160,5 +164,5 @@ journal `OD`, comptes présents dans le plan, montants `0,00`, sens cohérent, l
 pièce et sections équilibrées, totaux par compte égaux aux totaux de paie.
 
 Simulation 2026 (12 mois créés, calculés et clôturés dans l'ordre) : 112 salariés au 1er janvier, 14 entrées,
-10 sorties avec solde de tout compte, 116 salariés en décembre ; masse brute annuelle 13045698,69 MAD,
-charges patronales 2618799,61, IR 944145,51, net payé 10884223,49 (détail : `SIMULATION_2026_MENSUEL.csv`).
+10 sorties avec solde de tout compte, 116 salariés en décembre ; masse brute annuelle 13101534,12 MAD,
+charges patronales 2627150,39, IR 953317,50, net payé 10928645,53 (détail : `SIMULATION_2026_MENSUEL.csv`).

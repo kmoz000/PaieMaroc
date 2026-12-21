@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/attendance"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
@@ -22,16 +23,24 @@ import (
 
 // FirstYear and LastYear bound the year-dependent snapshots: every year
 // before FirstYear uses FirstYear's rules, every year after LastYear uses
-// LastYear's (checked by TestYearRegimesCovered).
+// LastYear's (checked by TestYearRegimesCovered). They follow the versioned
+// rules files of internal/payroll (rules/ma/*.json).
 const (
-	FirstYear = 2022
-	LastYear  = 2026
+	FirstYear = 2020
+	LastYear  = 2031
 )
 
 // GeneratedPath is the TS file, relative to the module root.
 const GeneratedPath = "frontend/src/rules/engine-values.generated.ts"
 
 type YearRules struct {
+	// RulesID is the rules file applied to the year (MA-<effective date>).
+	RulesID string `json:"rulesId"`
+	// Citations: the law of each year-dependent rule (tooltip sources).
+	Citations payroll.Citations `json:"citations"`
+	// SMIGMonthlyCentimes: the verified monthly SMIG of the year (0: none
+	// verified, the UI then skips its SMIG warning like the engine).
+	SMIGMonthlyCentimes                    int64                           `json:"smigMonthlyCentimes"`
 	IncomeTaxBrackets                      []payroll.TaxBracket            `json:"incomeTaxBrackets"`
 	ProfessionalExpense                    payroll.ProfessionalExpenseRule `json:"professionalExpense"`
 	FamilyReliefPerDependantAnnualCentimes int64                           `json:"familyReliefPerDependantAnnualCentimes"`
@@ -84,7 +93,10 @@ type Snapshot struct {
 		MaxDependants       int `json:"maxDependants"`
 	} `json:"family"`
 	Seniority []payroll.SeniorityTier `json:"seniority"`
-	Leave     struct {
+	// SeniorityExcludedCodes: taxable item codes outside the seniority base by
+	// default (payroll.DefaultSeniorityBase); the pay-items editor uses them.
+	SeniorityExcludedCodes []string `json:"seniorityExcludedCodes"`
+	Leave                  struct {
 		BaseDaysPerYear     float64 `json:"baseDaysPerYear"`
 		DaysPerMonth        float64 `json:"daysPerMonth"`
 		SeniorityBonusDays  float64 `json:"seniorityBonusDays"`
@@ -115,39 +127,57 @@ type Snapshot struct {
 		MutuelleMaxLength   int `json:"mutuelleMaxLength"`
 		NameMaxLength       int `json:"nameMaxLength"`
 	} `json:"ids"`
-	FirstYear int                  `json:"firstYear"`
-	LastYear  int                  `json:"lastYear"`
-	ByYear    map[string]YearRules `json:"byYear"`
+	// RulesFiles lists the embedded rules files (MA-<effective date>), oldest first.
+	RulesFiles []string             `json:"rulesFiles"`
+	FirstYear  int                  `json:"firstYear"`
+	LastYear   int                  `json:"lastYear"`
+	ByYear     map[string]YearRules `json:"byYear"`
 }
 
 // ForYear returns the year-dependent rules the engine applies to a payroll year.
 func ForYear(year int) YearRules {
+	set, _ := payroll.RulesFor(strconv.Itoa(year) + "-01")
 	return YearRules{
-		IncomeTaxBrackets:                      payroll.IncomeTaxBrackets(year),
-		ProfessionalExpense:                    payroll.ProfessionalExpense(year),
-		FamilyReliefPerDependantAnnualCentimes: payroll.FamilyReliefPerDependantAnnual(year),
+		RulesID:                                set.ID,
+		Citations:                              set.Citations,
+		SMIGMonthlyCentimes:                    smigOf(set, year),
+		IncomeTaxBrackets:                      set.IncomeTaxBrackets,
+		ProfessionalExpense:                    set.ProfessionalExpense,
+		FamilyReliefPerDependantAnnualCentimes: set.FamilyRelief.PerDependantAnnualCentimes,
 	}
 }
 
-// Build reads every value from the engine packages.
+// Build reads every value from the engine packages. The year-independent
+// legal values are those of the latest rules file (identical in every file
+// so far; TestYearIndependentValuesAgree).
+func smigOf(set payroll.RuleSet, year int) int64 {
+	smig, _ := set.SMIGMonthlyOn(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC))
+	return smig
+}
+
 func Build() Snapshot {
 	var s Snapshot
 	policy := attendance.DefaultWorkPolicy()
+	sets := payroll.AllRuleSets()
+	rules := sets[len(sets)-1]
+	for _, set := range sets {
+		s.RulesFiles = append(s.RulesFiles, set.ID)
+	}
 	s.RulesVersion = payroll.RulesVersion
 	s.AttendanceRulesVersion = policy.RulesVersion
-	s.CNSS.EmployeeRateBP = payroll.EmployeeCNSSRateBP
-	s.CNSS.EmployerRateBP = payroll.EmployerCNSSRateBP
-	s.CNSS.MonthlyCeilingCentimes = payroll.CNSSMonthlyCeilingCentimes
-	s.AMO.EmployeeRateBP = payroll.EmployeeAMORateBP
-	s.AMO.EmployerRateBP = payroll.EmployerAMORateBP
-	s.AMO.EmployerParticipationRateBP = payroll.EmployerAMOParticipationRateBP
-	s.EmployerOnly.FamilyAllowanceRateBP = payroll.FamilyAllowanceRateBP
-	s.EmployerOnly.TrainingTaxRateBP = payroll.TrainingTaxRateBP
-	s.CIMR.EmployerFactorTenths = payroll.CIMREmployerFactorTenths
-	s.CIMR.MaxEmployeeRateBP = payroll.MaxCIMRRateBP
-	s.Overtime.Majoration25BP = payroll.OvertimeMajoration25BP
-	s.Overtime.Majoration50BP = payroll.OvertimeMajoration50BP
-	s.Overtime.Majoration100BP = payroll.OvertimeMajoration100BP
+	s.CNSS.EmployeeRateBP = rules.CNSS.EmployeeRateBP
+	s.CNSS.EmployerRateBP = rules.CNSS.EmployerRateBP
+	s.CNSS.MonthlyCeilingCentimes = rules.CNSS.MonthlyCeilingCentimes
+	s.AMO.EmployeeRateBP = rules.AMO.EmployeeRateBP
+	s.AMO.EmployerRateBP = rules.EmployerAMORateBP()
+	s.AMO.EmployerParticipationRateBP = rules.AMO.EmployerParticipationRateBP
+	s.EmployerOnly.FamilyAllowanceRateBP = rules.FamilyAllowanceRateBP
+	s.EmployerOnly.TrainingTaxRateBP = rules.TrainingTaxRateBP
+	s.CIMR.EmployerFactorTenths = rules.CIMR.EmployerFactorTenths
+	s.CIMR.MaxEmployeeRateBP = rules.CIMR.MaxEmployeeRateBP
+	s.Overtime.Majoration25BP = rules.Overtime.Majoration25BP
+	s.Overtime.Majoration50BP = rules.Overtime.Majoration50BP
+	s.Overtime.Majoration100BP = rules.Overtime.Majoration100BP
 	s.Overtime.MaxHours = payroll.MaxOvertimeHours
 	s.WorkTime.StandardMonthlyHours = payroll.StandardMonthlyHours
 	s.WorkTime.StandardMonthlyDays = payroll.StandardMonthlyDays
@@ -160,17 +190,18 @@ func Build() Snapshot {
 	s.AttendancePremiums.NightBP = policy.NightPremiumBasisPoints
 	s.AttendancePremiums.RestDayBP = policy.RestDayPremiumBasisPoints
 	s.AttendancePremiums.RestNightBP = policy.RestNightPremiumBasisPoints
-	s.Family.MaxReliefDependants = payroll.MaxFamilyReliefDependants
+	s.Family.MaxReliefDependants = rules.FamilyRelief.MaxDependants
 	s.Family.MaxDependants = payroll.MaxDependants
-	s.Seniority = payroll.SeniorityTiers
+	s.Seniority = rules.Seniority
+	s.SeniorityExcludedCodes = payroll.SeniorityExcludedCodes()
 	s.Leave.BaseDaysPerYear = payroll.LeaveBaseDaysPerYear
 	s.Leave.DaysPerMonth = payroll.LeaveDaysPerMonth
 	s.Leave.SeniorityBonusDays = payroll.LeaveSeniorityBonusDays
 	s.Leave.SeniorityBonusYears = payroll.LeaveSeniorityBonusYears
 	s.Leave.MaxDaysPerYear = payroll.LeaveMaxDaysPerYear
-	s.MinimumWage.SMIGHourlyCentimes = payroll.SMIGHourlyCentimes
-	s.MinimumWage.SMIGMonthlyCentimes = payroll.SMIGHourlyCentimes * payroll.StandardMonthlyHours
-	s.MinimumWage.SMAGDailyCentimes = payroll.SMAGDailyCentimes
+	s.MinimumWage.SMIGHourlyCentimes = rules.MinimumWage.SMIGHourlyCentimes
+	s.MinimumWage.SMIGMonthlyCentimes = rules.MinimumWage.SMIGMonthlyCentimes()
+	s.MinimumWage.SMAGDailyCentimes = rules.MinimumWage.SMAGDailyCentimes
 	s.Severance.Tiers = hrdocs.SeveranceTiers
 	s.Severance.MinMonths = hrdocs.SeveranceMinMonths
 	s.Exports.SIMTMaxRows = exporter.SIMTMaxRows

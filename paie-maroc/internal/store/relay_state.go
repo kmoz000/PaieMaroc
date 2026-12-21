@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,9 +11,10 @@ import (
 
 // RelayOutboxItem is a local change waiting to be sent to the sync relay.
 type RelayOutboxItem struct {
-	ID     int64
-	Scope  string
-	Change []byte
+	ID       int64
+	Scope    string
+	Change   []byte
+	MergeKey string // record of a save queued while sync is off ("" none)
 }
 
 // RelayCursor returns the last applied event of a relay room and the key
@@ -46,8 +48,8 @@ func (store *Store) EnqueueRelayChanges(ctx context.Context, room string, items 
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_outbox (room_id, scope, change_json) VALUES (?, ?, ?)`,
-			room, item.Scope, string(item.Change)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_outbox (room_id, scope, change_json, merge_key) VALUES (?, ?, ?, ?)`,
+			room, item.Scope, string(item.Change), item.MergeKey); err != nil {
 			return fmt.Errorf("file de synchronisation: %w", err)
 		}
 	}
@@ -100,6 +102,52 @@ func (store *Store) ClearRelayState(ctx context.Context, room string) error {
 	if _, err := store.db.ExecContext(ctx, `DELETE FROM relay_outbox WHERE room_id = ?`, room); err != nil {
 		return err
 	}
-	_, err := store.db.ExecContext(ctx, `DELETE FROM relay_cursor WHERE room_id = ?`, room)
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM relay_cursor WHERE room_id = ?`, room); err != nil {
+		return err
+	}
+	// The record clocks belong to the group left; a new group starts afresh.
+	_, err := store.db.ExecContext(ctx, `DELETE FROM relay_entity_clock`)
 	return err
+}
+
+// RelayOutboxByMergeKeys returns, per merge key, the queued row of that
+// record (the latest when several).
+func (store *Store) RelayOutboxByMergeKeys(ctx context.Context, room string, keys []string) (map[string]RelayOutboxItem, error) {
+	out := map[string]RelayOutboxItem{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	list, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT id, scope, change_json, merge_key FROM relay_outbox
+		WHERE room_id = ? AND merge_key IN (SELECT jsonb_array_elements_text(?::jsonb)) ORDER BY id`, room, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("file de synchronisation: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item RelayOutboxItem
+		var change string
+		if err := rows.Scan(&item.ID, &item.Scope, &change, &item.MergeKey); err != nil {
+			return nil, err
+		}
+		item.Change = []byte(change)
+		out[item.MergeKey] = item
+	}
+	return out, rows.Err()
+}
+
+// ReplaceRelayOutboxChange rewrites a queued row in place (its position in
+// the queue is kept) when it still holds old; false when it was sent or
+// changed meanwhile. Writes: UPDATE relay_outbox.
+func (store *Store) ReplaceRelayOutboxChange(ctx context.Context, room string, id int64, old, change []byte) (bool, error) {
+	result, err := store.db.ExecContext(ctx, `UPDATE relay_outbox SET change_json = ? WHERE id = ? AND room_id = ? AND change_json = ?`,
+		string(change), id, room, string(old))
+	if err != nil {
+		return false, fmt.Errorf("file de synchronisation: %w", err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }

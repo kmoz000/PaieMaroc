@@ -155,7 +155,8 @@ func DueReminders(employee Employee, today time.Time, marks []ReminderMark, wind
 		due := AnniversaryIn(hire, year)
 		add(Reminder{Kind: ReminderSalaryReview}, due, false)
 		years := year - hire.Year()
-		if rate, prev := SeniorityRateBasisPoints(years), SeniorityRateBasisPoints(years-1); rate > prev {
+		// The step is valued with the rules in force on its due date.
+		if rate, prev := SeniorityRateBasisPointsOn(due, years), SeniorityRateBasisPointsOn(due, years-1); rate > prev {
 			add(Reminder{Kind: ReminderSeniorityStep, Years: years, RateBP: rate, PrevRateBP: prev}, due, false)
 		}
 		add(Reminder{Kind: ReminderAnnualReview}, due, false)

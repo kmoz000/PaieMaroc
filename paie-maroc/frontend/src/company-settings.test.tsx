@@ -5,9 +5,9 @@ const api = vi.hoisted(() => {
   (window as unknown as { go: unknown }).go = {};
   return {
     GetCompanySettings: vi.fn(),
-    SaveCompanySettings: vi.fn(),
+    SaveCompanySettingsEdit: vi.fn(),
     GetLetterhead: vi.fn(),
-    SaveLetterhead: vi.fn(),
+    SaveLetterheadEdit: vi.fn(),
     DefaultSageConfig: vi.fn(),
     SaveSageConfigKit: vi.fn(),
     NormalizeLogo: vi.fn(),
@@ -27,8 +27,8 @@ const defaults = {
   journalCode: "OD", accountLength: 8, decimalComma: true, includeHeader: false, utf8: false, netPerEmployee: false,
   sectionByCostCenter: false,
   gross: account("61710000"), employerSocial: account("61740000"), netPay: account("44320000"), advances: account("34310000"),
-  cnss: account("44410000"), amo: account("44450000"), cimr: account("44430000"), mutuelle: account("44480000"),
-  incomeTax: account("44525000"), otherDeductions: account("44870000"),
+  cnss: account("44410000"), amo: account("44410000"), cimr: account("44430000"), mutuelle: account("44480000"),
+  incomeTax: account("44525000"), otherDeductions: account("44870000"), suspense: account("47100000"),
 };
 const company = (sage = defaults) => ({ ...blankCompany, name: "Atlas Conseil", sage });
 
@@ -42,12 +42,12 @@ beforeEach(() => {
   stored = company({ ...defaults, gross: account("61719999") });
   setUnsaved("company-settings", null);
   api.GetCompanySettings.mockReset().mockImplementation(async () => structuredClone(stored));
-  api.SaveCompanySettings.mockReset().mockImplementation(async (value) => {
+  api.SaveCompanySettingsEdit.mockReset().mockImplementation(async (_base, value) => {
     stored = structuredClone(value);
     return structuredClone(value);
   });
   api.GetLetterhead.mockReset().mockResolvedValue({});
-  api.SaveLetterhead.mockReset().mockImplementation(async (value) => value);
+  api.SaveLetterheadEdit.mockReset().mockImplementation(async (_base, value) => value);
   api.DefaultSageConfig.mockReset().mockResolvedValue(defaults);
 });
 
@@ -75,8 +75,10 @@ describe("Sage accounts in Paramètres société", () => {
     await act(async () => {
       fireEvent.click(saveButton());
     });
-    await waitFor(() => expect(api.SaveCompanySettings).toHaveBeenCalledTimes(1));
-    expect(api.SaveCompanySettings.mock.calls[0][0].sage.gross.account).toBe("61710000");
+    await waitFor(() => expect(api.SaveCompanySettingsEdit).toHaveBeenCalledTimes(1));
+    expect(api.SaveCompanySettingsEdit.mock.calls[0][1].sage.gross.account).toBe("61710000");
+    // The settings as loaded go as the base: only what the form changed is written.
+    expect(api.SaveCompanySettingsEdit.mock.calls[0][0].sage.gross.account).toBe("61719999");
     await waitFor(() => expect(saveButton()).toBeDisabled());
     expect(hasUnsaved()).toBe(false);
 
@@ -86,6 +88,8 @@ describe("Sage accounts in Paramètres société", () => {
   });
 
   it("« Rétablir les comptes CGNC » marks the form unsaved; Enregistrer persists the defaults", async () => {
+    // Saved with the old default: AMO on 4445; the CGNC defaults now put it on 4441 (CNSS).
+    stored = company({ ...defaults, gross: account("61719999"), amo: account("44450000") });
     render(<CompanySettingsPage isAdmin notify={vi.fn()} />);
     await grossInput();
     await act(async () => {
@@ -97,6 +101,8 @@ describe("Sage accounts in Paramètres société", () => {
       fireEvent.click(saveButton());
     });
     await waitFor(() => expect(stored.sage.gross.account).toBe("61710000"));
+    expect(stored.sage.amo.account).toBe("44410000");
+    expect(stored.sage.suspense.account).toBe("47100000");
   });
 
   it("says why it does not save when a field is invalid (never silent)", async () => {
@@ -110,7 +116,7 @@ describe("Sage accounts in Paramètres société", () => {
     await act(async () => {
       fireEvent.click(saveButton());
     });
-    expect(api.SaveCompanySettings).not.toHaveBeenCalled();
+    expect(api.SaveCompanySettingsEdit).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(expect.stringMatching(/Corrigez 1 champ/));
     expect(screen.getByTestId("settings-save-state")).toHaveTextContent("Corrigez 1 champ");
   });

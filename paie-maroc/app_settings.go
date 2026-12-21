@@ -26,6 +26,26 @@ func (app *App) GetCompanySettings() (store.CompanySettings, error) {
 
 // SaveCompanySettings persists the employer identity and Sage mapping (administrators only).
 func (app *App) SaveCompanySettings(settings store.CompanySettings) (store.CompanySettings, error) {
+	return app.saveCompanySettings(settings, nil)
+}
+
+// SaveCompanySettingsEdit saves the settings edited in a form: only the
+// fields changed in the form (versus base, as loaded) go over the current
+// settings, so a change received meanwhile on another field is kept.
+func (app *App) SaveCompanySettingsEdit(base, settings store.CompanySettings) (store.CompanySettings, error) {
+	current, err := app.store.GetCompanySettings(app.ctx)
+	if err != nil {
+		return store.CompanySettings{}, err
+	}
+	var merged store.CompanySettings
+	edited, err := formEdit(base, settings, current, &merged)
+	if err != nil {
+		return store.CompanySettings{}, err
+	}
+	return app.saveCompanySettings(merged, edited)
+}
+
+func (app *App) saveCompanySettings(settings store.CompanySettings, edited []string) (store.CompanySettings, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.CompanySettings{}, err
 	}
@@ -34,7 +54,7 @@ func (app *App) SaveCompanySettings(settings store.CompanySettings) (store.Compa
 	}
 	saved, err := app.store.SaveCompanySettings(app.ctx, settings)
 	if err == nil {
-		app.relayEmit(relaysync.KindSettingsSave, "ALL", saved)
+		app.relayEmitEdited(relaysync.KindSettingsSave, "ALL", saved, edited)
 	}
 	return saved, err
 }

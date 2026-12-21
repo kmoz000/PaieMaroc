@@ -88,13 +88,14 @@ func init() {
 }
 
 // calcCacheFormat is bumped whenever the meaning of the calc_* columns or the
-// way they are computed changes.
-const calcCacheFormat = "1"
+// way they are computed changes. 2: versioned rules files and the seniority
+// base « soumis ancienneté » (v0.5.30).
+const calcCacheFormat = "2"
 
 // calcRev identifies the engine that filled the cache: rows stamped by another
-// rules version or another build are recomputed.
+// rules version, other rules files or another build are recomputed.
 var calcRev = func() string {
-	rev := payroll.RulesVersion + "/" + calcCacheFormat
+	rev := payroll.RulesVersion + "/" + payroll.RulesFingerprint() + "/" + calcCacheFormat
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range info.Settings {
 			if setting.Key == "vcs.revision" || setting.Key == "vcs.modified" {

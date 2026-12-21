@@ -42,7 +42,7 @@ func SageChart(config SageConfig) []SageChartLine {
 	}{
 		{config.Gross, "Rémunérations du personnel", "D", false},
 		{config.EmployerSocial, "Charges sociales", "D", false},
-		{config.Advances, "Avances et acomptes au personnel", "C", false},
+		{config.Advances, "Avances et acomptes au personnel", "D/C", false},
 		{config.CNSS, "Caisse nationale de sécurité sociale", "C", false},
 		{config.AMO, "Assurance maladie obligatoire (AMO)", "C", false},
 		{config.CIMR, "Caisses de retraite (CIMR)", "C", false},
@@ -50,6 +50,7 @@ func SageChart(config SageConfig) []SageChartLine {
 		{config.IncomeTax, "État, IR retenu à la source", "C", false},
 		{config.OtherDeductions, "Créditeurs divers, retenues salaires", "C", false},
 		{config.NetPay, "Rémunérations dues au personnel", "C", true},
+		{config.Suspense, "Compte d'attente (écart de paie)", "D/C", false},
 	}
 	lines := []SageChartLine{}
 	index := map[string]int{}

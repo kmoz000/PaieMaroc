@@ -87,6 +87,7 @@ func (store *Store) LoadDemoData(ctx context.Context, employeeCount int, months 
 				employee.Items = append(append([]payroll.PayItem{}, employee.Items...),
 					payroll.PayItem{Code: "3040", Label: "Gratification exceptionnelle", Kind: payroll.ItemGain, AmountCentimes: 750_00, Taxable: true})
 			}
+			employee.Items = payroll.WithSeniorityFlags(employee.Items, true) // seeded by this version
 			if err := store.SavePeriodEmployee(ctx, month, employee); err != nil {
 				return result, fmt.Errorf("paie %s %s: %w", month, employee.ID, err)
 			}

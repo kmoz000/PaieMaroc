@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { ListDocumentPrinters, PrintLivre, RenderLivrePDF, SaveLivrePDF } from "../wailsjs/go/main/App";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor, type PDFFile, type PrinterState } from "./document-output";
 import { t } from "./i18n";
+import { warningsNote, type ExportWarning } from "./export-feedback";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -17,8 +18,9 @@ export function LivreExportActions({ period, notify, disabled = false }: { perio
     if (!isNative()) return notify(t("ef.pdfDesktopOnly"));
     setWorking("Génération du PDF…");
     try {
-      const saved = await SaveLivrePDF(period);
-      notify(t("livre.livreDePaieEnregistre", { path: saved.path }));
+      const saved = (await SaveLivrePDF(period)) as { path: string; warnings?: ExportWarning[] | null };
+      // Employees whose payroll cannot be calculated are left out (listed here).
+      notify(t("livre.livreDePaieEnregistre", { path: saved.path }) + warningsNote(saved.warnings));
     } catch (error) {
       if (!isCancelled(error)) notify(friendlyError(error));
     } finally {
@@ -31,8 +33,8 @@ export function LivreExportActions({ period, notify, disabled = false }: { perio
     setWorking("Envoi à l’imprimante…");
     try {
       const options = await printOptionsFor(printer, copies, async () => (await RenderLivrePDF(period)) as PDFFile);
-      await PrintLivre(period, options as never);
-      notify(t("livre.livreDePaieEnvoyeA", { period, printer }));
+      const left = (await PrintLivre(period, options as never)) as ExportWarning[] | null;
+      notify(t("livre.livreDePaieEnvoyeA", { period, printer }) + warningsNote(left));
     } catch (error) {
       notify(friendlyError(error));
     } finally {

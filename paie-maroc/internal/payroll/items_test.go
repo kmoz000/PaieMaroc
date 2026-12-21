@@ -31,14 +31,16 @@ func TestCalculateItemizedGrossComposition(t *testing.T) {
 		t.Fatalf("Calculate: %v", err)
 	}
 	checks := map[string][2]int64{
-		"baseProrated":   {result.BaseProrated, 600_000},
-		"overtimePay":    {result.OvertimePay, 39_267}, // 6000/191 × 10 h × 1.25
-		"seniorityBonus": {result.SeniorityBonus, 63_927},
+		"baseProrated": {result.BaseProrated, 600_000},
+		"overtimePay":  {result.OvertimePay, 39_267}, // 6000/191 × 10 h × 1.25
+		// 10 % of base 6 000 + overtime 392,67 + taxable prime 500 (art. 351;
+		// transport is an expense indemnity, outside the base).
+		"seniorityBonus": {result.SeniorityBonus, 68_927},
 		"taxableGains":   {result.TaxableGains, 50_000},
 		"exemptGains":    {result.ExemptGains, 30_000},
-		"gross":          {result.Employee.GrossCentimes, 783_194},
+		"gross":          {result.Employee.GrossCentimes, 788_194},
 		"exempt":         {result.Employee.ExemptCentimes, 30_000},
-		"taxableGross":   {result.TaxableGross, 753_194},
+		"taxableGross":   {result.TaxableGross, 758_194},
 		"cnss":           {result.EmployeeCNSS, 26_880},
 	}
 	for name, pair := range checks {

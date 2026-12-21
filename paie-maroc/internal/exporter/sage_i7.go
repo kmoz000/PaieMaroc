@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,6 +43,9 @@ type SageConfig struct {
 	Mutuelle        SageAccount `json:"mutuelle"`
 	IncomeTax       SageAccount `json:"incomeTax"`
 	OtherDeductions SageAccount `json:"otherDeductions"`
+	// Suspense (compte d'attente) receives the difference of an OD that does
+	// not balance, so the file is still importable; the export warns with the amount.
+	Suspense SageAccount `json:"suspense"`
 
 	// SectionByCostCenter uses the employee's centre de coût as the analytic
 	// section (the site when the employee has none).
@@ -59,35 +63,83 @@ func DefaultSageConfig() SageConfig {
 		NetPay:          SageAccount{Account: "44320000"}, // Rémunérations dues au personnel
 		Advances:        SageAccount{Account: "34310000"}, // Avances et acomptes au personnel
 		CNSS:            SageAccount{Account: "44410000"}, // CNSS (AF, TFP inclus)
-		AMO:             SageAccount{Account: "44450000"}, // AMO
+		AMO:             SageAccount{Account: "44410000"}, // AMO, paid to the CNSS (Organismes sociaux)
 		CIMR:            SageAccount{Account: "44430000"}, // Caisses de retraite
 		Mutuelle:        SageAccount{Account: "44480000"}, // Mutuelles
 		IncomeTax:       SageAccount{Account: "44525000"}, // État, IR retenu à la source
 		OtherDeductions: SageAccount{Account: "44870000"}, // Créditeurs divers (prêts, oppositions)
+		Suspense:        SageAccount{Account: "47100000"}, // Compte d'attente
 	}
 }
+
+// LegacyAMOAccount is the AMO default up to v0.5.29 (4445). Settings saved by
+// those versions with the AMO account left blank keep it (see store).
+const LegacyAMOAccount = "44450000"
 
 func (config SageConfig) withDefaults() SageConfig {
 	d := DefaultSageConfig()
 	if strings.TrimSpace(config.JournalCode) == "" {
 		config.JournalCode = d.JournalCode
 	}
-	pick := func(value *SageAccount, fallback SageAccount) {
-		if strings.TrimSpace(value.Account) == "" {
-			value.Account = fallback.Account
+	roles := config.accountRoles(&d)
+	// The CGNC defaults are 8 digits (« 617100 » + « 00 »); a blank account,
+	// or one still at its default (a key absent from older settings is loaded
+	// with it), is written at the chart's length: AccountLength, or with 0
+	// (« tel que saisi ») the length of the accounts typed in the settings.
+	defaults := map[string]bool{LegacyAMOAccount: true}
+	for _, role := range roles {
+		defaults[role.fallback.Account] = true
+	}
+	length := config.AccountLength
+	if length <= 0 {
+		for _, role := range roles {
+			typed := strings.TrimSpace(role.value.Account)
+			if typed == "" || defaults[typed] {
+				continue
+			}
+			if length == 0 {
+				length = len(typed)
+			} else if length != len(typed) {
+				length = -1 // mixed lengths: keep the defaults as they are
+			}
 		}
 	}
-	pick(&config.Gross, d.Gross)
-	pick(&config.EmployerSocial, d.EmployerSocial)
-	pick(&config.NetPay, d.NetPay)
-	pick(&config.Advances, d.Advances)
-	pick(&config.CNSS, d.CNSS)
-	pick(&config.AMO, d.AMO)
-	pick(&config.CIMR, d.CIMR)
-	pick(&config.Mutuelle, d.Mutuelle)
-	pick(&config.IncomeTax, d.IncomeTax)
-	pick(&config.OtherDeductions, d.OtherDeductions)
+	for _, role := range roles {
+		value := strings.TrimSpace(role.value.Account)
+		if value == "" {
+			value = role.fallback.Account
+		}
+		if defaults[value] {
+			value = fitDefaultAccount(value, length)
+		}
+		role.value.Account = value
+	}
 	return config
+}
+
+type sageRole struct {
+	value    *SageAccount
+	fallback SageAccount
+}
+
+// accountRoles pairs each account of config with its default in d.
+func (config *SageConfig) accountRoles(d *SageConfig) []sageRole {
+	return []sageRole{
+		{&config.Gross, d.Gross}, {&config.EmployerSocial, d.EmployerSocial}, {&config.NetPay, d.NetPay},
+		{&config.Advances, d.Advances}, {&config.CNSS, d.CNSS}, {&config.AMO, d.AMO}, {&config.CIMR, d.CIMR},
+		{&config.Mutuelle, d.Mutuelle}, {&config.IncomeTax, d.IncomeTax}, {&config.OtherDeductions, d.OtherDeductions},
+		{&config.Suspense, d.Suspense},
+	}
+}
+
+// fitDefaultAccount shortens an 8-digit CGNC default to length when only
+// zeros are dropped (47100000 → 471000 for 6); longer lengths are padded by
+// account().
+func fitDefaultAccount(value string, length int) string {
+	if length <= 0 || length >= len(value) || strings.Trim(value[length:], "0") != "" {
+		return value
+	}
+	return value[:length]
 }
 
 func (config SageConfig) account(value string) string {
@@ -123,7 +175,7 @@ func sageDefaultWarnings(config SageConfig) []Warning {
 	if strings.TrimSpace(config.JournalCode) == "" {
 		warnings = append(warnings, Warning{Field: "journalCode", Message: "code journal non renseigné : « OD » utilisé", Action: ActionDefault})
 	}
-	d := DefaultSageConfig()
+	d := config.withDefaults() // the defaults at the chart's length
 	for _, item := range []struct {
 		label   string
 		value   SageAccount
@@ -179,6 +231,9 @@ func generateSage100(request Request) (File, error) {
 		site                                                  string
 		gross, employerSocial, netPay, advances               int64
 		cnss, amo, cimr, mutuelle, incomeTax, otherDeductions int64
+		// owed: negative nets (the employee owes the company), posted as a
+		// debit on the advances account (3431) instead of the net account.
+		owed int64
 	}
 	bySite := map[string]*siteTotals{}
 	siteOrder := []string{}
@@ -203,7 +258,11 @@ func generateSage100(request Request) (File, error) {
 		}
 		agg.gross += row.Employee.GrossCentimes
 		agg.employerSocial += row.EmployerCost - row.Employee.GrossCentimes
-		agg.netPay += row.NetPay
+		if row.NetPay < 0 {
+			agg.owed -= row.NetPay
+		} else {
+			agg.netPay += row.NetPay
+		}
 		agg.advances += row.Employee.AdvanceCentimes
 		agg.cnss += row.EmployeeCNSS + row.EmployerCNSS + row.FamilyAllowance + row.TrainingTax
 		agg.amo += row.EmployeeAMO + row.EmployerAMO
@@ -219,11 +278,29 @@ func generateSage100(request Request) (File, error) {
 	}
 
 	var totalDebit, totalCredit int64
+	var siteDebit, siteCredit int64
 	lines := 0
 	writeLine := func(target SageAccount, tiers, site, label string, debit, credit int64) error {
+		// A negative amount is posted on the other side (never a negative or
+		// empty Montant, which Sage rejects).
+		if debit < 0 {
+			debit, credit = 0, credit-debit
+		}
+		if credit < 0 {
+			debit, credit = debit-credit, 0
+		}
+		if debit > 0 && credit > 0 {
+			if debit >= credit {
+				debit, credit = debit-credit, 0
+			} else {
+				debit, credit = 0, credit-debit
+			}
+		}
 		if debit == 0 && credit == 0 {
 			return nil
 		}
+		siteDebit += debit
+		siteCredit += credit
 		if tiers == "" {
 			tiers = strings.TrimSpace(target.Tiers)
 		}
@@ -249,6 +326,7 @@ func generateSage100(request Request) (File, error) {
 
 	for _, site := range siteOrder {
 		t := bySite[site]
+		siteDebit, siteCredit = 0, 0
 		entries := []struct {
 			target        SageAccount
 			label         string
@@ -277,6 +355,11 @@ func generateSage100(request Request) (File, error) {
 				return File{}, err
 			}
 		}
+		if !config.NetPerEmployee {
+			if err := writeLine(config.Advances, "", site, fmt.Sprintf("Dû salariés %s %s", monthLabel, site), t.owed, 0); err != nil {
+				return File{}, err
+			}
+		}
 		if config.NetPerEmployee {
 			for _, n := range nets {
 				if n.site != site {
@@ -286,9 +369,33 @@ func generateSage100(request Request) (File, error) {
 				if !config.UTF8 && strings.TrimSpace(string(toWindows1252([]byte(name)))) == "" {
 					name = n.id // e.g. a name written only in Arabic script
 				}
+				if n.net < 0 {
+					// The employee owes the company: debit of the advances account.
+					if err := writeLine(config.Advances, n.id, site, "Dû "+monthLabel+" "+name, -n.net, 0); err != nil {
+						return File{}, err
+					}
+					continue
+				}
 				if err := writeLine(config.NetPay, n.id, site, "Net "+monthLabel+" "+name, 0, n.net); err != nil {
 					return File{}, err
 				}
+			}
+		}
+		// Every section must balance for Sage: a difference goes to the
+		// compte d'attente, with a warning giving the amount.
+		if gap := siteDebit - siteCredit; gap != 0 {
+			debit, credit := int64(0), gap
+			if gap < 0 {
+				debit, credit = -gap, 0
+			}
+			warnings = AppendWarnings(warnings, Warning{
+				Field: "compte d'attente",
+				Message: fmt.Sprintf("OD déséquilibrée de %s MAD pour %s (débit %s, crédit %s)",
+					frenchMAD(abs64(gap)), site, frenchMAD(siteDebit), frenchMAD(siteCredit)),
+				Action: "écart passé au compte d'attente " + config.account(config.Suspense.Account),
+			})
+			if err := writeLine(config.Suspense, "", site, fmt.Sprintf("Écart paie %s %s", monthLabel, site), debit, credit); err != nil {
+				return File{}, err
 			}
 		}
 	}
@@ -297,13 +404,18 @@ func generateSage100(request Request) (File, error) {
 	if err := writer.Error(); err != nil {
 		return File{}, fmt.Errorf("finalisation Sage 100: %w", err)
 	}
-	// A batch with rows but no written line (every montant à zéro) must fail
-	// loudly rather than return an empty file: that silent empty export is what
-	// "doesn't respond with anything" looks like to the user.
+	// Every montant à zéro: the file is still valid for the Sage import (no
+	// écriture, only the header when it is enabled) and the warning says why
+	// it is empty, so the click never ends in silence.
 	if lines == 0 {
-		return File{}, fmt.Errorf("aucune écriture Sage générée pour %s : tous les montants sont à zéro (salaires nuls, jours travaillés à 0, ou période non calculée). Vérifiez les salaires et le pointage avant d'exporter", request.Period)
+		warnings = AppendWarnings(warnings, Warning{
+			Field:   "montants",
+			Message: "aucun montant pour cette période (salaires nuls, jours travaillés à 0, ou période non calculée)",
+			Action:  "fichier sans écriture",
+		})
 	}
 	if totalDebit != totalCredit {
+		// Unreachable: each section is balanced above.
 		return File{}, fmt.Errorf("écriture Sage 100 déséquilibrée: débit=%d crédit=%d", totalDebit, totalCredit)
 	}
 
@@ -323,6 +435,26 @@ func generateSage100(request Request) (File, error) {
 		Contract:      "Sage 100 Comptabilité i7 — OD Paie CGNC Maroc, format paramétrable « ; » (JJMMAA)",
 		Warnings:      warnings,
 	}, nil
+}
+
+func abs64(value int64) int64 {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
+// frenchMAD writes centimes as « 1 234,56 » for the warnings.
+func frenchMAD(centimes int64) string {
+	sign := ""
+	if centimes < 0 {
+		sign, centimes = "-", -centimes
+	}
+	units := strconv.FormatInt(centimes/100, 10)
+	for i := len(units) - 3; i > 0; i -= 3 {
+		units = units[:i] + " " + units[i:]
+	}
+	return fmt.Sprintf("%s%s,%02d", sign, units, centimes%100)
 }
 
 func formatAmountMAD(centimes int64) string {

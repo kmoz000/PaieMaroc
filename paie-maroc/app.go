@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
@@ -58,6 +59,7 @@ type appCore struct {
 	legacyDatabasePath     string
 	sessionMu              sync.RWMutex
 	sessionID              int64
+	groupSession           groupSessionState // one session per user across the sync group
 	attendanceSyncMu       sync.Mutex
 	attendanceSyncCancel   context.CancelFunc
 	attendanceSyncWG       sync.WaitGroup
@@ -74,6 +76,9 @@ type AuthState struct {
 	SetupRequired bool       `json:"setupRequired"`
 	Authenticated bool       `json:"authenticated"`
 	User          *auth.User `json:"user"`
+	// SessionEnded is why the last session ended without a logout
+	// ("other_poste": the same user signed in on another poste of the group).
+	SessionEnded string `json:"sessionEnded,omitempty"`
 }
 
 type ExportInput struct {
@@ -130,6 +135,41 @@ type CNSSResult struct {
 	// DaysCapped: employees declared with 26 days although they worked more
 	// (only when « Plafonner à 26 jours » is off: a warning, never a block).
 	DaysCapped []string `json:"daysCapped,omitempty"`
+	// Warnings: employee lines left out of the declaration (the file stays
+	// valid without them), shown in the export feedback panel.
+	Warnings []exporter.Warning `json:"warnings"`
+	// PreEstablished: the préétabli employees the payroll could not declare,
+	// with the situation chosen for each ("" = left out of the file).
+	PreEstablished []cnss.PreEstablishedLine `json:"preEstablished"`
+}
+
+// SaveCNSSSituation stores the e-BDS situation (SO, CS…) chosen for a
+// préétabli employee of period ("" clears it); the next BDS writes the line
+// with 0 jour / 0 salaire and that code.
+func (app *App) SaveCNSSSituation(period, cnssNumber, code string) error {
+	if _, err := app.requireAnyModuleAllSites(modulesExports...); err != nil {
+		return err
+	}
+	site := app.cnssSituationSite(cnssNumber)
+	if err := app.relayAllow(relaysync.KindCNSSSituationSave, site); err != nil {
+		return err
+	}
+	if err := app.store.SaveCNSSSituation(app.ctx, period, cnssNumber, code); err != nil {
+		return err
+	}
+	// The other postes of the group get the same choice (last writer wins).
+	app.relayEmit(relaysync.KindCNSSSituationSave, site, relaysync.CNSSSituation{
+		Period: strings.TrimSpace(period), CNSS: strings.TrimSpace(cnssNumber), Code: strings.ToUpper(strings.TrimSpace(code))})
+	return nil
+}
+
+// cnssSituationSite is the sync domain of a situation: the site of the
+// employee with that CNSS number, the main site when nobody here holds it.
+func (app *App) cnssSituationSite(number string) string {
+	if site, err := app.store.EmployeeSiteByCNSS(app.ctx, number); err == nil && strings.TrimSpace(site) != "" {
+		return site
+	}
+	return "SITE-01"
 }
 
 type AttendanceExportInput struct {
@@ -245,7 +285,7 @@ func (app *App) GetAuthState() (AuthState, error) {
 			// Database error, not a logout: say so instead of showing the login screen.
 			return AuthState{}, err
 		}
-		return AuthState{}, nil
+		return AuthState{SessionEnded: app.groupSessionEnded()}, nil
 	}
 	return AuthState{Authenticated: true, User: &user}, nil
 }
@@ -258,7 +298,7 @@ func (app *App) CreateInitialAdmin(input auth.CreateInput) (AuthState, error) {
 	if err != nil {
 		return AuthState{}, err
 	}
-	app.setSession(user.ID)
+	app.openGroupSession(user.ID, user.Username, time.Now(), true)
 	return AuthState{Authenticated: true, User: &user}, nil
 }
 
@@ -272,6 +312,7 @@ func (app *App) Logout() {
 		app.forgetLocalRemembered()
 	}
 	app.setSession(0)
+	app.closeGroupSession("")
 }
 
 // ListUsers lists the local user accounts (never passwords).
@@ -341,6 +382,36 @@ func (app *App) ListEmployees(cursor, prefix string, limit int) (store.Page, err
 
 // SaveEmployee updates an employee's record (identity, contract, pay, bank); every Moroccan format is validated (CIN, CNSS, RIB, ICE…).
 func (app *App) SaveEmployee(employee payroll.Employee) (EmployeeSaveResult, error) {
+	return app.saveEmployee(employee, nil)
+}
+
+// employeeForEdit reads the stored fiche a form save merges into (a test
+// injects a transient error here).
+var employeeForEdit = func(ctx context.Context, db *store.Store, id string) (payroll.Employee, error) {
+	return db.GetEmployee(ctx, id)
+}
+
+// SaveEmployeeEdit saves the fiche edited in a form: only the fields the
+// user changed (form value differs from base, the record as the form loaded
+// it) are written over the current record, and only they are synchronised as
+// changed. A change received meanwhile on another field is kept.
+func (app *App) SaveEmployeeEdit(base, employee payroll.Employee) (EmployeeSaveResult, error) {
+	current, err := employeeForEdit(app.ctx, app.store, employee.ID)
+	if errors.Is(err, store.ErrEmployeeNotFound) || base.ID != employee.ID {
+		return app.saveEmployee(employee, nil) // a new fiche, or an unknown base
+	}
+	if err != nil {
+		return EmployeeSaveResult{}, err // never a whole-record save on a read error
+	}
+	var merged payroll.Employee
+	edited, err := formEdit(base, employee, current, &merged)
+	if err != nil {
+		return EmployeeSaveResult{}, err
+	}
+	return app.saveEmployee(merged, edited)
+}
+
+func (app *App) saveEmployee(employee payroll.Employee, edited []string) (EmployeeSaveResult, error) {
 	user, err := app.requireAnyModule(modulesEmployeeEdit...)
 	if err != nil {
 		return EmployeeSaveResult{}, err
@@ -374,9 +445,12 @@ func (app *App) SaveEmployee(employee payroll.Employee) (EmployeeSaveResult, err
 	moved := previousSite != "" && !strings.EqualFold(normalizedSiteID(previousSite), normalizedSiteID(employee.SiteID))
 	if photo, _ := app.store.GetEmployeePhoto(app.ctx, employee.ID); moved && photo != "" {
 		// A branch of the new site has never seen the photo: it travels along.
-		app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, relaysync.EmployeeSaveData{Employee: employee, Photo: &photo})
+		if edited != nil {
+			edited = append(edited, "photo")
+		}
+		app.relayEmitEdited(relaysync.KindEmployeeSave, employee.SiteID, relaysync.EmployeeSaveData{Employee: employee, Photo: &photo}, edited)
 	} else {
-		app.relayEmit(relaysync.KindEmployeeSave, employee.SiteID, employee)
+		app.relayEmitEdited(relaysync.KindEmployeeSave, employee.SiteID, employee, edited)
 	}
 	// Moved to another site: the old site's branch drops its copy (it cannot
 	// read the new site's domain, so it would otherwise keep a stale one).
@@ -580,7 +654,9 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	if path == "" {
 		return exporter.StreamResult{}, errors.New("enregistrement annulé")
 	}
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	// Written beside the destination, renamed once complete: a failed export
+	// never truncates or deletes a file already at that path.
+	output, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return exporter.StreamResult{}, fmt.Errorf("création du fichier: %w", err)
 	}
@@ -602,14 +678,20 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 	)
 	closeErr := output.Close()
 	if streamErr != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(output.Name())
 		return exporter.StreamResult{}, streamErr
 	}
 	if closeErr != nil {
+		_ = os.Remove(output.Name())
 		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", closeErr)
+	}
+	if err := os.Rename(output.Name(), path); err != nil {
+		_ = os.Remove(output.Name())
+		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", err)
 	}
 	telemetrySince("export", streamStart)
 	result.SkippedCount += calcSkipped
+	calcWarnings = exporter.AppendWarnings(exporter.RulesWarningsFor(input.Period), calcWarnings...)
 	result.Warnings = exporter.AppendWarnings(calcWarnings, result.Warnings...)
 	if result.Warnings == nil {
 		result.Warnings = []exporter.Warning{}
@@ -686,29 +768,65 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 	}
 	defer source.Close()
 
-	output, err := os.OpenFile(outputPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	// Written beside the destination and renamed only once complete: a
+	// failed generation never truncates or deletes a BDS already there.
+	output, err := os.CreateTemp(filepath.Dir(outputPath), "."+filepath.Base(outputPath)+"-*.tmp")
 	if err != nil {
 		return CNSSResult{}, fmt.Errorf("création du BDS: %w", err)
 	}
-	totals, generateErr := cnss.GenerateForPeriod(
+	situations, err := app.store.CNSSSituations(app.ctx, period)
+	if err != nil {
+		_ = output.Close()
+		_ = os.Remove(output.Name())
+		return CNSSResult{}, err
+	}
+	totals, generateErr := cnss.GenerateWithSituations(
 		preEstablished,
 		output,
 		source,
 		strings.ReplaceAll(period, "-", ""),
+		situations,
 	)
 	closeErr := output.Close()
 	if generateErr != nil {
-		_ = os.Remove(outputPath)
+		_ = os.Remove(output.Name())
+		if len(totals.PreEstablished) > 0 {
+			// No file, but the préétabli employees can get a situation:
+			// returned (no path) so the screen offers the choice.
+			warnings := []exporter.Warning{{Field: "BDS", Message: generateErr.Error(), Action: "aucun fichier écrit"}}
+			return CNSSResult{Imported: stats.Imported, PreEstablished: totals.PreEstablished,
+				Warnings: append(warnings, cnssWarnings(totals)...)}, nil
+		}
 		return CNSSResult{}, generateErr
 	}
 	if closeErr != nil {
+		_ = os.Remove(output.Name())
 		return CNSSResult{}, fmt.Errorf("finalisation du BDS: %w", closeErr)
 	}
+	if err := os.Rename(output.Name(), outputPath); err != nil {
+		_ = os.Remove(output.Name())
+		return CNSSResult{}, fmt.Errorf("finalisation du BDS: %w", err)
+	}
+	warnings := cnssWarnings(totals)
 	return CNSSResult{
 		Path: outputPath, Imported: stats.Imported, ExistingCount: totals.ExistingCount,
 		EntrantCount: totals.EntrantCount, EmployeeCount: totals.EmployeeCount,
 		GrossCentimes: totals.GrossCentimes, CappedCentimes: totals.CappedCentimes, DaysCapped: stats.DaysCapped,
+		Warnings: warnings, PreEstablished: totals.PreEstablished,
 	}, nil
+}
+
+// cnssWarnings lists the BDS warnings, the Damancom one first when préétabli
+// employees have no line.
+func cnssWarnings(totals cnss.Totals) []exporter.Warning {
+	warnings := make([]exporter.Warning, 0, len(totals.Warnings)+1)
+	if totals.MissingPreEstablished > 0 {
+		warnings = append(warnings, exporter.Warning(cnss.MissingPreEstablishedWarning(totals.MissingPreEstablished)))
+	}
+	for _, warning := range totals.Warnings {
+		warnings = append(warnings, exporter.Warning(warning))
+	}
+	return warnings
 }
 
 func (app *App) generateExport(input ExportInput) (exporter.File, error) {
@@ -731,7 +849,9 @@ func (app *App) generateExport(input ExportInput) (exporter.File, error) {
 	// An employee that cannot be calculated is left out with a warning; it
 	// never blocks the others.
 	batch, warnings := exporter.BuildBatch(input.Employees)
-	if len(batch.Rows) == 0 && len(warnings) > 0 {
+	// The Sage OD of a month with nothing to post is an empty, valid file
+	// with the warnings (never a refusal); other formats need a row.
+	if len(batch.Rows) == 0 && len(warnings) > 0 && input.Format != exporter.FormatSage100 {
 		return exporter.File{Warnings: warnings}, fmt.Errorf("aucun salarié calculable : corrigez %s (%s) : %s",
 			warnings[0].EmployeeID, warnings[0].Field, warnings[0].Message)
 	}
@@ -820,6 +940,10 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) (Em
 		return EmployeeSaveResult{}, err
 	}
 	employee = clean // persist the sanitized record
+	// This version always stores « soumis ancienneté »: an item without it
+	// (MCP, scripts) takes the default of its type. Only data from older
+	// clients (relay) stays unflagged, out of the seniority base.
+	employee.Items = payroll.WithSeniorityFlags(employee.Items, true)
 	if err := app.relayAllow(relaysync.KindPeriodEmployeeSave, employee.SiteID); err != nil {
 		return EmployeeSaveResult{}, err
 	}
@@ -1489,6 +1613,12 @@ func (app *App) setSession(id int64) {
 	app.sessionMu.Unlock()
 }
 
+func (app *App) currentSessionID() int64 {
+	app.sessionMu.RLock()
+	defer app.sessionMu.RUnlock()
+	return app.sessionID
+}
+
 func (app *App) sessionStillOpen() bool {
 	app.sessionMu.RLock()
 	defer app.sessionMu.RUnlock()
@@ -1614,6 +1744,28 @@ func (app *App) ListSites() ([]store.Site, error) {
 
 // SaveSite creates or updates a site (code SITE-xx, name, address, CNSS affiliation, RIB, colour, sync settings).
 func (app *App) SaveSite(site store.Site) (store.Site, error) {
+	return app.saveSite(site, nil)
+}
+
+// SaveSiteEdit saves a site edited in a form: only the fields changed in the
+// form (versus base, the site as loaded) go over the current site.
+func (app *App) SaveSiteEdit(base, site store.Site) (store.Site, error) {
+	current, err := app.store.SiteByID(app.ctx, site.ID)
+	if errors.Is(err, sql.ErrNoRows) || !strings.EqualFold(base.ID, site.ID) {
+		return app.saveSite(site, nil) // a new site, or an unknown base
+	}
+	if err != nil {
+		return store.Site{}, err
+	}
+	var merged store.Site
+	edited, err := formEdit(base, site, current, &merged)
+	if err != nil {
+		return store.Site{}, err
+	}
+	return app.saveSite(merged, edited)
+}
+
+func (app *App) saveSite(site store.Site, edited []string) (store.Site, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.Site{}, err
 	}
@@ -1625,7 +1777,7 @@ func (app *App) SaveSite(site store.Site) (store.Site, error) {
 	}
 	saved, err := app.store.SaveSite(app.ctx, site)
 	if err == nil {
-		app.relayEmit(relaysync.KindSiteSave, saved.ID, siteData(saved))
+		app.relayEmitEdited(relaysync.KindSiteSave, saved.ID, siteData(saved), edited)
 	}
 	return saved, err
 }

@@ -418,6 +418,31 @@ export namespace auth {
 
 }
 
+export namespace cnss {
+	
+	export class PreEstablishedLine {
+	    cnss: string;
+	    name: string;
+	    employeeId?: string;
+	    reason: string;
+	    situation: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreEstablishedLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cnss = source["cnss"];
+	        this.name = source["name"];
+	        this.employeeId = source["employeeId"];
+	        this.reason = source["reason"];
+	        this.situation = source["situation"];
+	    }
+	}
+
+}
+
 export namespace exporter {
 	
 	export class BundleEntry {
@@ -487,6 +512,7 @@ export namespace exporter {
 	    mutuelle: SageAccount;
 	    incomeTax: SageAccount;
 	    otherDeductions: SageAccount;
+	    suspense: SageAccount;
 	    sectionByCostCenter: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -511,6 +537,7 @@ export namespace exporter {
 	        this.mutuelle = this.convertValues(source["mutuelle"], SageAccount);
 	        this.incomeTax = this.convertValues(source["incomeTax"], SageAccount);
 	        this.otherDeductions = this.convertValues(source["otherDeductions"], SageAccount);
+	        this.suspense = this.convertValues(source["suspense"], SageAccount);
 	        this.sectionByCostCenter = source["sectionByCostCenter"];
 	    }
 	
@@ -1327,6 +1354,7 @@ export namespace main {
 	    setupRequired: boolean;
 	    authenticated: boolean;
 	    user?: auth.User;
+	    sessionEnded?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AuthState(source);
@@ -1337,6 +1365,7 @@ export namespace main {
 	        this.setupRequired = source["setupRequired"];
 	        this.authenticated = source["authenticated"];
 	        this.user = this.convertValues(source["user"], auth.User);
+	        this.sessionEnded = source["sessionEnded"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1398,6 +1427,8 @@ export namespace main {
 	    grossCentimes: number;
 	    cappedCentimes: number;
 	    daysCapped?: string[];
+	    warnings: exporter.Warning[];
+	    preEstablished: cnss.PreEstablishedLine[];
 	
 	    static createFrom(source: any = {}) {
 	        return new CNSSResult(source);
@@ -1413,7 +1444,27 @@ export namespace main {
 	        this.grossCentimes = source["grossCentimes"];
 	        this.cappedCentimes = source["cappedCentimes"];
 	        this.daysCapped = source["daysCapped"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
+	        this.preEstablished = this.convertValues(source["preEstablished"], cnss.PreEstablishedLine);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ChangeLogFilter {
 	    kind: string;
@@ -2327,6 +2378,7 @@ export namespace main {
 	    title: string;
 	    pdfBase64: string;
 	    pages: number;
+	    warnings?: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new PDFFile(source);
@@ -2338,7 +2390,26 @@ export namespace main {
 	        this.title = source["title"];
 	        this.pdfBase64 = source["pdfBase64"];
 	        this.pages = source["pages"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class PayslipExportRequest {
 	    period: string;
@@ -2956,6 +3027,7 @@ export namespace main {
 	    enabled: boolean;
 	    connected: boolean;
 	    state: string;
+	    membership: string;
 	    relayUrl: string;
 	    room: string;
 	    roomLabel: string;
@@ -3007,6 +3079,7 @@ export namespace main {
 	        this.enabled = source["enabled"];
 	        this.connected = source["connected"];
 	        this.state = source["state"];
+	        this.membership = source["membership"];
 	        this.relayUrl = source["relayUrl"];
 	        this.room = source["room"];
 	        this.roomLabel = source["roomLabel"];
@@ -3230,6 +3303,7 @@ export namespace main {
 	
 	export class SavedFile {
 	    path: string;
+	    warnings?: exporter.Warning[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SavedFile(source);
@@ -3238,7 +3312,26 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
+	        this.warnings = this.convertValues(source["warnings"], exporter.Warning);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SignedDocumentResult {
 	    path: string;
@@ -3549,6 +3642,7 @@ export namespace payroll {
 	    kind: string;
 	    amountCentimes: number;
 	    taxable: boolean;
+	    seniority?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new PayItem(source);
@@ -3561,6 +3655,7 @@ export namespace payroll {
 	        this.kind = source["kind"];
 	        this.amountCentimes = source["amountCentimes"];
 	        this.taxable = source["taxable"];
+	        this.seniority = source["seniority"];
 	    }
 	}
 	export class Employee {
@@ -3707,9 +3802,12 @@ export namespace payroll {
 	    seniorityYears: number;
 	    seniorityRateBp: number;
 	    rulesVersion: string;
+	    rulesId?: string;
+	    rulesWarning?: string;
 	    baseProrated: number;
 	    overtimePay: number;
 	    seniorityBonus: number;
+	    seniorityBase?: number;
 	    taxableGains: number;
 	    exemptGains: number;
 	    otherDeductions: number;
@@ -3741,9 +3839,12 @@ export namespace payroll {
 	        this.seniorityYears = source["seniorityYears"];
 	        this.seniorityRateBp = source["seniorityRateBp"];
 	        this.rulesVersion = source["rulesVersion"];
+	        this.rulesId = source["rulesId"];
+	        this.rulesWarning = source["rulesWarning"];
 	        this.baseProrated = source["baseProrated"];
 	        this.overtimePay = source["overtimePay"];
 	        this.seniorityBonus = source["seniorityBonus"];
+	        this.seniorityBase = source["seniorityBase"];
 	        this.taxableGains = source["taxableGains"];
 	        this.exemptGains = source["exemptGains"];
 	        this.otherDeductions = source["otherDeductions"];
@@ -3780,6 +3881,8 @@ export namespace payroll {
 	    employerChargesTotal: number;
 	    employerCostCentimes: number;
 	    rulesVersion: string;
+	    rulesIds?: string[];
+	    rulesWarnings?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new BatchResult(source);
@@ -3795,6 +3898,8 @@ export namespace payroll {
 	        this.employerChargesTotal = source["employerChargesTotal"];
 	        this.employerCostCentimes = source["employerCostCentimes"];
 	        this.rulesVersion = source["rulesVersion"];
+	        this.rulesIds = source["rulesIds"];
+	        this.rulesWarnings = source["rulesWarnings"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -4313,6 +4418,7 @@ export namespace store {
 	    participant: string;
 	    sage: exporter.SageConfig;
 	    payFrequency?: string;
+	    sageDefaults?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new CompanySettings(source);
@@ -4333,6 +4439,7 @@ export namespace store {
 	        this.participant = source["participant"];
 	        this.sage = this.convertValues(source["sage"], exporter.SageConfig);
 	        this.payFrequency = source["payFrequency"];
+	        this.sageDefaults = source["sageDefaults"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -4644,6 +4751,7 @@ export namespace store {
 	    mustChangePassword: boolean;
 	    lastLoginAt: string;
 	    language?: string;
+	    groupAccount?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DirectoryUser(source);
@@ -4662,6 +4770,7 @@ export namespace store {
 	        this.mustChangePassword = source["mustChangePassword"];
 	        this.lastLoginAt = source["lastLoginAt"];
 	        this.language = source["language"];
+	        this.groupAccount = source["groupAccount"];
 	    }
 	}
 	export class ImportStats {

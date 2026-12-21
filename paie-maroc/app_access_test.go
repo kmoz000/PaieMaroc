@@ -59,7 +59,8 @@ func TestModulePermissionsAreEnforcedServerSide(t *testing.T) {
 		},
 		"SavePayslipsPDF": func() error { _, err := app.SavePayslipsPDF(PayslipExportRequest{Period: "2026-10"}); return err },
 		"PrintPayslips": func() error {
-			return app.PrintPayslips(PayslipExportRequest{Period: "2026-10"}, PrintOptions{Printer: "x"})
+			_, err := app.PrintPayslips(PayslipExportRequest{Period: "2026-10"}, PrintOptions{Printer: "x"})
+			return err
 		},
 		"ListDocumentPrinters": func() error { _, err := app.ListDocumentPrinters(); return err },
 		"GetLetterhead":        func() error { _, err := app.GetLetterhead(); return err },
@@ -241,8 +242,16 @@ func TestSaveSanitizesAndWarnsImplausibleData(t *testing.T) {
 	base := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456",
 		CNSS: "123456784", RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000,
 		HireDate: "2020-01-01", BirthDate: "1990-05-01"}
-	if _, warnings, err := prepareEmployeeForSave("2026-10", base); err != nil || len(warnings) != 0 {
+	// Six years of service in typed-gross mode: the only warning is the
+	// seniority bonus (10 %) the engine does not add to a typed gross.
+	if _, warnings, err := prepareEmployeeForSave("2026-10", base); err != nil || len(warnings) != 1 ||
+		warnings[0].Field != "grossCentimes" || !strings.Contains(warnings[0].Message, "prime d'ancienneté (10 %, 6 ans de service)") {
 		t.Fatalf("plausible employee: err = %v, warnings = %+v", err, warnings)
+	}
+	recent := base
+	recent.HireDate = "2025-06-01" // under 2 years: no seniority bonus due, no warning
+	if _, warnings, err := prepareEmployeeForSave("2026-10", recent); err != nil || len(warnings) != 0 {
+		t.Fatalf("plausible employee without seniority: err = %v, warnings = %+v", err, warnings)
 	}
 
 	// Control characters are stripped and the record saves with a warning.

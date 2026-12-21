@@ -26,21 +26,6 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
-// AccountLabels are the CGNC labels of the accounts used by the payroll OD
-// (default Sage configuration), as they should be created in Sage.
-var AccountLabels = map[string]string{
-	"617100": "Rémunérations du personnel",
-	"617400": "Charges sociales",
-	"343100": "Avances et acomptes au personnel",
-	"443200": "Rémunérations dues au personnel",
-	"444100": "Caisse nationale de sécurité sociale",
-	"444300": "Caisses de retraite (CIMR)",
-	"444500": "Assurance maladie obligatoire (AMO)",
-	"444800": "Mutuelles",
-	"445250": "État, IR retenu à la source",
-	"448700": "Créditeurs divers, retenues salaires",
-}
-
 // Kit is what Build produced.
 type Kit struct {
 	Period     string
@@ -53,6 +38,8 @@ type Kit struct {
 	Sections   []string
 	Config     exporter.SageConfig
 	AnnualRows []store.AnnualRow
+	// Labels: CGNC label of each chart account (roles sharing an account joined).
+	Labels map[string]string
 }
 
 // Build writes the kit of period (AAAA-MM) into dir.
@@ -134,28 +121,21 @@ func Build(ctx context.Context, db *store.Store, period, dir string) (Kit, error
 		return kit, err
 	}
 
-	// Chart of accounts and sections the import needs.
+	// Chart of accounts and sections the import needs: the accounts of the
+	// Sage settings (exporter.SageChart, as the app's configuration kit), so
+	// an account shared by several roles (AMO on the CNSS 4441) appears once.
 	config := settings.Sage
-	accountLength := config.AccountLength
-	pad := func(account string) string {
-		if accountLength > 0 && len(account) < accountLength {
-			return account + strings.Repeat("0", accountLength-len(account))
-		}
-		return account
-	}
 	chart := map[string]bool{}
+	kit.Labels = map[string]string{}
 	var plan bytes.Buffer
 	plan.WriteString("Compte;Intitule\r\n")
-	codes := make([]string, 0, len(AccountLabels))
-	for code := range AccountLabels {
-		codes = append(codes, code)
-	}
-	sort.Strings(codes)
-	for _, code := range codes {
-		account := pad(code)
-		chart[account] = true
-		kit.Accounts = append(kit.Accounts, account)
-		fmt.Fprintf(&plan, "%s;%s\r\n", account, AccountLabels[code])
+	lines := exporter.SageChart(config)
+	sort.Slice(lines, func(i, j int) bool { return lines[i].Account < lines[j].Account })
+	for _, line := range lines {
+		chart[line.Account] = true
+		kit.Accounts = append(kit.Accounts, line.Account)
+		kit.Labels[line.Account] = line.Label
+		fmt.Fprintf(&plan, "%s;%s\r\n", line.Account, line.Label)
 	}
 	if err := write("PLAN_COMPTABLE_PAIE.csv", encodeANSI(plan.Bytes())); err != nil {
 		return kit, err
@@ -205,11 +185,7 @@ func controlCSV(kit Kit) []byte {
 	buf.WriteString("Rubrique;Compte;Intitule;Debit;Credit\r\n")
 	for _, account := range kit.Accounts {
 		t := kit.Report.Accounts[account]
-		code := account
-		if len(code) > 6 {
-			code = code[:6]
-		}
-		fmt.Fprintf(&buf, "Compte;%s;%s;%s;%s\r\n", account, AccountLabels[code], MAD(t.Debit), MAD(t.Credit))
+		fmt.Fprintf(&buf, "Compte;%s;%s;%s;%s\r\n", account, kit.Labels[account], MAD(t.Debit), MAD(t.Credit))
 	}
 	fmt.Fprintf(&buf, "Total;;Journal %s;%s;%s\r\n", kit.Config.JournalCode, MAD(kit.Report.Total.Debit), MAD(kit.Report.Total.Credit))
 	for _, section := range kit.Sections {

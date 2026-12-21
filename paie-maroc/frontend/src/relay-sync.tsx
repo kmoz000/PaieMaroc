@@ -784,11 +784,19 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
       {status.join && <RelayJoinProgress join={status.join} lastSeq={status.lastSeq} headSeq={status.headSeq} />}
       {status.lastError && <p className="form-error" role="alert">{relayErrorText(status.lastError)}</p>}
       <div className="settings-actions">
+        {/* Sync off: edits are queued and sent when it is turned back on. The
+            slot is always there (hidden while on), so pausing moves nothing. */}
+        {status.state !== "revoked" && (
+          <span className="relay-paused-pending" role="status" aria-hidden={status.enabled || undefined} data-on={status.enabled ? "" : undefined}>
+            {t("relay.pausedPending", { count: status.pending })}
+          </span>
+        )}
         {status.state !== "revoked" && (
           <button type="button" className="button secondary" disabled={busy !== ""} onClick={onToggle}>
             {status.enabled ? t("relay.suspendreLaSynchronisation") : t("relay.reprendreLaSynchronisation")}
           </button>
         )}
+
         {status.isOwner && <DeployOwnRelayButton email={status.contactEmail} />}
       </div>
     </section>

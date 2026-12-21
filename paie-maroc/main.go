@@ -10,10 +10,12 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/usererr"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed all:frontend/dist
@@ -52,6 +54,14 @@ func main() {
 		appMenu = menu.NewMenu()
 		appMenu.Append(menu.AppMenu())
 		appMenu.Append(menu.EditMenu())
+		// View › Show/Hide Sidebar with the standard macOS chord (⌃⌘S); the
+		// frontend toggles the sidebar on the event (sidebar-toggle.tsx).
+		view := appMenu.AddSubmenu("Présentation")
+		view.AddText("Afficher/Masquer la barre latérale", keys.Combo("s", keys.CmdOrCtrlKey, keys.ControlKey), func(*menu.CallbackData) {
+			if app.ctx != nil {
+				wailsruntime.EventsEmit(app.ctx, "ui:toggle-sidebar")
+			}
+		})
 	}
 
 	err := wails.Run(&options.App{

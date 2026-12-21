@@ -53,8 +53,10 @@ func (app *App) login(username, password string, remember bool) (AuthState, erro
 	if err != nil {
 		return AuthState{}, err
 	}
-	app.setSession(user.ID)
 	app.store.RecordLoginSuccess(app.ctx, user) // journal « auth.login » (login_throttle.go)
+	// Opens the session; one session per group account across the group: the
+	// other postes end theirs.
+	app.openGroupSession(user.ID, user.Username, time.Now(), app.principal == nil)
 	if app.principal == nil {
 		app.forgetLocalRemembered()
 		if remember && !user.MustChangePassword {
@@ -75,7 +77,17 @@ func (app *App) rememberLogin(userID int64) {
 		return
 	}
 	deviceID, deviceName := app.rememberDevice()
-	token, err := app.store.CreateRememberedSession(app.ctx, userID, deviceID, deviceName, rememberNow())
+	// Issued at the stamped time of the window session (moved past the claims
+	// seen here under clock skew): a claim of another poste then revokes the
+	// token exactly when it ends the session (relaySessionClaimed).
+	issued := rememberNow()
+	state := &app.groupSession
+	state.mu.Lock()
+	if state.userID == userID && state.at > issued.UnixMilli() {
+		issued = time.UnixMilli(state.at)
+	}
+	state.mu.Unlock()
+	token, err := app.store.CreateRememberedSession(app.ctx, userID, deviceID, deviceName, issued)
 	if err != nil {
 		log.Printf("rester connecté: création refusée pour le compte %d: %v", userID, err)
 		return
@@ -139,7 +151,17 @@ func (app *App) restoreRememberedSession() (bool, error) {
 		}
 		return false, err
 	}
-	app.setSession(userID)
+	// The session continues the sign-in of the token: a sign-in of this user
+	// on another poste after it still ends it.
+	if user, err := app.store.GetUser(app.ctx, userID); err == nil {
+		opened := time.Now()
+		if created, err := app.store.RememberedTokenCreatedAt(app.ctx, token); err == nil {
+			opened = created
+		}
+		app.openGroupSession(userID, user.Username, opened, false)
+	} else {
+		app.setSession(userID)
+	}
 	return true, nil
 }
 

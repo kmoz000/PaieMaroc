@@ -79,8 +79,8 @@ func TestDecember2026SageKit(t *testing.T) {
 		{"44525000", acc["44525000"].Credit, b.IncomeTaxTotal},
 		{"34310000", acc["34310000"].Credit, kit.Advances},
 		{"44870000", acc["44870000"].Credit, deductions},
-		{"44410000", acc["44410000"].Credit, cnss},
-		{"44450000", acc["44450000"].Credit, amo},
+		// AMO is paid to the CNSS: same account 4441 by default.
+		{"44410000", acc["44410000"].Credit, cnss + amo},
 		{"44430000", acc["44430000"].Credit, cimr},
 		{"44480000", acc["44480000"].Credit, mutuelle},
 		// Every social contribution (employee + employer) lands on a 444x account.

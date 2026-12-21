@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GetCompanySettings, GetSiteIdentities, NormalizeDocumentAsset, NormalizeLogo, SaveSiteIdentity } from "../wailsjs/go/main/App";
+import { GetCompanySettings, GetSiteIdentities, NormalizeDocumentAsset, NormalizeLogo, SaveSiteIdentityEdit } from "../wailsjs/go/main/App";
 import { LetterheadSection, blankLetterhead, normalizeLetterhead, type Letterhead } from "./letterhead-settings";
 import { Select } from "./ds-select";
 import { t, type MessageKey } from "./i18n";
@@ -53,9 +53,14 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
     };
   }, []);
 
+  // The identity as the form loaded it: only the fields changed from it are
+  // saved over the stored identity (a change received meanwhile is kept).
+  const [loaded, setLoaded] = useState<Identity>(empty);
   useEffect(() => {
     const current = all[siteId];
-    setDraft(current ? { ...empty, ...current, letterhead: current.letterhead ? normalizeLetterhead(current.letterhead) : null } : empty);
+    const value = current ? { ...empty, ...current, letterhead: current.letterhead ? normalizeLetterhead(current.letterhead) : null } : empty;
+    setDraft(value);
+    setLoaded(value);
   }, [all, siteId]);
 
   const set = (key: Exclude<keyof Identity, "letterhead">) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
@@ -73,7 +78,7 @@ export function SiteIdentityPanel({ sites, notify }: { sites: { id: string; name
   async function save() {
     setBusy(true);
     try {
-      const saved = (await SaveSiteIdentity(siteId, draft as never)) as unknown as Identity;
+      const saved = (await SaveSiteIdentityEdit(siteId, loaded as never, draft as never)) as unknown as Identity;
       window.dispatchEvent(new Event("site-identities-changed"));
       setAll((current) => ({ ...current, [siteId]: saved }));
       notify(t("sid.saved"));

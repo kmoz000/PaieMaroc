@@ -520,7 +520,7 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 	}
 	// Days drive the prorated base of itemized employees: keep the stored gross in step.
 	if updated > 0 {
-		if err := refreshPeriodEntries(ctx, tx, month, false); err != nil {
+		if err := refreshPeriodEntries(ctx, tx, month, false, false); err != nil {
 			return 0, err
 		}
 	}

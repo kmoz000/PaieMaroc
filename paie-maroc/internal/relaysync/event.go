@@ -85,7 +85,26 @@ const (
 	// same site picker logos and documents. Site-gated on write; chunked like
 	// the letterhead when the logo exceeds one event. Older clients skip it.
 	KindSiteIdentitySave = "site_identity.save"
+	// One session per user across the group: a sign-in publishes
+	// session.claim {username, at, session}; every other poste ends its own
+	// session of that username opened before at, and revokes that account's
+	// « Rester connecté » tokens issued before it. Common domain (every
+	// member, branches included); older clients skip it.
+	KindSessionClaim = "session.claim"
+	// Closed months for the postes joining later (group seed, invitations):
+	// period.archive carries gzip-compressed frozen pays of one site (site
+	// domain), staged like period.snapshots; period.archive_close closes the
+	// month with them unless it is already closed here (a closed month stays
+	// as it is). Older clients skip both.
+	KindPeriodArchive      = "period.archive"
+	KindPeriodArchiveClose = "period.archive_close"
 )
+
+// KindCNSSSituationSave (V3.10) carries the e-BDS situation chosen for a
+// préétabli employee left out of the payroll ({period, cnss, code}; "" code
+// clears it), on the employee's site domain. Last writer wins per period and
+// CNSS number. Older clients ignore it.
+const KindCNSSSituationSave = "cnss_situation.save"
 
 // MaxCiphertext is the relay's per-event ciphertext limit.
 const MaxCiphertext = 256 << 10
@@ -125,6 +144,12 @@ var kindScope = map[string]string{
 	KindReminderMarkSave: ScopePayroll,
 
 	KindSiteIdentitySave: ScopeSettings,
+
+	KindCNSSSituationSave: ScopePayroll,
+
+	KindSessionClaim:       ScopePayroll,
+	KindPeriodArchive:      ScopePayroll,
+	KindPeriodArchiveClose: ScopePayroll,
 }
 
 // globalConfigKinds are company-wide config kinds that any owner/admin may set
@@ -183,6 +208,36 @@ type Change struct {
 	Kind string          `json:"kind"`
 	Site string          `json:"site"`
 	Data json.RawMessage `json:"data"`
+	// At is the UTC time the change was made at its origin (Unix ms), set
+	// when it is queued: a change queued while sync was off keeps the time of
+	// the edit. Receivers resolve conflicts on it (last writer wins, see
+	// clock.go). Older clients neither send nor read it (chain order).
+	At int64 `json:"at,omitempty"`
+	// Fields lists, for a record saved as a whole (FieldMerged kinds), the
+	// fields that changed at the origin versus its previous value, each with
+	// its origin time; Data still carries the whole record (older clients
+	// apply it as before). Present, even empty, means field-level merge: the
+	// receiver applies each field newer than its own clock of that field.
+	// Absent (older clients): whole-record last writer wins on At.
+	Fields map[string]int64 `json:"fields,omitempty"`
+	// Edited (local, never sent) lists the fields the user changed in the
+	// form of a field-merged save; nil: unknown, every field whose value
+	// differs from the last one known here counts as changed.
+	Edited []string `json:"-"`
+}
+
+// MarshalJSON keeps an empty but present Fields ("fields":{}: a save that
+// changed nothing must not fall back to a whole-record overwrite).
+func (change Change) MarshalJSON() ([]byte, error) {
+	type plain Change
+	out := struct {
+		plain
+		Fields *map[string]int64 `json:"fields,omitempty"`
+	}{plain: plain(change)}
+	if change.Fields != nil {
+		out.Fields = &change.Fields
+	}
+	return json.Marshal(out)
 }
 
 // BlobChunk is one slice of an over-size global-config change (KindBlobChunk).
@@ -248,6 +303,7 @@ var commonKinds = map[string]bool{
 	KindSettingsSave: true, KindMatriculeScheme: true, KindInstallationCode: true, KindPeriodCreate: true,
 	KindPeriodReopen: true, KindPeriodDelete: true, KindPeriodClose: true, KindUserDirectory: true, KindUserCommand: true,
 	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true, KindSiteIdentitySave: true,
+	KindSessionClaim: true, KindPeriodArchiveClose: true,
 }
 
 // IsCommonKind reports whether a change kind belongs to the common domain.

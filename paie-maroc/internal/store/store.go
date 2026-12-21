@@ -186,7 +186,7 @@ func upsertInTx(ctx context.Context, tx *sql.Tx, employee payroll.Employee) erro
 			}
 			continue
 		}
-		if err := refreshPeriodEntries(ctx, tx, period, true, employee.ID); err != nil {
+		if err := refreshPeriodEntries(ctx, tx, period, true, false, employee.ID); err != nil {
 			return err
 		}
 	}
@@ -812,6 +812,10 @@ func (store *Store) prepare() error {
 			created_at TEXT NOT NULL DEFAULT paie_now()
 		)`,
 		`CREATE INDEX IF NOT EXISTS relay_outbox_room ON relay_outbox (room_id, id)`,
+		// merge_key: record of a save queued while sync is off; a later save
+		// of the same record is merged into that row (relaysync Enqueue).
+		`ALTER TABLE relay_outbox ADD COLUMN IF NOT EXISTS merge_key TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS relay_outbox_merge ON relay_outbox (room_id, merge_key) WHERE merge_key <> ''`,
 		`ALTER TABLE relay_cursor ADD COLUMN IF NOT EXISTS epoch BIGINT NOT NULL DEFAULT 0`,
 		// Group-wide identities of synchronised rows whose local key is a
 		// BIGINT identity (leaves, punches, punch corrections).
@@ -893,6 +897,10 @@ func (store *Store) prepare() error {
 		// managed_by is the owner's member kid; a temporary credential set by
 		// the main admin must be changed at the next login.
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_by TEXT NOT NULL DEFAULT ''`,
+		// group_account: "<owner kid>/<username>" for an account created by the
+		// group owner through the account directory (one session per group
+		// account, app_session_group.go); '' for a purely local account.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS group_account TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BIGINT NOT NULL DEFAULT 0 CHECK(must_change_password IN (0, 1))`,
 		// Interface language chosen by each user ('' = the computer's default).
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '' CHECK(language IN ('', 'fr', 'en', 'ar'))`,
@@ -940,6 +948,9 @@ func (store *Store) prepare() error {
 	statements = append(statements, changeLogSchemaStatements...)        // decoded cross-clone change log (change_log.go)
 	statements = append(statements, reminderMarkSchemaStatements...)     // annual reminders done/snooze (reminder_marks.go)
 	statements = append(statements, loginThrottleSchemaStatements...)    // failed-login lockout (login_throttle.go)
+	statements = append(statements, relayClockSchemaStatements...)       // last-writer-wins clocks (relay_clock.go)
+	statements = append(statements, sageDefaultsSchemaStatements...)     // AMO default of never-saved installs (settings.go)
+	statements = append(statements, cnssSituationSchemaStatements...)    // e-BDS situation codes (cnss_situations.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {

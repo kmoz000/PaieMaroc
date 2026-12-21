@@ -664,9 +664,15 @@ func (app *App) publishMigrated(ctx context.Context, engine *relaysync.Engine, s
 	if err != nil {
 		return 0, err
 	}
+	var closedHere []string
 	for _, period := range periods {
 		if period.Status != store.PeriodDraft {
-			continue // closed months stay local (as for a new group)
+			// A closed month brought by this poste and new to the group is
+			// published after the rest (compressed archive, all-sites postes).
+			if period.Status == store.PeriodClosed && newPeriods[period.Period] {
+				closedHere = append(closedHere, period.Period)
+			}
+			continue
 		}
 		if newPeriods[period.Period] {
 			if err := add(relaysync.KindPeriodCreate, "*", store.CreatePeriodInput{Period: period.Period}); err != nil {
@@ -709,6 +715,17 @@ func (app *App) publishMigrated(ctx context.Context, engine *relaysync.Engine, s
 	// relayEmitMany sends in batches of 200 changes, one event per site domain.
 	if err := app.relayEmitMany(ctx, engine, changes); err != nil {
 		return 0, err
+	}
+	if len(closedHere) > 0 {
+		wanted := map[string]bool{}
+		for _, period := range closedHere {
+			wanted[period] = true
+		}
+		sent, err := app.relayEmitClosedMonths(ctx, engine, func(period string) bool { return wanted[period] })
+		if err != nil {
+			return 0, err
+		}
+		unpublished += len(closedHere) - len(sent) // a branch poste keeps them local
 	}
 	return unpublished, nil
 }

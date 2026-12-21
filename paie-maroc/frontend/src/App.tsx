@@ -49,6 +49,8 @@ import {
   SaveAttendancePunch,
   SaveAttendanceWorkPolicy,
   SaveEmployee,
+  SaveEmployeeEdit,
+  SaveSiteEdit,
   SaveEmployeeLeave,
   SaveExport,
   SavePeriodEmployee,
@@ -77,6 +79,7 @@ import { SnapshotWarningHost } from "./snapshot-warning";
 import { AddToPeriodDialog, EmployeesDirectory } from "./period-roster";
 import { ChangePasswordScreen, RemoteUsersPanel } from "./remote-users";
 import {
+  EventsOn,
   Quit,
   WindowMinimise,
   WindowToggleMaximise,
@@ -161,12 +164,14 @@ import { matchScore } from "./command-palette/search-match";
 import { ENGINE_RULES } from "./rules/engine-values.generated";
 import { formatRate, ruleForExportFormat, ruleForIssue, setLegalPeriod, type RuleId } from "./rules/legal-catalog";
 import { BANK_TRANSFER_FORMATS, employeeSiteId, exportCompanyFor, exportSavedMessage, exportScope, exportTotalLabel, scopeTotals } from "./payroll-export";
-import { ExportFeedback, useExportFeedback, type ExportWarning } from "./export-feedback";
+import { ExportFeedback, formatExportWarning, useExportFeedback, type ExportWarning } from "./export-feedback";
+import { CNSSSituations, type PreEstablishedLine } from "./cnss-situations";
 import { guardLeave, useUnsavedGuard } from "./unsaved-changes";
 import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
 import "./motion.css";
+import { SIDEBAR_ID, SidebarToggleButton, useSidebarController } from "./sidebar-toggle";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
 import { employeeImportNotice } from "./import-summary";
@@ -260,6 +265,8 @@ type AuthState = {
   setupRequired: boolean;
   authenticated: boolean;
   user?: User;
+  /** "other_poste": the same user signed in on another poste of the group. */
+  sessionEnded?: string;
 };
 type EmployeeErrors = Partial<Record<keyof Employee, string>>;
 type EmployeeDialogMode = "month" | "fiche";
@@ -281,6 +288,9 @@ type Row = {
   seniorityYears?: number;
   seniorityRateBp?: number;
   rulesVersion?: string;
+  /** Rules file applied (MA-<effective date>) and, when its year is unconfirmed, the warning. */
+  rulesId?: string;
+  rulesWarning?: string;
 };
 type LeaveRecord = {
   id: number;
@@ -323,6 +333,8 @@ type Batch = {
   employerChargesTotal: number;
   employerCostCentimes: number;
   rulesVersion: string;
+  /** « Barème AAAA non confirmé : règles de … appliquées » (warn, never block). */
+  rulesWarnings?: string[];
 };
 type CNSSResult = {
   path: string;
@@ -333,6 +345,10 @@ type CNSSResult = {
   grossCentimes: number;
   cappedCentimes: number;
   daysCapped?: string[];
+  /** Employee lines left out of the declaration (the file stays valid). */
+  warnings?: ExportWarning[] | null;
+  /** Préétabli employees the payroll could not declare (a situation can be chosen for each). */
+  preEstablished?: PreEstablishedLine[] | null;
 };
 type Period = {
   period: string;
@@ -882,6 +898,12 @@ export default function App() {
       .then((value) => setState(value as AuthState))
       .catch((error) => setStartupError(friendlyError(error)));
   }, [databaseReady, authAttempt]);
+  // One session per user across the sync group: a sign-in of this user on
+  // another poste ends this one (app_session_group.go); the login screen says why.
+  useEffect(() => {
+    if (!isNative) return;
+    return EventsOn("auth:session-ended", () => setAuthAttempt((n) => n + 1));
+  }, []);
   if (isNative && !databaseReady)
 
   return (
@@ -921,7 +943,10 @@ export default function App() {
   return (
       <DesktopFrame>
         <DatabaseNoticeBanner />
-        <LoginScreen onSuccess={(next) => setState(next as AuthState)} />
+        <LoginScreen
+          notice={state.sessionEnded === "other_poste" ? t("auth.sessionOtherPoste") : ""}
+          onSuccess={(next) => setState(next as AuthState)}
+        />
       </DesktopFrame>
     );
 
@@ -971,6 +996,7 @@ function DesktopFrame({ children }: { children: ReactNode }) {
       <header className="desktop-titlebar" onDoubleClick={toggleMaximise}>
         <div className="frame-origin">
           <strong>Radex Paie & RH</strong>
+          <SidebarToggleButton mac={isMac} />
           <span>{t("app.posteLocal")}</span>
         </div>
         <div className="frame-center">
@@ -1435,7 +1461,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
    * saved with the month (the new hire is paid this month); otherwise only the
    * fiche changes.
    */
-  async function saveEmployee(employee: Employee, mode: EmployeeDialogMode, created = false) {
+  async function saveEmployee(employee: Employee, mode: EmployeeDialogMode, created = false, base?: Employee) {
     const inMonth = !created && employees.some((item) => item.id === employee.id);
     const isNew = created || (!inMonth && !(directory ?? []).some((item) => item.id === employee.id));
     const toMonth = Boolean(activePeriod && canEdit && (mode === "month" || inMonth || isNew));
@@ -1467,7 +1493,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             return;
           }
         } else if (!created) {
-          const result = (await SaveEmployee(employee as never)) as unknown as { warnings?: { field: string; message: string }[] };
+          // Only the fields changed in this form go over the stored fiche
+          // (a change received meanwhile on another field is kept).
+          const result = (await (base && base.id === employee.id
+            ? SaveEmployeeEdit(base as never, employee as never)
+            : SaveEmployee(employee as never))) as unknown as { warnings?: { field: string; message: string }[] };
           saveWarnings.push(...(result.warnings ?? []));
         }
         resetSuggestionCache();
@@ -1756,12 +1786,13 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   }, [routeAllowed, firstAllowedRoute]);
   const activeLabel = nav.find((item) => item[0] === route)?.[1] || "";
   const activeIndex = nav.findIndex((item) => item[0] === route) + 1;
+  const sidebarOpen = useSidebarController(user.username, isMac);
 
   return (
     <GuideProvider page={route} username={user.username} navigate={(next: Route) => guardLeave(() => setRoute(next))}>
-    <div className="app-shell">
-      <aside className="sidebar">
-        <nav aria-label={t("nav.aria")} data-tour="nav">
+    <div className={sidebarOpen ? "app-shell" : "app-shell sidebar-closed"}>
+      <aside id={SIDEBAR_ID} className="sidebar" hidden={!sidebarOpen}>
+        <nav aria-label={t("nav.aria")} data-tour={sidebarOpen ? "nav" : undefined}>
           {visibleSections.map((section) => (
             <section key={section.label}>
               <small>{section.label}</small>
@@ -2069,7 +2100,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           period={activePeriod}
           sites={sites}
           close={() => setEditing(null)}
-          save={(value, created) => saveEmployee(value, editing.mode, created)}
+          save={(value, created) => saveEmployee(value, editing.mode, created, editing.value)}
           openFiche={
             editing.mode === "month"
               ? () => {
@@ -2377,6 +2408,9 @@ function PayrollPage({
     [transferSlice, setTransferSlice] = useState<TransferSlice>(WHOLE_MONTH);
   useEffect(() => setTransferSlice(WHOLE_MONTH), [period?.period]);
   const exportFeedback = useExportFeedback(notify);
+  // e-BDS: the lines left out are listed in the same panel (the status bar
+  // message is the existing BDS summary, so no second notify here).
+  const cnssFeedback = useExportFeedback();
   // Typing stays responsive: the 2000-row filter re-runs at lower priority.
   const deferredSearch = useDeferredValue(search);
   // « Préparer la paie » lists only the site picked in the header (all when « Tous les sites »).
@@ -2454,6 +2488,7 @@ function PayrollPage({
     setBusy(true);
     setCNSSIssue(null);
     setCNSSResult(null);
+    cnssFeedback.dismiss();
     try {
       if (!isNative) {
         setCNSSIssue({
@@ -2468,6 +2503,19 @@ function PayrollPage({
       }
       const result = (await GenerateCNSSBDS(period.period)) as CNSSResult;
       setCNSSResult(result);
+      const left = result.warnings ?? [];
+      if (left.length)
+        cnssFeedback.show({
+          tone: "warning",
+          title: t("cnssopt.leftOutTitle", { count: left.length }),
+          detail: t("cnssopt.leftOutDetail"),
+          warnings: left,
+        });
+      if (!result.path) {
+        // No file written (nobody declarable): the reason and the situation choice are shown.
+        notify(left[0] ? formatExportWarning(left[0]) : t("err.unknown"));
+        return;
+      }
       const capped = result.daysCapped ?? [];
       notify(
         t("app.bdsGenereSalariesEntrantS", { employeeCount: result.employeeCount, entrantCount: result.entrantCount }) +
@@ -2580,6 +2628,12 @@ function PayrollPage({
             {period.status === "closed"
               ? t("app.cettePeriodeEstClotureeRouvrez")
               : t("app.lesModificationsSontEnregistreesUniqueme")}
+            {(batch.rulesWarnings ?? []).map((warning) => (
+              <span key={warning} className="rules-warning" role="note" data-testid="rules-warning">
+                {" "}
+                · {warning}
+              </span>
+            ))}
           </p>
         </div>
         <div data-tour="payroll-actions">
@@ -2678,6 +2732,7 @@ function PayrollPage({
           issue={cnssIssue}
           busy={busy}
           generate={cnss}
+          feedback={<ExportFeedback feedback={cnssFeedback.feedback} dismiss={cnssFeedback.dismiss} />}
         />
       ) : route === "exports" ? (
         <>
@@ -3224,6 +3279,9 @@ export function SitesPage({
   reload: () => Promise<void>;
   notify: (value: string) => void;
 }) {
+  // The site as the form loaded it: only the fields changed from it are saved
+  // over the stored site (a change received meanwhile is kept).
+  const [loadedSite, setLoadedSite] = useState<Site | null>(null);
   const [draft, setDraft] = useState<Site>({
     id: "",
     name: "",
@@ -3267,7 +3325,9 @@ export function SitesPage({
       onNoticeTarget("site", (target) => {
         const site = sites.find((item) => item.id === target.entityId);
         if (!site) return;
-        setDraft({ ...site, syncToken: "", color: siteColorOf(sites, site.id) });
+        const loaded = { ...site, syncToken: "", color: siteColorOf(sites, site.id) };
+        setDraft(loaded);
+        setLoadedSite(loaded);
         focusFieldWhenReady(target.field);
       }),
     [sites],
@@ -3295,7 +3355,9 @@ export function SitesPage({
     }
     try {
       if (isNative) {
-        await SaveSite({ ...draft, color: draftColor } as never);
+        const payload = { ...draft, color: draftColor };
+        await (loadedSite && loadedSite.id === payload.id ? SaveSiteEdit(loadedSite as never, payload as never) : SaveSite(payload as never));
+        setLoadedSite(null);
         await reload();
       }
       setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", rib: "", syncEndpoint: "", syncToken: "", color: "" });
@@ -3395,7 +3457,11 @@ export function SitesPage({
               <SiteSetupButton siteId={s.id} siteName={s.name} onSaved={reload} />
               <button
                 className="button secondary small"
-                onClick={() => setDraft({ ...s, syncToken: "", color: siteColorOf(sites, s.id) })}
+                onClick={() => {
+                  const loaded = { ...s, syncToken: "", color: siteColorOf(sites, s.id) };
+                  setDraft(loaded);
+                  setLoadedSite(loaded);
+                }}
                 aria-label={`Modifier ${s.name}`}
               >
                 {t("common.edit")}
@@ -6591,6 +6657,7 @@ function CNSSWorkbench({
   issue,
   busy,
   generate,
+  feedback,
 }: {
   period: Period;
   employees: Employee[];
@@ -6599,6 +6666,8 @@ function CNSSWorkbench({
   issue: CNSSErrorNotice | null;
   busy: boolean;
   generate: () => void;
+  /** Lines left out of the last BDS, shown in flow below the action. */
+  feedback?: ReactNode;
 }) {
   const completed = Boolean(result);
 
@@ -6720,6 +6789,10 @@ function CNSSWorkbench({
                   : t("app.choisirEtGenerer")}
             </button>
           </div>
+          {feedback}
+          {result?.preEstablished?.length ? (
+            <CNSSSituations key={`${result.path}-${result.preEstablished.map((line) => line.cnss + line.situation).join()}`} period={period.period} lines={result.preEstablished} />
+          ) : null}
         </div>
       </div>
     </section>

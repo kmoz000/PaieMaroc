@@ -68,6 +68,15 @@ export const ENGINE_RULES = {
       "rateBp": 2500
     }
   ],
+  "seniorityExcludedCodes": [
+    "3040",
+    "3060",
+    "3065",
+    "3070",
+    "3080",
+    "3090",
+    "3095"
+  ],
   "leave": {
     "baseDaysPerYear": 18,
     "daysPerMonth": 1.5,
@@ -116,10 +125,129 @@ export const ENGINE_RULES = {
     "mutuelleMaxLength": 30,
     "nameMaxLength": 80
   },
-  "firstYear": 2022,
-  "lastYear": 2026,
+  "rulesFiles": [
+    "MA-2020-01-01",
+    "MA-2021-01-01",
+    "MA-2022-01-01",
+    "MA-2023-01-01",
+    "MA-2024-01-01",
+    "MA-2025-01-01",
+    "MA-2026-01-01",
+    "MA-2027-01-01",
+    "MA-2028-01-01",
+    "MA-2029-01-01",
+    "MA-2030-01-01",
+    "MA-2031-01-01"
+  ],
+  "firstYear": 2020,
+  "lastYear": 2031,
   "byYear": {
+    "2020": {
+      "rulesId": "MA-2020-01-01",
+      "citations": {
+        "incomeTax": "barème LF 2010",
+        "professionalExpense": "frais professionnels avant la LF 2023 (20 %)",
+        "familyRelief": "réduction antérieure à la LF 2025"
+      },
+      "smigMonthlyCentimes": 0,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 3000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 5000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 300000
+        },
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 800000
+        },
+        {
+          "upToAnnualCentimes": 8000000,
+          "rateBp": 3000,
+          "deductionAnnualCentimes": 1400000
+        },
+        {
+          "upToAnnualCentimes": 18000000,
+          "rateBp": 3400,
+          "deductionAnnualCentimes": 1720000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3800,
+          "deductionAnnualCentimes": 2440000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 2000,
+        "highIncomeRateBp": 2000,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3000000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 36000
+    },
+    "2021": {
+      "rulesId": "MA-2021-01-01",
+      "citations": {
+        "incomeTax": "barème LF 2010",
+        "professionalExpense": "frais professionnels avant la LF 2023 (20 %)",
+        "familyRelief": "réduction antérieure à la LF 2025"
+      },
+      "smigMonthlyCentimes": 0,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 3000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 5000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 300000
+        },
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 800000
+        },
+        {
+          "upToAnnualCentimes": 8000000,
+          "rateBp": 3000,
+          "deductionAnnualCentimes": 1400000
+        },
+        {
+          "upToAnnualCentimes": 18000000,
+          "rateBp": 3400,
+          "deductionAnnualCentimes": 1720000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3800,
+          "deductionAnnualCentimes": 2440000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 2000,
+        "highIncomeRateBp": 2000,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3000000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 36000
+    },
     "2022": {
+      "rulesId": "MA-2022-01-01",
+      "citations": {
+        "incomeTax": "barème LF 2010",
+        "professionalExpense": "frais professionnels avant la LF 2023 (20 %)",
+        "familyRelief": "réduction antérieure à la LF 2025"
+      },
+      "smigMonthlyCentimes": 0,
       "incomeTaxBrackets": [
         {
           "upToAnnualCentimes": 3000000,
@@ -162,6 +290,13 @@ export const ENGINE_RULES = {
       "familyReliefPerDependantAnnualCentimes": 36000
     },
     "2023": {
+      "rulesId": "MA-2023-01-01",
+      "citations": {
+        "incomeTax": "barème LF 2010",
+        "professionalExpense": "LF 2023",
+        "familyRelief": "réduction antérieure à la LF 2025"
+      },
+      "smigMonthlyCentimes": 0,
       "incomeTaxBrackets": [
         {
           "upToAnnualCentimes": 3000000,
@@ -204,6 +339,13 @@ export const ENGINE_RULES = {
       "familyReliefPerDependantAnnualCentimes": 36000
     },
     "2024": {
+      "rulesId": "MA-2024-01-01",
+      "citations": {
+        "incomeTax": "barème LF 2010",
+        "professionalExpense": "LF 2023",
+        "familyRelief": "réduction antérieure à la LF 2025"
+      },
+      "smigMonthlyCentimes": 0,
       "incomeTaxBrackets": [
         {
           "upToAnnualCentimes": 3000000,
@@ -246,6 +388,13 @@ export const ENGINE_RULES = {
       "familyReliefPerDependantAnnualCentimes": 36000
     },
     "2025": {
+      "rulesId": "MA-2025-01-01",
+      "citations": {
+        "incomeTax": "LF 2025 (loi n° 60-24)",
+        "professionalExpense": "LF 2023",
+        "familyRelief": "LF 2025 (loi n° 60-24)"
+      },
+      "smigMonthlyCentimes": 0,
       "incomeTaxBrackets": [
         {
           "upToAnnualCentimes": 4000000,
@@ -288,6 +437,13 @@ export const ENGINE_RULES = {
       "familyReliefPerDependantAnnualCentimes": 50000
     },
     "2026": {
+      "rulesId": "MA-2026-01-01",
+      "citations": {
+        "incomeTax": "LF 2025 (loi n° 60-24)",
+        "professionalExpense": "LF 2023",
+        "familyRelief": "LF 2026 (loi n° 50-25)"
+      },
+      "smigMonthlyCentimes": 342272,
       "incomeTaxBrackets": [
         {
           "upToAnnualCentimes": 4000000,
@@ -328,6 +484,206 @@ export const ENGINE_RULES = {
         "hasHighIncomeThreshold": true
       },
       "familyReliefPerDependantAnnualCentimes": 60000
+    },
+    "2027": {
+      "rulesId": "MA-2027-01-01",
+      "citations": {
+        "incomeTax": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "professionalExpense": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "familyRelief": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)"
+      },
+      "smigMonthlyCentimes": 342272,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 8000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 600000
+        },
+        {
+          "upToAnnualCentimes": 10000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 1400000
+        },
+        {
+          "upToAnnualCentimes": 18000000,
+          "rateBp": 3400,
+          "deductionAnnualCentimes": 2800000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3700,
+          "deductionAnnualCentimes": 3340000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 4500,
+        "highIncomeRateBp": 4500,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3500000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 70000
+    },
+    "2028": {
+      "rulesId": "MA-2028-01-01",
+      "citations": {
+        "incomeTax": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "professionalExpense": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "familyRelief": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)"
+      },
+      "smigMonthlyCentimes": 342272,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 10000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 600000
+        },
+        {
+          "upToAnnualCentimes": 20000000,
+          "rateBp": 2500,
+          "deductionAnnualCentimes": 2100000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3700,
+          "deductionAnnualCentimes": 4500000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 4500,
+        "highIncomeRateBp": 4500,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3500000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 70000
+    },
+    "2029": {
+      "rulesId": "MA-2029-01-01",
+      "citations": {
+        "incomeTax": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "professionalExpense": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "familyRelief": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)"
+      },
+      "smigMonthlyCentimes": 342272,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 13000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 600000
+        },
+        {
+          "upToAnnualCentimes": 20000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 1900000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3500,
+          "deductionAnnualCentimes": 4900000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 4500,
+        "highIncomeRateBp": 4500,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3500000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 70000
+    },
+    "2030": {
+      "rulesId": "MA-2030-01-01",
+      "citations": {
+        "incomeTax": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "professionalExpense": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "familyRelief": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)"
+      },
+      "smigMonthlyCentimes": 342272,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 15000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 600000
+        },
+        {
+          "upToAnnualCentimes": 20000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 2100000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3000,
+          "deductionAnnualCentimes": 4100000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 4500,
+        "highIncomeRateBp": 4500,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3500000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 70000
+    },
+    "2031": {
+      "rulesId": "MA-2031-01-01",
+      "citations": {
+        "incomeTax": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "professionalExpense": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)",
+        "familyRelief": "LF 2027 (loi n° 60.26, BO n° 7568 bis du 11/12/2026)"
+      },
+      "smigMonthlyCentimes": 342272,
+      "incomeTaxBrackets": [
+        {
+          "upToAnnualCentimes": 6000000,
+          "rateBp": 0,
+          "deductionAnnualCentimes": 0
+        },
+        {
+          "upToAnnualCentimes": 15000000,
+          "rateBp": 1000,
+          "deductionAnnualCentimes": 600000
+        },
+        {
+          "upToAnnualCentimes": 50000000,
+          "rateBp": 2000,
+          "deductionAnnualCentimes": 2100000
+        },
+        {
+          "upToAnnualCentimes": 0,
+          "rateBp": 3000,
+          "deductionAnnualCentimes": 7100000
+        }
+      ],
+      "professionalExpense": {
+        "rateBp": 4500,
+        "highIncomeRateBp": 4500,
+        "highIncomeThresholdAnnualCentimes": 0,
+        "capAnnualCentimes": 3500000,
+        "hasHighIncomeThreshold": false
+      },
+      "familyReliefPerDependantAnnualCentimes": 70000
     }
   }
 } as const;

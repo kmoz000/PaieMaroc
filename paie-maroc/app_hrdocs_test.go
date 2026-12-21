@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
@@ -69,7 +70,7 @@ func TestHRDocumentAndPayslipPDFBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slips, _, _, err := app.payslips(PayslipExportRequest{Period: "2026-10"})
+	slips, _, _, _, err := app.payslips(PayslipExportRequest{Period: "2026-10"})
 	if err != nil || len(slips) != len(screen.Rows) {
 		t.Fatalf("slips = %d, %v", len(slips), err)
 	}
@@ -85,5 +86,23 @@ func TestHRDocumentAndPayslipPDFBindings(t *testing.T) {
 	}
 	if _, err := app.RenderPayslipsPDF(PayslipExportRequest{Period: "2026-10", EmployeeIDs: []string{"NOPE"}}); err == nil {
 		t.Fatal("unknown employee must fail")
+	}
+
+}
+
+// Payslips and the livre de paie leave out an employee whose payroll cannot
+// be calculated (a stored row the current rules refuse) with a warning; the
+// others are still printed. Nobody left: an error naming the first problem.
+func TestCalculableBatchLeavesOutUncalculableEmployees(t *testing.T) {
+	t.Parallel()
+	good := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
+		RIB: "011780000012345678901296", DaysWorked: 26, GrossCentimes: 800_000, Period: "2026-10"}
+	zero := payroll.Employee{ID: "EMP-0003", FirstName: "Sara", LastName: "Alami", CIN: "BE123456", DaysWorked: 26, Period: "2026-10"}
+	batch, warnings, err := calculableBatch([]payroll.Employee{good, zero})
+	if err != nil || len(batch.Rows) != 1 || batch.Rows[0].Employee.ID != "EMP-0001" || len(warnings) == 0 || warnings[0].EmployeeID != "EMP-0003" {
+		t.Fatalf("batch = %d rows, %+v, %v", len(batch.Rows), warnings, err)
+	}
+	if _, warnings, err := calculableBatch([]payroll.Employee{zero}); err == nil || !strings.Contains(err.Error(), "aucun salarié calculable") || len(warnings) == 0 {
+		t.Fatalf("only uncalculable: %+v, %v", warnings, err)
 	}
 }

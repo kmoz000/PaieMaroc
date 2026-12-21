@@ -5,7 +5,7 @@ const api = vi.hoisted(() => ({
   GetLetterheadDesigner: vi.fn(),
   NormalizeLetterheadImage: vi.fn(),
   PreviewLetterheadPDF: vi.fn(),
-  SaveLetterhead: vi.fn(),
+  SaveLetterheadEdit: vi.fn(),
 }));
 vi.mock("../../wailsjs/go/main/App", () => api);
 vi.mock("./pdf-preview", () => ({ default: ({ pdfBase64 }: { pdfBase64: string }) => <div data-testid="pdf">{pdfBase64}</div> }));
@@ -51,7 +51,7 @@ beforeEach(() => {
     default: defaults,
   });
   api.PreviewLetterheadPDF.mockResolvedValue({ pdfBase64: "JVBERi0=", pages: 2, name: "x.pdf", title: "x" });
-  api.SaveLetterhead.mockImplementation(async (l) => l);
+  api.SaveLetterheadEdit.mockImplementation(async (_base, l) => l);
 });
 
 describe("frames helpers", () => {
@@ -129,8 +129,8 @@ describe("HeaderFooterEditor", () => {
     fireEvent.click(screen.getByLabelText("Première page différente"));
 
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
-    await waitFor(() => expect(api.SaveLetterhead).toHaveBeenCalled());
-    const layout = api.SaveLetterhead.mock.calls[0][0].layout;
+    await waitFor(() => expect(api.SaveLetterheadEdit).toHaveBeenCalled());
+    const layout = api.SaveLetterheadEdit.mock.calls[0][1].layout;
     expect(layout.header.heightMm).toBe(36);
     const text = layout.header.items.find((i: FrameItem) => i.id === "societe");
     expect(text).toMatchObject({ anchor: "center", z: 1 });

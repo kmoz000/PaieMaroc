@@ -111,7 +111,9 @@ func TestSage100ConfigurableAccountsAndNetPerEmployee(t *testing.T) {
 	}
 	found := map[string][]string{}
 	for _, row := range rows[1:] {
-		found[row[3]] = row
+		if found[row[3]] == nil { // first line of the account (CNSS before AMO, both on 4441)
+			found[row[3]] = row
+		}
 	}
 	if found["61710000"] == nil || found["44410000"][4] != "CNSS" {
 		t.Fatalf("accounts not padded / tiers missing: %v", found)
@@ -149,24 +151,4 @@ func parseSageAmount(t *testing.T, value string) int64 {
 		t.Fatalf("amount %q: %v", value, err)
 	}
 	return int64(f*100 + 0.5)
-}
-
-// A batch with rows but only zero amounts must fail loudly, not return a silent
-// empty OD — what "the Sage export responds with nothing" looked like.
-func TestSage100EmptyODIsAnError(t *testing.T) {
-	t.Parallel()
-	// Cash so validateRequest's transfer-RIB check doesn't fire first; the point
-	// is the empty OD (all amounts zero), not a missing RIB.
-	zero := payroll.Result{Employee: payroll.Employee{ID: "EMP-0", FirstName: "A", LastName: "B", SiteID: "SIEGE", PaymentMethod: "Espèces"}}
-	_, err := exporter.Generate(exporter.Request{
-		Format:      exporter.FormatSage100,
-		Company:     exporter.Company{Name: "RSC", AffiliateCNSS: "6389401", RIB: "011780000000000000000150", Participant: "011"},
-		Payroll:     payroll.BatchResult{Rows: []payroll.Result{zero}},
-		Period:      "2026-11",
-		ExecutionAt: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
-		BatchNumber: 1,
-	})
-	if err == nil || !strings.Contains(err.Error(), "aucune écriture Sage") {
-		t.Fatalf("empty Sage OD must error, got %v", err)
-	}
 }

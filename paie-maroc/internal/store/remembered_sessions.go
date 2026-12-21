@@ -106,6 +106,11 @@ func parseRememberToken(token string) (int64, string, bool) {
 	return id, secret, true
 }
 
+// rememberCreatedLayout keeps the sign-in time of a token to the
+// millisecond: a sign-in elsewhere in the same second, but before it, must
+// not revoke it (one session per group account, RevokeRememberedSessionsOfUsersBefore).
+const rememberCreatedLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // CreateRememberedSession issues a token for userID on this device and
 // returns it (the only copy of the secret). Older tokens of the same user
 // are revoked: one remembered session per user.
@@ -144,7 +149,7 @@ func (store *Store) CreateRememberedSession(ctx context.Context, userID int64, d
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $6) RETURNING id`,
 		userID, hashRememberSecret(secret), rememberUserStamp(username, passwordHash, createdAt),
 		truncateRunes(deviceID, 80), truncateRunes(deviceName, 80),
-		now.Format(time.RFC3339), rememberExpiry(now, now).Format(time.RFC3339)).Scan(&id)
+		now.Format(rememberCreatedLayout), rememberExpiry(now, now).Format(time.RFC3339)).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("session mémorisée: %w", err)
 	}
@@ -278,4 +283,18 @@ func truncateRunes(value string, limit int) string {
 		return string(runes[:limit])
 	}
 	return value
+}
+
+// RememberedTokenCreatedAt returns when the session of a token was opened
+// (the sign-in it continues).
+func (store *Store) RememberedTokenCreatedAt(ctx context.Context, token string) (time.Time, error) {
+	id, _, ok := parseRememberToken(token)
+	if !ok {
+		return time.Time{}, ErrRememberInvalid
+	}
+	var created string
+	if err := store.db.QueryRowContext(ctx, `SELECT created_at FROM remembered_sessions WHERE id = $1`, id).Scan(&created); err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339, created)
 }

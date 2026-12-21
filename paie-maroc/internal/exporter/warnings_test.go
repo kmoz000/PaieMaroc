@@ -102,8 +102,9 @@ func TestEveryFormatExportsDespiteMissingEmployeeData(t *testing.T) {
 }
 
 // Sage: accounts left blank fall back to the CGNC defaults (warned), and an
-// employee with a negative net is left out while the OD stays balanced.
-func TestSageWarnsOnDefaultAccountsAndSkipsNegativeNet(t *testing.T) {
+// employee with a negative net is posted (warned, kept) with the amount owed
+// as a debit of the advances account, while the OD stays balanced.
+func TestSageWarnsOnDefaultAccountsAndPostsNegativeNet(t *testing.T) {
 	t.Parallel()
 	other := qaEmployee("E9", "Omar", "Fassi")
 	other.RIB = "022780000098765432109887"
@@ -122,9 +123,10 @@ func TestSageWarnsOnDefaultAccountsAndSkipsNegativeNet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sage export refused: %v", err)
 	}
-	if !hasWarning(file.Warnings, "E9", "netPay", exporter.ActionExcluded) {
+	if !hasWarning(file.Warnings, "E9", "netPay", exporter.ActionKept) {
 		t.Fatalf("negative net not reported: %+v", file.Warnings)
 	}
+	owed := false
 	defaulted := false
 	for _, warning := range file.Warnings {
 		defaulted = defaulted || (warning.Action == exporter.ActionDefault && strings.Contains(warning.Message, "61710000"))
@@ -144,8 +146,12 @@ func TestSageWarnsOnDefaultAccountsAndSkipsNegativeNet(t *testing.T) {
 			credit += qaCents(t, row[10])
 		}
 		if strings.Contains(row[6], "Fassi") {
-			t.Fatalf("negative-net employee written: %v", row)
+			t.Fatalf("negative-net employee on its own net line: %v", row)
 		}
+		owed = owed || (row[3] == "34310000" && row[7] == "D" && row[9] == "100,00")
+	}
+	if !owed {
+		t.Fatalf("100,00 owed by E9 not debited on 34310000:\n%s", file.Content)
 	}
 	if debit == 0 || debit != credit {
 		t.Fatalf("OD unbalanced: debit=%d credit=%d", debit, credit)
@@ -185,5 +191,61 @@ func TestStreamSIMTSkipsInvalidRows(t *testing.T) {
 		if len(line) != 500 {
 			t.Fatalf("SIMT line of %d characters", len(line))
 		}
+	}
+}
+
+// A pay month whose year has no confirmed rules file is exported (warn, never
+// block) and the export feedback says which rules were applied, once, first.
+func TestBuildBatchCarriesRulesWarning(t *testing.T) {
+	old := qaEmployee("E1", "Amine", "Alaoui")
+	old.Period = "2019-11" // before the first rules file
+	other := qaEmployee("E2", "Sara", "Bennani")
+	other.Period = "2019-11"
+	batch, warnings := exporter.BuildBatch([]payroll.Employee{old, other})
+	if len(batch.Rows) != 2 || len(batch.RulesWarnings) != 1 || len(batch.RulesIDs) != 1 {
+		t.Fatalf("batch rows %d, rules %v %v", len(batch.Rows), batch.RulesIDs, batch.RulesWarnings)
+	}
+	want := payroll.RulesWarning(2019, batch.RulesIDs[0])
+	rules := 0
+	for _, warning := range warnings {
+		if warning.Action == exporter.ActionRules {
+			rules++
+			if warning.Message != want || warning.EmployeeID != "" {
+				t.Fatalf("rules warning %+v, want %q", warning, want)
+			}
+		}
+	}
+	if rules != 1 || warnings[0].Action != exporter.ActionRules {
+		t.Fatalf("%d rules warnings, first %+v", rules, warnings[0])
+	}
+	if got := exporter.RulesWarningsFor("2019-11"); len(got) != 1 || got[0].Message != want {
+		t.Fatalf("period warning %+v", got)
+	}
+
+	confirmed := qaEmployee("E3", "Nadia", "Idrissi")
+	confirmed.Period = "2026-12"
+	batch, warnings = exporter.BuildBatch([]payroll.Employee{confirmed})
+	for _, warning := range warnings {
+		if warning.Action == exporter.ActionRules {
+			t.Fatalf("confirmed year flagged: %+v", warning)
+		}
+	}
+	if len(batch.RulesWarnings) != 0 || len(exporter.RulesWarningsFor("2026-12")) != 0 || len(exporter.RulesWarningsFor("")) != 0 {
+		t.Fatalf("confirmed year: %v", batch.RulesWarnings)
+	}
+}
+
+// Several sites of one unconfirmed-year period: the rules warning once.
+func TestAppendNewWarningsSkipsRepeats(t *testing.T) {
+	rules := exporter.RulesWarningsFor("2019-11")
+	if len(rules) != 1 {
+		t.Fatalf("rules warning %v", rules)
+	}
+	kept := exporter.Warning{EmployeeID: "E1", Field: "rib", Message: "ce RIB est aussi celui de E2", Action: exporter.ActionKept}
+	list := exporter.AppendNewWarnings(nil, rules...)
+	list = exporter.AppendNewWarnings(list, append(rules, kept)...)
+	list = exporter.AppendNewWarnings(list, rules...)
+	if len(list) != 2 || list[0] != rules[0] || list[1] != kept {
+		t.Fatalf("warnings %+v", list)
 	}
 }

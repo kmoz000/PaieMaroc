@@ -17,9 +17,10 @@ import (
 // and unencrypted (in the local database): they are sealed at send time and
 // re-sealed after a conflict.
 type OutboxItem struct {
-	ID     int64
-	Scope  string
-	Change json.RawMessage
+	ID       int64
+	Scope    string
+	Change   json.RawMessage
+	MergeKey string // record of a save queued while sync is off ("" none)
 }
 
 // StateStore persists the applied-chain cursor and the outbox in the local
@@ -41,10 +42,13 @@ type Applier interface {
 
 // Status is the engine state shown in the settings screen.
 type Status struct {
-	Configured  bool   `json:"configured"`
-	Enabled     bool   `json:"enabled"`
-	Connected   bool   `json:"connected"`
-	State       string `json:"state"` // off, connecting, online, pending, revoked, error
+	Configured bool   `json:"configured"`
+	Enabled    bool   `json:"enabled"`
+	Connected  bool   `json:"connected"`
+	State      string `json:"state"` // off, connecting, online, pending, revoked, error
+	// Membership is this poste's admission in the group (active, pending,
+	// revoked), known even while sync is off.
+	Membership  string `json:"membership"`
 	RelayURL    string `json:"relayUrl"`
 	Room        string `json:"room"`
 	RoomLabel   string `json:"roomLabel"`
@@ -276,6 +280,7 @@ func (engine *Engine) syncStatusFromConfig() {
 	engine.status.LastBackupAt = cfg.LastBackupAt
 	engine.status.Protocol = cfg.protocol()
 	engine.status.Kind = cfg.Kind
+	engine.status.Membership = cfg.Status
 	engine.status.Limits = RoomLimits{MaxUsersPerInstallation: DefaultMaxUsersPerInstallation}
 	if cfg.Limits != nil {
 		engine.status.Limits = *cfg.Limits
@@ -881,6 +886,10 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 	}
 	for _, change := range payload.Changes {
 		switch {
+		case ScopeOf(change.Kind) == "":
+			// A kind added by a newer version: ignored without error, so a
+			// group can mix versions (the newer postes apply it).
+			engine.logf("relaysync: événement %d: type %q inconnu de cette version, ignoré", event.Seq, change.Kind)
 		case ScopeOf(change.Kind) != event.Scope:
 			engine.recordError(fmt.Errorf("événement %d: %s hors de la portée %s", event.Seq, change.Kind, event.Scope))
 		case engine.cfg.v2() && DomainOf(change) != event.Domain:
@@ -926,11 +935,28 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 	}
 	engine.statusMu.RLock()
 	role, sites, room, enabled := engine.status.Role, engine.status.Sites, engine.status.Room, engine.status.Enabled
-	self := Member{Kid: engine.status.Kid, Label: engine.status.Label, Role: engine.status.Role, Sites: engine.status.Sites}
+	membership := engine.status.Membership
+	self := Member{Kid: engine.status.Kid, Label: engine.status.Label, Role: engine.status.Role, Sites: engine.status.Sites, Kind: engine.status.Kind}
 	v2 := engine.status.Protocol == ProtocolV2
 	engine.statusMu.RUnlock()
-	if !enabled {
+	// Sync turned off on this poste (RelaySetEnabled false): the changes are
+	// queued all the same and sent when it is turned back on; their origin
+	// time (At) decides conflicts with what the group did meanwhile. A poste
+	// without a real role (pending, revoked) queues nothing, as before.
+	if !enabled && (role == "" || membership == StatusPending || membership == StatusRevoked) {
 		return nil
+	}
+	for _, change := range changes {
+		if ScopeOf(change.Kind) == "" {
+			return fmt.Errorf("type de modification inconnu: %s", change.Kind)
+		}
+		if err := CheckWrite(role, sites, change); err != nil {
+			return err
+		}
+	}
+	changes = slices.Clone(changes)
+	if err := stampLocal(ctx, engine.state, self, engine.now().UTC().UnixMilli(), changes); err != nil {
+		return err
 	}
 	items := make([]OutboxItem, 0, len(changes))
 	for _, change := range changes {
@@ -953,13 +979,21 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 		}
 		items = append(items, OutboxItem{Scope: scope, Change: raw})
 	}
+	if !enabled {
+		var err error
+		if items, err = compactOutbox(ctx, engine.state, room, changes, items); err != nil {
+			return err
+		}
+	}
 	if err := engine.state.EnqueueRelayChanges(ctx, room, items); err != nil {
 		return err
 	}
 	if engine.enqueued != nil {
 		engine.enqueued(ctx, self, changes)
 	}
-	engine.Kick()
+	if enabled {
+		engine.Kick()
+	}
 	return nil
 }
 

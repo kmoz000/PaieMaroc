@@ -155,7 +155,9 @@ func prepareRequest(request Request) (Request, []Warning, error) {
 	if request.BatchNumber < 0 || request.BatchNumber > 9999 {
 		return request, nil, errors.New("le numéro de lot doit être compris entre 0 et 9999")
 	}
-	if len(request.Payroll.Rows) == 0 {
+	// The Sage OD is still a valid file without any écriture (warning
+	// « aucun montant pour cette période »), so it never stops here.
+	if len(request.Payroll.Rows) == 0 && request.Format != FormatSage100 {
 		if request.Format == FormatSIMT500 || request.Format == FormatISO20022 {
 			return request, nil, errors.New("aucun salarié payé par virement dans cette sélection (espèces et chèques ne figurent pas dans un fichier de virement)")
 		}
@@ -196,7 +198,12 @@ func prepareRequest(request Request) (Request, []Warning, error) {
 		case bankTransfer && row.NetPay <= 0:
 			warnings = AppendWarnings(warnings, employeeWarning(employee, "netPay", "net à payer nul ou négatif : rien à virer", ActionExcluded))
 			continue
-		case (request.Format == FormatSage100 || request.Format == FormatCSV) && row.NetPay < 0:
+		case request.Format == FormatSage100 && row.NetPay < 0:
+			// Posted like any other row; the amount the employee owes is a
+			// debit on the advances account (3431), the OD stays balanced.
+			warnings = AppendWarnings(warnings, employeeWarning(employee, "netPay",
+				"net à payer négatif (retenues supérieures au net) : le solde dû par le salarié est porté au débit du compte d'avances au personnel", ActionKept))
+		case request.Format == FormatCSV && row.NetPay < 0:
 			warnings = AppendWarnings(warnings, employeeWarning(employee, "netPay", "net à payer négatif (avance supérieure au net)", ActionExcluded))
 			continue
 		case request.Format == FormatSIMT500:
@@ -209,7 +216,7 @@ func prepareRequest(request Request) (Request, []Warning, error) {
 		}
 		kept = append(kept, row)
 	}
-	if len(kept) == 0 {
+	if len(kept) == 0 && request.Format != FormatSage100 {
 		return request, warnings, fmt.Errorf("aucune ligne exportable : %s", summarize(warnings))
 	}
 	if len(kept) != len(request.Payroll.Rows) {

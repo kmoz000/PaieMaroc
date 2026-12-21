@@ -40,11 +40,33 @@ type PDFFile struct {
 	Title     string `json:"title"`
 	PDFBase64 string `json:"pdfBase64"`
 	Pages     int    `json:"pages"`
+	// Warnings: employees left out because their payroll cannot be calculated.
+	Warnings []exporter.Warning `json:"warnings,omitempty"`
 }
 
 // SavedFile is where a document was written.
 type SavedFile struct {
-	Path string `json:"path"`
+	Path     string             `json:"path"`
+	Warnings []exporter.Warning `json:"warnings,omitempty"`
+}
+
+// calculableBatch calculates a document batch without letting one employee
+// block the others: an employee whose payroll cannot be calculated is left
+// out with a warning (exporter.BuildBatch). Only when nobody is left is it an
+// error. Shared-RIB notices are not relevant to a printed document.
+func calculableBatch(employees []payroll.Employee) (payroll.BatchResult, []exporter.Warning, error) {
+	batch, all := exporter.BuildBatch(employees)
+	warnings := make([]exporter.Warning, 0, len(all))
+	for _, warning := range all {
+		if warning.Action != exporter.ActionKept {
+			warnings = append(warnings, warning)
+		}
+	}
+	if len(batch.Rows) == 0 && len(warnings) > 0 {
+		return batch, warnings, fmt.Errorf("aucun salarié calculable : corrigez %s (%s) : %s",
+			warnings[0].EmployeeID, warnings[0].Field, warnings[0].Message)
+	}
+	return batch, warnings, nil
 }
 
 // PrintOptions selects the printer. PageImages (JPEG base64, one per page) are
@@ -207,6 +229,24 @@ func (app *App) printPDF(file PDFFile, options PrintOptions) error {
 	})
 }
 
+// hrDocumentPeriod is the pay month whose rules value a document: the exit
+// month for an STC or any document tied to an exit (a December 2026 exit
+// issued in January 2027 keeps the 2026 rules), otherwise the month of the
+// issue date, and only without either the current month.
+func hrDocumentPeriod(input HRDocumentInput, employee payroll.Employee, now time.Time) string {
+	candidates := []string{input.ExitDate}
+	if input.STC != nil {
+		candidates = append(candidates, input.STC.ExitDate, employee.ExitDate)
+	}
+	candidates = append(candidates, input.IssueDate)
+	for _, value := range candidates {
+		if day, err := time.Parse("2006-01-02", strings.TrimSpace(value)); err == nil {
+			return day.Format("2006-01")
+		}
+	}
+	return now.Format("2006-01")
+}
+
 // hrDocumentRequest checks access and gathers employee, company and letterhead.
 func (app *App) hrDocumentRequest(input HRDocumentInput, template *hrdocs.Template) (hrdocs.Request, error) {
 	user, err := app.requireAnyModule(modulesHRDocs...)
@@ -231,7 +271,7 @@ func (app *App) hrDocumentRequest(input HRDocumentInput, template *hrdocs.Templa
 	if err != nil {
 		return hrdocs.Request{}, err
 	}
-	employee.Period = time.Now().Format("2006-01")
+	employee.Period = hrDocumentPeriod(input, employee, time.Now())
 	if employee.DaysWorked == 0 {
 		employee.DaysWorked = payroll.StandardMonthlyDays
 	}
@@ -400,6 +440,25 @@ func (app *App) GetLetterhead() (hrdocs.Letterhead, error) {
 
 // SaveLetterhead stores the letterhead (administrators only).
 func (app *App) SaveLetterhead(letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error) {
+	return app.saveLetterhead(letterhead, nil)
+}
+
+// SaveLetterheadEdit saves the letterhead edited in a form: only the fields
+// changed in the form (versus base, as loaded) go over the current one.
+func (app *App) SaveLetterheadEdit(base, letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error) {
+	current, err := app.store.GetLetterhead(app.ctx)
+	if err != nil {
+		return hrdocs.Letterhead{}, err
+	}
+	var merged hrdocs.Letterhead
+	edited, err := formEdit(base, letterhead, current, &merged)
+	if err != nil {
+		return hrdocs.Letterhead{}, err
+	}
+	return app.saveLetterhead(merged, edited)
+}
+
+func (app *App) saveLetterhead(letterhead hrdocs.Letterhead, edited []string) (hrdocs.Letterhead, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return hrdocs.Letterhead{}, err
 	}
@@ -408,7 +467,7 @@ func (app *App) SaveLetterhead(letterhead hrdocs.Letterhead) (hrdocs.Letterhead,
 	}
 	saved, err := app.store.SaveLetterhead(app.ctx, letterhead)
 	if err == nil {
-		app.relayEmitChunked(relaysync.KindLetterheadSave, "ALL", saved)
+		app.relayEmitChunkedEdited(relaysync.KindLetterheadSave, "ALL", saved, edited)
 	}
 	return saved, err
 }
@@ -474,13 +533,13 @@ func (request PayslipExportRequest) partial() bool {
 	return !exporter.IsWholeMonth(request.Period, request.StartDay, request.EndDay)
 }
 
-func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs.Company, hrdocs.Letterhead, error) {
+func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs.Company, hrdocs.Letterhead, []exporter.Warning, error) {
 	user, err := app.requireAnyModule(modulesPayrollCalc...)
 	if err != nil {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, nil, err
 	}
 	if err := exporter.ValidateDayRange(request.Period, request.StartDay, request.EndDay); err != nil {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, nil, err
 	}
 	month, _ := time.Parse("2006-01", request.Period)
 	wanted := map[string]bool{}
@@ -494,19 +553,19 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 		}
 		return nil
 	}); err != nil {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, err
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, nil, err
 	}
 	if len(employees) == 0 {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, errors.New("aucun bulletin pour cette sélection")
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, nil, errors.New("aucun bulletin pour cette sélection")
 	}
-	batch, issues := payroll.CalculateBatch(employees)
-	if len(issues) > 0 {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("%s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
+	batch, warnings, err := calculableBatch(employees)
+	if err != nil {
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, warnings, err
 	}
 	// Identities are read once for the batch; slips of a site share them.
 	identities, err := app.store.DocumentIdentities(app.ctx)
 	if err != nil {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("identité de l'entreprise: %w", err)
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, warnings, fmt.Errorf("identité de l'entreprise: %w", err)
 	}
 	slips := make([]hrdocs.Payslip, 0, len(batch.Rows))
 	for _, row := range batch.Rows {
@@ -525,7 +584,7 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 		cumuls, err := app.store.EmployeeCumuls(app.ctx, request.Period, row.Employee.ID)
 		if err != nil {
 			// A wrong year-to-date block is worse than no bulletin: report it.
-			return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("cumuls de %s: %w", row.Employee.ID, err)
+			return nil, hrdocs.Company{}, hrdocs.Letterhead{}, warnings, fmt.Errorf("cumuls de %s: %w", row.Employee.ID, err)
 		}
 		if cumuls.Months > 0 {
 			slip.Cumuls = &hrdocs.PayslipCumuls{Gross: cumuls.Gross, NetTaxable: cumuls.NetTaxable, EmployeeSocial: cumuls.EmployeeSocial,
@@ -534,10 +593,10 @@ func (app *App) payslips(request PayslipExportRequest) ([]hrdocs.Payslip, hrdocs
 		slips = append(slips, slip)
 	}
 	if len(slips) == 0 {
-		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, fmt.Errorf("startDay: aucun salarié de cette sélection n'a de jour d'emploi du %02d au %02d %s", request.StartDay, request.EndDay, request.Period)
+		return nil, hrdocs.Company{}, hrdocs.Letterhead{}, warnings, fmt.Errorf("startDay: aucun salarié de cette sélection n'a de jour d'emploi du %02d au %02d %s", request.StartDay, request.EndDay, request.Period)
 	}
 	company, letterhead, err := identities.Default()
-	return slips, company, letterhead, err
+	return slips, company, letterhead, warnings, err
 }
 
 // payslipBatchName is the base name of a batch of bulletins (« -J01A15 » for a part month).
@@ -564,11 +623,13 @@ func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []h
 // RenderPayslipsPDF returns the payslips of a month as one PDF (one page each).
 func (app *App) RenderPayslipsPDF(request PayslipExportRequest) (PDFFile, error) {
 	defer telemetrySince("pdf_generation", time.Now())
-	slips, company, letterhead, err := app.payslips(request)
+	slips, company, letterhead, warnings, err := app.payslips(request)
 	if err != nil {
 		return PDFFile{}, err
 	}
-	return payslipFile(company, letterhead, slips, request)
+	file, err := payslipFile(company, letterhead, slips, request)
+	file.Warnings = warnings
+	return file, err
 }
 
 // PreviewPayslip returns the printed content of one employee's bulletin (the
@@ -577,7 +638,7 @@ func (app *App) PreviewPayslip(request PayslipExportRequest) (hrdocs.PayslipView
 	if len(request.EmployeeIDs) != 1 {
 		return hrdocs.PayslipView{}, errors.New("employeeIds: un seul salarié par aperçu")
 	}
-	slips, _, _, err := app.payslips(request)
+	slips, _, _, _, err := app.payslips(request)
 	if err != nil {
 		return hrdocs.PayslipView{}, err
 	}
@@ -586,7 +647,7 @@ func (app *App) PreviewPayslip(request PayslipExportRequest) (hrdocs.PayslipView
 
 // SavePayslipsPDF saves the payslips as one PDF, or as a ZIP of one PDF per employee.
 func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error) {
-	slips, company, letterhead, err := app.payslips(request)
+	slips, company, letterhead, warnings, err := app.payslips(request)
 	if err != nil {
 		return SavedFile{}, err
 	}
@@ -595,10 +656,12 @@ func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error)
 		if err != nil {
 			return SavedFile{}, err
 		}
-		return app.savePDF("Enregistrer les bulletins de paie", file)
+		saved, err := app.savePDF("Enregistrer les bulletins de paie", file)
+		saved.Warnings = warnings
+		return saved, err
 	}
 	name := payslipBatchName(request) + ".zip"
-	return app.saveBytes("Enregistrer les bulletins de paie (ZIP)", name, "Archive ZIP", "*.zip", func() ([]byte, error) {
+	saved, err := app.saveBytes("Enregistrer les bulletins de paie (ZIP)", name, "Archive ZIP", "*.zip", func() ([]byte, error) {
 		var buf bytes.Buffer
 		archive := zip.NewWriter(&buf)
 		for _, slip := range slips {
@@ -619,15 +682,18 @@ func (app *App) SavePayslipsPDF(request PayslipExportRequest) (SavedFile, error)
 		}
 		return buf.Bytes(), nil
 	})
+	saved.Warnings = warnings
+	return saved, err
 }
 
-// PrintPayslips prints the payslips of a month on the chosen printer.
-func (app *App) PrintPayslips(request PayslipExportRequest, options PrintOptions) error {
+// PrintPayslips prints the payslips of a month on the chosen printer and
+// returns the employees left out (payroll not calculable).
+func (app *App) PrintPayslips(request PayslipExportRequest, options PrintOptions) ([]exporter.Warning, error) {
 	file, err := app.RenderPayslipsPDF(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return app.printPDF(file, options)
+	return file.Warnings, app.printPDF(file, options)
 }
 
 // ---------- Livre de paie ----------
@@ -651,9 +717,11 @@ func (app *App) livreFile(period string) (PDFFile, error) {
 	if len(employees) == 0 {
 		return PDFFile{}, errors.New("aucun salarié dans cette période")
 	}
-	batch, issues := payroll.CalculateBatch(employees)
-	if len(issues) > 0 {
-		return PDFFile{}, fmt.Errorf("%s (%s): %s", issues[0].EmployeeID, issues[0].Field, issues[0].Message)
+	// An employee whose payroll cannot be calculated is left out of the
+	// register with a warning (the totals cover the employees listed).
+	batch, warnings, err := calculableBatch(employees)
+	if err != nil {
+		return PDFFile{}, err
 	}
 	company, letterhead, err := app.documentIdentity()
 	if err != nil {
@@ -664,7 +732,7 @@ func (app *App) livreFile(period string) (PDFFile, error) {
 		return PDFFile{}, err
 	}
 	name := hrdocs.SafeFileName("Livre_de_paie_"+period) + ".pdf"
-	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages}, nil
+	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages, Warnings: warnings}, nil
 }
 
 // RenderLivrePDF returns the Livre de paie of a month as a landscape A4 PDF.
@@ -679,16 +747,19 @@ func (app *App) SaveLivrePDF(period string) (SavedFile, error) {
 	if err != nil {
 		return SavedFile{}, err
 	}
-	return app.savePDF("Enregistrer le Livre de paie", file)
+	saved, err := app.savePDF("Enregistrer le Livre de paie", file)
+	saved.Warnings = file.Warnings
+	return saved, err
 }
 
-// PrintLivre prints the Livre de paie on the chosen printer.
-func (app *App) PrintLivre(period string, options PrintOptions) error {
+// PrintLivre prints the Livre de paie on the chosen printer and returns the
+// employees left out (payroll not calculable).
+func (app *App) PrintLivre(period string, options PrintOptions) ([]exporter.Warning, error) {
 	file, err := app.livreFile(period)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return app.printPDF(file, options)
+	return file.Warnings, app.printPDF(file, options)
 }
 
 // ListDocumentPrinters lists the printers for HR documents and payslips

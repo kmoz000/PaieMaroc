@@ -27,7 +27,13 @@ func (app *App) relayEmitPeriodClose(ctx context.Context, engine *relaysync.Engi
 	if err != nil {
 		return err
 	}
-	return engine.Enqueue(ctx, changes...)
+	if err := engine.Enqueue(ctx, changes...); err != nil {
+		return err
+	}
+	if err := app.store.MarkClosedMonthsOnChain(ctx, engine.Status(ctx).Room, period); err != nil {
+		log.Printf("relais: mois clôturés publiés: %v", err)
+	}
+	return nil
 }
 
 // relayEmitPunches publishes punches by group-wide id (device import, link).

@@ -148,7 +148,7 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 			return Period{}, fmt.Errorf("initialisation de la paie: %w", err)
 		}
 	}
-	if err := refreshPeriodEntries(ctx, tx, input.Period, true); err != nil {
+	if err := refreshPeriodEntries(ctx, tx, input.Period, true, true); err != nil {
 		return Period{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -325,6 +325,13 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if err := journalEmployeeSave(ctx, tx, before, existed, master.ID); err != nil {
 		return err
 	}
+	var previous string
+	if err := tx.QueryRowContext(ctx, `SELECT variables_json FROM payroll_entries WHERE period = ? AND employee_id = ?`,
+		period, employee.ID).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
+	}
+	variables := employee
+	variables.Items = keepLegacySeniority(employee.Items, previous)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -335,7 +342,7 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		snapshot_json='',
 		updated_at=paie_now()`,
 		period, employee.ID, employee.DaysWorked, employee.Dependants, employee.GrossCentimes,
-		employee.ExemptCentimes, employee.AdvanceCentimes, encodeVariablesJSON(employee)); err != nil {
+		employee.ExemptCentimes, employee.AdvanceCentimes, encodeVariablesJSON(variables)); err != nil {
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
 	}
 	return tx.Commit()
@@ -397,7 +404,7 @@ func (store *Store) AddEmployeesToPeriod(ctx context.Context, period string, emp
 		return nil, fmt.Errorf("ajout à la paie: %w", err)
 	}
 	if len(added) > 0 {
-		if err := refreshPeriodEntries(ctx, tx, period, true, added...); err != nil {
+		if err := refreshPeriodEntries(ctx, tx, period, true, true, added...); err != nil {
 			return nil, err
 		}
 	}
@@ -645,7 +652,10 @@ func masterFromPeriodEmployee(ctx context.Context, tx *sql.Tx, employee payroll.
 // is set) and the calculated gross of itemized employees, so the period totals
 // (masse brute) match what the payroll calculation produces.
 // employeeIDs optionally limits the refresh to some employees.
-func refreshPeriodEntries(ctx context.Context, tx *sql.Tx, period string, refreeze bool, employeeIDs ...string) error {
+// fillSeniority: a month being created (or employees added to it) writes the
+// item-type default of « soumis ancienneté » into items that have none;
+// every other refresh keeps them unset (out of the seniority base).
+func refreshPeriodEntries(ctx context.Context, tx *sql.Tx, period string, refreeze, fillSeniority bool, employeeIDs ...string) error {
 	query := `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
 		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
 		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json
@@ -678,20 +688,27 @@ func refreshPeriodEntries(ctx context.Context, tx *sql.Tx, period string, refree
 			return fmt.Errorf("mise à jour de la période: %w", err)
 		}
 		applyProfileJSON(&employee, profileJSON)
+		derive := fillSeniority
 		if refreeze {
 			master := employee
-			applyVariablesJSON(&employee, variablesJSON)
+			applyVariablesJSON(&employee, variablesJSON, derive)
 			employee.BaseSalaryCentimes = master.BaseSalaryCentimes
 			employee.MutuelleEmployeeCentimes = master.MutuelleEmployeeCentimes
 			employee.MutuelleEmployerCentimes = master.MutuelleEmployerCentimes
 			employee.TargetNetCentimes = master.TargetNetCentimes
 			employee.CIMRRateBP = master.CIMRRateBP
 		} else {
-			applyVariablesJSON(&employee, variablesJSON)
+			applyVariablesJSON(&employee, variablesJSON, derive)
 		}
 		employee.Period = period
 		employee = withComputedGross(employee)
-		updates = append(updates, update{employee.ID, encodeVariablesJSON(employee), employee.GrossCentimes, employee.ExemptCentimes})
+		stored := employee
+		if !fillSeniority {
+			// Re-encoding must not turn an unset flag into an explicit false:
+			// the next month created from this one still writes the defaults.
+			stored.Items = keepUnsetSeniority(employee.Items, variablesJSON)
+		}
+		updates = append(updates, update{employee.ID, encodeVariablesJSON(stored), employee.GrossCentimes, employee.ExemptCentimes})
 	}
 	if err := rows.Close(); err != nil {
 		return err

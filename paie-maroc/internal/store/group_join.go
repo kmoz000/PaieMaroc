@@ -157,6 +157,9 @@ func (store *Store) ClearForGroupJoin(ctx context.Context, room string, replace 
 		if _, err := tx.Exec(ctx, `DELETE FROM app_settings WHERE key = ANY($1)`, groupJoinSharedSettings); err != nil {
 			return fmt.Errorf("paramètres partagés: %w", err)
 		}
+		if _, err := tx.Exec(ctx, reseedSageDefaults); err != nil {
+			return fmt.Errorf("paramètres Sage: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO sites (id, name, address, is_local, use_wireguard, enabled)
 			VALUES ('SITE-01', 'Siège principal', '', 1, 1, 1) ON CONFLICT (id) DO NOTHING`); err != nil {
 			return fmt.Errorf("site par défaut: %w", err)

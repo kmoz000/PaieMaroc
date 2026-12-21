@@ -122,8 +122,12 @@ func (store *Store) SetupFacts(ctx context.Context) (SetupFacts, error) {
 	// user changed ticks the step (keeping the defaults is a manual confirm).
 	sage := company.Sage
 	defaults := exporter.DefaultSageConfig()
+	// The AMO default up to v0.5.29 (4445) is still a default, not a mapping.
+	legacyDefaults := defaults
+	legacyDefaults.AMO.Account = exporter.LegacyAMOAccount
 	facts.SageMapped = companySaved && strings.TrimSpace(sage.JournalCode) != "" &&
-		!reflect.DeepEqual(sageMapping(sage), sageMapping(defaults))
+		!reflect.DeepEqual(sageMapping(sage), sageMapping(defaults)) &&
+		!reflect.DeepEqual(sageMapping(sage), sageMapping(legacyDefaults))
 	for _, account := range []string{sage.Gross.Account, sage.EmployerSocial.Account, sage.NetPay.Account,
 		sage.CNSS.Account, sage.AMO.Account, sage.IncomeTax.Account} {
 		if strings.TrimSpace(account) == "" {

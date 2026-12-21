@@ -11,11 +11,13 @@ vi.hoisted(() => {
 const refusal = "Ce site a encore 2 salarié(s) : déplacez-les ou supprimez-les d'abord.";
 const deleteSite = vi.hoisted(() => vi.fn());
 const saveSite = vi.hoisted(() => vi.fn(async (site: unknown) => site));
+const saveSiteEdit = vi.hoisted(() => vi.fn(async (_base: unknown, site: unknown) => site));
 
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   DeleteSite: deleteSite,
   SaveSite: saveSite,
+  SaveSiteEdit: saveSiteEdit,
 }));
 
 const { SitesPage } = await import("./App");
@@ -77,15 +79,16 @@ describe("site colours", () => {
     expect(saveSite.mock.calls[0][0]).toMatchObject({ id: "SITE-03", name: "Fès", color: "#5B3FA6" });
   });
 
-  it("« Modifier » loads the site with its colour and never its token", async () => {
-    saveSite.mockClear();
+  it("« Modifier » loads the site with its colour and never its token; the loaded site goes as the base", async () => {
+    saveSiteEdit.mockClear();
     render(<SitesPage sites={[main, { ...site, syncToken: "secret" }]} reload={vi.fn(async () => {})} notify={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: "Modifier Agadir" }));
     expect(screen.getByLabelText("Nom du site")).toHaveValue("Agadir");
     expect(screen.getByRole("radio", { name: "Bleu" })).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Enregistrer le site" }));
-    await waitFor(() => expect(saveSite).toHaveBeenCalled());
-    expect(saveSite.mock.calls[0][0]).toMatchObject({ id: "SITE-02", color: "#1E5AA8", syncToken: "" });
+    await waitFor(() => expect(saveSiteEdit).toHaveBeenCalled());
+    expect(saveSiteEdit.mock.calls[0][1]).toMatchObject({ id: "SITE-02", color: "#1E5AA8", syncToken: "" });
+    expect(saveSiteEdit.mock.calls[0][0]).toMatchObject({ id: "SITE-02", name: "Agadir", syncToken: "" });
   });
 });
 

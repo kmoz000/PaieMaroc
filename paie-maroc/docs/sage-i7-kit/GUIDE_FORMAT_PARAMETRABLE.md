@@ -13,7 +13,7 @@ Ce guide décrit, écran par écran, le format d'import qui lit exactement le fi
 Exemple (première ligne du fichier de décembre 2026) :
 
 ```
-OD;311226;PAIE202612;617100;;SIEGE;Salaires bruts 12/26 SIEGE;D;820233,57;820233,57;
+OD;311226;PAIE202612;61710000;;SIEGE;Salaires bruts 12/26 SIEGE;D;821906,07;821906,07;
 ```
 
 | Caractéristique | Valeur |
@@ -47,13 +47,13 @@ liste des champs disponibles du type *Écritures comptables*.
 | 1 | Code journal | `OD` | **Code journal** | Texte |
 | 2 | Date d'écriture | `311226` | **Date** (date d'écriture) | Format **JJMMAA** (6 caractères, sans séparateur) |
 | 3 | N° de pièce | `PAIE202612` | **N° pièce** | Texte (10 caractères ; Sage accepte jusqu'à 13) |
-| 4 | Compte général | `617100` | **N° compte général** | Texte |
+| 4 | Compte général | `61710000` | **N° compte général** | Texte |
 | 5 | Compte tiers | *(vide)* | **N° compte tiers** | Texte ; vide = pas de tiers |
 | 6 | Section analytique (site) | `SIEGE` | **Section analytique** *(+ plan analytique)* **ou colonne non importée** | Voir « Colonne 6 » ci-dessous |
 | 7 | Libellé | `Salaires bruts 12/26 SIEGE` | **Libellé écriture** | Texte, 35 caractères maximum |
 | 8 | Sens | `D` / `C` | **Sens** — *option A* | `D` = débit, `C` = crédit *(codage à vérifier, voir ci-dessous)* |
-| 9 | Montant | `820233,57` | **Montant** — *option A* | Numérique, **séparateur décimal virgule**, 2 décimales, sans séparateur de milliers |
-| 10 | Débit | `820233,57` ou vide | **Montant débit** — *option B* | Numérique, virgule décimale ; vide = 0 |
+| 9 | Montant | `821906,07` | **Montant** — *option A* | Numérique, **séparateur décimal virgule**, 2 décimales, sans séparateur de milliers |
+| 10 | Débit | `821906,07` ou vide | **Montant débit** — *option B* | Numérique, virgule décimale ; vide = 0 |
 | 11 | Crédit | vide ou montant | **Montant crédit** — *option B* | Numérique, virgule décimale ; vide = 0 |
 
 ### Montants : une seule paire de colonnes
@@ -96,7 +96,7 @@ Gardez-en une copie avec la sauvegarde du dossier.
 
 1. Sur une **copie** du dossier Sage (ou un dossier de test), importez `SAGE100_I7_PAIE_202612.txt`
    (*Fichier ▸ Import ▸ Format paramétrable…*).
-2. Vérifiez : 29 lignes, une pièce `PAIE202612` au 31/12/2026, journal équilibré à **2030585,89**, totaux par
+2. Vérifiez : 29 lignes, une pièce `PAIE202612` au 31/12/2026, journal équilibré à **2034815,11**, totaux par
    compte égaux au tableau du README.
 3. Si un point diffère : saisissez une petite OD à la main, exportez-la avec le même format
    (*Fichier ▸ Export ▸ Format paramétrable…*) et comparez le fichier exporté avec celui de Radex —
@@ -107,7 +107,7 @@ Gardez-en une copie avec la sauvegarde du dossier.
 | Option Radex | Valeur par défaut | Effet sur le fichier | Réglage du format Sage |
 |---|---|---|---|
 | Code journal | `OD` | Colonne 1 | Le journal doit exister dans Sage |
-| Longueur des comptes | 0 (tel que saisi) | `617100` ; avec 8 : `61710000` | Comptes créés à la même longueur |
+| Longueur des comptes | 8 | `61710000` ; avec 0 (tel que saisi) : `617100` | Comptes créés à la même longueur |
 | Décimales à la virgule | oui | `1234,56` | Séparateur décimal *virgule* (sinon *point*) |
 | Inclure l'en-tête | non | Pas de ligne de titres | Si activé : ignorer la première ligne |
 | UTF-8 | non (ANSI) | Windows-1252 | Laisser ANSI |

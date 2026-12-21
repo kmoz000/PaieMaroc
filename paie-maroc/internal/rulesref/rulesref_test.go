@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
@@ -51,6 +50,21 @@ func TestYearRegimesCovered(t *testing.T) {
 	}
 }
 
+// The year-independent values shown once in the snapshot (taken from the
+// latest rules file) are the same in every rules file.
+func TestYearIndependentValuesAgree(t *testing.T) {
+	sets := payroll.AllRuleSets()
+	latest := sets[len(sets)-1]
+	for _, set := range sets {
+		if set.CNSS != latest.CNSS || set.AMO != latest.AMO || set.FamilyAllowanceRateBP != latest.FamilyAllowanceRateBP ||
+			set.TrainingTaxRateBP != latest.TrainingTaxRateBP || set.CIMR != latest.CIMR || set.Overtime != latest.Overtime ||
+			set.FamilyRelief.MaxDependants != latest.FamilyRelief.MaxDependants || (set.MinimumWage != nil && *set.MinimumWage != *latest.MinimumWage) ||
+			!reflect.DeepEqual(set.Seniority, latest.Seniority) {
+			t.Errorf("%s differs from %s in a value the snapshot shows once: add it to YearRules", set.ID, latest.ID)
+		}
+	}
+}
+
 func pct(value, bp int64) int64 { return (value*bp + 5_000) / 10_000 }
 
 // The snapshot values reproduce the engine's results (not only its constants).
@@ -75,7 +89,7 @@ func TestSnapshotMatchesCalculation(t *testing.T) {
 			"trainingTax":     {r.TrainingTax, pct(gross, s.EmployerOnly.TrainingTaxRateBP)},
 			"employerCimr":    {r.EmployerCIMR, (gross*600*s.CIMR.EmployerFactorTenths + 50_000) / 100_000},
 		}
-		year := s.ByYear[strconv.Itoa(LastYear)]
+		year := s.ByYear["2026"]
 		annual := gross * 12
 		fp := year.ProfessionalExpense
 		rate := fp.RateBP

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
 
 const SECOND = "SITE-02";
-const CGNC = ["61710000", "61740000", "44320000", "34310000", "44410000", "44450000", "44430000", "44480000", "44525000", "44870000"];
+const CGNC = ["61710000", "61740000", "44320000", "34310000", "44410000", "44410000", "44430000", "44480000", "44525000", "44870000"];
 const MANAGER = { username: "suppr.e2e", displayName: "Compte À Supprimer", password: "Suppr-Paie-2026!", role: "manager" };
 
 let app;
@@ -129,7 +129,7 @@ describe("site logos, CGNC defaults, users « Supprimer »", () => {
     const accounts = page.locator(".settings-accounts tbody tr td:nth-child(3) input");
     await waitFor("comptes chargés", async () => (await accounts.first().inputValue()) === "4441");
     await page.getByRole("button", { name: "Rétablir les comptes CGNC par défaut" }).click();
-    await waitFor("comptes CGNC", async () => JSON.stringify(await accounts.evaluateAll((els) => els.map((e) => e.value))) === JSON.stringify(CGNC));
+    await waitFor("comptes CGNC", async () => JSON.stringify(await accounts.evaluateAll((els) => els.map((e) => e.value))) === JSON.stringify([...CGNC, "47100000"]));
     assert.equal(await page.getByLabel("Longueur des comptes").inputValue(), "8");
     assert.equal(await page.locator(".settings-accounts input[aria-invalid=true]").count(), 0);
     await noArrowButtons("Paramètres société");
@@ -137,7 +137,7 @@ describe("site logos, CGNC defaults, users « Supprimer »", () => {
     await waitFor("comptes enregistrés", async () => (await ui.call("GetCompanySettings")).sage.gross.account === "61710000");
     const saved = (await ui.call("GetCompanySettings")).sage;
     assert.equal(saved.accountLength, 8);
-    assert.deepEqual([saved.gross, saved.employerSocial, saved.netPay, saved.advances, saved.cnss, saved.amo, saved.cimr, saved.mutuelle, saved.incomeTax, saved.otherDeductions].map((a) => a.account), CGNC);
+    assert.deepEqual([saved.gross, saved.employerSocial, saved.netPay, saved.advances, saved.cnss, saved.amo, saved.cimr, saved.mutuelle, saved.incomeTax, saved.otherDeductions, saved.suspense].map((a) => a.account), [...CGNC, "47100000"]);
   }));
 
   it("users « Supprimer »: never oneself (UI and backend), deletes another account", withShots("users-delete", async () => {

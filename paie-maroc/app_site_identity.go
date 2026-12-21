@@ -18,6 +18,25 @@ func (app *App) GetSiteIdentities() (map[string]store.SiteIdentity, error) {
 // affiliation, address and letterhead (administrators only). Empty fields
 // fall back to the company settings; an empty identity removes the override.
 func (app *App) SaveSiteIdentity(siteID string, identity store.SiteIdentity) (store.SiteIdentity, error) {
+	return app.saveSiteIdentity(siteID, identity, nil)
+}
+
+// SaveSiteIdentityEdit saves a site identity edited in a form: only the
+// fields changed in the form (versus base, as loaded) go over the current one.
+func (app *App) SaveSiteIdentityEdit(siteID string, base, identity store.SiteIdentity) (store.SiteIdentity, error) {
+	current, err := app.store.GetSiteIdentity(app.ctx, siteID)
+	if err != nil {
+		return store.SiteIdentity{}, err
+	}
+	var merged store.SiteIdentity
+	edited, err := formEdit(base, identity, current, &merged)
+	if err != nil {
+		return store.SiteIdentity{}, err
+	}
+	return app.saveSiteIdentity(siteID, merged, edited)
+}
+
+func (app *App) saveSiteIdentity(siteID string, identity store.SiteIdentity, edited []string) (store.SiteIdentity, error) {
 	if _, err := app.requireAdmin(); err != nil {
 		return store.SiteIdentity{}, err
 	}
@@ -30,7 +49,7 @@ func (app *App) SaveSiteIdentity(siteID string, identity store.SiteIdentity) (st
 	saved, err := app.store.SaveSiteIdentity(app.ctx, siteID, identity)
 	if err == nil {
 		// The whole identity (letterhead logo included, chunked when large).
-		app.relayEmitChunked(relaysync.KindSiteIdentitySave, siteID, relaysync.SiteIdentityData{SiteID: relaySite(siteID), Identity: saved})
+		app.relayEmitChunkedEdited(relaysync.KindSiteIdentitySave, siteID, relaysync.SiteIdentityData{SiteID: relaySite(siteID), Identity: saved}, edited)
 	}
 	return saved, err
 }

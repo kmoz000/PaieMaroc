@@ -55,7 +55,7 @@ func TestSageConfigKit(t *testing.T) {
 			t.Errorf("line %q, want %q", line, w)
 		}
 	}
-	if len(lines) != 1+9 || seen["61710000"] {
+	if len(lines) != 1+10 || seen["61710000"] {
 		t.Fatalf("chart lines %q", lines)
 	}
 

@@ -3,6 +3,7 @@ import type { Employee } from "./employee-validation";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
 import { t } from "./i18n";
+import { warningsNote, type ExportWarning } from "./export-feedback";
 
 export type PayslipRow = {
   employee: Employee;
@@ -25,6 +26,8 @@ export type PayslipRow = {
   baseProrated?: number;
   overtimePay?: number;
   seniorityBonus?: number;
+  /** Base of the seniority bonus (base, overtime, items « soumis ancienneté »). */
+  seniorityBase?: number;
   taxableGains?: number;
   exemptGains?: number;
   otherDeductions?: number;
@@ -141,7 +144,7 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
     else lines.push({ code: "100", label: "Heures supplémentaires", number: fixed2(overtimeHours), gain: row.overtimePay });
   }
   if ((row.seniorityBonus ?? 0) > 0)
-    lines.push({ code: "200", label: "Prime d'ancienneté", base: base + (row.overtimePay ?? 0), rate: pct(row.seniorityRateBp ?? 0), gain: row.seniorityBonus });
+    lines.push({ code: "200", label: "Prime d'ancienneté", base: row.seniorityBase || base + (row.overtimePay ?? 0), rate: pct(row.seniorityRateBp ?? 0), gain: row.seniorityBonus });
   for (const item of e.items ?? []) {
     if (item.kind === "gain") lines.push({ code: item.code, label: item.label + (item.taxable ? "" : " (exonérée)"), gain: item.amountCentimes });
   }
@@ -357,8 +360,8 @@ export function PayslipWithData({
 export type PayslipRequest = { period: string; employeeIds: string[]; zip: boolean; startDay?: number; endDay?: number };
 
 type PayslipBindings = {
-  SavePayslipsPDF: (request: PayslipRequest) => Promise<{ path: string }>;
-  PrintPayslips: (request: PayslipRequest, options: { printer: string; copies: number; pageImages: string[] }) => Promise<void>;
+  SavePayslipsPDF: (request: PayslipRequest) => Promise<{ path: string; warnings?: ExportWarning[] | null }>;
+  PrintPayslips: (request: PayslipRequest, options: { printer: string; copies: number; pageImages: string[] }) => Promise<ExportWarning[] | null | void>;
   RenderPayslipsPDF: (request: PayslipRequest) => Promise<PDFFile>;
   PreviewPayslip: (request: PayslipRequest) => Promise<PayslipView>;
   ListDocumentPrinters: () => Promise<PrinterState>;
@@ -405,7 +408,8 @@ export function PayslipExportActions({
     setWorking(zip ? t("slip.preparationDuZip") : t("slip.generationDuPdf"));
     try {
       const saved = await (await payslipBindings()).SavePayslipsPDF(request(zip));
-      notify(`${batch ? t("slip.bulletinsEnregistres") : t("slip.bulletinEnregistre")} : ${saved.path}`);
+      // An employee whose payroll cannot be calculated is left out (listed here).
+      notify(`${batch ? t("slip.bulletinsEnregistres") : t("slip.bulletinEnregistre")} : ${saved.path}${warningsNote(saved.warnings)}`);
     } catch (error) {
       if (!isCancelled(error)) notify(friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""));
     } finally {
@@ -419,8 +423,8 @@ export function PayslipExportActions({
     try {
       const api = await payslipBindings();
       const options = await printOptionsFor(printer, copies, () => api.RenderPayslipsPDF(request(false)));
-      await api.PrintPayslips(request(false), options);
-      notify(`${batch ? t("slip.bulletinsEnvoyes") : t("slip.bulletinEnvoye")} à ${printer}.`);
+      const left = await api.PrintPayslips(request(false), options);
+      notify(`${batch ? t("slip.bulletinsEnvoyes") : t("slip.bulletinEnvoye")} à ${printer}.${warningsNote(left || null)}`);
     } catch (error) {
       notify(friendlyError(error).replace(/^(startDay|endDay|period):\s*/, ""));
     } finally {

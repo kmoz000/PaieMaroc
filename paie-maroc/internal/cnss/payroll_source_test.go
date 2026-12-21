@@ -49,9 +49,17 @@ func TestPayrollSourceRejectsDuplicateCNSSDuringMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	_, _, err = source.Existing("168764720")
-	if err == nil || !strings.Contains(err.Error(), "plusieurs salariés") {
-		t.Fatalf("Existing() error = %v", err)
+	// Left out with a warning (not a refusal of the whole declaration).
+	declaration, found, err := source.Existing("168764720")
+	if err != nil || !found || !strings.Contains(declaration.problem, "plusieurs salariés") || declaration.EmployeeID != "EMP-001, EMP-002" {
+		t.Fatalf("Existing() = %+v, %v, %v", declaration, found, err)
+	}
+	// Both are consumed: neither becomes an entrant B04.
+	if err := source.WalkEntrants(func(declaration Declaration) error {
+		t.Fatalf("entrant %+v", declaration)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

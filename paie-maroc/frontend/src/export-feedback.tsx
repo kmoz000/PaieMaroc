@@ -6,6 +6,7 @@
 // result gets a new id, so the same message twice still shows again.
 import { useCallback, useRef, useState } from "react";
 import { friendlyError, isCancelled } from "./document-output";
+import { t } from "./i18n";
 
 /** A data problem the export worked around (Go exporter.Warning). */
 export type ExportWarning = { employeeId?: string; employee?: string; field: string; message: string; action: string };
@@ -41,6 +42,13 @@ export function formatExportWarning(warning: ExportWarning): string {
   const field = fieldLabels[warning.field] ?? warning.field;
   const what = [field, warning.message].filter(Boolean).join(" : ");
   return `${who ? `${who} · ` : ""}${what}${warning.action ? ` — ${warning.action}` : ""}`;
+}
+
+/** Status-bar note for a document saved without some employees (payslips, livre). */
+export function warningsNote(warnings?: ExportWarning[] | null): string {
+  if (!warnings?.length) return "";
+  const shown = warnings.slice(0, 3).map(formatExportWarning).join(" ; ");
+  return t("exp.warningsNote", { count: warnings.length, shown, more: warnings.length > 3 ? " …" : "" });
 }
 
 /**
@@ -132,7 +140,7 @@ export function ExportFeedback({ feedback, dismiss }: { feedback: Shown | null; 
           </>
         )}
       </div>
-      <button type="button" className="button ghost small icon" aria-label="Fermer" onClick={dismiss}>
+      <button type="button" className="button ghost small icon" aria-label={t("common.close")} onClick={dismiss}>
         ×
       </button>
     </div>

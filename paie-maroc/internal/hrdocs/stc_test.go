@@ -47,3 +47,19 @@ func TestComputeSTCRejectsBadDates(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+// A fractional leave balance is rounded to the hundredth, not truncated:
+// 0.29 × 100 is 28.999… in floating point. 6 000 / 26 × 0,29 = 66,92.
+func TestComputeSTCLeaveFractionRounded(t *testing.T) {
+	t.Parallel()
+	result, err := hrdocs.ComputeSTC(hrdocs.STCInput{
+		HireDate: "2025-01-01", ExitDate: "2026-01-01", Reason: hrdocs.ReasonResignation,
+		MonthlyGrossCentimes: 600_000, RemainingLeaveDays: 0.29,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.LeaveIndemnity != 6_692 {
+		t.Fatalf("leave indemnity = %d, want 6 692", result.LeaveIndemnity)
+	}
+}

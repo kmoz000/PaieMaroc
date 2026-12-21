@@ -4,6 +4,7 @@ package hrdocs
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"time"
 )
@@ -124,11 +125,13 @@ func ComputeSTC(input STCInput) (STCResult, error) {
 		Advances:        input.AdvancesCentimes,
 	}
 	result.LastSalary = roundDiv(input.MonthlyGrossCentimes*int64(input.DaysWorkedLastMonth), 26)
-	result.LeaveIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(input.RemainingLeaveDays*100), 26*100)
+	// Fractions of days/hours are rounded to the hundredth, not truncated
+	// (0.29 × 100 is 28.999… in floating point).
+	result.LeaveIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(math.Round(input.RemainingLeaveDays*100)), 26*100)
 	result.NoticeIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(input.NoticeDaysPaid), 26)
 	if (input.Reason == ReasonDismissal || input.Reason == ReasonAgreement) && months >= SeveranceMinMonths {
 		result.SeveranceHours = severanceHours(months)
-		result.SeveranceIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(result.SeveranceHours*100), 191*100)
+		result.SeveranceIndemnity = roundDiv(input.MonthlyGrossCentimes*int64(math.Round(result.SeveranceHours*100)), 191*100)
 	}
 	result.Total = result.LastSalary + result.LeaveIndemnity + result.NoticeIndemnity +
 		result.SeveranceIndemnity + result.Other - result.Advances

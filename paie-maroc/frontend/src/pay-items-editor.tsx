@@ -3,25 +3,54 @@ import type { Employee, PayItem } from "./employee-validation";
 import { LegalTip, LegalTips } from "./rules/legal-tip";
 import type { ReactNode } from "react";
 import { Combobox } from "./combobox";
-import { t } from "./i18n";
+import { t, translate, type MessageKey } from "./i18n";
 import { Select } from "./ds-select";
+import { ENGINE_RULES } from "./rules/engine-values.generated";
 
 export type PayMode = "gross" | "base" | "net";
 
-/** Common Moroccan pay rubrics, with their usual tax treatment. */
-export const PAY_ITEM_PRESETS: PayItem[] = [
-  { code: "5010", label: "Indemnité de transport", kind: "gain", amountCentimes: 0, taxable: false },
-  { code: "5020", label: "Prime de panier", kind: "gain", amountCentimes: 0, taxable: false },
-  { code: "5030", label: "Indemnité de représentation", kind: "gain", amountCentimes: 0, taxable: false },
-  { code: "3010", label: "Prime de rendement", kind: "gain", amountCentimes: 0, taxable: true },
-  { code: "3020", label: "Prime d'assiduité", kind: "gain", amountCentimes: 0, taxable: true },
-  { code: "3030", label: "Commission", kind: "gain", amountCentimes: 0, taxable: true },
-  { code: "3040", label: "Gratification / 13e mois", kind: "gain", amountCentimes: 0, taxable: true },
-  { code: "3050", label: "Indemnité de logement", kind: "gain", amountCentimes: 0, taxable: true },
-  { code: "9100", label: "Remboursement prêt", kind: "deduction", amountCentimes: 0, taxable: false },
-  { code: "9110", label: "Retenue diverse", kind: "deduction", amountCentimes: 0, taxable: false },
-  { code: "9120", label: "Opposition sur salaire", kind: "deduction", amountCentimes: 0, taxable: false },
-];
+/**
+ * Codes kept out of the seniority base although taxable (Code du travail
+ * art. 351): gratifications and profit-sharing, tips, indemnités de
+ * responsabilité, pénibilité or intérim of a higher job. Read from the Go
+ * engine (payroll.SeniorityExcludedCodes, via engine-values.generated.ts).
+ */
+export const SENIORITY_EXCLUDED_CODES: readonly string[] = ENGINE_RULES.seniorityExcludedCodes;
+
+/** « Soumis ancienneté » default of an item type (payroll.DefaultSeniorityBase). */
+export const defaultSeniority = (item: Pick<PayItem, "code" | "kind" | "taxable">) =>
+  item.kind === "gain" && item.taxable && !SENIORITY_EXCLUDED_CODES.includes(item.code.trim());
+
+/** The item's flag when set, otherwise the default of its type; never for a deduction. */
+export const inSeniorityBase = (item: PayItem) => item.kind === "gain" && (item.seniority ?? defaultSeniority(item));
+
+/** Common Moroccan pay rubrics, with their usual tax and seniority treatment. */
+// Labels: pie.preset.<code> in the locales. The stored label is French (it is
+// printed on the payslip); the menu shows the interface language.
+const presetKey = (code: string) => `pie.preset.${code}` as MessageKey;
+export const PAY_ITEM_PRESETS: PayItem[] = (
+  [
+    ["5010", "gain", false],
+    ["5020", "gain", false],
+    ["5030", "gain", false],
+    ["3010", "gain", true],
+    ["3020", "gain", true],
+    ["3030", "gain", true],
+    ["3040", "gain", true],
+    ["3050", "gain", true],
+    ["3065", "gain", true],
+    ["3070", "gain", true],
+    ["3080", "gain", true],
+    ["3090", "gain", true],
+    ["3095", "gain", true],
+    ["9100", "deduction", false],
+    ["9110", "deduction", false],
+    ["9120", "deduction", false],
+  ] as const
+).map(([code, kind, taxable]) => {
+  const item: PayItem = { code, label: translate("fr", presetKey(code)), kind, amountCentimes: 0, taxable };
+  return { ...item, seniority: defaultSeniority(item) };
+});
 
 export function payModeOf(employee: Employee): PayMode {
   if ((employee.targetNetCentimes ?? 0) > 0) return "net";
@@ -105,8 +134,17 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
   const mode = payModeOf(employee);
   const items = employee.items ?? [];
   const setItems = (next: PayItem[]) => onChange({ ...employee, items: next });
+  // Changing the type, code or « imposable » resets « soumis ancienneté » to
+  // the default of the new type; only its own checkbox overrides it.
   const patchItem = (index: number, patch: Partial<PayItem>) =>
-    setItems(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+    setItems(
+      items.map((item, i) => {
+        if (i !== index) return item;
+        const next = { ...item, ...patch };
+        const retyped = "kind" in patch || "code" in patch || "taxable" in patch;
+        return retyped && !("seniority" in patch) ? { ...next, seniority: defaultSeniority(next) } : next;
+      }),
+    );
 
   return (
     <fieldset className="pay-items-editor" disabled={disabled}>
@@ -153,11 +191,11 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
             <option value="">{t("pie.ajouterUneRubrique2")}</option>
             {PAY_ITEM_PRESETS.map((p) => (
               <option key={p.code} value={p.code}>
-                {p.code} · {p.label} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : t("pie.exoneree")}
+                {p.code} · {t(presetKey(p.code))} {p.kind === "deduction" ? "(retenue)" : p.taxable ? "(imposable)" : t("pie.exoneree")}
               </option>
             ))}
           </Select>
-          <button type="button" className="button secondary" onClick={() => setItems([...items, { code: "", label: "", kind: "gain", amountCentimes: 0, taxable: true }])}>
+          <button type="button" className="button secondary" onClick={() => setItems([...items, { code: "", label: "", kind: "gain", amountCentimes: 0, taxable: true, seniority: true }])}>
             {t("pie.rubriqueLibre")}
           </button>
         </div>
@@ -169,6 +207,7 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
                 <th>{t("app.libelle")}</th>
                 <th>{t("app.type")}</th>
                 <th>{t("pie.imposable")}</th>
+                <th title={t("pie.soumisAnciennete")}>{t("pie.anciennete")}</th>
                 <th>{t("pie.montantMad")}</th>
                 <th aria-label={t("app.actions")} />
               </tr>
@@ -186,6 +225,9 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
                   </td>
                   <td>
                     <input type="checkbox" aria-label={t("pie.imposableCnssIr")} checked={item.taxable} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { taxable: e.target.checked })} />
+                  </td>
+                  <td>
+                    <input type="checkbox" aria-label={t("pie.soumisAnciennete")} checked={inSeniorityBase(item)} disabled={item.kind === "deduction"} onChange={(e) => patchItem(index, { seniority: e.target.checked })} />
                   </td>
                   <td><input aria-label={t("pie.montant")} type="number" min={0} step={0.01} value={madInput(item.amountCentimes)} onChange={(e) => ifReadable(toCentimes(e.target.value), (amountCentimes) => patchItem(index, { amountCentimes }))} /></td>
                   <td><button type="button" className="button secondary" aria-label={`Supprimer ${item.label || "la rubrique"}`} onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</button></td>

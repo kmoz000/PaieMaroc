@@ -41,6 +41,9 @@ type DirectoryUser struct {
 	LastLoginAt        string   `json:"lastLoginAt"`
 	// Language of the interface chosen by the user ("" = computer default).
 	Language string `json:"language,omitempty"`
+	// GroupAccount is the group-wide identity of an account created by the
+	// group owner ("<owner kid>/<username>"), "" for a local account.
+	GroupAccount string `json:"groupAccount,omitempty"`
 }
 
 // UserCommandAck is the outcome of a command, published back by the target.
@@ -234,9 +237,9 @@ func applyUserCommandTx(ctx context.Context, tx *sql.Tx, cmd UserCommand, author
 				return refusal("refusé : un nouveau compte demande un mot de passe temporaire")
 			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash, enabled, paused,
-				allowed_modules, site_ids, managed_by, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+				allowed_modules, site_ids, managed_by, must_change_password, group_account) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 				cmd.Username, cmd.DisplayName, cmd.Role, cmd.PasswordHash, boolInt(cmd.Enabled), boolInt(cmd.Paused),
-				normalizeRights(cmd.AllowedModules), normalizeRights(cmd.SiteIDs), authorKid)
+				normalizeRights(cmd.AllowedModules), normalizeRights(cmd.SiteIDs), authorKid, GroupAccountKey(authorKid, cmd.Username))
 			if isUniqueViolation(err) {
 				return refusal("refusé : identifiant déjà utilisé")
 			}
@@ -272,7 +275,7 @@ func applyUserCommandTx(ctx context.Context, tx *sql.Tx, cmd UserCommand, author
 		if !exists {
 			return refusal("refusé : compte introuvable sur ce site")
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE users SET managed_by = '', updated_at = paie_now() WHERE id = ?`, id)
+		_, err := tx.ExecContext(ctx, `UPDATE users SET managed_by = '', group_account = '', updated_at = paie_now() WHERE id = ?`, id)
 		return err
 	case UserOpDelete:
 		if !exists {
@@ -308,6 +311,11 @@ func boolInt(value bool) int {
 
 // LocalUserDirectory lists this instance's accounts for publication.
 func (store *Store) LocalUserDirectory(ctx context.Context) ([]DirectoryUser, error) {
+	// Read first: one connection at a time (the rows below hold theirs).
+	groupAccounts, err := store.localGroupAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := store.db.QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
 		paused, allowed_modules, site_ids, created_at, last_login_at, managed_by <> '', must_change_password = 1, language
 		FROM users ORDER BY lower(username)`)
@@ -325,7 +333,7 @@ func (store *Store) LocalUserDirectory(ctx context.Context) ([]DirectoryUser, er
 			Username: user.Username, DisplayName: user.DisplayName, Role: user.Role, Enabled: user.Enabled,
 			Paused: user.Paused, AllowedModules: user.AllowedModules, SiteIDs: user.SiteIDs,
 			ManagedByMain: user.ManagedByMain, MustChangePassword: user.MustChangePassword, LastLoginAt: user.LastLoginAt,
-			Language: user.Language,
+			Language: user.Language, GroupAccount: groupAccounts[user.ID],
 		})
 	}
 	return out, rows.Err()

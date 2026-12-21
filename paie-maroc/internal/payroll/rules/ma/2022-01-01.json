@@ -1,0 +1,96 @@
+{
+  "id": "MA-2022-01-01",
+  "effective": "2022-01-01",
+  "definitive": false,
+  "citations": {
+    "incomeTax": "barème LF 2010",
+    "professionalExpense": "frais professionnels avant la LF 2023 (20 %)",
+    "familyRelief": "réduction antérieure à la LF 2025"
+  },
+  "source": "CGI 2022 : barème art. 73-I (en vigueur 2010-2024), frais professionnels art. 59-I avant la LF 2023 (20 %, plafond 30 000 MAD/an), réduction pour charges de famille art. 74-I (360 MAD). Valeurs appliquées par le moteur MA-2026.2 (v0.5.29) aux années antérieures à 2023, reprises à l'identique ; cotisations sociales et ancienneté : valeurs du moteur v0.5.29 reprises telles quelles, non vérifiées pour cette année. SMIG/SMAG non renseignés (valeurs de l'année non vérifiées au BO) : pas d'alerte SMIG.",
+  "incomeTaxBrackets": [
+    {
+      "upToAnnualCentimes": 3000000,
+      "rateBp": 0,
+      "deductionAnnualCentimes": 0
+    },
+    {
+      "upToAnnualCentimes": 5000000,
+      "rateBp": 1000,
+      "deductionAnnualCentimes": 300000
+    },
+    {
+      "upToAnnualCentimes": 6000000,
+      "rateBp": 2000,
+      "deductionAnnualCentimes": 800000
+    },
+    {
+      "upToAnnualCentimes": 8000000,
+      "rateBp": 3000,
+      "deductionAnnualCentimes": 1400000
+    },
+    {
+      "upToAnnualCentimes": 18000000,
+      "rateBp": 3400,
+      "deductionAnnualCentimes": 1720000
+    },
+    {
+      "upToAnnualCentimes": 0,
+      "rateBp": 3800,
+      "deductionAnnualCentimes": 2440000
+    }
+  ],
+  "professionalExpense": {
+    "rateBp": 2000,
+    "highIncomeRateBp": 2000,
+    "highIncomeThresholdAnnualCentimes": 0,
+    "capAnnualCentimes": 3000000,
+    "hasHighIncomeThreshold": false
+  },
+  "familyRelief": {
+    "perDependantAnnualCentimes": 36000,
+    "maxDependants": 6
+  },
+  "cnss": {
+    "employeeRateBp": 448,
+    "employerRateBp": 898,
+    "monthlyCeilingCentimes": 600000
+  },
+  "amo": {
+    "employeeRateBp": 226,
+    "employerParticipationRateBp": 185
+  },
+  "familyAllowanceRateBp": 640,
+  "trainingTaxRateBp": 160,
+  "cimr": {
+    "employerFactorTenths": 13,
+    "maxEmployeeRateBp": 1200
+  },
+  "overtime": {
+    "majoration25Bp": 2500,
+    "majoration50Bp": 5000,
+    "majoration100Bp": 10000
+  },
+  "seniority": [
+    {
+      "minYears": 2,
+      "rateBp": 500
+    },
+    {
+      "minYears": 5,
+      "rateBp": 1000
+    },
+    {
+      "minYears": 12,
+      "rateBp": 1500
+    },
+    {
+      "minYears": 20,
+      "rateBp": 2000
+    },
+    {
+      "minYears": 25,
+      "rateBp": 2500
+    }
+  ]
+}

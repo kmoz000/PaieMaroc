@@ -128,7 +128,7 @@ var mcpMethodScopes = map[string]string{
 	"FillNavetteDefaults": mcpWrite, "GenerateHRDocument": mcpWrite, "ImportNavetteCSV": mcpWrite,
 	"SaveTalent": mcpWrite, "SaveTalentOnboarding": mcpWrite, "UpgradeTalentToEmployee": mcpWrite,
 	"LinkAttendanceEmployee": mcpWrite, "SaveAttendancePunch": mcpWrite,
-	"SaveEmployee": mcpWrite, "SaveEmployeeLeave": mcpWrite, "SaveNavetteBulk": mcpWrite, "SaveNavetteEntry": mcpWrite,
+	"SaveEmployee": mcpWrite, "SaveEmployeeEdit": mcpWrite, "SaveEmployeeLeave": mcpWrite, "SaveNavetteBulk": mcpWrite, "SaveNavetteEntry": mcpWrite,
 	"SavePeriodEmployee": mcpWrite, "SaveSetupChecklist": mcpWrite, "SyncAttendanceDevice": mcpWrite, "TakeSnapshotNow": mcpWrite,
 
 	// Manage (closing, exports and files, deletes, users, settings, backups, sync).
@@ -150,11 +150,11 @@ var mcpMethodScopes = map[string]string{
 	"RestoreSnapshot": mcpManage, "SaveAllEmployeesExport": mcpManage, "SaveAnalyticsExport": mcpManage,
 	"SaveAnnualSummary": mcpManage, "SaveMultiPeriodExport": mcpManage,
 	"SaveAttendanceDevice": mcpManage, "DiscoverAttendanceDevices": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
-	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveDocumentTemplate": mcpManage,
-	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLivrePDF": mcpManage,
+	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCompanySettingsEdit": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveCNSSSituation": mcpManage, "SaveDocumentTemplate": mcpManage,
+	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLetterheadEdit": mcpManage, "SaveLivrePDF": mcpManage,
 	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,
 	"SavePointerConnectivity": mcpManage, "SaveSignatureTemplate": mcpManage, "SaveSignedDocument": mcpManage,
-	"SaveSite": mcpManage, "SaveSiteIdentity": mcpManage, "SetSiteLogo": mcpManage, "SetEmployeePhoto": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
+	"SaveSite": mcpManage, "SaveSiteEdit": mcpManage, "SaveSiteIdentity": mcpManage, "SaveSiteIdentityEdit": mcpManage, "SetSiteLogo": mcpManage, "SetEmployeePhoto": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
 	"SendCrashReport": mcpManage, "SetDefaultPrinter": mcpManage, "SetSnapshotLimit": mcpManage,
 	"MarkAnnualReminderDone": mcpManage, "SnoozeAnnualReminder": mcpManage,
 	"SetUserEnabled": mcpManage, "SetUserPaused": mcpManage, "SetUserPermissions": mcpManage,

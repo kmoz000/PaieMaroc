@@ -30,6 +30,9 @@ import (
 const (
 	ConflictMatricule        = "matricule"
 	ConflictInstallationCode = "installation_code"
+	// ConflictClosedMonth: a month still open here was closed by the group
+	// (its local lines were replaced; a snapshot keeps them).
+	ConflictClosedMonth = "closed_month"
 )
 
 // ErrIdentityConflict is returned when an incoming record would overwrite
@@ -241,8 +244,13 @@ func syncConflictNotice(c SyncConflict) DataNotice {
 		label = "Synchronisation : code d'installation " + c.EntityID
 		field, fieldLabel = "installationCode", "Code d'installation"
 	}
+	severity := NoticeBlocking
+	if c.Kind == ConflictClosedMonth {
+		label = "Synchronisation : mois " + c.EntityID
+		field, fieldLabel, severity = "period", "Mois", NoticeTodo
+	}
 	builder := newNotice("sync", strconv.FormatInt(c.ID, 10), c.SiteID, label)
-	builder.add(NoticeBlocking, field, fieldLabel, c.Detail)
+	builder.add(severity, field, fieldLabel, c.Detail)
 	notice, _ := builder.result()
 	return notice
 }
@@ -338,6 +346,49 @@ func (store *Store) ApplyInstallationCodeClaim(ctx context.Context, kid, label, 
 		ON CONFLICT (member_kid) DO UPDATE SET code = excluded.code, label = excluded.label, claimed_at = paie_now()`,
 		kid, code, strings.TrimSpace(label)); err != nil {
 		return fmt.Errorf("codes d'installation: %w", err)
+	}
+	return tx.Commit()
+}
+
+// OpenMonthLines returns the employees with a pay line in period while it is
+// open here (nil when the month is absent or closed), with their site.
+func (store *Store) OpenMonthLines(ctx context.Context, period string) (map[string]string, error) {
+	var status string
+	err := store.db.QueryRowContext(ctx, `SELECT status FROM payroll_periods WHERE period = ?`, period).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status == PeriodClosed) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
+		LEFT JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? ORDER BY pe.employee_id`, period)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	lines := map[string]string{}
+	for rows.Next() {
+		var id, site string
+		if err := rows.Scan(&id, &site); err != nil {
+			return nil, err
+		}
+		lines[id] = site
+	}
+	return lines, rows.Err()
+}
+
+// RecordSyncNotice records a notice of the sync in the notifications centre
+// (same list as the conflicts; once per dedupe key).
+// Writes: INSERT INTO sync_conflicts.
+func (store *Store) RecordSyncNotice(ctx context.Context, kind, dedupe, entity, site, author, detail string) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := recordConflictTx(ctx, tx, kind, dedupe, entity, site, author, detail); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

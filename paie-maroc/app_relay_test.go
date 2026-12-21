@@ -67,15 +67,24 @@ func TestRelayHooksQueueAndGuardLocalWrites(t *testing.T) {
 	if _, err := app.RelayCreateGroup(RelayCreateInput{}); err == nil {
 		t.Fatal("second group created on a configured instance")
 	}
-	// Paused sync: local edits are not queued nor blocked.
+	// Paused sync (changed on purpose, v0.5.30): local edits are queued as
+	// usual and sent when sync is turned back on; what the role may not
+	// publish is refused as when sync is on.
 	if _, err := app.RelaySetEnabled(false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SaveCompanySettings(store.CompanySettings{Name: "Locale"}); err != nil {
+	if _, err := app.SaveCompanySettings(store.CompanySettings{Name: "Locale"}); err == nil {
+		t.Fatal("paie instance changed company settings while paused")
+	}
+	employee.LastName = "Hors synchro"
+	if _, err := app.SaveEmployee(employee); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ := app.store.CountRelayOutbox(context.Background(), room); count != 2 {
-		t.Fatalf("outbox grew while paused: %d", count)
+	if count, _ := app.store.CountRelayOutbox(context.Background(), room); count != 3 {
+		t.Fatalf("outbox %d while paused, want 3 (edit queued)", count)
+	}
+	if status, _ := app.RelayStatus(); status.Enabled || status.Pending != 3 {
+		t.Fatalf("paused status %+v", status.Status)
 	}
 }
 
@@ -187,5 +196,34 @@ func TestRelayEntityHooksAndReset(t *testing.T) {
 	// Unsynchronised again: every local edit is allowed.
 	if err := app.ClosePeriod("2026-11"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A poste no longer (or not yet) admitted keeps no group role to check: with
+// sync off, its local edits outside its former sites are not refused.
+func TestRelayAllowSkipsRevokedOrPendingMembership(t *testing.T) {
+	t.Parallel()
+	for _, membership := range []string{relaysync.StatusRevoked, relaysync.StatusPending} {
+		app := newTestApp(t)
+		if _, err := app.CreateInitialAdmin(auth.CreateInput{Username: "admin.paie", DisplayName: "Admin", Password: "phrase secrète robuste"}); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		cfg := &relaysync.Config{
+			Version: 1, RelayURL: "http://127.0.0.1:9", Room: "0123456789abcdef0123456789abcdef", Seeds: relaysync.NewIdentity().Seeds(),
+			Enabled: false, Status: membership, Role: relaysync.RolePaie, Sites: "SITE-01",
+		}
+		if err := relaysync.SaveConfig(relaysync.ConfigPath(dir), cfg); err != nil {
+			t.Fatal(err)
+		}
+		app.relay = &relayRuntime{dataDir: dir, ctx: context.Background()}
+		engine, err := relaysync.NewEngine(app.relayOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.relay.engine = engine
+		if err := app.relayAllow(relaysync.KindEmployeeSave, "SITE-02"); err != nil {
+			t.Fatalf("%s, sync off: local edit of SITE-02 refused: %v", membership, err)
+		}
 	}
 }

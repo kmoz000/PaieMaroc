@@ -92,6 +92,7 @@ func (store *Store) LoadYearSimulation(ctx context.Context, year int) (YearSimul
 		}
 		lines := plan.Month(m)
 		for _, line := range lines {
+			line.Employee.Items = payroll.WithSeniorityFlags(line.Employee.Items, true) // seeded by this version
 			if err := store.SavePeriodEmployee(ctx, period, line.Employee); err != nil {
 				return result, fmt.Errorf("paie %s %s: %w", period, line.Employee.ID, err)
 			}

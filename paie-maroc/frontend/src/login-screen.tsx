@@ -16,7 +16,7 @@ export type AuthResult = { setupRequired: boolean; authenticated: boolean; user?
 /** localStorage key of the last username (never the password). */
 export const LAST_USERNAME_KEY = "radex.lastUsername";
 
-export type LoginErrorKind = "credentials" | "locked" | "paused" | "unavailable" | "other";
+export type LoginErrorKind = "credentials" | "locked" | "paused" | "unavailable" | "session" | "other";
 
 /** Seconds of a server wait « réessayez dans 2 min 05 s » (auth.FormatWait); 0 when absent. */
 export function parseLockWait(text: string): number {
@@ -201,12 +201,13 @@ export function AuthFooter() {
   );
 }
 
-export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => void }) {
+export function LoginScreen({ onSuccess, notice = "" }: { onSuccess: (state: AuthResult) => void; notice?: string }) {
   const [remembered] = useState(readLastUsername);
   const [username, setUsername] = useState(remembered),
     [password, setPassword] = useState(""),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState<{ kind: LoginErrorKind; message: string } | null>(null),
+    // A session ended elsewhere (« Session ouverte sur un autre poste ») shows in the message slot.
+    [error, setError] = useState<{ kind: LoginErrorKind; message: string } | null>(notice ? { kind: "session", message: notice } : null),
     [forgotOpen, setForgotOpen] = useState(false),
     [stay, setStay] = useState(false),
     [lockedUntil, setLockedUntil] = useState(0),
@@ -296,7 +297,6 @@ export function LoginScreen({ onSuccess }: { onSuccess: (state: AuthResult) => v
                 spellCheck={false}
                 autoFocus={!remembered}
                 readOnly={busy}
-                placeholder="prenom.nom"
                 aria-invalid={error?.kind === "credentials" || undefined}
                 aria-describedby={error ? errorId : undefined}
               />

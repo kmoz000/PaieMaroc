@@ -36,7 +36,7 @@ Utilisez soit *Sens + Montant* (colonnes 8-9), soit *Débit / Crédit* (colonnes
 | Charges sociales patronales (CNSS, AMO, AF, TFP, CIMR, mutuelle) | 617400 | D |
 | Avances et acomptes récupérés | 343100 | C |
 | CNSS (salarial + patronal + AF + TFP) | 444100 | C |
-| AMO | 444500 | C |
+| AMO (versée à la CNSS) | 444100 | C |
 | CIMR | 444300 | C |
 | Mutuelle | 444800 | C |
 | IR retenu à la source | 445250 | C |

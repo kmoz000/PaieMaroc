@@ -54,19 +54,19 @@ export const legalFr = {
   "legal.irScale.title": "Barème de l’IR",
   "legal.irScale.text":
     "Barème annuel appliqué en {year} : {year.incomeTaxBrackets|irBrackets}. Le net imposable mensuel est annualisé, l’IR annuel est diminué de la réduction pour charges de famille puis ramené au mois.",
-  "legal.irScale.source": "CGI, art. 73 (barème modifié par la loi de finances 2025)",
+  "legal.irScale.source": "CGI, art. 73 ; {year.citations.incomeTax|plain}",
 
   "legal.professionalExpense.title": "Frais professionnels",
   "legal.professionalExpense.text":
     "Déduction de {year.professionalExpense.rateBp|pct} du brut imposable annuel, ou {year.professionalExpense.highIncomeRateBp|pct} au-delà de {year.professionalExpense.highIncomeThresholdAnnualCentimes|mad} par an, plafonnée à {year.professionalExpense.capAnnualCentimes|mad} par an (année {year}).",
   "legal.professionalExpense.textFlat":
     "Déduction de {year.professionalExpense.rateBp|pct} du brut imposable annuel, plafonnée à {year.professionalExpense.capAnnualCentimes|mad} par an (année {year}).",
-  "legal.professionalExpense.source": "CGI, art. 59 (taux et plafond modifiés par la loi de finances 2023)",
+  "legal.professionalExpense.source": "CGI, art. 59 ; {year.citations.professionalExpense|plain}",
 
   "legal.family.title": "Charges de famille",
   "legal.family.text":
     "Réduction d’IR de {year.familyReliefPerDependantAnnualCentimes|mad} par an et par personne à charge en {year}, dans la limite de {family.maxReliefDependants|int} personnes. La fiche accepte jusqu’à {family.maxDependants|int} personnes ; au-delà de la limite, elles ne réduisent plus l’IR.",
-  "legal.family.source": "CGI, art. 74",
+  "legal.family.source": "CGI, art. 74 ; {year.citations.familyRelief|plain}",
 
   "legal.exempt.title": "Éléments exonérés",
   "legal.exempt.text":
@@ -81,8 +81,8 @@ export const legalFr = {
 
   "legal.seniority.title": "Prime d’ancienneté",
   "legal.seniority.text":
-    "{seniority|seniorityTiers}. Le taux s’applique au salaire de base et aux heures supplémentaires ; l’ancienneté court de la date d’embauche au mois de paie.",
-  "legal.seniority.source": "Code du travail, art. 350",
+    "{seniority|seniorityTiers}. Le taux s’applique au salaire de base, aux heures supplémentaires et aux rubriques « soumis ancienneté » (primes imposables par défaut ; ni indemnités de frais, ni gratifications liées aux bénéfices, ni pourboires) ; l’ancienneté court de la date d’embauche au mois de paie.",
+  "legal.seniority.source": "Code du travail, art. 350 à 353",
 
   "legal.minimumWage.title": "SMIG et SMAG",
   "legal.minimumWage.text":
@@ -432,7 +432,7 @@ export function legalContent(id: RuleId, year: number, locale: Locale = getLocal
     id,
     title: legalMessage(`legal.${id}.title` as LegalKey, locale),
     text: renderLegalText(legalMessage(ruleTextKey(id, year), locale), year, locale),
-    source: legalMessage(`legal.${id}.source` as LegalKey, locale),
+    source: renderLegalText(legalMessage(`legal.${id}.source` as LegalKey, locale), year, locale),
     status: def.status,
     referenceOnly: Boolean(def.referenceOnly),
     // « Valeurs appliquées » only where the text quotes values the calculation applies.

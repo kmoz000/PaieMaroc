@@ -99,6 +99,8 @@ export type PayItem = {
   kind: "gain" | "deduction";
   amountCentimes: number;
   taxable: boolean;
+  /** « Soumis ancienneté » (Code du travail art. 351); absent = default of the item type. */
+  seniority?: boolean;
 };
 
 /** Itemized employees have gross pay built from base salary / target net and rubrics. */
@@ -219,10 +221,18 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     !isItemized(employee) &&
     employee.grossCentimes > 0 &&
     employee.daysWorked >= ENGINE_RULES.workTime.standardMonthlyDays &&
-    employee.grossCentimes < ENGINE_RULES.minimumWage.smigMonthlyCentimes
+    employee.grossCentimes < smigFor(employee.period)
   )
     // A roughly full month paid under the monthly SMIG: surfaced, never blocked.
     add("grossCentimes", "Salaire mensuel inférieur au SMIG : à vérifier.", "warning");
+  // Base-salary mode: the contractual monthly base under the SMIG (the server
+  // also checks the base solved for a net cible). Surfaced, never blocked.
+  if (
+    (employee.targetNetCentimes ?? 0) <= 0 &&
+    (employee.baseSalaryCentimes ?? 0) > 0 &&
+    (employee.baseSalaryCentimes ?? 0) < smigFor(employee.period)
+  )
+    add("baseSalaryCentimes", "Salaire de base mensuel inférieur au SMIG : à vérifier.", "warning");
   for (const item of employee.items ?? []) {
     if (!item.label.trim() || !(item.amountCentimes > 0)) {
       add("items", "Chaque rubrique doit avoir un libellé et un montant positif.");
@@ -276,6 +286,18 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   )
     add("birthDate", "Le salarié doit avoir au moins 15 ans à l'embauche (Code du travail, art. 143).", "warning");
   return issues;
+}
+
+/**
+ * Verified monthly SMIG of the payroll year (engine rules files); 0 for a year
+ * without a verified value, so no SMIG warning (like the engine). Without a
+ * period: the current rules.
+ */
+export function smigFor(period?: string): number {
+  const year = Number((period ?? "").slice(0, 4));
+  if (!Number.isInteger(year) || year < 1900) return ENGINE_RULES.minimumWage.smigMonthlyCentimes;
+  const clamped = Math.min(Math.max(year, ENGINE_RULES.firstYear), ENGINE_RULES.lastYear);
+  return ENGINE_RULES.byYear[String(clamped) as keyof typeof ENGINE_RULES.byYear].smigMonthlyCentimes;
 }
 
 export function seniorityYears(hireDate?: string, refDate?: string): number {

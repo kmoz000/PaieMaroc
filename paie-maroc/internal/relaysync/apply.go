@@ -73,6 +73,18 @@ type SiteIdentityTarget interface {
 	SaveSiteIdentity(ctx context.Context, siteID string, identity store.SiteIdentity) (store.SiteIdentity, error)
 }
 
+// CNSSSituation is the data of cnss_situation.save.
+type CNSSSituation struct {
+	Period string `json:"period"`
+	CNSS   string `json:"cnss"`
+	Code   string `json:"code"`
+}
+
+// CNSSSituationTarget stores the situations chosen for préétabli employees.
+type CNSSSituationTarget interface {
+	SaveCNSSSituation(ctx context.Context, period, number, code string) error
+}
+
 // SiteIdentityData is the data of site_identity.save: the whole identity of
 // one site (an empty identity removes the override, as locally).
 type SiteIdentityData struct {
@@ -299,6 +311,15 @@ type StoreApplier struct {
 	// RemoteApplied is called after a change authored by another member was
 	// applied here (the app refreshes its open screens, throttled). Nil: none.
 	RemoteApplied func(change Change)
+	// SessionClaimed is called for a sign-in on another poste (session.claim):
+	// the app ends its own session of that username opened earlier and
+	// revokes that account's remembered tokens. Nil: ignored.
+	SessionClaimed func(ctx context.Context, claim SessionClaim, author Member) error
+	// ArchiveClosing is called before a received closed month
+	// (period.archive_close) replaces this poste's open month: the app takes
+	// a snapshot of the local lines; done reports whether the month was
+	// closed. An error leaves the month as it is. Nil: nothing.
+	ArchiveClosing func(ctx context.Context, period string, sites map[string]store.SiteCloseDigest) (done func(applied bool), err error)
 	// Journal records the decoded metadata (kind, entity id, summary — never
 	// the data) of every remote change applied here. Nil: no change log.
 	Journal ChangeJournal
@@ -417,11 +438,24 @@ var errOutsideSites = errors.New("site hors du périmètre de l'auteur")
 // Apply implements Applier. A successfully applied change is recorded in the
 // change log (metadata only).
 func (applier StoreApplier) Apply(ctx context.Context, author Member, change Change) error {
+	change, commit, newer, err := applier.lww(ctx, author, change)
+	if err != nil {
+		return err
+	}
+	if !newer {
+		return nil // older than the record's last write here (last writer wins)
+	}
 	if err := applier.apply(ctx, author, change); err != nil {
 		return err
 	}
+	if commit != nil {
+		if err := commit(ctx); err != nil {
+			return err
+		}
+	}
 	applier.recordApplied(ctx, author, change)
 	if applier.RemoteApplied != nil && change.Kind != KindBlobChunk && change.Kind != KindUserDirectory &&
+		change.Kind != KindSessionClaim && change.Kind != KindPeriodArchive &&
 		(applier.Self == nil || author.Kid == "" || author.Kid != applier.Self()) {
 		applier.RemoteApplied(change)
 	}
@@ -442,6 +476,25 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			return covers(employee.SiteID)
 		}
 		return nil
+	}
+	switch change.Kind {
+	case KindSessionClaim:
+		return applier.applySessionClaim(ctx, author, change)
+	case KindPeriodArchive, KindPeriodArchiveClose:
+		return applier.applyArchive(ctx, author, change)
+	case KindCNSSSituationSave:
+		situations, ok := target.(CNSSSituationTarget)
+		if !ok {
+			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
+		}
+		var data CNSSSituation
+		if err := json.Unmarshal(change.Data, &data); err != nil {
+			return err
+		}
+		if err := covers(change.Site); err != nil {
+			return err
+		}
+		return situations.SaveCNSSSituation(ctx, data.Period, data.CNSS, data.Code)
 	}
 	switch change.Kind {
 	case KindSettingsSave:
@@ -468,6 +521,7 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if err != nil || !ok {
 			return err
 		}
+		inner.At, inner.Fields = change.At, change.Fields // the slices share the time and fields of the whole
 		return applier.Apply(ctx, author, inner)
 	case KindLetterheadSave, KindDocTemplatesSave:
 		// Company-wide document models: one shared global set any owner/admin may

@@ -6,8 +6,8 @@ import {
   GetLetterhead,
   NormalizeDocumentAsset,
   NormalizeLogo,
-  SaveCompanySettings,
-  SaveLetterhead,
+  SaveCompanySettingsEdit,
+  SaveLetterheadEdit,
   SaveSageConfigKit,
 } from "../wailsjs/go/main/App";
 import { BusyButton, Input, Select, Toggle } from "./form-controls";
@@ -51,6 +51,8 @@ export type SageConfig = {
   mutuelle: SageAccount;
   incomeTax: SageAccount;
   otherDeductions: SageAccount;
+  /** Compte d'attente: receives the difference of an OD that does not balance. */
+  suspense: SageAccount;
 };
 export type CompanySettings = {
   name: string;
@@ -65,6 +67,8 @@ export type CompanySettings = {
   bankName: string;
   participant: string;
   sage: SageConfig;
+  /** Version of the Sage defaults the settings were saved under (kept as loaded). */
+  sageDefaults?: number;
 };
 
 type AccountKey =
@@ -77,7 +81,8 @@ type AccountKey =
   | "cimr"
   | "mutuelle"
   | "incomeTax"
-  | "otherDeductions";
+  | "otherDeductions"
+  | "suspense";
 
 export const sageAccountRows: { key: AccountKey; label: string; side: string }[] = [
   { key: "gross", label: "Rémunérations brutes", side: "Débit" },
@@ -90,6 +95,7 @@ export const sageAccountRows: { key: AccountKey; label: string; side: string }[]
   { key: "mutuelle", label: "Mutuelle", side: "Crédit" },
   { key: "incomeTax", label: "État – IR retenu à la source", side: "Crédit" },
   { key: "otherDeductions", label: "Autres retenues", side: "Crédit" },
+  { key: "suspense", label: "Compte d’attente (écart de l’OD)", side: "Débit / Crédit" },
 ];
 
 const blankAccount: SageAccount = { account: "", tiers: "" };
@@ -110,6 +116,7 @@ const blankSage: SageConfig = {
   mutuelle: blankAccount,
   incomeTax: blankAccount,
   otherDeductions: blankAccount,
+  suspense: blankAccount,
 };
 export const blankCompany: CompanySettings = {
   name: "",
@@ -315,11 +322,13 @@ export default function CompanySettingsPage({
     try {
       const payload = companyPayload(settings);
       if (isNative()) {
-        const stored = normalize(await SaveCompanySettings(payload as never));
+        // Only the fields changed since the form loaded go over the stored
+        // settings (a change received meanwhile from another poste is kept).
+        const stored = normalize(await SaveCompanySettingsEdit(companyPayload(saved) as never, payload as never));
         setSettings(stored);
         setSaved(stored);
         if (letterheadLoaded) {
-          const storedLetterhead = normalizeLetterhead(await SaveLetterhead(letterhead as never));
+          const storedLetterhead = normalizeLetterhead(await SaveLetterheadEdit(savedLetterhead as never, letterhead as never));
           setLetterhead(storedLetterhead);
           setSavedLetterhead(storedLetterhead);
         }

@@ -65,13 +65,30 @@ func TestGenerateWithEntrant(t *testing.T) {
 	}
 }
 
-func TestGenerateRequiresEveryPreEstablishedEmployee(t *testing.T) {
+// A préétabli employee missing from the payroll no longer blocks the
+// declaration: the line is left out with a warning (0 jour / 0 salaire needs a
+// situation code the employer has to choose) and B03/B06 count what is written.
+func TestGenerateLeavesOutPreEstablishedEmployeeMissingFromPayroll(t *testing.T) {
 	t.Parallel()
 
 	var output bytes.Buffer
-	_, err := cnss.Generate(strings.NewReader(testPreEstablished()), &output, memorySource{existing: map[string]cnss.Declaration{}})
-	if err == nil || !strings.Contains(err.Error(), "absent de la paie") {
+	entrant := cnss.Declaration{CNSS: "000000000", FullName: "SARA BENNANI", CIN: "BE123456", Days: 20, GrossCentimes: 500_000, CappedGrossCentimes: 500_000}
+	totals, err := cnss.Generate(strings.NewReader(testPreEstablished()), &output,
+		memorySource{existing: map[string]cnss.Declaration{}, entrants: []cnss.Declaration{entrant}})
+	if err != nil {
 		t.Fatalf("Generate() error = %v", err)
+	}
+	if totals.ExistingCount != 0 || totals.Excluded != 1 || len(totals.Warnings) != 1 || totals.Warnings[0].Field != "préétabli CNSS" ||
+		!strings.Contains(totals.Warnings[0].Message, "absent de la paie") || !strings.Contains(totals.Warnings[0].Employee, "168764720") {
+		t.Fatalf("totals = %+v", totals)
+	}
+	checkBDS(t, output.String())
+
+	// Nobody left to declare: no file (as every export), the warning says why.
+	output.Reset()
+	totals, err = cnss.Generate(strings.NewReader(testPreEstablished()), &output, memorySource{existing: map[string]cnss.Declaration{}})
+	if err == nil || !strings.Contains(err.Error(), "aucun salarié déclarable") || len(totals.Warnings) != 1 {
+		t.Fatalf("Generate() = %+v, %v", totals, err)
 	}
 }
 
@@ -92,18 +109,22 @@ func TestGenerateLeaverReversesFamilyAllowance(t *testing.T) {
 	}
 }
 
-func TestGenerateRejectsSummaryOverflow(t *testing.T) {
+// A salary wider than its CNSS field leaves that line out (never written
+// truncated), with a warning naming the field.
+func TestGenerateLeavesOutLineOverflow(t *testing.T) {
 	t.Parallel()
 	source := memorySource{
 		existing: map[string]cnss.Declaration{
 			"168764720": {Days: 26, GrossCentimes: 10_000_000_000_000, CappedGrossCentimes: 600_000},
 		},
+		entrants: []cnss.Declaration{{CNSS: "000000000", FullName: "SARA BENNANI", CIN: "BE123456", Days: 20, GrossCentimes: 500_000, CappedGrossCentimes: 500_000}},
 	}
 	var output bytes.Buffer
-	_, err := cnss.Generate(strings.NewReader(testPreEstablished()), &output, source)
-	if err == nil || !strings.Contains(err.Error(), "largeur CNSS") {
-		t.Fatalf("Generate() error = %v, want width error", err)
+	totals, err := cnss.Generate(strings.NewReader(testPreEstablished()), &output, source)
+	if err != nil || len(totals.Warnings) != 1 || !strings.Contains(totals.Warnings[0].Message, "largeur CNSS") || totals.Warnings[0].Field != "grossCentimes" {
+		t.Fatalf("Generate() = %+v, %v, want a width warning", totals, err)
 	}
+	checkBDS(t, output.String())
 }
 
 func TestGenerateForPeriodRejectsAnotherMonth(t *testing.T) {
