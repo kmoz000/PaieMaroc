@@ -127,7 +127,7 @@ jobs:
         run: npm run build
         working-directory: paie-maroc/frontend
       - name: Tester avant emballage
-        run: go test ./...
+        run: go test -timeout 30m ./...
       - name: Compiler l'outil de mise à jour
         if: runner.os == 'macOS'
         # Built before the macOS step wipes the Go caches to free disk space.

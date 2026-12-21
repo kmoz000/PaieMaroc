@@ -1079,3 +1079,70 @@ type 2 batch (body of POST /v1/rooms/<room>/batch):
   stored row changes only when the state or view changes or every 15 s, and only a change is pushed
   (`{"t":"presence", kid, state, view, at}` on the WebSocket). `presence` lists members seen in the
   last 90 s with a state other than offline.
+
+## V3.10 Origin time, closed months for joiners, one session per user (client-only)
+
+No relay change: the payloads are encrypted, the relay checks scopes only.
+
+* **Origin time.** Every change carries `"at"`: the UTC time (Unix ms) it was queued at its
+  origin, kept when the change is queued while sync is off on that poste (the outbox is filled
+  as usual and sent when sync is turned back on). A local edit is stamped past every clock this
+  poste has already seen for that record or field (a poste whose clock is behind still wins with
+  a later edit). Ties: main site first (rank 0 main, 1 clone, 2 branch), then the smaller kid.
+* **Field-level merge.** `settings.save`, `site.save`, `site_identity.save` (fields of
+  `identity`), `employee.save`, `period_employee.save` (fields of `employee`), `letterhead.save`
+  and `leave.save` still carry the whole record in `data`, plus `"fields": {field: at}`: the
+  top-level fields the user changed in the form (form value versus the record as the form loaded
+  it, written over the current record; callers that send no loaded base: the fields whose value
+  differs from the last value the sender knew, a hash per field being kept with its clock), each
+  with its origin time; `"fields": {}` (present, empty) is a save that
+  changed nothing. The receiver keeps a clock per field (`relay_entity_clock`, key
+  `<record>#<field>`) and overlays on its own record only the fields newer than its clock of that
+  field and than the record's delete; a record it does not hold is taken whole unless deleted here
+  later. A change without `fields` (older clients) counts as every field at its `at`. A letterhead
+  or site identity cut into `blob.chunk` slices is stamped whole: every slice carries the whole's
+  `at` and `fields`. `employee.delete`/`leave.delete` keep a record clock: an older field edit
+  arriving later is dropped, an edit made after the delete brings the record back (as a newer
+  whole save always did), a delete older than an edit already applied is dropped; the delete of
+  a moved employee's old-site copy leaves no clock where the employee lives on. `navette.save`
+  is clocked per cell (month, employee, day), `doc_templates.save` per set. A change without
+  `at` uses its event's `ts`; older clients ignore `at` and `fields`, apply the whole record in
+  chain order and may differ from newer postes on concurrent edits of different fields. Other
+  kinds keep chain order (talents and reminders keep their own rule).
+* **Unknown kinds.** A client ignores a change kind it does not know, without error. (Clients
+  before this version record « hors de la portée » for it and go on.)
+* **`period.archive`** `{closeId, period, gz}` (payroll scope, the site's domain):
+  `gz = b64(gzip({employeeId: snapshotJSON}))` of one site's frozen pays, each change under the
+  per-event budget (about 96 KiB of base64); staged like `period.snapshots`. Every snapshot must be
+  of the change's site and covered by the author. **`period.archive_close`**
+  `{closeId, period, closedAt, sites: {site: {count, digest}}}` (common domain, all-sites author):
+  closes the month for the sites the receiver holds exactly like a v2 `period.close`, except that
+  a month already closed there is left as it is (the staged copy is dropped) and a pay whose
+  employee is unknown there is skipped. Sent by the group seed (closed months existing when the
+  group is created), by a migrating joiner for its own new closed months (all-sites postes only),
+  and once per month by the first invitation an all-sites administrator issues in a group whose
+  chain lacks them. A joiner replays the chain and so receives them; a received closed month is
+  closed and read-only.
+* **`cnss_situation.save`** `{period, cnss, code}` (payroll scope, domain of the site of the
+  employee holding that CNSS number, the main site when none): the e-BDS situation chosen for a
+  préétabli employee left out of the payroll (`code` "" clears it). Last writer wins per period
+  and CNSS number (`relay_entity_clock` key `cnsssit:<period>:<cnss>`); in the group seed. Older
+  clients ignore it.
+* **Outbox while sync is off.** A poste without a real role (pending, revoked) queues nothing.
+  A field-merged save queued while off is merged into the queued save of the same record (its
+  place kept, union of `fields`, newest data): one row per record whatever the number of saves.
+* **`session.claim`** `{account, username, at, session}` (payroll scope, common domain): a
+  sign-in of the group account `account` at `at`. A group account is one the group owner created
+  on a poste through the account directory (`user.command` upsert creating it): it carries
+  `"<owner kid>/<username>"` there and is published in `user.directory` as `groupAccount`; the
+  owner's own account of that username is the same group account once a directory lists it.
+  Purely local accounts (each poste's own `admin`…) never claim and are never ended; two
+  different group accounts never affect each other; a claim without `account` changes nothing.
+  Queued at sign-in (never waits for the relay; at most one per account per 10 s from one poste),
+  `at` stamped past the newest claim of that account seen here. Every other poste deletes that
+  account's remembered sessions issued at or before `at` and, when its open window session is
+  that account's and older than the claim (equal: rank then kid), ends it (the login screen shows
+  « Session ouverte sur un autre poste »). The author's own claim coming back is ignored. A poste
+  offline at the time is kicked when it catches up; a sign-in made offline is sent on
+  reconnection and the newest sign-in wins. Postes whose role cannot write payroll (`lecteur`)
+  do not publish claims.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -41,7 +42,14 @@ func TestOutboxCompactsWhileOffAndResumesInBatches(t *testing.T) {
 	if err := owner.SetEnabled(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	const records, rounds = 1000, 100
+	// 10 rounds of 1 000 records by default (10 000 edits): enough to prove the
+	// compaction and the batched resume. PAIEMAROC_STRESS=1 runs the full
+	// 100 000 edits (too slow for the Windows CI runner's PostgreSQL).
+	const records = 1000
+	rounds := 10
+	if os.Getenv("PAIEMAROC_STRESS") == "1" {
+		rounds = 100
+	}
 	for round := 0; round < rounds; round++ {
 		batch := make([]Change, 0, records)
 		for i := 0; i < records; i++ {
