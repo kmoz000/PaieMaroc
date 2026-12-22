@@ -69,7 +69,7 @@ func inspectSQLite(ctx context.Context, path string) (BackupInfo, error) {
 		return BackupInfo{}, err
 	}
 	defer db.Close()
-	var info BackupInfo
+	info := BackupInfo{Users: []string{}}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&info.Employees); err != nil {
 		return BackupInfo{}, errNotABackup
 	}

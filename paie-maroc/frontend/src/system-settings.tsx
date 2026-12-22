@@ -28,7 +28,32 @@ export type PermissionCheck = {
   canRequest: boolean;
 };
 
-type BackupCandidate = { path: string; info: { employees: number; periods: number; lastMonth: string } };
+type BackupCandidate = {
+  path: string;
+  info: {
+    employees: number; periods: number; lastMonth: string;
+    createdAt?: string; users?: string[] | null; lastMonthStatus?: string; navette?: number;
+  };
+  group?: { room: string; label: string; joinPending: boolean } | null;
+};
+
+// What tells two backups of one company apart: file, date written, accounts,
+// last month and its state, navette cells.
+export function BackupSummary({ candidate }: { candidate: BackupCandidate }) {
+  const { info } = candidate;
+  const file = candidate.path.split(/[\\/]/).pop() || candidate.path;
+  const written = info.createdAt ? new Date(info.createdAt).toLocaleString(intlLocale()) : "—";
+  const status = info.lastMonthStatus === "closed" ? t("backup.statusClosed") : info.lastMonthStatus ? t("backup.statusOpen") : "";
+  return (
+    <dl className="backup-summary">
+      <dt>{t("backup.file")}</dt><dd>{file}</dd>
+      <dt>{t("backup.createdAt")}</dt><dd>{written}</dd>
+      <dt>{t("backup.users")}</dt><dd>{(info.users ?? []).join(", ") || "—"}</dd>
+      <dt>{t("backup.lastMonth")}</dt><dd>{info.lastMonth ? `${info.lastMonth}${status ? ` (${status})` : ""}` : "—"}</dd>
+      <dt>{t("backup.navette")}</dt><dd>{info.navette ?? 0}</dd>
+    </dl>
+  );
+}
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -167,9 +192,17 @@ export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onResto
             {candidate.info.periods} mois (dernier : {candidate.info.lastMonth || "—"}). Une copie de sécurité de la base actuelle
             est conservée ; vous devrez vous reconnecter.
           </p>
+          <BackupSummary candidate={candidate} />
+          {candidate.group && (
+            <p className="rx-alert warning" role="alert">
+              {t("backup.groupBlocked", {
+                group: (candidate.group.label || candidate.group.room) + (candidate.group.joinPending ? t("backup.joinPending") : ""),
+              })}
+            </p>
+          )}
           <div className="settings-actions">
             <button type="button" className="button secondary" onClick={() => setCandidate(null)} disabled={busy}>{t("common.cancel")}</button>
-            <button type="button" className="button danger" disabled={busy}
+            <button type="button" className="button danger" disabled={busy || !!candidate.group}
               onClick={() => void run(async () => {
                 const safety = await RestoreDatabase(candidate.path);
                 setCandidate(null);

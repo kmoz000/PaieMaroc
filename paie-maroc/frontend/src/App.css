@@ -4783,7 +4783,7 @@ td span small {
 .navette-grid .ng-save { font-size: var(--fs-xs); color: var(--text-muted); }
 .navette-grid .ng-save-saved { color: var(--success-fg); }
 .navette-grid .ng-save-error { color: var(--danger-fg); font-weight: var(--fw-semibold); }
-.navette-grid .ng-scroll { overflow: auto; max-width: calc(100% - 2 * var(--space-4)); max-height: 68vh; margin: 0 var(--space-4) var(--space-4); outline: none; border: 1px solid var(--border); border-radius: var(--radius-md); user-select: none; }
+.navette-grid .ng-scroll { overflow: auto; overflow-anchor: none; max-width: calc(100% - 2 * var(--space-4)); max-height: 68vh; margin: 0 var(--space-4) var(--space-4); outline: none; border: 1px solid var(--border); border-radius: var(--radius-md); user-select: none; }
 .navette-grid .ng-scroll:focus-visible { box-shadow: 0 0 0 2px var(--green-300); }
 .navette-grid .ng-table { border-collapse: separate; border-spacing: 0; font-size: var(--fs-xs); width: max-content; min-width: 100%; }
 .navette-grid .ng-table th, .navette-grid .ng-table td { border-top: 0; border-inline-end: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 0; height: 26px; text-align: center; white-space: nowrap; }
@@ -5668,6 +5668,21 @@ td span small {
 }
 .settings-confirm p {
   margin: 0;
+}
+.backup-summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px var(--space-3);
+  margin: 0;
+}
+.backup-summary dt {
+  color: var(--muted);
+}
+.backup-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .perm-list {
   display: grid;

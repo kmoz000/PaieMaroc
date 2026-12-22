@@ -1386,9 +1386,26 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class RestoreGroupView {
+	    room: string;
+	    label: string;
+	    joinPending: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreGroupView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.room = source["room"];
+	        this.label = source["label"];
+	        this.joinPending = source["joinPending"];
+	    }
+	}
 	export class BackupCandidate {
 	    path: string;
 	    info: store.BackupInfo;
+	    group?: RestoreGroupView;
 	
 	    static createFrom(source: any = {}) {
 	        return new BackupCandidate(source);
@@ -1398,6 +1415,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
 	        this.info = this.convertValues(source["info"], store.BackupInfo);
+	        this.group = this.convertValues(source["group"], RestoreGroupView);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3301,6 +3319,7 @@ export namespace main {
 	    }
 	}
 	
+	
 	export class SavedFile {
 	    path: string;
 	    warnings?: exporter.Warning[];
@@ -4358,6 +4377,10 @@ export namespace store {
 	    employees: number;
 	    periods: number;
 	    lastMonth: string;
+	    createdAt: string;
+	    users: string[];
+	    lastMonthStatus: string;
+	    navette: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new BackupInfo(source);
@@ -4368,6 +4391,10 @@ export namespace store {
 	        this.employees = source["employees"];
 	        this.periods = source["periods"];
 	        this.lastMonth = source["lastMonth"];
+	        this.createdAt = source["createdAt"];
+	        this.users = source["users"];
+	        this.lastMonthStatus = source["lastMonthStatus"];
+	        this.navette = source["navette"];
 	    }
 	}
 	export class Bucket {

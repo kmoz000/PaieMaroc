@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
@@ -102,6 +103,24 @@ func (app *App) runRescue(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("%w ; rien n'a été modifié", err)
 	}
+	// In a sync group (identity and plan read from the data folder) the
+	// snapshot is this poste's own state in that group: it is restored with
+	// its cursor and the sync catches up from the group. A snapshot without
+	// the cursor of the current room (taken before joining, or in another
+	// group) would have the group's whole chain replayed over it: refused
+	// before anything is set aside.
+	group := app.restoreGroup()
+	if group != nil {
+		rooms, err := store.BackupRelayRooms(path)
+		if err != nil {
+			return fmt.Errorf("%w ; rien n'a été modifié", err)
+		}
+		if !slices.Contains(rooms, group.Room) {
+			return fmt.Errorf("sauvetage refusé : le snapshot %s n'a pas été pris dans le groupe de synchronisation actuel de ce poste "+
+				"(« %s ») ; le restaurer laisserait le groupe rejouer toutes ses données par-dessus. Rien n'a été modifié, contactez le support",
+				name, groupName(group))
+		}
+	}
 	place := app.currentPlace
 	if place.Root == "" {
 		place = postgresPlace(ctx, app.dbAppDir, app.dbOverride)
@@ -139,7 +158,11 @@ func (app *App) runRescue(ctx context.Context, name string) error {
 	}
 	app.attachConfigFiles(database)
 	rescueStep(60, "Restauration du snapshot…")
-	if err := database.RestoreSnapshot(ctx, path); err != nil {
+	restore := database.RestoreSnapshotDetached
+	if group != nil {
+		restore = database.RestoreSnapshot // keeps this poste's cursor: the sync catches up
+	}
+	if err := restore(ctx, path); err != nil {
 		_ = database.Close()
 		return keep(err)
 	}

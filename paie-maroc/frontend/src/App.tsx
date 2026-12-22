@@ -742,6 +742,45 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <circle cx="19" cy="12" r="1" />
       </>
     ),
+    // Sidebar: one distinct glyph per page (same 24-px stroke style).
+    signature: (
+      <>
+        <path d="M3 17c3-1 4.5-5 6-9 1-2.6 3-2.4 3 0 0 3-2 6-1 7s2.5-2.5 4-2.5c1 0 1 1.5 2 1.5s1.5-.8 3-1.5" />
+        <path d="M3 21h18" />
+      </>
+    ),
+    file: (
+      <>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <path d="M14 2v6h6M8 13h8M8 17h8M8 9h2" />
+      </>
+    ),
+    graduation: (
+      <>
+        <path d="M22 10 12 5 2 10l10 5z" />
+        <path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5M22 10v6" />
+      </>
+    ),
+    bank: (
+      <>
+        <path d="M3 21h18M5 18v-7M9.5 18v-7M14.5 18v-7M19 18v-7" />
+        <path d="M12 3 3 8h18z" />
+      </>
+    ),
+    network: (
+      <>
+        <rect x="9" y="2" width="6" height="6" rx="1" />
+        <rect x="2" y="16" width="6" height="6" rx="1" />
+        <rect x="16" y="16" width="6" height="6" rx="1" />
+        <path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" />
+      </>
+    ),
+    gear: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+      </>
+    ),
     pen: (
       <>
         <path d="M12 19l7-7 3 3-7 7-3-3z" />
@@ -1719,8 +1758,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     {
       label: t("nav.section.documents"),
       items: [
-        ["signature", t("nav.signature"), "pen"],
-        ["hrdocs", t("nav.hrdocs"), "pen"],
+        ["signature", t("nav.signature"), "signature"],
+        ["hrdocs", t("nav.hrdocs"), "file"],
       ],
     },
     {
@@ -1728,7 +1767,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       items: [
         ["overview", t("nav.overview"), "grid"],
         ["employees", t("nav.employees"), "users"],
-        ["talents", t("nav.talents"), "users"],
+        ["talents", t("nav.talents"), "graduation"],
         ["payroll", t("nav.payroll"), "calc"],
         ["periods", t("nav.periods"), "calendar"],
       ],
@@ -1737,7 +1776,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       label: t("nav.section.compliance"),
       items: [
         ["cnss", t("nav.cnss"), "shield"],
-        ["exports", t("nav.exports"), "send"],
+        ["exports", t("nav.exports"), "bank"],
       ],
     },
     {
@@ -1749,10 +1788,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     },
   ];
   if (user.role === "admin") {
-    navSections[3].items.push(["sites", t("nav.sites"), "database"]);
+    navSections[3].items.push(["sites", t("nav.sites"), "network"]);
     navSections[3].items.push(["access", t("nav.access"), "key"]);
   }
-  navSections[3].items.push(["settings", t("nav.settings"), "key"]);
+  navSections[3].items.push(["settings", t("nav.settings"), "gear"]);
   // Talents has no Go module of its own: gated like employees (modulesEmployeeData).
   const hasModuleAccess = (mod: Route) => (mod === "talents" ? userHasModule(user, "employees") : userHasModule(user, mod));
   const visibleSections = navSections

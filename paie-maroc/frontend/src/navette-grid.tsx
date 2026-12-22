@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
-import { NAVETTE_OVERSCAN, navetteWindow } from "./virtual-rows";
+import { NAVETTE_OVERSCAN, VIRTUAL_ROW_THRESHOLD, navetteWindow } from "./virtual-rows";
 import { siteColorOf, siteStyle } from "./site-colors";
 import {
   ApplyNavetteToPeriod,
@@ -207,9 +207,12 @@ type RowProps = {
   activeC: number;
   /** Frame colour of the row's site. */
   siteColor?: string;
+  /** Employee ID hint on the name; off when virtualised (a row unmounted
+   * under the pointer left its native tooltip floating, notably in WKWebView). */
+  idHint: boolean;
 };
 
-const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, selFrom, selTo, activeC, siteColor }: RowProps) {
+const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, selFrom, selTo, activeC, siteColor, idHint }: RowProps) {
   const cells = [];
   for (let d = 1; d <= lastDay; d++) {
     const code = row.days[d] || "";
@@ -228,7 +231,7 @@ const GridRow = memo(function GridRow({ row, r, lastDay, weekdays, holidays, sel
   }
   return (
     <tr data-row={r} aria-rowindex={r + 3}>
-      <th scope="row" className="ng-sticky ng-name site-framed" title={row.employeeId} style={siteColor ? siteStyle(siteColor) : undefined}>
+      <th scope="row" className="ng-sticky ng-name site-framed" title={idHint ? row.employeeId : undefined} style={siteColor ? siteStyle(siteColor) : undefined}>
         {row.employeeName}
         <small>{row.siteId}</small>
       </th>
@@ -286,8 +289,10 @@ export function NavetteGrid({
   const gridRef = useRef<HTMLDivElement>(null);
   const theadRef = useRef<HTMLTableSectionElement>(null);
   const tfootRef = useRef<HTMLTableSectionElement>(null);
-  // Virtualised rows: only the visible window (+ overscan) is in the DOM, so a
-  // 1 500-employee site stays fast. Row height is measured once rendered.
+  // Virtualised rows above VIRTUAL_ROW_THRESHOLD only: the visible window
+  // (+ overscan) is in the DOM, so a 1 500-employee site stays fast. Smaller
+  // sites mount every row (nothing to measure, no window to go stale).
+  const virtual = rows.length > VIRTUAL_ROW_THRESHOLD;
   const [viewport, setViewport] = useState({ top: 0, height: 600, lead: 0 });
   const [rowHeight, setRowHeight] = useState(27);
   const dragging = useRef(false);
@@ -369,36 +374,52 @@ export function NavetteGrid({
 
   useEffect(() => {
     const el = gridRef.current;
-    if (!el) return;
+    if (!el || !virtual) return;
     readViewport();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(readViewport);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [readViewport]);
+  }, [readViewport, virtual]);
 
   // Measured when the rows change, not after every scroll render (each read
-  // forced a second layout per frame).
+  // forced a second layout per frame). The average pitch of the mounted rows,
+  // not the first row's height: the first row depends on the window, which
+  // depends on the row height, so a row that measured differently flipped
+  // the height (and the window) on every render. Not a dependency on
+  // rowHeight either, so a correction never re-triggers itself.
   useEffect(() => {
-    const first = gridRef.current?.querySelector<HTMLTableRowElement>("tbody tr[data-row]");
-    const measured = first?.getBoundingClientRect().height;
-    if (measured && Math.abs(measured - rowHeight) > 0.5) setRowHeight(measured);
-  }, [rows, rowHeight]);
+    if (!virtual) return;
+    const mounted = gridRef.current?.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]");
+    if (!mounted?.length) return;
+    const top = mounted[0].getBoundingClientRect().top;
+    const bottom = mounted[mounted.length - 1].getBoundingClientRect().bottom;
+    const measured = (bottom - top) / mounted.length;
+    if (measured > 0) setRowHeight((current) => (Math.abs(measured - current) > 0.5 ? measured : current));
+  }, [rows, virtual]);
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
 
   // The new row window is committed inside the scroll event, before the frame
   // is painted: deferring it to the next animation frame left blank rows under
   // the header while scrolling fast.
   function onScroll() {
-    flushSync(readViewport);
+    if (virtual) flushSync(readViewport);
   }
 
   // Keyboard moves keep the active cell visible (rows may not be rendered yet).
+  // Only when the active cell moves: a row-height correction used to pin the
+  // scroll back to the active cell (row 0 by default), a jump to the top.
   useEffect(() => {
     const el = gridRef.current;
     if (!el || !rowsRef.current.length) return;
     const head = headHeight();
     const foot = tfootRef.current?.offsetHeight ?? 0;
-    const top = head + active.r * rowHeight;
+    // The mounted row's own box when it exists (always, below the threshold).
+    const tr = el.querySelector<HTMLTableRowElement>(`tbody tr[data-row="${active.r}"]`);
+    const laid = Boolean(tr && tr.offsetHeight > 0);
+    const rowHeight = laid ? tr!.offsetHeight : rowHeightRef.current;
+    const top = laid ? tr!.offsetTop : head + active.r * rowHeight;
     if (top - head < el.scrollTop) el.scrollTop = top - head;
     else if (top + rowHeight > el.scrollTop + el.clientHeight - foot) el.scrollTop = top + rowHeight - el.clientHeight + foot;
     const td = el.querySelector<HTMLElement>(`td[data-r="${active.r}"][data-c="${active.c}"]`);
@@ -407,7 +428,7 @@ export function NavetteGrid({
       if (td.offsetLeft - sticky < el.scrollLeft) el.scrollLeft = td.offsetLeft - sticky;
       else if (td.offsetLeft + td.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = td.offsetLeft + td.offsetWidth - el.clientWidth;
     }
-  }, [active, rowHeight]);
+  }, [active]);
 
   const rMax = Math.max(rows.length - 1, 0);
   const sel = {
@@ -681,7 +702,7 @@ export function NavetteGrid({
   };
   const lastUndo = undoStack[undoStack.length - 1];
   const days = Array.from({ length: lastDay }, (_, i) => i + 1);
-  const win = navetteWindow(rows.length, rowHeight, viewport.top, viewport.height, NAVETTE_OVERSCAN, viewport.lead);
+  const win = virtual ? navetteWindow(rows.length, rowHeight, viewport.top, viewport.height, NAVETTE_OVERSCAN, viewport.lead) : { start: 0, end: rows.length };
 
   return (
     <section className="panel table-panel navette-grid site-frame-top" style={siteId === "ALL" ? undefined : siteStyle(siteColorOf(sites, siteId))}>
@@ -801,6 +822,7 @@ export function NavetteGrid({
                   selTo={inRows ? sel.c2 : -1}
                   activeC={r === active.r ? active.c : -1}
                   siteColor={sites ? siteColorOf(sites, row.siteId) : undefined}
+                  idHint={!virtual}
                 />
               );
             })}

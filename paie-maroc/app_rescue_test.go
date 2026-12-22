@@ -12,6 +12,7 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/appdata"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/brand"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/pgserver"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
@@ -39,6 +40,12 @@ func sandboxDataDir(t *testing.T, dir string) {
 // verified snapshot, and the start-up tracker in the error phase.
 func rescueFixture(t *testing.T) (*App, clusterPlace, store.Snapshot) {
 	t.Helper()
+	return rescueFixtureWith(t, nil)
+}
+
+// rescueFixtureWith runs before on the base just before its snapshot.
+func rescueFixtureWith(t *testing.T, before func(*store.Store)) (*App, clusterPlace, store.Snapshot) {
+	t.Helper()
 	if brand.Env("PG_BIN") == "" {
 		t.Skip("PAIEMAROC_PG_BIN requis (binaires PostgreSQL extraits)")
 	}
@@ -64,6 +71,9 @@ func rescueFixture(t *testing.T) (*App, clusterPlace, store.Snapshot) {
 	}
 	if _, err := database.LoadDemoData(ctx, 4, []string{"2026-09", "2026-10"}); err != nil {
 		t.Fatal(err)
+	}
+	if before != nil {
+		before(database)
 	}
 	snapshot, err := store.NewSnapshots(snapshotDir(appDir), database).Take(ctx, store.SnapshotDaily, "quotidien", "Snapshot quotidien")
 	if err != nil {
@@ -226,4 +236,50 @@ func TestRescueFailureMidwayLeavesSetAsideDataIntactThenSucceeds(t *testing.T) {
 	if _, err := app.RescueDatabaseFromSnapshot(snapshot.Name, true); err == nil {
 		t.Fatal("sauvetage d'une base ouverte")
 	}
+}
+
+// A poste in a sync group (identity on disk, no relay runtime at start-up):
+// its own snapshot (cursor of the current room) is restored with that
+// cursor, so the sync catches up from the group; a snapshot of another room
+// (or taken before joining) is refused before anything is set aside.
+func TestRescueInSyncGroup(t *testing.T) {
+	ctx := context.Background()
+	identity := func(t *testing.T, app *App) {
+		t.Helper()
+		cfg := &relaysync.Config{Version: 1, RelayURL: joinTestRelayURL, Room: joinTestRoom, RoomLabel: "Groupe test",
+			Seeds: relaysync.NewIdentity().Seeds(), Enabled: true, Status: relaysync.StatusActive, Role: relaysync.RoleAdmin, Sites: "*"}
+		if err := relaysync.SaveConfig(relaysync.ConfigPath(app.dbAppDir), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cursor := func(room string) func(*store.Store) {
+		return func(database *store.Store) {
+			if err := database.SaveRelayCursor(ctx, room, 12, strings.Repeat("ab", 32), 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Run("same-room", func(t *testing.T) {
+		app, _, snapshot := rescueFixtureWith(t, cursor(joinTestRoom))
+		identity(t, app)
+		if _, err := app.RescueDatabaseFromSnapshot(snapshot.Name, true); err != nil {
+			t.Fatalf("rescue of this poste's own snapshot in its group: %v", err)
+		}
+		if app.store == nil {
+			t.Fatal("no base after the rescue")
+		}
+		if seq, _, epoch, err := app.store.RelayCursor(ctx, joinTestRoom); err != nil || seq != 12 || epoch != 2 {
+			t.Fatalf("cursor after the rescue = %d/%d, %v: the sync must catch up from seq 12", seq, epoch, err)
+		}
+	})
+	t.Run("other-room", func(t *testing.T) {
+		app, place, snapshot := rescueFixtureWith(t, cursor("ffffffffffffffffffffffffffffffff"))
+		identity(t, app)
+		if _, err := app.RescueDatabaseFromSnapshot(snapshot.Name, true); err == nil || !strings.Contains(err.Error(), "Groupe test") {
+			t.Fatalf("rescue of another group's snapshot: %v", err)
+		}
+		if len(globAside(place.Root)) != 0 {
+			t.Fatal("base set aside despite the refusal")
+		}
+	})
 }

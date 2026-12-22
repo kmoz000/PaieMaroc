@@ -173,7 +173,12 @@ func (app *App) RelayBackupRestore(name string) (RelayRestoreResult, error) {
 	if _, err := store.InspectBackup(ctx, path); err != nil {
 		return RelayRestoreResult{Path: path}, err
 	}
-	safety, err := app.RestoreDatabase(path)
+	// A backup of this group, restored on a member: its cursor rewinds with
+	// the data and the group's later changes apply again (restoreDatabase).
+	if _, err := app.requireAdmin(); err != nil {
+		return RelayRestoreResult{Path: path}, err
+	}
+	safety, err := app.restoreDatabase(path, false)
 	return RelayRestoreResult{Path: path, SafetyPath: safety}, err
 }
 

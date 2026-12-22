@@ -1,5 +1,7 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+import { Profiler } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { VIRTUAL_ROW_THRESHOLD } from "./virtual-rows";
 import {
   NavetteGrid,
   type NavetteGridRow,
@@ -140,6 +142,72 @@ describe("NavetteGrid scrolling", () => {
       expect(Math.max(...rows)).toBeGreaterThan(300 + Math.ceil(540 / 27) + 12);
     } finally {
       env.IS_REACT_ACT_ENVIRONMENT = act;
+    }
+  });
+
+  const props = { onRowsChange: vi.fn(), month: "2026-10", siteId: "SITE-01", siteLabel: "Siège", notify: vi.fn() };
+  const mountedIn = (grid: HTMLElement) => [...grid.querySelectorAll("tbody tr[data-row]")].map((row) => Number(row.getAttribute("data-row")));
+
+  it("renders every row of a 67-employee site at any scroll position (no window, no blank band)", () => {
+    expect(67).toBeLessThanOrEqual(VIRTUAL_ROW_THRESHOLD);
+    const view = render(<NavetteGrid rows={gridRows(67)} {...props} />);
+    const grid = view.container.querySelector<HTMLElement>(".ng-scroll")!;
+    Object.defineProperty(grid, "clientHeight", { configurable: true, value: 540 });
+    expect(mountedIn(grid)).toEqual(Array.from({ length: 67 }, (_, i) => i));
+    grid.scrollTop = 27 * 40;
+    act(() => void grid.dispatchEvent(new Event("scroll", { bubbles: true })));
+    expect(mountedIn(grid)).toHaveLength(67);
+    expect(grid.querySelector(".ng-spacer")).toBeNull();
+    // All rows stay mounted, so the employee ID hint can never outlive its row.
+    expect(grid.querySelector("tbody th.ng-name")!.getAttribute("title")).toBe("E0");
+  });
+
+  it("settles after a scroll even when rows measure unevenly: no re-render loop, no jump", async () => {
+    // Rows need not all measure the same (a taller name, device-pixel snapping
+    // in WebKit). Measuring whichever row came first made the row height depend
+    // on the window and the window on the row height: it flipped forever, and
+    // each flip pinned the scroll back to the active cell.
+    // After 300 reads every row measures the same, so a loop (if any) ends and
+    // the counts below fail instead of hanging the run.
+    let reads = 0;
+    const rect = vi.spyOn(HTMLTableRowElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLTableRowElement) {
+      const r = Number(this.getAttribute("data-row") ?? 0);
+      const top = r * 27;
+      const height = ++reads > 300 ? 27 : r >= 190 ? 27.8 : 26.2;
+      return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} } as DOMRect;
+    });
+    try {
+      let commits = 0;
+      const view = render(
+        <Profiler id="ng" onRender={() => void commits++}>
+          <NavetteGrid rows={gridRows(400)} {...props} />
+        </Profiler>,
+      );
+      const grid = view.container.querySelector<HTMLElement>(".ng-scroll")!;
+      Object.defineProperty(grid, "clientHeight", { configurable: true, value: 540 });
+      grid.scrollTop = 27 * 200;
+      act(() => void grid.dispatchEvent(new Event("scroll", { bubbles: true })));
+      const scrolled = commits;
+      // An edit (or a reload) while scrolled deep hands the grid a new rows array.
+      view.rerender(
+        <Profiler id="ng" onRender={() => void commits++}>
+          <NavetteGrid rows={gridRows(400)} {...props} />
+        </Profiler>,
+      );
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      // The new rows render, the row height may be corrected once, then nothing.
+      expect(commits - scrolled).toBeLessThanOrEqual(3);
+      const settled = commits;
+      await act(() => new Promise((r) => setTimeout(r, 200)));
+      expect(commits - settled).toBe(0);
+      expect(grid.scrollTop).toBe(27 * 200);
+      const rows = mountedIn(grid);
+      expect(rows).toContain(200);
+      expect(rows).toContain(200 + Math.ceil(540 / 27));
+      // Virtualised rows can unmount under the pointer: no native tooltip there.
+      expect(grid.querySelector("tbody th.ng-name")!.hasAttribute("title")).toBe(false);
+    } finally {
+      rect.mockRestore();
     }
   });
 });

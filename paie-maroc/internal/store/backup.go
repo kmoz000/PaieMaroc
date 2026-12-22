@@ -149,6 +149,13 @@ type BackupInfo struct {
 	Employees int    `json:"employees"`
 	Periods   int    `json:"periods"`
 	LastMonth string `json:"lastMonth"`
+	// What tells two backups of one company apart before a restore: when it
+	// was written, its accounts, the state of its last month and its navette
+	// cells. Empty for a SQLite-era .db.
+	CreatedAt       string   `json:"createdAt"`
+	Users           []string `json:"users"`
+	LastMonthStatus string   `json:"lastMonthStatus"`
+	Navette         int      `json:"navette"`
 }
 
 // Backup writes a consistent logical dump of every application table to path.
@@ -343,26 +350,37 @@ func InspectBackup(ctx context.Context, path string) (BackupInfo, error) {
 	if kind == "sqlite" {
 		return inspectSQLite(ctx, path)
 	}
-	var info BackupInfo
+	info := BackupInfo{Users: []string{}}
+	text := func(table *backupTable, values []json.RawMessage, column string) string {
+		var value any
+		if index := indexOf(table.Columns, column); index >= 0 && index < len(values) {
+			_ = json.Unmarshal(values[index], &value) // already syntax-checked with its row
+		}
+		result, _ := value.(string)
+		return result
+	}
 	err = readDumpRaw(path, func(header backupHeader) error {
 		for _, required := range []string{"employees", "payroll_periods"} {
 			if header.table(required) == nil {
 				return errors.New("sauvegarde Radex Paie & RH incomplète (" + required + " manquant)")
 			}
 		}
+		info.CreatedAt = header.CreatedAt
 		return nil
 	}, func(table *backupTable, values []json.RawMessage) error {
 		switch table.Name {
 		case "employees":
 			info.Employees++
+		case "users":
+			if username := text(table, values, "username"); username != "" {
+				info.Users = append(info.Users, username)
+			}
+		case "navette_entries":
+			info.Navette++
 		case "payroll_periods":
 			info.Periods++
-			if index := indexOf(table.Columns, "period"); index >= 0 && index < len(values) {
-				var value any
-				_ = json.Unmarshal(values[index], &value) // already syntax-checked with its row
-				if month, ok := value.(string); ok && month > info.LastMonth {
-					info.LastMonth = month
-				}
+			if month := text(table, values, "period"); month > info.LastMonth {
+				info.LastMonth, info.LastMonthStatus = month, text(table, values, "status")
 			}
 		}
 		return ctx.Err()
@@ -510,10 +528,7 @@ func scanDump(path string, onHeader func(backupHeader) error,
 	return nil
 }
 
-// Restore replaces every table by the content of a backup (new dump or old
-// SQLite .db). A safety backup of the current data is written first, next to
-// the chosen file; the replacement itself is a single transaction.
-func (store *Store) Restore(ctx context.Context, path string) (string, error) {
+func (store *Store) restore(ctx context.Context, path string, detached bool) (string, error) {
 	kind, err := backupKind(path)
 	if err != nil {
 		return "", err
@@ -528,10 +543,31 @@ func (store *Store) Restore(ctx context.Context, path string) (string, error) {
 	if err := store.Backup(ctx, safety); err != nil {
 		return "", fmt.Errorf("copie de sécurité: %w", err)
 	}
-	if err := store.restoreChecked(ctx, path, kind); err != nil {
+	if err := store.restoreChecked(ctx, path, kind, detached); err != nil {
 		return safety, err
 	}
 	return safety, nil
+}
+
+// RestoreDetached restores a backup like Restore, for a poste outside any
+// sync group: the sync position the backup carries (cursor of the poste that
+// wrote it) and the record clocks are dropped in the same transaction. A
+// later join then starts from the restored data (« Migrer mes données »)
+// instead of refusing « événements déjà appliqués » or replaying the chain
+// from another poste's cursor over it.
+func (store *Store) RestoreDetached(ctx context.Context, path string) (string, error) {
+	return store.restore(ctx, path, true)
+}
+
+// Restore replaces every table by the content of a backup (new dump or old
+// SQLite .db). A safety backup of the current data is written first, next to
+// the chosen file; the replacement itself is a single transaction. The
+// backup's relay cursor is kept (group backup restored on a member) and the
+// record clocks (relay_entity_clock, not in the backup) are emptied: they
+// describe the data before the rewind, and a change replayed from the
+// restored cursor must apply again instead of being dropped as stale.
+func (store *Store) Restore(ctx context.Context, path string) (string, error) {
+	return store.restore(ctx, path, false)
 }
 
 // RestoreSnapshot replaces every table by a snapshot the caller has already
@@ -542,15 +578,66 @@ func (store *Store) RestoreSnapshot(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	return store.restoreChecked(ctx, path, kind)
+	return store.restoreChecked(ctx, path, kind, false)
 }
 
-func (store *Store) restoreChecked(ctx context.Context, path, kind string) error {
-	err := store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
-		if kind == "sqlite" {
-			return loadSQLite(ctx, tx, path)
+// BackupRelayRooms lists the sync rooms whose cursor a backup or snapshot
+// carries (none for a base that never synced or a SQLite-era .db).
+func BackupRelayRooms(path string) ([]string, error) {
+	kind, err := backupKind(path)
+	if err != nil || kind == "sqlite" {
+		return nil, err
+	}
+	rooms := []string{}
+	err = readDumpRaw(path, func(backupHeader) error { return nil }, func(table *backupTable, values []json.RawMessage) error {
+		if table.Name != "relay_cursor" {
+			return nil
 		}
-		return loadDump(ctx, tx, path)
+		var room string
+		if index := indexOf(table.Columns, "room_id"); index >= 0 && index < len(values) {
+			_ = json.Unmarshal(values[index], &room)
+		}
+		if room != "" {
+			rooms = append(rooms, room)
+		}
+		return nil
+	})
+	return rooms, err
+}
+
+// RestoreSnapshotDetached is RestoreSnapshot for a poste outside any sync
+// group: the snapshot's relay cursor is dropped too (see RestoreDetached).
+func (store *Store) RestoreSnapshotDetached(ctx context.Context, path string) error {
+	kind, err := backupKind(path)
+	if err != nil {
+		return err
+	}
+	return store.restoreChecked(ctx, path, kind, true)
+}
+
+// restoreChecked reloads every table from path in one transaction. The
+// record clocks are always emptied (they describe the replaced data); a
+// detached restore also drops the relay cursor.
+func (store *Store) restoreChecked(ctx context.Context, path, kind string, detached bool) error {
+	err := store.replaceAll(ctx, false, func(tx pgx.Tx) (map[string]int64, error) {
+		load := loadDump
+		if kind == "sqlite" {
+			load = loadSQLite
+		}
+		counts, err := load(ctx, tx, path)
+		if err != nil {
+			return counts, err
+		}
+		statements := []string{`DELETE FROM relay_entity_clock`}
+		if detached {
+			statements = append(statements, `DELETE FROM relay_cursor`)
+		}
+		for _, statement := range statements {
+			if _, err := tx.Exec(ctx, statement); err != nil {
+				return nil, fmt.Errorf("état de synchronisation de la sauvegarde: %w", err)
+			}
+		}
+		return counts, nil
 	})
 	if err != nil {
 		return fmt.Errorf("restauration: %w", err)

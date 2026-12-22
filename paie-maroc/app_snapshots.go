@@ -351,6 +351,13 @@ func (app *App) RestoreSnapshot(name string) (store.Snapshot, error) {
 			return store.Snapshot{}, adminErr
 		}
 	}
+	// As for a backup: refused in a sync group (the group's chain would be
+	// replayed over it); outside a group the snapshot's sync position is
+	// dropped. The join flow never comes through here (it merges its parked
+	// copy with MergeParkedJoinData).
+	if group := app.restoreGroup(); group != nil {
+		return store.Snapshot{}, errRestoreInGroup(group)
+	}
 	snapshot, path, err := runtime.manager.Verify(app.ctx, name)
 	if err != nil {
 		return store.Snapshot{}, err
@@ -361,7 +368,7 @@ func (app *App) RestoreSnapshot(name string) (store.Snapshot, error) {
 		resume()
 		return store.Snapshot{}, fmt.Errorf("restauration annulée : %w", err)
 	}
-	err = app.store.RestoreSnapshot(app.ctx, path)
+	err = app.store.RestoreSnapshotDetached(app.ctx, path)
 	resume()
 	if err != nil {
 		return safety, err
