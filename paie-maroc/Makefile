@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows
+.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows shot audit-layout
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
 # (`make postgres` downloads it once, SHA-256 checked).
@@ -34,22 +34,31 @@ clean:
 # (wrangler dev --local) and a fake update server, then tears everything down.
 # PAIEMAROC_PG_BIN must point to PostgreSQL 17 binaries (see e2e/README.md).
 e2e:
-	./e2e/run.sh $(SPEC)
+	./e2e/heavy.sh ./e2e/run.sh $(SPEC)
 
 # Performance (perf) and resilience/soak suites: never part of `make e2e`.
 # Results in e2e/perf/results/, budgets in e2e/perf/budgets.json (e2e/README.md,
 # « Performance & résilience »). Own Go cache, deleted at the end.
 E2E_PERF_GOCACHE ?= $(or $(TMPDIR),/tmp)/paie-gocache-perf
 e2e-perf:
-	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/run.sh perf
+	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/heavy.sh ./e2e/run.sh perf
 
 e2e-resilience:
-	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/run.sh resilience
+	E2E_GOCACHE=$(E2E_PERF_GOCACHE) ./e2e/heavy.sh ./e2e/run.sh resilience
 
 # Windows install/self-healing matrix on a real PC over SSH (e2e/windows/run.sh):
 #   WIN_HOST=… WIN_USER=… WIN_PASSWORD=… [WIN_EXE=RadexPaieRH.exe] make e2e-windows [PHASE=matrix|profile|install|update] [SCENARIOS=a,b]
 e2e-windows:
 	./e2e/windows/run.sh $(or $(PHASE),matrix) $(SCENARIOS)
+
+# Screenshot one screen of the browser demo at 1100 / 1440 px and run the
+# layout inspector:  make shot PAGE=hrdocs ARGS="--sidebar=closed --lang=fr,ar"
+shot:
+	./e2e/heavy.sh node e2e/shot.mjs --page=$(or $(PAGE),overview) $(ARGS)
+
+# Layout audit of every demo state (frontend/scripts/layout-audit.mjs).
+audit-layout:
+	./e2e/heavy.sh npm --prefix frontend run audit:layout -- $(ARGS)
 
 # Stops processes / clusters left by an e2e run killed with SIGKILL.
 e2e-clean:

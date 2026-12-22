@@ -12,6 +12,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { CellSelection } from "@tiptap/pm/tables";
 import { normalizeColor, normalizeFont, paginate, parseFontSizePt, type LayoutBox, type PageGeometry } from "./helpers";
 import { DocAsset, type AssetSource } from "./doc-assets";
+import { t as i18nT } from "../i18n";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -225,7 +226,7 @@ export const PageBreak = Node.create({
       dom.contentEditable = "false";
       dom.setAttribute("data-page-break", "true");
       const label = document.createElement("span");
-      label.textContent = "Saut de page";
+      label.textContent = i18nT("tpl.sautDePage");
       dom.append(label);
       return { dom };
     };

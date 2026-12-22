@@ -120,6 +120,7 @@ export function CnssExportOptions() {
       </label>
       <form
         className="cnss-smig"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void autoSave.flush();

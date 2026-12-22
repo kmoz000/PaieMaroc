@@ -25,6 +25,8 @@ import type { FormEvent } from "react";
 import { useRegisteredHistories, type HistoryEntry } from "./undo-redo";
 import "./mcp-settings.css";
 import { BusyButton } from "./form-controls";
+import { intlLocale, t } from "./i18n";
+import { translateError } from "./i18n/errors";
 
 /** Mirror of main.ChangeLogFilter (app_changelog.go); matches the Wails model. */
 export interface ChangeLogFilter {
@@ -47,21 +49,37 @@ export interface ChangeLogRow {
   summary: string;
 }
 
-const message = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+/** Backend messages translated; JavaScript runtime errors are never shown raw. */
+const message = (error: unknown) =>
+  error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError
+    ? t("common.operationFailed")
+    : translateError(error);
+
+/** Browser preview (no Go backend): a few sample rows. */
+function demoRows(): ChangeLogRow[] {
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  return [
+    { seq: 3, source: "pending", kind: "employee", site: "SITE-01", author: "admin", authorLabel: "Administrateur", at: "", summary: "Fiche AT-0018 modifiée" },
+    { seq: 2, source: "remote", kind: "period", site: "SITE-02", author: "rh.agadir", authorLabel: "RH Agadir", at: at(5), summary: "Paie du mois recalculée" },
+    { seq: 1, source: "account", kind: "user", site: "SITE-01", author: "admin", authorLabel: "Administrateur", at: at(26), summary: "Compte rh.agadir créé" },
+  ];
+}
 
 function formatAt(at: string): string {
-  if (!at) return "en attente";
+  if (!at) return t("modt.enAttenteLower");
   const ms = Date.parse(at);
   if (Number.isNaN(ms)) return at;
   // Stored timestamps are UTC; render them as UTC so the "(UTC)" header holds.
-  return new Date(ms).toLocaleString("fr-MA", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
+  return new Date(ms).toLocaleString(intlLocale(), { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
 }
 
 function sourceLabel(source: string): string {
-  if (source === "pending") return "En attente";
-  if (source === "account") return "Comptes";
-  if (source === "remote") return "Autre installation";
-  if (source === "local") return "Cette installation";
+  if (source === "pending") return t("modt.enAttente");
+  if (source === "account") return t("modt.comptes");
+  if (source === "remote") return t("modt.autreInstallation");
+  if (source === "local") return t("modt.cetteInstallation");
   return source || "—";
 }
 
@@ -106,7 +124,8 @@ export function ModificationsTab({
       })
       .catch((err) => {
         if (run !== runRef.current) return;
-        setError(message(err));
+        if (!isNative()) setRows(demoRows());
+        else setError(message(err));
       })
       .finally(() => {
         if (run === runRef.current) setLoading(false);
@@ -129,38 +148,36 @@ export function ModificationsTab({
   const hasLocal = histories.some((h) => h.entries.length > 0);
 
   return (
-    <section className="panel settings-section settings-wide modifications-tab" aria-label="Modifications">
+    <section className="panel settings-section settings-wide modifications-tab" aria-label={t("modt.modifications")}>
       <header>
-        <h2>Modifications</h2>
-        <p>Journal des comptes du groupe et modifications locales en attente, en lecture seule.</p>
+        <h2>{t("modt.modifications")}</h2>
+        <p>{t("modt.lead")}</p>
       </header>
 
       <div className="settings-body">
-        <form className="modifications-filters" aria-label="Filtres" onSubmit={onSubmit}>
+        <form className="modifications-filters" noValidate aria-label={t("modt.filtres")} onSubmit={onSubmit}>
           <label className="control">
-            <span className="control-label">Type</span>
+            <span className="control-label">{t("modt.type")}</span>
             <span className="control-shell">
               <input
                 value={kind}
-                placeholder="employee.save"
                 spellCheck={false}
                 onChange={(e) => setKind(e.target.value)}
               />
             </span>
           </label>
           <label className="control">
-            <span className="control-label">Site</span>
+            <span className="control-label">{t("modt.site")}</span>
             <span className="control-shell">
               <input
                 value={site}
-                placeholder="SITE-02"
                 spellCheck={false}
                 onChange={(e) => setSite(e.target.value)}
               />
             </span>
           </label>
           <label className="control">
-            <span className="control-label">Auteur</span>
+            <span className="control-label">{t("modt.auteur")}</span>
             <span className="control-shell">
               <input
                 value={author}
@@ -169,8 +186,8 @@ export function ModificationsTab({
               />
             </span>
           </label>
-          <BusyButton busy={loading} busyText={"Chargement…"} type="submit" className="button secondary" disabled={loading}>
-            Actualiser
+          <BusyButton busy={loading} busyText={t("common.loading")} type="submit" className="button secondary" disabled={loading}>
+            {t("modt.actualiser")}
           </BusyButton>
         </form>
 
@@ -180,17 +197,17 @@ export function ModificationsTab({
           </p>
         )}
 
-        <h3>Dans le groupe</h3>
+        <h3>{t("modt.dansLeGroupe")}</h3>
         {!loading && rows.length === 0 && !error ? (
-          <p className="banner" role="note">Aucune modification à afficher pour ces filtres.</p>
+          <p className="banner" role="note">{t("modt.aucuneModification")}</p>
         ) : (
           <div className="table-scroll">
           <table className="mcp-table modifications-table">
             <thead>
               <tr>
-                <th>Date (UTC)</th>
-                <th>Auteur</th>
-                <th>Détail</th>
+                <th>{t("modt.dateUtc")}</th>
+                <th>{t("modt.auteur")}</th>
+                <th>{t("modt.detail")}</th>
               </tr>
             </thead>
             <tbody>
@@ -211,9 +228,9 @@ export function ModificationsTab({
           </div>
         )}
 
-        <h3>Mes modifications (cette session)</h3>
+        <h3>{t("modt.mesModifications")}</h3>
         {!hasLocal ? (
-          <p className="banner" role="note">Aucun historique local pour cette session.</p>
+          <p className="banner" role="note">{t("modt.aucunHistoriqueLocal")}</p>
         ) : (
           histories
             .filter((h) => h.entries.length > 0)
@@ -224,9 +241,9 @@ export function ModificationsTab({
                 <table className="mcp-table modifications-table">
                   <thead>
                     <tr>
-                      <th>Modification</th>
-                      <th>Heure (UTC)</th>
-                      <th>Action</th>
+                      <th>{t("modt.modification")}</th>
+                      <th>{t("modt.heureUtc")}</th>
+                      <th>{t("modt.action")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -239,14 +256,14 @@ export function ModificationsTab({
                           <td>{formatAt(entry.at)}</td>
                           <td>
                             {index === history.cursor ? (
-                              <span className="badge">actuel</span>
+                              <span className="badge">{t("modt.actuel")}</span>
                             ) : (
                               <button
                                 type="button"
                                 className="button secondary small"
                                 onClick={() => history.jumpTo(entry.id)}
                               >
-                                Aller à
+                                {t("modt.allerA")}
                               </button>
                             )}
                           </td>
@@ -266,5 +283,5 @@ export function ModificationsTab({
 function entryLabel(entry: HistoryEntry<unknown>): string {
   const label = entry.label.trim();
   if (label) return label;
-  return entry.field ? entry.field : "Modification";
+  return entry.field ? entry.field : t("modt.modification");
 }

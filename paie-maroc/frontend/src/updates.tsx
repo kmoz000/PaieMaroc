@@ -4,7 +4,7 @@ import {
   RestartToUpdate, SetSilentUpdates,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
-import { t } from "./i18n";
+import { intlLocale, t } from "./i18n";
 import { translateError } from "./i18n/errors";
 
 export const THIRD_PARTY_LICENSES_URL = "https://paie.radex.ma/licences-tiers";
@@ -93,7 +93,7 @@ export function describeUpdate(status: UpdateStatus): string {
 
 const journalDate = (value: string) => {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" });
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(intlLocale(), { dateStyle: "short", timeStyle: "short" });
 };
 
 /** « Journal des mises à jour »: the last 20 events, for support. */
@@ -136,7 +136,7 @@ export function formatCheckDate(value?: string): string {
   if (!value) return "jamais";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "jamais";
-  return date.toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" });
+  return date.toLocaleString(intlLocale(), { dateStyle: "short", timeStyle: "short" });
 }
 
 /** Subscribes to updater status (initial read + backend events). */

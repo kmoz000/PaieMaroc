@@ -4,6 +4,7 @@
 import { Suspense, lazy, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { Letterhead, Signatory } from "./letterhead-settings";
+import { t } from "./i18n";
 
 const DrawPad = lazy(() =>
   import("./signature-page").then((m) => ({ default: m.DrawPad })),
@@ -22,7 +23,7 @@ function readDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
+    reader.onerror = () => reject(new Error(t("tpl.lectureDuFichierImpossible")));
     reader.readAsDataURL(file);
   });
 }
@@ -30,9 +31,9 @@ function readDataURL(file: File): Promise<string> {
 /** Client-side check before the backend normalises the upload. */
 export function assetFileError(file: File): string {
   if (!/^image\/(png|jpeg)$/.test(file.type))
-    return "Format accepté : PNG (fond transparent de préférence) ou JPEG.";
+    return t("lha.formatAccepte");
   if (file.size > MAX_ASSET_UPLOAD_BYTES)
-    return "Image trop volumineuse (2 Mo maximum).";
+    return t("lha.imageTropVolumineuse");
   return "";
 }
 
@@ -93,8 +94,8 @@ export function DocumentAssets({
       else patch(target, { imagePng: b64 });
       notify(
         kind === "cachet"
-          ? "Cachet prêt : pensez à enregistrer."
-          : "Signature prête : pensez à enregistrer.",
+          ? t("lha.cachetPret")
+          : t("lha.signaturePrete"),
       );
     } catch (error) {
       notify(String(error).replace(/^Error:\s*/, ""));
@@ -143,28 +144,28 @@ export function DocumentAssets({
   );
 
   return (
-    <div className="doc-assets" aria-label="Cachet et signatures">
+    <div className="doc-assets" aria-label={t("lha.cachetEtSignatures")}>
       <div className="doc-assets-head">
-        <strong>Cachet et signatures</strong>
-        <p>Utilisés par « Bloc signature » et Insertion › Cachet / Signature dans les modèles.</p>
+        <strong>{t("lha.cachetEtSignatures")}</strong>
+        <p>{t("lha.utilisesPar")}</p>
       </div>
       <fieldset disabled={readOnly} className="doc-assets-body">
         <div className="doc-asset-row">
-          <span className="letterhead-label">Cachet de la société</span>
+          <span className="letterhead-label">{t("tpl.cachetDeLaSociete")}</span>
           {value.stampPng ? (
             <img
               className="doc-asset-thumb"
-              alt="Cachet de la société"
+              alt={t("tpl.cachetDeLaSociete")}
               src={png(value.stampPng)}
             />
           ) : (
-            <span className="letterhead-logo-empty">Aucun cachet</span>
+            <span className="letterhead-logo-empty">{t("lha.aucunCachet")}</span>
           )}
           {upload(
             "cachet",
             "cachet",
-            value.stampPng ? "Remplacer" : "Choisir un cachet",
-            "Fichier du cachet",
+            value.stampPng ? t("tpl.remplacer") : t("lha.choisirUnCachet"),
+            t("lha.fichierDuCachet"),
           )}
           {value.stampPng && (
             <button
@@ -172,55 +173,52 @@ export function DocumentAssets({
               className="button secondary"
               onClick={() => set({ ...value, stampPng: "" })}
             >
-              Retirer
+              {t("lha.retirer")}
             </button>
           )}
           <small className="field-hint">
-            PNG transparent ou JPEG (le fond blanc d'un scan devient
-            transparent), 2 Mo maximum.
+            {t("lha.pngTransparent")}
           </small>
         </div>
 
         <div className="doc-signatories">
-          <span className="letterhead-label">Signataires autorisés</span>
+          <span className="letterhead-label">{t("lha.signatairesAutorises")}</span>
           {signatories.length === 0 && (
-            <span className="letterhead-logo-empty">Aucun signataire.</span>
+            <span className="letterhead-logo-empty">{t("lha.aucunSignataire")}</span>
           )}
           {signatories.map((s, index) => (
             <div
               key={s.id}
               className="doc-signatory"
-              aria-label={`Signataire ${index + 1}`}
+              aria-label={t("lha.signataireN", { n: index + 1 })}
             >
               <div className="doc-signatory-image">
                 {s.imagePng ? (
                   <img
                     className="doc-asset-thumb"
-                    alt={`Signature de ${s.name || "ce signataire"}`}
+                    alt={t("lha.signatureDe", { name: s.name || t("lha.ceSignataire") })}
                     src={png(s.imagePng)}
                   />
                 ) : (
                   <span className="letterhead-logo-empty">
-                    Pas de signature
+                    {t("lha.pasDeSignature")}
                   </span>
                 )}
               </div>
               <label className="doc-signatory-field">
-                Nom
+                {t("lha.nom")}
                 <input
                   value={s.name}
                   maxLength={120}
-                  placeholder="Ex. Karim Alaoui"
                   onChange={(e) => patch(s.id, { name: e.target.value })}
                   aria-invalid={!s.name.trim() || undefined}
                 />
               </label>
               <label className="doc-signatory-field">
-                Qualité
+                {t("lha.qualite")}
                 <input
                   value={s.title}
                   maxLength={120}
-                  placeholder="Ex. Le Directeur des RH"
                   onChange={(e) => patch(s.id, { title: e.target.value })}
                 />
               </label>
@@ -228,15 +226,15 @@ export function DocumentAssets({
                 {upload(
                   "signature",
                   s.id,
-                  s.imagePng ? "Remplacer" : "Importer",
-                  `Image de la signature de ${s.name || "ce signataire"}`,
+                  s.imagePng ? t("tpl.remplacer") : t("lha.importer"),
+                  t("lha.imageDeLaSignatureDe", { name: s.name || t("lha.ceSignataire") }),
                 )}
                 <button
                   type="button"
                   className="button secondary"
                   onClick={() => setDrawing(s.id)}
                 >
-                  Dessiner
+                  {t("lha.dessiner")}
                 </button>
                 {s.imagePng && (
                   <button
@@ -244,7 +242,7 @@ export function DocumentAssets({
                     className="button secondary"
                     onClick={() => patch(s.id, { imagePng: "" })}
                   >
-                    Retirer l'image
+                    {t("lha.retirerLimage")}
                   </button>
                 )}
                 {index > 0 ? (
@@ -258,20 +256,20 @@ export function DocumentAssets({
                       ])
                     }
                   >
-                    Par défaut
+                    {t("lha.parDefaut")}
                   </button>
                 ) : (
-                  <span className="status on">Par défaut</span>
+                  <span className="status on">{t("lha.parDefaut")}</span>
                 )}
                 <button
                   type="button"
                   className="button secondary danger"
-                  aria-label={`Supprimer le signataire ${s.name}`}
+                  aria-label={t("lha.supprimerLeSignataire", { name: s.name })}
                   onClick={() =>
                     setSignatories(signatories.filter((o) => o.id !== s.id))
                   }
                 >
-                  Supprimer
+                  {t("common.delete")}
                 </button>
               </div>
             </div>
@@ -292,10 +290,10 @@ export function DocumentAssets({
               ])
             }
           >
-            Ajouter un signataire
+            {t("lha.ajouterUnSignataire")}
           </button>
           <small className="field-hint">
-            Le premier est le signataire par défaut ; {MAX_SIGNATORIES} au maximum.
+            {t("lha.lePremierEstLeSignataire", { max: MAX_SIGNATORIES })}
           </small>
         </div>
       </fieldset>
@@ -304,7 +302,7 @@ export function DocumentAssets({
           className="backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Dessiner la signature"
+          aria-label={t("lha.dessinerLaSignature")}
           onMouseDown={() => setDrawing(null)}
         >
           <div
@@ -312,16 +310,16 @@ export function DocumentAssets({
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="doc-draw-head">
-              <strong>Dessiner la signature</strong>
+              <strong>{t("lha.dessinerLaSignature")}</strong>
               <button
                 type="button"
                 className="button secondary"
                 onClick={() => setDrawing(null)}
               >
-                Fermer
+                {t("common.close")}
               </button>
             </div>
-            <Suspense fallback={<p>Chargement…</p>}>
+            <Suspense fallback={<p>{t("common.loading")}</p>}>
               <DrawPad
                 onUse={(signature) => {
                   const id = drawing;

@@ -81,6 +81,35 @@ export function inspect() {
       issues.push({ kind: "clipped", detail: `${key} ${dx > 1.5 ? "sideways" : "vertically"} by ${Math.round(Math.max(dx, dy))}px` });
     }
   }
+  // Controls sticking out of their panel / card / fieldset when nothing clips
+  // them (the box just overflows visibly, e.g. a wide table widening a grid
+  // column past its panel). Every box ancestor is compared (a fieldset widens
+  // with its content, so its panel is the one that shows the spill), up to the
+  // first ancestor that clips or scrolls sideways (the clipped check owns it).
+  // Floating lists (select, combobox, date picker) overlap boxes on purpose.
+  const BOX = "section.panel, .panel, fieldset, .card, .dialog, [role=dialog] > *:first-child";
+  const FLOATING = "[role=listbox], [role=menu], [role=tooltip], .ds-select-list, .popover";
+  const spilled = new Set();
+  for (const el of document.querySelectorAll("button, input:not([type=hidden]), select, textarea, table, fieldset, .control-shell")) {
+    if (!visible(el) || el.closest(".tour-spotlight, .boot-sequence, " + FLOATING + ", " + PRINT)) continue;
+    const r = el.getBoundingClientRect();
+    for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+      const ox = getComputedStyle(box).overflowX;
+      if (box.matches(BOX) && ox === "visible" && visible(box)) {
+        const b = box.getBoundingClientRect();
+        const over = Math.max(b.left + box.clientLeft - r.left, r.right - (b.left + box.clientLeft + box.clientWidth));
+        if (over > 1.5) {
+          const key = `${describe(el)} outside ${describe(box, false)}`;
+          if (!spilled.has(key)) {
+            spilled.add(key);
+            issues.push({ kind: "overflow-box", detail: `${key} by ${Math.round(over)}px` });
+          }
+          break;
+        }
+      }
+      if (ox !== "visible" || getComputedStyle(box).position === "fixed") break;
+    }
+  }
   // Text cut inside its own box (no ellipsis on purpose).
   for (const el of document.querySelectorAll("button, .badge, th, label, .control-label, h1, h2, h3")) {
     if (!visible(el)) continue;

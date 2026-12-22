@@ -201,8 +201,8 @@ export function LetterheadSection({
             <option value="left">{t("lh.aGaucheDuNom")}</option>
             <option value="center">{t("lh.centreAuDessusDuNom")}</option>
           </Select>
-          <Input label={t("lh.sloganActivite")} value={value.tagline} set={field("tagline")} placeholder={t("lh.exHotellerieRestauration")} />
-          <Input label={t("lh.formeJuridique")} value={value.legalForm} set={field("legalForm")} placeholder={t("lh.sarlSaSarlAu")} />
+          <Input label={t("lh.sloganActivite")} value={value.tagline} set={field("tagline")} />
+          <Input label={t("lh.formeJuridique")} value={value.legalForm} set={field("legalForm")} />
           <Input label={t("lh.capitalSocial")} hint={t("lh.enDirhams")} value={value.capital} set={field("capital")} inputMode="numeric" />
           <Input label={t("field.phone")} value={value.phone} set={field("phone")} maxLength={120} />
           <Input label={t("field.email")} type="email" inputMode="email" value={value.email} set={field("email")} maxLength={maLimits.email} error={checkEmail(value.email).error || undefined} />

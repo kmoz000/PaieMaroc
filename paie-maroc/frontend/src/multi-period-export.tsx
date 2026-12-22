@@ -8,6 +8,7 @@ import { ListPeriods, SaveAnalyticsExport, SaveMultiPeriodExport } from "../wail
 import { friendlyError } from "./document-output";
 import { ExportFeedback, useExportFeedback, type ExportWarning } from "./export-feedback";
 import { formatMAD } from "./format";
+import { t } from "./i18n";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -86,9 +87,9 @@ export function BatchExportActions({
   const busy = disabled || Boolean(working);
 
   async function exportBundle() {
-    if (!bankFormat) return fail("L’export multi-périodes est réservé aux formats SIMT 500, ISO 20022 et CSV.");
-    if (!selected.length) return fail("Sélectionnez au moins une période.");
-    setWorking("Génération du lot…");
+    if (!bankFormat) return fail(t("mpe.reserveAuxFormats"));
+    if (!selected.length) return fail(t("mpe.selectionnezAuMoinsUnePeriode"));
+    setWorking(t("mpe.generationDuLot"));
     try {
       await result.run(
         async () => {
@@ -105,12 +106,16 @@ export function BatchExportActions({
         (saved) =>
           saved
             ? {
-                title:
-                  `Lot ${format.toUpperCase()} enregistré (${scopeLabel}) · ${saved.fileCount ?? selected.length} fichier(s) · ` +
-                  `${saved.recordCount ?? 0} ligne(s) · ${formatMAD(saved.totalCentimes ?? 0)}`,
+                title: t("mpe.lotEnregistre", {
+                  format: format.toUpperCase(),
+                  scope: scopeLabel,
+                  files: saved.fileCount ?? selected.length,
+                  rows: saved.recordCount ?? 0,
+                  total: formatMAD(saved.totalCentimes ?? 0),
+                }),
                 warnings: saved.warnings,
               }
-            : { title: `Aperçu : lot ${format.toUpperCase()} de ${selected.length} période(s).` },
+            : { title: t("mpe.apercuLot", { format: format.toUpperCase(), count: selected.length }) },
       );
     } finally {
       setWorking("");
@@ -118,8 +123,8 @@ export function BatchExportActions({
   }
 
   async function exportAnalytics() {
-    if (!selected.length) return fail("Sélectionnez au moins une période.");
-    setWorking("Génération de la synthèse…");
+    if (!selected.length) return fail(t("mpe.selectionnezAuMoinsUnePeriode"));
+    setWorking(t("mpe.generationDeLaSynthese"));
     try {
       await result.run(
         async () =>
@@ -133,12 +138,14 @@ export function BatchExportActions({
         (saved) =>
           saved
             ? {
-                title:
-                  `Synthèse analytique enregistrée (${scopeLabel}) · ${saved.periodCount ?? selected.length} période(s) · ` +
-                  `${saved.rowCount ?? 0} ligne(s).`,
+                title: t("mpe.syntheseEnregistree", {
+                  scope: scopeLabel,
+                  periods: saved.periodCount ?? selected.length,
+                  rows: saved.rowCount ?? 0,
+                }),
                 warnings: saved.warnings,
               }
-            : { title: `Aperçu : synthèse analytique de ${selected.length} période(s).` },
+            : { title: t("mpe.apercuSynthese", { count: selected.length }) },
       );
     } finally {
       setWorking("");
@@ -148,22 +155,19 @@ export function BatchExportActions({
   return (
     <>
       <button type="button" className="button secondary multi-period-toggle" disabled={disabled} onClick={() => setOpen((v) => !v)}>
-        {open ? "Masquer les exports multi-périodes" : "Exports multi-périodes et synthèse"}
+        {open ? t("mpe.masquer") : t("mpe.afficher")}
       </button>
       {open && (
         <section className="panel export-panel" data-testid="batch-export">
           <div className="export-head">
             <div>
-              <h2 className="export-title">Plusieurs périodes en un seul export</h2>
-              <p>
-                Choisissez les mois à inclure. Le lot bancaire produit un fichier par période dans une archive ZIP ; la
-                synthèse analytique agrège les totaux par site et par période.
-              </p>
+              <h2 className="export-title">{t("mpe.titre")}</h2>
+              <p>{t("mpe.lead")}</p>
             </div>
           </div>
-          <div className="format-picker" role="group" aria-label="Périodes à exporter">
+          <div className="format-picker" role="group" aria-label={t("mpe.periodesAExporter")}>
             {periods.length === 0 ? (
-              <p className="export-scope">Aucune période disponible.</p>
+              <p className="export-scope">{t("mpe.aucunePeriode")}</p>
             ) : (
               periods.map((item) => (
                 <button
@@ -173,7 +177,7 @@ export function BatchExportActions({
                   aria-pressed={selected.includes(item.period)}
                   onClick={() => toggle(item.period)}
                 >
-                  <small>{item.status === "closed" ? "Clôturée" : "Brouillon"}</small>
+                  <small>{item.status === "closed" ? t("common.closed") : t("common.draft")}</small>
                   <span>{item.period}</span>
                 </button>
               ))
@@ -189,21 +193,21 @@ export function BatchExportActions({
               disabled={busy || !bankFormat || !selected.length}
               title={
                 bankFormat
-                  ? "Un fichier bancaire par période, regroupés dans un ZIP"
-                  : "Disponible pour SIMT 500, ISO 20022 et CSV"
+                  ? t("mpe.unFichierParPeriode")
+                  : t("mpe.disponiblePour")
               }
               onClick={() => void exportBundle()}
             >
-              {working && working.includes("lot") ? working : `Exporter le lot ${format.toUpperCase()} (ZIP)`}
+              {working && working === t("mpe.generationDuLot") ? working : t("mpe.exporterLeLot", { format: format.toUpperCase() })}
             </button>
             <button
               type="button"
               className="button secondary"
               disabled={busy || !selected.length}
-              title="Totaux par site et par période (effectif, brut, retenues, net, charges)"
+              title={t("mpe.totauxParSite")}
               onClick={() => void exportAnalytics()}
             >
-              {working && working.includes("synthèse") ? working : "Synthèse analytique (CSV)"}
+              {working && working === t("mpe.generationDeLaSynthese") ? working : t("mpe.syntheseAnalytiqueCsv")}
             </button>
           </div>
         </section>

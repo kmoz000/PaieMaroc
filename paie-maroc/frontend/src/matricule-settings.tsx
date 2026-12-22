@@ -168,7 +168,7 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
         </fieldset>
         {auto && scheme.siteSegment && sites.length > 0 && (
           <fieldset disabled={sharedRo} className="settings-grid matricule-site-codes">
-            <legend>Code par site (vide = identifiant du site)</legend>
+            <legend>{t("mat.codeParSite")}</legend>
             {sites.map((site) => (
               <Input
                 key={site.id}
@@ -195,13 +195,13 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
                 </strong>
                 <small>
                   {errors.preview ??
-                    "Les numéros déjà utilisés (import, synchronisation, saisie manuelle) sont sautés. Attention : sans code d’installation, deux installations synchronisées qui créent hors ligne des salariés pour un même site peuvent produire le même matricule. Donnez à chacune un code différent : leurs matricules ne peuvent alors plus se recouper."}
+                    t("mat.numerosDejaUtilises")}
                 </small>
               </>
             ) : (
               <>
                 <strong>{t("app.saisieManuelle")}</strong>
-                <small>Le matricule est saisi à chaque création ; un matricule déjà attribué est refusé.</small>
+                <small>{t("mat.matriculeSaisiACreation")}</small>
               </>
             )}
           </div>

@@ -17,6 +17,7 @@ import {
   type DocAssetAttrs,
 } from "./asset-attrs";
 import { MM } from "./helpers";
+import { t as tr } from "../i18n";
 
 export * from "./asset-attrs";
 
@@ -94,9 +95,9 @@ export async function paintAsset(
     const caption = document.createElement("div");
     caption.className = "wd-asset-caption";
     const name = document.createElement("strong");
-    name.textContent = r.fromDocument ? "Nom du signataire" : r.name;
+    name.textContent = r.fromDocument ? tr("tpl.nomDuSignataire") : r.name;
     caption.append(name);
-    const title = r.fromDocument ? "Qualité (saisis à la génération)" : r.title;
+    const title = r.fromDocument ? tr("tpl.qualiteSaisisALaGeneration") : r.title;
     if (title) {
       const line = document.createElement("div");
       line.textContent = title;
@@ -108,14 +109,14 @@ export async function paintAsset(
     const missing = document.createElement("div");
     missing.className = "wd-asset-missing";
     missing.textContent =
-      "Cachet non configuré : rien ne sera imprimé (Paramètres société › En-tête des documents)";
+      tr("tpl.cachetNonConfigure");
     dom.append(missing);
   } else if (a.kind === "signature" && !r.signature) {
     const note = document.createElement("div");
     note.className = "wd-asset-note";
     note.textContent = r.known
-      ? "Pas d'image de signature : seul le texte sera imprimé"
-      : "Signataire supprimé : le signataire du document sera imprimé";
+      ? tr("tpl.pasDimageDeSignature")
+      : tr("tpl.signataireSupprimeImprime");
     dom.append(note);
   }
 }

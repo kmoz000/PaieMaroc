@@ -446,7 +446,7 @@ export default function HRDocumentsPage({
           </div>
 
           <div className="hrdocs-group">
-            <h2 className="hrdocs-group-title">Dates et signature</h2>
+            <h2 className="hrdocs-group-title">{t("hr.datesEtSignature")}</h2>
             <div className="hrdocs-row">
               {/* The app's JJ/MM/AAAA picker, as on every other page (not the OS date control). */}
               <div>
@@ -461,7 +461,7 @@ export default function HRDocumentsPage({
               )}
             </div>
             <div className="hrdocs-row">
-              <Combobox kind="signatoryName" label={t("hr.signataire")} value={form.signatoryName} set={(v) => update("signatoryName", v)} placeholder={t("hr.nomEtPrenom")} />
+              <Combobox kind="signatoryName" label={t("hr.signataire")} value={form.signatoryName} set={(v) => update("signatoryName", v)} />
               <Combobox kind="signatoryTitle" label={t("hr.qualite")} value={form.signatoryTitle} set={(v) => update("signatoryTitle", v)} />
             </div>
           </div>
@@ -568,14 +568,15 @@ function STCPreview({ result, error, waiting }: { result: STCResult | null; erro
   if (error) return <p className="field-error" role="alert">{error}</p>;
   if (!result) return <p className="hrdocs-placeholder">{waiting ? "Choisissez un collaborateur et une date de sortie pour l’aperçu du calcul." : "Calcul…"}</p>;
   const rows: [string, string][] = [
-    ["Ancienneté", `${result.seniorityYears} an(s) ${result.seniorityMonths} mois`],
-    ["Taux journalier / horaire", `${formatMAD(result.dailyRate)} / ${formatMAD(result.hourlyRate)}`],
-    ["Salaire du dernier mois", formatMAD(result.lastSalary)],
-    ["Indemnité compensatrice de congés", formatMAD(result.leaveIndemnity)],
-    ["Indemnité de préavis", formatMAD(result.noticeIndemnity)],
+    [t("hr.stc.seniority"), t("hr.stc.seniorityValue", { years: result.seniorityYears, months: result.seniorityMonths })],
+    [t("hr.stc.dailyRate"), formatMAD(result.dailyRate)],
+    [t("hr.stc.hourlyRate"), formatMAD(result.hourlyRate)],
+    [t("hr.stc.lastSalary"), formatMAD(result.lastSalary)],
+    [t("hr.stc.leaveIndemnity"), formatMAD(result.leaveIndemnity)],
+    [t("hr.stc.noticeIndemnity"), formatMAD(result.noticeIndemnity)],
     [t("hr.indemniteDeLicenciementH", { severanceHours: result.severanceHours }), formatMAD(result.severanceIndemnity)],
-    ["Autres sommes", formatMAD(result.other)],
-    ["Avances déduites", `− ${formatMAD(result.advances)}`],
+    [t("hr.stc.other"), formatMAD(result.other)],
+    [t("hr.stc.advances"), `− ${formatMAD(result.advances)}`],
   ];
   return (
     <table className="hrdocs-stc-table" aria-live="polite">
@@ -584,14 +585,14 @@ function STCPreview({ result, error, waiting }: { result: STCResult | null; erro
         {rows.map(([label, value]) => (
           <tr key={label}>
             <th scope="row">{label}</th>
-            <td>{value}</td>
+            <td><bdi>{value}</bdi></td>
           </tr>
         ))}
       </tbody>
       <tfoot>
         <tr>
           <th scope="row">{t("app.total")}</th>
-          <td>{formatMAD(result.total)}</td>
+          <td><bdi>{formatMAD(result.total)}</bdi></td>
         </tr>
       </tfoot>
     </table>

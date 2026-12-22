@@ -135,11 +135,11 @@ describe("DocumentAssets (Cachet et signatures)", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Ajouter un signataire" }),
     );
-    const names = screen.getAllByPlaceholderText("Ex. Karim Alaoui");
+    const names = screen.getAllByRole("textbox", { name: "Nom" });
     fireEvent.change(names[0], { target: { value: "Karim Alaoui" } });
     fireEvent.change(names[1], { target: { value: "Salma Idrissi" } });
     fireEvent.change(
-      screen.getAllByPlaceholderText("Ex. Le Directeur des RH")[1],
+      screen.getAllByRole("textbox", { name: "Qualité" })[1],
       { target: { value: "Directrice générale" } },
     );
     fireEvent.change(

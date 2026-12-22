@@ -248,6 +248,7 @@ export function Select({ children, className = "", style, disabled, title, ...na
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-${active}` : undefined}
         aria-invalid={native["aria-invalid"]}
+        aria-describedby={native["aria-describedby"]}
         aria-required={native.required || undefined}
         disabled={disabled}
         title={title}

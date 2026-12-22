@@ -21,8 +21,12 @@
 .docout-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); justify-content: flex-end; }
 
 /* Letterhead settings */
-.letterhead-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: var(--space-4, 16px); align-items: start; }
-@media (max-width: 1100px) { .letterhead-settings { grid-template-columns: 1fr; } }
+/* Fields and preview side by side while both fit their minimum (fields 260 px,
+   preview 380 px), else the preview goes under the fields: decided by the
+   panel width, not the window (the sidebar and the settings list take ~470 px). */
+.letterhead-settings { display: flex; flex-wrap: wrap; gap: var(--space-4, 16px); align-items: flex-start; }
+.letterhead-settings > .settings-grid { flex: 1 1 260px; min-width: 0; }
+.letterhead-settings > .letterhead-preview { flex: 0 1 380px; min-width: 0; }
 .letterhead-logo-field { display: grid; gap: 6px; grid-column: 1 / -1; }
 .letterhead-label { font-size: var(--fs-label, 13px); font-weight: var(--fw-semibold); color: var(--text-secondary); }
 .letterhead-logo-row { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap; }

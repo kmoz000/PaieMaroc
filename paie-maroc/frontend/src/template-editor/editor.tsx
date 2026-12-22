@@ -44,6 +44,7 @@ import { fieldValues, normalizeFrames, type Frames } from "./frames";
 import "./template-editor.css";
 import { Select } from "../ds-select";
 import { BusyButton } from "../form-controls";
+import { intlLocale, t as tr } from "../i18n";
 
 type Company = { name: string; address: string; city: string; ice: string; if: string; rc: string; patente: string; affiliateCnss: string };
 type Letterhead = {
@@ -71,7 +72,7 @@ const PAGE_GAP = 28; // px between pages (unscaled)
 const CATEGORY_ORDER = ["Salarié", "Contrat", "Paie", "Société", "STC", "Document"];
 const draftKey = (id: string) => `paiemaroc.template-draft.${id}`;
 const errorText = (reason: unknown) =>
-  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "Opération impossible.";
+  typeof reason === "string" ? reason : reason instanceof Error ? reason.message : tr("tpl.operationImpossible");
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -490,7 +491,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
 
   const allIssues = useMemo(() => {
     const seen = new Set(issues.map((i) => i.placeholder).filter(Boolean));
-    return [...issues, ...unknown.filter((k) => !seen.has(k)).map((k) => ({ placeholder: k, message: `Champ inconnu : {{${k}}}` }))];
+    return [...issues, ...unknown.filter((k) => !seen.has(k)).map((k) => ({ placeholder: k, message: tr("tpl.champInconnu", { field: `{{${k}}}` }) }))];
   }, [issues, unknown]);
 
   // ---------- actions ----------
@@ -498,9 +499,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const confirmDiscard = async () =>
     !dirty ||
     (await confirmDialog({
-      title: "Modifications non enregistrées",
-      message: "Des modifications ne sont pas enregistrées. Les abandonner ?",
-      confirmLabel: "Abandonner",
+      title: tr("tpl.modificationsNonEnregistrees"),
+      message: tr("tpl.desModificationsNeSontPas"),
+      confirmLabel: tr("tpl.abandonner"),
       danger: true,
     }));
 
@@ -518,7 +519,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
 
   async function createTemplate() {
     if (!(await confirmDiscard())) return;
-    const title = await promptDialog({ title: "Nouveau modèle", message: "Titre du nouveau modèle (ex. Ordre de mission)" });
+    const title = await promptDialog({ title: tr("tpl.nouveauModele"), message: tr("tpl.titreDuNouveauModele") });
     if (!title?.trim()) return;
     const fresh = freshTemplate(uniqueId(title), title.trim().slice(0, 80));
     setTemplates((list) => [...list, fresh]);
@@ -529,7 +530,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   async function duplicateTemplate() {
     const t = snapshot();
     if (!t) return;
-    const title = await promptDialog({ title: "Dupliquer le modèle", message: "Titre de la copie", defaultValue: `Copie de ${t.title}` });
+    const title = await promptDialog({ title: tr("tpl.dupliquerLeModele"), message: tr("tpl.titreDeLaCopie"), defaultValue: `Copie de ${t.title}` });
     if (!title?.trim()) return;
     const copy: DocTemplate = { ...t, id: uniqueId(title), title: title.trim().slice(0, 80), builtin: false, modified: false };
     setTemplates((list) => [...list, copy]);
@@ -539,7 +540,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
 
   async function renameTemplate() {
     if (!current) return;
-    const title = await promptDialog({ title: "Renommer le modèle", message: "Nouveau titre", defaultValue: current.title });
+    const title = await promptDialog({ title: tr("tpl.renommerLeModele"), message: tr("tpl.nouveauTitre"), defaultValue: current.title });
     if (title?.trim() && title.trim() !== current.title) patchCurrent({ title: title.trim().slice(0, 80) });
   }
 
@@ -557,7 +558,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       setDraftOffer(null);
       localStorage.removeItem(draftKey(result.id));
       setHistory(null);
-      setNotice({ kind: "success", text: "Modèle enregistré." });
+      setNotice({ kind: "success", text: tr("tpl.modeleEnregistre") });
     } catch (reason) {
       setNotice({ kind: "error", text: errorText(reason) });
     } finally {
@@ -569,9 +570,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     if (!current) return;
     const builtin = current.builtin;
     const question = builtin
-      ? `Rétablir le modèle par défaut « ${current.title} » ? Vos modifications seront remplacées (elles restent dans l'historique).`
-      : `Supprimer définitivement le modèle « ${current.title} » ?`;
-    if (!(await confirmDialog({ title: builtin ? "Rétablir le modèle" : "Supprimer le modèle", message: question, confirmLabel: builtin ? "Rétablir" : "Supprimer", danger: true }))) return;
+      ? tr("tpl.retablirLeModeleConfirm", { title: current.title })
+      : tr("tpl.supprimerDefinitivementLeModele", { title: current.title });
+    if (!(await confirmDialog({ title: builtin ? tr("tpl.retablirLeModele") : tr("tpl.supprimerLeModele"), message: question, confirmLabel: builtin ? tr("tpl.retablir") : tr("common.delete"), danger: true }))) return;
     setBusy(true);
     try {
       localStorage.removeItem(draftKey(current.id));
@@ -585,7 +586,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
         await load(builtin ? current.id : undefined);
       }
       setDirty(false);
-      setNotice({ kind: "success", text: builtin ? "Modèle par défaut rétabli." : "Modèle supprimé." });
+      setNotice({ kind: "success", text: builtin ? tr("tpl.modeleParDefautRetabli") : tr("tpl.modeleSupprime") });
     } catch (reason) {
       setNotice({ kind: "error", text: errorText(reason) });
     } finally {
@@ -628,7 +629,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     if (!(await confirmDiscard())) return;
     replaceContent(templateHtml(v), { title: v.title || current?.title || "", page: normalizePage(v.page) });
     setHistoryView(-1);
-    setNotice({ kind: "info", text: "Version restaurée dans l'éditeur : enregistrez pour la conserver." });
+    setNotice({ kind: "info", text: tr("tpl.versionRestauree") });
   }
 
   const previewInput = useCallback(
@@ -658,7 +659,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const runPreview = useCallback(async () => {
     const t = snapshot();
     if (!t) return;
-    if (!employeeId) return setPreviewError("Choisissez un salarié pour l'aperçu.");
+    if (!employeeId) return setPreviewError(tr("tpl.choisissezUnSalariePourLapercu"));
     setPreviewBusy(true);
     try {
       const pdf = (await PreviewHRDocumentPDF(previewInput(t) as never, t as never)) as unknown as { pdfBase64: string; pages: number };
@@ -681,10 +682,10 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   async function exportPdf() {
     const t = snapshot();
     if (!t) return;
-    if (!employeeId) return setNotice({ kind: "error", text: "Aucun salarié disponible pour générer le PDF." });
+    if (!employeeId) return setNotice({ kind: "error", text: tr("tpl.aucunSalarieDisponiblePdf") });
     try {
       const saved = (await SaveTemplatePreviewPDF(previewInput(t) as never, t as never)) as unknown as { path: string };
-      if (saved?.path) setNotice({ kind: "success", text: `PDF enregistré : ${saved.path}` });
+      if (saved?.path) setNotice({ kind: "success", text: tr("tpl.pdfEnregistre", { path: saved.path }) });
     } catch (reason) {
       setNotice({ kind: "error", text: errorText(reason) });
     }
@@ -694,7 +695,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     const e = editorRef.current;
     if (!e) return;
     if (!/\.docx$/i.test(file.name)) return setNotice({ kind: "error", text: "Choisissez un fichier Word .docx." });
-    if (!e.isEmpty && !(await confirmDialog({ message: "Remplacer le contenu actuel par le document Word importé ?", confirmLabel: "Remplacer", danger: true }))) return;
+    if (!e.isEmpty && !(await confirmDialog({ message: tr("tpl.remplacerLeContenuParWord"), confirmLabel: tr("tpl.remplacer"), danger: true }))) return;
     setBusy(true);
     try {
       const result = await importDocx(file);
@@ -702,7 +703,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       setDirty(true);
       setChangeTick((t) => t + 1);
       setWarnings(result.warnings);
-      setNotice({ kind: "success", text: "Document Word importé. Vérifiez la mise en page puis enregistrez." });
+      setNotice({ kind: "success", text: tr("tpl.documentWordImporte") });
     } catch (reason) {
       setNotice({ kind: "error", text: `Import impossible : ${errorText(reason)}` });
     } finally {
@@ -824,7 +825,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   return (
     <section
       className="wd-root"
-      aria-label="Éditeur de modèles de documents"
+      aria-label={tr("tpl.editeurDeModelesDeDocuments")}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();
@@ -832,11 +833,11 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
         }
       }}
     >
-      <aside className="wd-list" aria-label="Modèles">
+      <aside className="wd-list" aria-label={tr("tpl.modeles")}>
         <div className="wd-list-head">
-          <span>Modèles</span>
+          <span>{tr("tpl.modeles")}</span>
           <button type="button" className="wd-mini" onClick={createTemplate} disabled={readOnly}>
-            + Nouveau
+            {tr("tpl.plusNouveau")}
           </button>
         </div>
         {(["builtin", "custom"] as const).map((kind) => {
@@ -844,13 +845,13 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
           if (!list.length) return null;
           return (
             <div key={kind} className="wd-list-group">
-              <div className="wd-list-cat">{kind === "builtin" ? "Modèles standard" : "Mes modèles"}</div>
+              <div className="wd-list-cat">{kind === "builtin" ? tr("tpl.modelesStandard") : tr("tpl.mesModeles")}</div>
               {list.map((t) => (
                 <button key={t.id} type="button" className={`wd-list-item${t.id === current?.id ? " active" : ""}`} onClick={() => choose(t.id)}>
                   <span className="wd-list-title">{t.id === current?.id ? current.title : t.title}</span>
-                  {t.builtin && t.modified && <span className="wd-badge">Modifié</span>}
-                  {unsaved.includes(t.id) && <span className="wd-badge new">Nouveau</span>}
-                  {t.id === current?.id && dirty && <span className="wd-dot" title="Modifications non enregistrées" />}
+                  {t.builtin && t.modified && <span className="wd-badge">{tr("tpl.modifie")}</span>}
+                  {unsaved.includes(t.id) && <span className="wd-badge new">{tr("tpl.nouveau")}</span>}
+                  {t.id === current?.id && dirty && <span className="wd-dot" title={tr("tpl.modificationsNonEnregistrees")} />}
                 </button>
               ))}
             </div>
@@ -859,19 +860,19 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
         {current && (
           <div className="wd-list-actions">
             <button type="button" className="wd-mini" onClick={duplicateTemplate} disabled={readOnly}>
-              Dupliquer
+              {tr("tpl.dupliquer")}
             </button>
             <button type="button" className="wd-mini" onClick={renameTemplate} disabled={readOnly}>
-              Renommer
+              {tr("tpl.renommer")}
             </button>
             {current.builtin && current.modified && (
               <button type="button" className="wd-mini" onClick={() => void resetOrDelete()} disabled={readOnly || busy}>
-                Rétablir le modèle par défaut
+                {tr("tpl.retablirLeModeleParDefaut")}
               </button>
             )}
             {!current.builtin && (
               <button type="button" className="wd-mini danger" onClick={() => void resetOrDelete()} disabled={readOnly || busy}>
-                Supprimer
+                {tr("common.delete")}
               </button>
             )}
           </div>
@@ -882,7 +883,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
         <div className="wd-titlebar">
           <input
             className="wd-title-input"
-            aria-label="Titre du modèle"
+            aria-label={tr("tpl.titreDuModele")}
             value={current?.title ?? ""}
             maxLength={80}
             readOnly={readOnly}
@@ -895,12 +896,12 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
               disabled={readOnly || Boolean(current?.builtin)}
               onChange={(e) => patchCurrent({ needsExitDate: e.target.checked })}
             />
-            Demande une date de sortie
+            {tr("tpl.demandeUneDateDeSortie")}
           </label>
           <span className="wd-spacer" />
-          {readOnly && <span className="wd-badge">Lecture seule</span>}
+          {readOnly && <span className="wd-badge">{tr("tpl.lectureSeule")}</span>}
           <button type="button" className="wd-action" onClick={() => docxInput.current?.click()} disabled={readOnly || busy}>
-            Importer .docx
+            {tr("tpl.importerDocx")}
           </button>
           <input
             ref={docxInput}
@@ -914,39 +915,39 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             }}
           />
           <button type="button" className={`wd-action${previewOpen ? " active" : ""}`} aria-pressed={previewOpen} onClick={() => setPreviewOpen((o) => !o)}>
-            Aperçu avec un salarié
+            {tr("tpl.apercuAvecUnSalarie")}
           </button>
           <button type="button" className="wd-action" onClick={() => void exportPdf()} disabled={busy}>
-            Exporter en PDF
+            {tr("tpl.exporterEnPdf")}
           </button>
           <button type="button" className="wd-action primary" onClick={() => void save()} disabled={readOnly || busy || (!dirty && !isUnsaved)}>
-            Enregistrer
+            {tr("common.save")}
           </button>
         </div>
 
         {notice && (
           <div className={`wd-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
             <span>{notice.text}</span>
-            <button type="button" aria-label="Fermer" onClick={() => setNotice(null)}>
+            <button type="button" aria-label={tr("common.close")} onClick={() => setNotice(null)}>
               ×
             </button>
           </div>
         )}
         {draftOffer && (
           <div className="wd-notice info" role="status">
-            <span>Un brouillon non enregistré du {new Date(draftOffer.savedAt).toLocaleString("fr-FR")} existe pour ce modèle.</span>
+            <span>{tr("tpl.unBrouillonNonEnregistre", { date: new Date(draftOffer.savedAt).toLocaleString(intlLocale()) })}</span>
             <button type="button" className="wd-mini" onClick={restoreDraft} disabled={readOnly}>
-              Restaurer le brouillon
+              {tr("tpl.restaurerLeBrouillon")}
             </button>
             <button type="button" className="wd-mini" onClick={discardDraft}>
-              Ignorer
+              {tr("tpl.ignorer")}
             </button>
           </div>
         )}
         {warnings.length > 0 && (
           <div className="wd-notice warning" role="status">
-            <span>Éléments Word non repris : {warnings.join(" ; ")}.</span>
-            <button type="button" aria-label="Fermer" onClick={() => setWarnings([])}>
+            <span>{tr("tpl.elementsWordNonRepris", { list: warnings.join(" ; ") })}</span>
+            <button type="button" aria-label={tr("common.close")} onClick={() => setWarnings([])}>
               ×
             </button>
           </div>
@@ -990,8 +991,8 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
                     {i > 0 && i % 2 === 0 ? i / 2 : ""}
                   </span>
                 ))}
-                <span className="wd-ruler-marker" style={{ left: ml * zoom }} title="Marge gauche" />
-                <span className="wd-ruler-marker" style={{ left: (pageW - mr) * zoom }} title="Marge droite" />
+                <span className="wd-ruler-marker" style={{ left: ml * zoom }} title={tr("tpl.margeGauche")} />
+                <span className="wd-ruler-marker" style={{ left: (pageW - mr) * zoom }} title={tr("tpl.margeDroite")} />
               </div>
             )}
             <div className="wd-zoom-box" style={{ width: pageW * zoom, height: totalH * zoom }}>
@@ -1061,20 +1062,20 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
           </div>
 
           {previewOpen && (
-            <div className="wd-preview" aria-label="Aperçu avec un salarié">
+            <div className="wd-preview" aria-label={tr("tpl.apercuAvecUnSalarie")}>
               <div className="wd-preview-bar">
-                <Select aria-label="Salarié pour l'aperçu" className="wd-select" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-                  {!employees.length && <option value="">Aucun salarié</option>}
+                <Select aria-label={tr("tpl.salariePourLapercu")} className="wd-select" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+                  {!employees.length && <option value="">{tr("tpl.aucunSalarie")}</option>}
                   {employees.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.lastName} {e.firstName}
                     </option>
                   ))}
                 </Select>
-                <BusyButton busy={previewBusy} busyText={"Génération…"} type="button" className="wd-mini" onClick={() => void runPreview()} disabled={previewBusy || !employeeId}>
-                  Actualiser
+                <BusyButton busy={previewBusy} busyText={tr("tpl.generation")} type="button" className="wd-mini" onClick={() => void runPreview()} disabled={previewBusy || !employeeId}>
+                  {tr("tpl.actualiser")}
                 </BusyButton>
-                {preview && <span className="wd-muted">{preview.pages} page(s)</span>}
+                {preview && <span className="wd-muted">{tr("tpl.pagesCount", { count: preview.pages })}</span>}
               </div>
               {previewError && (
                 <p className="wd-error" role="alert">
@@ -1085,22 +1086,22 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             </div>
           )}
 
-          <aside className="wd-side" aria-label="Panneau latéral">
+          <aside className="wd-side" aria-label={tr("tpl.panneauLateral")}>
             <div className="wd-side-tabs" role="tablist">
               <button type="button" role="tab" aria-selected={side === "champs"} className={side === "champs" ? "active" : ""} onClick={() => setSide("champs")}>
-                Champs
+                {tr("tpl.champs")}
               </button>
               <button type="button" role="tab" aria-selected={side === "verif"} className={side === "verif" ? "active" : ""} onClick={() => setSide("verif")}>
-                Vérification{allIssues.length > 0 && <span className="wd-count">{allIssues.length}</span>}
+                {tr("tpl.verification")}{allIssues.length > 0 && <span className="wd-count">{allIssues.length}</span>}
               </button>
               <button type="button" role="tab" aria-selected={side === "historique"} className={side === "historique" ? "active" : ""} onClick={() => void openHistory()}>
-                Historique
+                {tr("tpl.historique")}
               </button>
             </div>
             {side === "champs" && (
               <div className="wd-side-body">
-                <input className="wd-search" type="search" placeholder="Rechercher un champ…" aria-label="Rechercher un champ" value={search} onChange={(e) => setSearch(e.target.value)} />
-                <p className="wd-hint">Cliquez pour insérer au curseur, ou tapez « {"{{"} » dans le texte.</p>
+                <input className="wd-search" type="search" placeholder={tr("tpl.rechercherUnChampEllipsis")} aria-label={tr("tpl.rechercherUnChamp")} value={search} onChange={(e) => setSearch(e.target.value)} />
+                <p className="wd-hint">{tr("tpl.cliquezPourInsererAuCurseur", { open: "{{" })}</p>
                 {grouped.map(([category, list]) => (
                   <div key={category} className="wd-field-group">
                     <div className="wd-field-cat">{category}</div>
@@ -1115,7 +1116,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
                         onClick={() => editorRef.current?.commands.insertField(p.key, Boolean(p.block))}
                       >
                         <span>{p.label}</span>
-                        <small>{p.block ? "bloc" : p.example}</small>
+                        <small>{p.block ? tr("tpl.bloc") : p.example}</small>
                       </button>
                     ))}
                   </div>
@@ -1125,7 +1126,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             {side === "verif" && (
               <div className="wd-side-body">
                 {allIssues.length === 0 ? (
-                  <p className="wd-ok">Aucun problème détecté.</p>
+                  <p className="wd-ok">{tr("tpl.aucunProblemeDetecte")}</p>
                 ) : (
                   <ul className="wd-issues">
                     {allIssues.map((issue, i) => (
@@ -1142,15 +1143,15 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             {side === "historique" && (
               <div className="wd-side-body">
                 {history === null ? (
-                  <p className="wd-muted">Chargement…</p>
+                  <p className="wd-muted">{tr("common.loading")}</p>
                 ) : history.length === 0 ? (
-                  <p className="wd-muted">Aucune version enregistrée.</p>
+                  <p className="wd-muted">{tr("tpl.aucuneVersionEnregistree")}</p>
                 ) : (
                   <ul className="wd-history">
                     {history.map((v, i) => (
                       <li key={i} className={historyView === i ? "active" : ""}>
                         <button type="button" onClick={() => setHistoryView(historyView === i ? -1 : i)}>
-                          <span>{new Date(v.savedAt).toLocaleString("fr-FR")}</span>
+                          <span>{new Date(v.savedAt).toLocaleString(intlLocale())}</span>
                           <small>
                             {v.author || "—"} · {v.title}
                           </small>
@@ -1159,7 +1160,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
                           <div className="wd-history-preview">
                             <div className="wd-history-text">{new DOMParser().parseFromString(templateHtml(v), "text/html").body.textContent?.slice(0, 600)}</div>
                             <button type="button" className="wd-mini" onClick={() => restoreVersion(v)} disabled={readOnly}>
-                              Restaurer cette version
+                              {tr("tpl.restaurerCetteVersion")}
                             </button>
                           </div>
                         )}
@@ -1174,22 +1175,22 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
 
         <footer className="wd-status">
           <span>
-            Page {Math.min(pageNo, pages)} sur {pages}
+            {tr("tpl.pageSur", { page: Math.min(pageNo, pages), pages })}
           </span>
           <span>
-            {words} mot{words > 1 ? "s" : ""}
+            {tr("tpl.mots", { count: words })}
           </span>
           {allIssues.length > 0 && (
             <button type="button" className="wd-status-warn" onClick={() => setSide("verif")}>
-              {allIssues.length} problème(s)
+              {tr("tpl.problemes", { count: allIssues.length })}
             </button>
           )}
           <span className="wd-spacer" />
-          <button type="button" className="wd-zoom-btn" aria-label="Zoom arrière" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.1) * 10) / 10))}>
+          <button type="button" className="wd-zoom-btn" aria-label={tr("tpl.zoomArriere")} onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.1) * 10) / 10))}>
             −
           </button>
-          <input type="range" aria-label="Zoom (barre d'état)" min={50} max={200} step={10} value={Math.round(zoom * 100)} onChange={(e) => setZoom(Number(e.target.value) / 100)} />
-          <button type="button" className="wd-zoom-btn" aria-label="Zoom avant" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 10) / 10))}>
+          <input type="range" aria-label={tr("tpl.zoomBarreDetat")} min={50} max={200} step={10} value={Math.round(zoom * 100)} onChange={(e) => setZoom(Number(e.target.value) / 100)} />
+          <button type="button" className="wd-zoom-btn" aria-label={tr("tpl.zoomAvant")} onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 10) / 10))}>
             +
           </button>
           <span className="wd-zoom-val">{Math.round(zoom * 100)} %</span>
@@ -1197,7 +1198,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       </div>
 
       {suggest && suggestItems.length > 0 && (
-        <ul className="wd-suggest" role="listbox" aria-label="Suggestions de champs" style={{ left: suggest.x, top: suggest.y }}>
+        <ul className="wd-suggest" role="listbox" aria-label={tr("tpl.suggestionsDeChamps")} style={{ left: suggest.x, top: suggest.y }}>
           {suggestItems.map((p, i) => (
             <li key={p.key} role="option" aria-selected={i === suggest.index}>
               <button type="button" className={i === suggest.index ? "active" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => pickSuggestion(p)}>

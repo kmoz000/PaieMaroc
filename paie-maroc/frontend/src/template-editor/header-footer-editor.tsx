@@ -53,6 +53,7 @@ import {
 import "./template-editor.css";
 import "./header-footer-editor.css";
 import { Select } from "../ds-select";
+import { t as tr } from "../i18n";
 
 export type DesignerLetterhead = {
   logoPng: string;
@@ -83,12 +84,12 @@ const errorText = (reason: unknown) => String(reason).replace(/^Error:\s*/, "");
 const PX = MM; // px per mm at 100 %
 const SNAP = 0.5; // mm
 const snap = (v: number, free: boolean) => (free ? Math.round(v * 100) / 100 : Math.round(v / SNAP) * SNAP);
-const BAND_LABEL: Record<BandKey, string> = {
-  header: "En-tête",
-  footer: "Pied de page",
-  firstHeader: "En-tête de la 1re page",
-  firstFooter: "Pied de page de la 1re page",
-};
+const BAND_LABEL = {
+  header: "tpl.hfEnTete",
+  footer: "tpl.hfPiedDePage",
+  firstHeader: "tpl.hfEnTete1re",
+  firstFooter: "tpl.hfPied1re",
+} as const satisfies Record<BandKey, string>;
 
 async function fileToDataURL(file: File): Promise<string> {
   if (file.type === "image/svg+xml") {
@@ -107,7 +108,7 @@ async function fileToDataURL(file: File): Promise<string> {
       canvas.width = Math.max(1, Math.round(width * scale));
       canvas.height = Math.max(1, Math.round(height * scale));
       const context = canvas.getContext("2d");
-      if (!context) throw new Error("Canvas indisponible");
+      if (!context) throw new Error(tr("tpl.canvasIndisponible"));
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       return canvas.toDataURL("image/png");
     } finally {
@@ -117,7 +118,7 @@ async function fileToDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
+    reader.onerror = () => reject(new Error(tr("tpl.lectureDuFichierImpossible")));
     reader.readAsDataURL(file);
   });
 }
@@ -158,15 +159,15 @@ function MMInput({ label, value, set, min = -50, max = 420, step = 0.5, suffix =
   );
 }
 
-function ColorPicker({ label, value, onPick, none = "Aucune" }: { label: string; value?: string; onPick: (c: string | null) => void; none?: string }) {
+function ColorPicker({ label, value, onPick, none }: { label: string; value?: string; onPick: (c: string | null) => void; none?: string }) {
   return (
     <Popover label={label} icon={<span className="hf-color-chip" style={{ background: value || "transparent" }} />}>
       {(close) => (
         <div className="hf-color-pop">
-          <Swatches colors={FRAME_COLORS} none={none} onPick={(c) => { onPick(c); close(); }} />
+          <Swatches colors={FRAME_COLORS} none={none ?? tr("tpl.aucune")} onPick={(c) => { onPick(c); close(); }} />
           <label className="hf-custom-color">
-            Personnalisée
-            <input type="color" value={value || "#02522a"} onChange={(e) => onPick(e.target.value)} aria-label={`${label} personnalisée`} />
+            {tr("tpl.personnalisee")}
+            <input type="color" value={value || "#02522a"} onChange={(e) => onPick(e.target.value)} aria-label={tr("tpl.labelPersonnalisee", { label })} />
           </label>
         </div>
       )}
@@ -195,40 +196,40 @@ function TextTools({ editor, fields, insertField }: { editor: Editor | null; fie
   const chain = () => editor!.chain().focus();
   return (
     <>
-      <Group label="Texte">
+      <Group label={tr("tpl.texte")}>
         <div className="wd-row">
-          <Select className="wd-select" aria-label="Police" disabled={dis} value={s?.font || ""} onChange={(e) => chain().setStyleAttr("fontFamily", e.target.value || null).run()}>
-            <option value="">Helvetica (défaut)</option>
+          <Select className="wd-select" aria-label={tr("tpl.police")} disabled={dis} value={s?.font || ""} onChange={(e) => chain().setStyleAttr("fontFamily", e.target.value || null).run()}>
+            <option value="">{tr("tpl.helveticaDefaut")}</option>
             {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
           </Select>
-          <Select className="wd-select wd-size" aria-label="Taille" disabled={dis} value={s?.size || ""} onChange={(e) => chain().setStyleAttr("fontSize", e.target.value || null).run()}>
+          <Select className="wd-select wd-size" aria-label={tr("tpl.taille")} disabled={dis} value={s?.size || ""} onChange={(e) => chain().setStyleAttr("fontSize", e.target.value || null).run()}>
             <option value="">9</option>
             {[6, 7, 7.5, 8, 8.5, ...FONT_SIZES].filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map((v) => <option key={v} value={v}>{String(v).replace(".", ",")}</option>)}
           </Select>
         </div>
         <div className="wd-row">
-          <Btn label="Gras (Ctrl+B)" icon={I.bold} active={s?.bold} disabled={dis} onClick={() => chain().toggleBold().run()} />
-          <Btn label="Italique (Ctrl+I)" icon={I.italic} active={s?.italic} disabled={dis} onClick={() => chain().toggleItalic().run()} />
-          <Btn label="Souligné (Ctrl+U)" icon={I.underline} active={s?.underline} disabled={dis} onClick={() => chain().toggleUnderline().run()} />
-          <Btn label="Barré" icon={I.strike} active={s?.strike} disabled={dis} onClick={() => chain().toggleStrike().run()} />
-          <ColorPicker label="Couleur du texte" value={s?.color} none="Automatique" onPick={(c) => chain().setStyleAttr("color", c).run()} />
+          <Btn label={tr("tpl.gras")} icon={I.bold} active={s?.bold} disabled={dis} onClick={() => chain().toggleBold().run()} />
+          <Btn label={tr("tpl.italique")} icon={I.italic} active={s?.italic} disabled={dis} onClick={() => chain().toggleItalic().run()} />
+          <Btn label={tr("tpl.souligne")} icon={I.underline} active={s?.underline} disabled={dis} onClick={() => chain().toggleUnderline().run()} />
+          <Btn label={tr("tpl.barre")} icon={I.strike} active={s?.strike} disabled={dis} onClick={() => chain().toggleStrike().run()} />
+          <ColorPicker label={tr("tpl.couleurDuTexte")} value={s?.color} none={tr("tpl.automatique")} onPick={(c) => chain().setStyleAttr("color", c).run()} />
         </div>
       </Group>
-      <Group label="Paragraphe">
+      <Group label={tr("tpl.paragraphe")}>
         <div className="wd-row">
           {(["left", "center", "right", "justify"] as const).map((a) => (
-            <Btn key={a} label={{ left: "Aligner à gauche", center: "Centrer", right: "Aligner à droite", justify: "Justifier" }[a]} icon={<AlignIcon kind={a} />} active={s?.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()} />
+            <Btn key={a} label={tr(({ left: "tpl.hfAlignerAGauche", center: "tpl.hfCentrer", right: "tpl.hfAlignerADroite", justify: "tpl.hfJustifier" } as const)[a])} icon={<AlignIcon kind={a} />} active={s?.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()} />
           ))}
         </div>
         <div className="wd-row">
-          <Btn label="Liste à puces" icon="•≡" disabled={dis} onClick={() => chain().toggleBulletList().run()} />
-          <Btn label="Titre" icon="T1" disabled={dis} onClick={() => chain().toggleHeading({ level: 3 }).run()} />
+          <Btn label={tr("tpl.listeAPuces")} icon="•≡" disabled={dis} onClick={() => chain().toggleBulletList().run()} />
+          <Btn label={tr("tpl.titre")} icon="T1" disabled={dis} onClick={() => chain().toggleHeading({ level: 3 }).run()} />
         </div>
       </Group>
-      <Group label="Champs dynamiques">
-        <Popover label="Insérer un champ" icon={<span className="wd-btn-text">{"{ } Champ"}</span>}>
+      <Group label={tr("tpl.champsDynamiques")}>
+        <Popover label={tr("tpl.insererUnChampShort")} icon={<span className="wd-btn-text">{tr("tpl.champBraces")}</span>}>
           {(close) => (
-            <div className="hf-field-list" role="listbox" aria-label="Champs">
+            <div className="hf-field-list" role="listbox" aria-label={tr("tpl.champs")}>
               {fields.map((f) => (
                 <button key={f.key} type="button" role="option" aria-selected={false} onMouseDown={(e) => e.preventDefault()} onClick={() => { insertField(f.key); close(); }}>
                   <strong>{f.label}</strong>
@@ -238,8 +239,8 @@ function TextTools({ editor, fields, insertField }: { editor: Editor | null; fie
             </div>
           )}
         </Popover>
-        <Btn label="N° de page" wide icon="#" onClick={() => insertField("page")} />
-        <Btn label="Page n / N" wide icon="n/N" onClick={() => { insertField("page"); insertField("pages"); }} />
+        <Btn label={tr("tpl.numeroDePage")} wide icon="#" onClick={() => insertField("page")} />
+        <Btn label={tr("tpl.pageNSurN")} wide icon="n/N" onClick={() => { insertField("page"); insertField("pages"); }} />
       </Group>
     </>
   );
@@ -402,7 +403,7 @@ export default function HeaderFooterEditor({
 
   // ---------- items ----------
   const addItem = (band: BandKey, item: FrameItem) => {
-    if (frames[band].items.length >= MAX_ITEMS) return setNotice({ kind: "error", text: `${MAX_ITEMS} éléments au plus par bande.` });
+    if (frames[band].items.length >= MAX_ITEMS) return setNotice({ kind: "error", text: tr("tpl.maxItemsParBande", { max: MAX_ITEMS }) });
     updateBand(band, (b) => ({ ...b, items: [...b.items, item] }));
     setSelection({ band, id: item.id });
     setEditing(null);
@@ -434,11 +435,11 @@ export default function HeaderFooterEditor({
 
   async function pickImage(file: File | undefined) {
     if (!file) return;
-    if (file.size > 6 * 1024 * 1024) return setNotice({ kind: "error", text: "Image trop volumineuse (6 Mo maximum)." });
-    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return setNotice({ kind: "error", text: "Formats acceptés : PNG, JPEG ou SVG." });
+    if (file.size > 6 * 1024 * 1024) return setNotice({ kind: "error", text: tr("tpl.imageTropVolumineuse") });
+    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return setNotice({ kind: "error", text: tr("tpl.formatsAcceptes") });
     const target = replaceTarget.current;
     replaceTarget.current = null;
-    if (!target && countImages(frames) >= MAX_IMAGES) return setNotice({ kind: "error", text: `${MAX_IMAGES} images au plus dans l’en-tête et le pied de page.` });
+    if (!target && countImages(frames) >= MAX_IMAGES) return setNotice({ kind: "error", text: tr("tpl.maxImages", { max: MAX_IMAGES }) });
     setBusy(true);
     try {
       const image = await NormalizeLetterheadImage(await fileToDataURL(file));
@@ -452,7 +453,7 @@ export default function HeaderFooterEditor({
         const w = Math.min(PAGE_W - MARGIN.left - MARGIN.right, h * ratio);
         addItem(band, newItem("image", frames[band], { image, w: Math.round(w * 10) / 10, h: Math.round((w / ratio) * 10) / 10, y: 2 }));
       }
-      setNotice({ kind: "info", text: "Image ajoutée. Ajustez-la avec les poignées ou les champs en millimètres." });
+      setNotice({ kind: "info", text: tr("tpl.imageAjoutee") });
     } catch (reason) {
       setNotice({ kind: "error", text: errorText(reason) });
     } finally {
@@ -609,13 +610,13 @@ export default function HeaderFooterEditor({
   useEffect(() => {
     if (!showPreview) return;
     const seq = ++previewSeq.current;
-    setPreviewState("Mise à jour de l’aperçu…");
+    setPreviewState(tr("tpl.miseAJourDeLapercu"));
     const timer = window.setTimeout(() => {
       PreviewLetterheadPDF({ ...letterhead, layout: { ...frames, enabled: true } } as never)
         .then((file) => {
           if (seq !== previewSeq.current) return;
           setPdf(file.pdfBase64);
-          setPreviewState(`Aperçu PDF · ${file.pages} page(s)`);
+          setPreviewState(tr("tpl.apercuPdfPages", { count: file.pages }));
         })
         .catch((reason) => seq === previewSeq.current && setPreviewState(errorText(reason)));
     }, 600);
@@ -638,7 +639,7 @@ export default function HeaderFooterEditor({
     }
   }
   const requestClose = async () => {
-    if (dirty && !(await confirmDialog({ message: "Fermer sans enregistrer les modifications de l’en-tête et du pied de page ?", confirmLabel: "Fermer sans enregistrer", danger: true }))) return;
+    if (dirty && !(await confirmDialog({ message: tr("tpl.fermerSansEnregistrerQuestion"), confirmLabel: tr("tpl.fermerSansEnregistrer"), danger: true }))) return;
     close();
   };
 
@@ -725,7 +726,7 @@ export default function HeaderFooterEditor({
         style={style}
         role="button"
         tabIndex={0}
-        aria-label={`${{ text: "Zone de texte", image: "Image", line: "Ligne", columns: "Colonnes" }[item.kind]} (${BAND_LABEL[band]})`}
+        aria-label={`${tr(({ text: "tpl.zoneDeTexte", image: "tpl.image", line: "tpl.ligne", columns: "tpl.colonnes" } as const)[item.kind])} (${tr(BAND_LABEL[band])})`}
         aria-pressed={isSelected}
         onPointerDown={(e) => onItemPointerDown(e, band, item, "move")}
         onDoubleClick={() => startEditing(band, item)}
@@ -760,10 +761,10 @@ export default function HeaderFooterEditor({
             setEditing(null);
           }}
         >
-          <span className="hf-band-label">{BAND_LABEL[band]} · {formatMM(frame.heightMm)} mm</span>
+          <span className="hf-band-label">{tr(BAND_LABEL[band])} · {formatMM(frame.heightMm)} mm</span>
           <span
             className="hf-band-edge"
-            title="Glisser pour changer la hauteur"
+            title={tr("tpl.glisserPourChangerLaHauteur")}
             onPointerDown={(e) => {
               e.stopPropagation();
               history.current = [...history.current.slice(-79), frames];
@@ -781,71 +782,71 @@ export default function HeaderFooterEditor({
   const [headerBand, footerBand] = bandsOfPage;
 
   const content = (
-    <div className="hf-overlay" role="dialog" aria-modal="true" aria-label="En-tête et pied de page des documents">
+    <div className="hf-overlay" role="dialog" aria-modal="true" aria-label={tr("tpl.enTeteEtPiedDePageDesDocuments")}>
       <div className="hf-shell">
         <header className="hf-top">
           <div className="hf-title">
-            <strong>En-tête et pied de page</strong>
-            <small>Appliqués aux attestations, certificats, STC, bulletins (si l’option est cochée) et au Livre de paie.</small>
+            <strong>{tr("tpl.enTeteEtPiedDePage")}</strong>
+            <small>{tr("tpl.appliquesAuxAttestations")}</small>
           </div>
           <label className="hf-switch">
             <input type="checkbox" checked={frames.enabled} onChange={(e) => update((f) => ({ ...f, enabled: e.target.checked }))} />
             Utiliser cet en-tête et ce pied de page
           </label>
           <div className="hf-top-actions">
-            <button type="button" className="wd-mini" onClick={undo} disabled={!history.current.length} title="Annuler (Ctrl+Z)">↶ Annuler</button>
-            <button type="button" className="wd-mini" onClick={redo} disabled={!future.current.length} title="Rétablir (Ctrl+Maj+Z)">↷ Rétablir</button>
+            <button type="button" className="wd-mini" onClick={undo} disabled={!history.current.length} title={tr("tpl.annulerCtrlZ")}>{tr("tpl.annulerArrow")}</button>
+            <button type="button" className="wd-mini" onClick={redo} disabled={!future.current.length} title={tr("tpl.retablirCtrlMajZ")}>{tr("tpl.retablirArrow")}</button>
             <button
               type="button"
               className="wd-mini"
               disabled={!defaults}
               onClick={async () => {
                 if (!defaults) return;
-                if (frames.header.items.length + frames.footer.items.length > 0 && !(await confirmDialog({ message: "Remplacer la mise en page par l’en-tête classique (logo, raison sociale, coordonnées, mentions légales) ?", confirmLabel: "Remplacer", danger: true }))) return;
+                if (frames.header.items.length + frames.footer.items.length > 0 && !(await confirmDialog({ message: tr("tpl.remplacerParEnTeteClassique"), confirmLabel: tr("tpl.remplacer"), danger: true }))) return;
                 update(() => ({ ...defaults, enabled: frames.enabled, firstPageDifferent: frames.firstPageDifferent }));
                 setSelection(null);
               }}
             >
-              Partir de l’en-tête classique
+              {tr("tpl.partirDeLenTeteClassique")}
             </button>
             <button type="button" className="wd-mini" onClick={() => setShowPreview((v) => !v)} aria-pressed={showPreview}>
-              {showPreview ? "Masquer l’aperçu PDF" : "Aperçu PDF"}
+              {showPreview ? tr("tpl.masquerLapercuPdf") : tr("tpl.apercuPdf")}
             </button>
-            <button type="button" className="button primary" disabled={busy} onClick={() => void save()}>Enregistrer</button>
-            <button type="button" className="button secondary" onClick={requestClose}>Fermer</button>
+            <button type="button" className="button primary" disabled={busy} onClick={() => void save()}>{tr("common.save")}</button>
+            <button type="button" className="button secondary" onClick={requestClose}>{tr("common.close")}</button>
           </div>
         </header>
 
         <div className="wd-ribbon hf-ribbon">
           <div className="wd-panel">
-            <Group label="Insérer">
+            <Group label={tr("tpl.inserer")}>
               <div className="wd-row">
-                <Btn label="Zone de texte" wide icon="T" onClick={() => insert("text")} />
-                <Btn label="Image…" wide icon="🖼" disabled={busy} onClick={() => { replaceTarget.current = null; imageInput.current?.click(); }} />
+                <Btn label={tr("tpl.zoneDeTexte")} wide icon="T" onClick={() => insert("text")} />
+                <Btn label={tr("tpl.imageEllipsis")} wide icon="🖼" disabled={busy} onClick={() => { replaceTarget.current = null; imageInput.current?.click(); }} />
               </div>
               <div className="wd-row">
-                <Btn label="Ligne horizontale" icon="―" onClick={() => insert("line", { orientation: "h" })} />
-                <Btn label="Ligne verticale" icon="│" onClick={() => insert("line", { orientation: "v" })} />
-                <Popover label="Colonnes" icon={<span className="wd-btn-text">▥ Colonnes</span>}>
+                <Btn label={tr("tpl.ligneHorizontale")} icon="―" onClick={() => insert("line", { orientation: "h" })} />
+                <Btn label={tr("tpl.ligneVerticale")} icon="│" onClick={() => insert("line", { orientation: "v" })} />
+                <Popover label={tr("tpl.colonnes")} icon={<span className="wd-btn-text">{tr("tpl.colonnesIcon")}</span>}>
                   {(closePop) => (
                     <div className="hf-col-pick">
                       {[2, 3, 4].map((n) => (
                         <button key={n} type="button" className="wd-mini" onClick={() => {
                           insert("columns", { columns: Array.from({ length: n }, (_, k) => ({ weight: 1, html: `<p style="text-align: ${k === 0 ? "left" : k === n - 1 ? "right" : "center"}">Colonne ${k + 1}</p>` })) });
                           closePop();
-                        }}>{n} colonnes</button>
+                        }}>{tr("tpl.nColonnes", { n })}</button>
                       ))}
                     </div>
                   )}
                 </Popover>
               </div>
-              <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label="Fichier image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
+              <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={tr("tpl.fichierImage")} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
             </Group>
             <TextTools editor={editing ? editor : null} fields={fields} insertField={insertField} />
-            <Group label="Bandes">
+            <Group label={tr("tpl.bandes")}>
               <div className="wd-row">
-                <MMInput label="En-tête" value={frames[headerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(headerBand, (b) => ({ ...b, heightMm: v }))} />
-                <MMInput label="Pied" value={frames[footerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(footerBand, (b) => ({ ...b, heightMm: v }))} />
+                <MMInput label={tr("tpl.hfEnTete")} value={frames[headerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(headerBand, (b) => ({ ...b, heightMm: v }))} />
+                <MMInput label={tr("tpl.pied")} value={frames[footerBand].heightMm} min={0} max={MAX_BAND_MM} set={(v) => updateBand(footerBand, (b) => ({ ...b, heightMm: v }))} />
               </div>
               <div className="wd-row">
                 <label className="hf-check">
@@ -861,20 +862,19 @@ export default function HeaderFooterEditor({
                       }))
                     }
                   />
-                  Première page différente
+                  {tr("tpl.premierePageDifferente")}
                 </label>
               </div>
             </Group>
           </div>
-          <div className="wd-panel hf-panel-2" aria-label="Élément sélectionné">
+          <div className="wd-panel hf-panel-2" aria-label={tr("tpl.elementSelectionne")}>
             {!sel ? (
               <p className="hf-hint">
-                Sélectionnez un élément pour le déplacer (glisser, flèches ; Maj = 5 mm, Alt = sans aimant), le redimensionner avec ses poignées ou
-                saisir sa position en millimètres. Double-cliquez une zone de texte pour l’écrire.
+                {tr("tpl.selectionnezUnElement")}
               </p>
             ) : (
               <>
-                <Group label="Position et taille (mm)">
+                <Group label={tr("tpl.positionEtTaille")}>
                   <div className="wd-row">
                     <MMInput label="X" value={selPlaced!.x} disabled={sel.anchor !== "free"} set={(v) => setSel({ x: v })} />
                     <MMInput label="Y" value={sel.y} min={-20} max={MAX_BAND_MM} set={(v) => setSel({ y: v })} />
@@ -884,43 +884,43 @@ export default function HeaderFooterEditor({
                     <MMInput label="H" value={sel.h} min={0} max={MAX_BAND_MM} disabled={sel.kind === "line" && sel.orientation !== "v"} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized(i, i.w, v, "h"))} />
                   </div>
                 </Group>
-                <Group label="Alignement sur la page">
+                <Group label={tr("tpl.alignementSurLaPage")}>
                   <div className="wd-row">
-                    {([["free", "Libre (X)"], ["left", "Marge gauche"], ["center", "Centré"], ["right", "Marge droite"], ["full", "Pleine largeur"]] as [Anchor, string][]).map(([a, label]) => (
-                      <Btn key={a} label={label} active={sel.anchor === a} icon={{ free: "✥", left: "⇤", center: "↔", right: "⇥", full: "⟷" }[a]} onClick={() => setAnchor(a)} />
+                    {([["free", "tpl.libreX"], ["left", "tpl.margeGauche"], ["center", "tpl.centre"], ["right", "tpl.margeDroite"], ["full", "tpl.pleineLargeur"]] as const).map(([a, label]) => (
+                      <Btn key={a} label={tr(label)} active={sel.anchor === a} icon={{ free: "✥", left: "⇤", center: "↔", right: "⇥", full: "⟷" }[a]} onClick={() => setAnchor(a)} />
                     ))}
                   </div>
                 </Group>
-                <Group label="Ordre">
+                <Group label={tr("tpl.ordre")}>
                   <div className="wd-row">
-                    <Btn label="Premier plan" icon="⇈" onClick={() => restackSel("front")} />
-                    <Btn label="Avancer" icon="↑" onClick={() => restackSel("forward")} />
-                    <Btn label="Reculer" icon="↓" onClick={() => restackSel("backward")} />
-                    <Btn label="Arrière-plan" icon="⇊" onClick={() => restackSel("back")} />
+                    <Btn label={tr("tpl.premierPlan")} icon="⇈" onClick={() => restackSel("front")} />
+                    <Btn label={tr("tpl.avancer")} icon="↑" onClick={() => restackSel("forward")} />
+                    <Btn label={tr("tpl.reculer")} icon="↓" onClick={() => restackSel("backward")} />
+                    <Btn label={tr("tpl.arrierePlan")} icon="⇊" onClick={() => restackSel("back")} />
                   </div>
                   <div className="wd-row">
-                    <Btn label="Dupliquer (Ctrl+D)" icon="⧉" onClick={duplicateSelected} />
-                    <Btn label="Supprimer (Suppr)" icon="🗑" onClick={removeSelected} />
+                    <Btn label={tr("tpl.dupliquerCtrlD")} icon="⧉" onClick={duplicateSelected} />
+                    <Btn label={tr("tpl.supprimerSuppr")} icon="🗑" onClick={removeSelected} />
                   </div>
                 </Group>
                 {(sel.kind === "text" || sel.kind === "columns") && (
-                  <Group label="Cadre">
+                  <Group label={tr("tpl.cadre")}>
                     <div className="wd-row">
-                      <MMInput label="Marge int." value={sel.padding ?? 0} min={0} max={20} set={(v) => setSel({ padding: v })} />
-                      <MMInput label="Bordure" value={sel.border ?? 0} min={0} max={3} step={0.1} set={(v) => setSel({ border: v })} />
+                      <MMInput label={tr("tpl.margeInt")} value={sel.padding ?? 0} min={0} max={20} set={(v) => setSel({ padding: v })} />
+                      <MMInput label={tr("tpl.bordure")} value={sel.border ?? 0} min={0} max={3} step={0.1} set={(v) => setSel({ border: v })} />
                     </div>
                     <div className="wd-row">
-                      <ColorPicker label="Couleur de bordure" value={sel.borderColor} onPick={(c) => setSel({ borderColor: c ?? "" })} />
-                      <ColorPicker label="Fond" value={sel.background} onPick={(c) => setSel({ background: c ?? "" })} />
+                      <ColorPicker label={tr("tpl.couleurDeBordure")} value={sel.borderColor} onPick={(c) => setSel({ borderColor: c ?? "" })} />
+                      <ColorPicker label={tr("tpl.fond")} value={sel.background} onPick={(c) => setSel({ background: c ?? "" })} />
                       {(["top", "middle", "bottom"] as const).map((v) => (
-                        <Btn key={v} label={{ top: "Texte en haut", middle: "Texte au milieu", bottom: "Texte en bas" }[v]} icon={{ top: "⤒", middle: "↕", bottom: "⤓" }[v]} active={(sel.valign ?? "top") === v} onClick={() => setSel({ valign: v })} />
+                        <Btn key={v} label={tr(({ top: "tpl.texteEnHaut", middle: "tpl.texteAuMilieu", bottom: "tpl.texteEnBas" } as const)[v])} icon={{ top: "⤒", middle: "↕", bottom: "⤓" }[v]} active={(sel.valign ?? "top") === v} onClick={() => setSel({ valign: v })} />
                       ))}
-                      <Btn label="Modifier le texte (Entrée)" icon="✎" onClick={() => selection && startEditing(selection.band, sel)} />
+                      <Btn label={tr("tpl.modifierLeTexte")} icon="✎" onClick={() => selection && startEditing(selection.band, sel)} />
                     </div>
                   </Group>
                 )}
                 {sel.kind === "columns" && (
-                  <Group label="Colonnes (largeurs relatives)">
+                  <Group label={tr("tpl.colonnesLargeurs")}>
                     <div className="wd-row">
                       {(sel.columns ?? []).map((c, n) => (
                         <MMInput key={n} label={`C${n + 1}`} suffix="part" value={c.weight} min={0.1} max={100} step={0.5}
@@ -928,42 +928,42 @@ export default function HeaderFooterEditor({
                       ))}
                     </div>
                     <div className="wd-row">
-                      <Btn label="Ajouter une colonne" icon="+" disabled={(sel.columns?.length ?? 0) >= 6} onClick={() => setSel({ columns: [...(sel.columns ?? []), { weight: 1, html: "<p></p>" }] })} />
-                      <Btn label="Retirer la dernière colonne" icon="−" disabled={(sel.columns?.length ?? 0) <= 1} onClick={() => setSel({ columns: (sel.columns ?? []).slice(0, -1) })} />
+                      <Btn label={tr("tpl.ajouterUneColonne")} icon="+" disabled={(sel.columns?.length ?? 0) >= 6} onClick={() => setSel({ columns: [...(sel.columns ?? []), { weight: 1, html: "<p></p>" }] })} />
+                      <Btn label={tr("tpl.retirerLaDerniereColonne")} icon="−" disabled={(sel.columns?.length ?? 0) <= 1} onClick={() => setSel({ columns: (sel.columns ?? []).slice(0, -1) })} />
                     </div>
                   </Group>
                 )}
                 {sel.kind === "image" && (
                   <>
-                    <Group label="Image">
+                    <Group label={tr("tpl.image")}>
                       <div className="wd-row">
                         <label className="hf-check">
                           <input type="checkbox" checked={Boolean(sel.keepRatio)} onChange={(e) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: e.target.checked }, i.w, i.h, "w"))} />
-                          Conserver les proportions
+                          {tr("tpl.conserverLesProportions")}
                         </label>
                       </div>
                       <div className="wd-row">
-                        <Btn label="Taille d’origine (proportions)" icon="1:1" onClick={() => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: true }, i.w, i.h, "w"))} />
-                        <Btn label="Remplacer l’image…" wide icon="⟳" onClick={() => { replaceTarget.current = selection; imageInput.current?.click(); }} />
+                        <Btn label={tr("tpl.tailleDorigine")} icon="1:1" onClick={() => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: true }, i.w, i.h, "w"))} />
+                        <Btn label={tr("tpl.remplacerLimage")} wide icon="⟳" onClick={() => { replaceTarget.current = selection; imageInput.current?.click(); }} />
                       </div>
                     </Group>
-                    <Group label="Rogner (%)">
+                    <Group label={tr("tpl.rogner")}>
                       <div className="wd-row">
-                        <MMInput label="Haut" suffix="%" value={sel.cropTop ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropTop: v }, i.w, i.h, "w"))} />
-                        <MMInput label="Bas" suffix="%" value={sel.cropBottom ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropBottom: v }, i.w, i.h, "w"))} />
+                        <MMInput label={tr("tpl.haut")} suffix="%" value={sel.cropTop ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropTop: v }, i.w, i.h, "w"))} />
+                        <MMInput label={tr("tpl.bas")} suffix="%" value={sel.cropBottom ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropBottom: v }, i.w, i.h, "w"))} />
                       </div>
                       <div className="wd-row">
-                        <MMInput label="Gauche" suffix="%" value={sel.cropLeft ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropLeft: v }, i.w, i.h, "w"))} />
-                        <MMInput label="Droite" suffix="%" value={sel.cropRight ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropRight: v }, i.w, i.h, "w"))} />
+                        <MMInput label={tr("tpl.gauche")} suffix="%" value={sel.cropLeft ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropLeft: v }, i.w, i.h, "w"))} />
+                        <MMInput label={tr("tpl.droite")} suffix="%" value={sel.cropRight ?? 0} min={0} max={45} step={1} set={(v) => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, cropRight: v }, i.w, i.h, "w"))} />
                       </div>
                     </Group>
                   </>
                 )}
                 {sel.kind === "line" && (
-                  <Group label="Ligne">
+                  <Group label={tr("tpl.ligne")}>
                     <div className="wd-row">
-                      <MMInput label="Épaisseur" value={sel.thickness ?? 0.3} min={0.1} max={5} step={0.1} set={(v) => setSel({ thickness: v })} />
-                      <ColorPicker label="Couleur de la ligne" value={sel.color} onPick={(c) => setSel({ color: c ?? "#02522a" })} />
+                      <MMInput label={tr("tpl.epaisseur")} value={sel.thickness ?? 0.3} min={0.1} max={5} step={0.1} set={(v) => setSel({ thickness: v })} />
+                      <ColorPicker label={tr("tpl.couleurDeLaLigne")} value={sel.color} onPick={(c) => setSel({ color: c ?? "#02522a" })} />
                     </div>
                   </Group>
                 )}
@@ -983,16 +983,16 @@ export default function HeaderFooterEditor({
           <div className="hf-canvas-col">
             <div className="hf-canvas-bar">
               {frames.firstPageDifferent ? (
-                <div role="tablist" aria-label="Page affichée" className="hf-page-tabs">
-                  <button type="button" role="tab" aria-selected={page === "first"} className={page === "first" ? "active" : ""} onClick={() => { setPage("first"); setSelection(null); setEditing(null); }}>Première page</button>
-                  <button type="button" role="tab" aria-selected={page === "other"} className={page === "other" ? "active" : ""} onClick={() => { setPage("other"); setSelection(null); setEditing(null); }}>Pages suivantes</button>
+                <div role="tablist" aria-label={tr("tpl.pageAffichee")} className="hf-page-tabs">
+                  <button type="button" role="tab" aria-selected={page === "first"} className={page === "first" ? "active" : ""} onClick={() => { setPage("first"); setSelection(null); setEditing(null); }}>{tr("tpl.premierePage")}</button>
+                  <button type="button" role="tab" aria-selected={page === "other"} className={page === "other" ? "active" : ""} onClick={() => { setPage("other"); setSelection(null); setEditing(null); }}>{tr("tpl.pagesSuivantes")}</button>
                 </div>
               ) : (
-                <span className="hf-hint">Toutes les pages</span>
+                <span className="hf-hint">{tr("tpl.toutesLesPages")}</span>
               )}
               <label className="hf-zoom">
-                Zoom
-                <input type="range" min={0.5} max={2} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="Zoom" />
+                {tr("tpl.zoom")}
+                <input type="range" min={0.5} max={2} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label={tr("tpl.zoom")} />
                 <span>{Math.round(zoom * 100)} %</span>
               </label>
             </div>
@@ -1000,7 +1000,7 @@ export default function HeaderFooterEditor({
               <div className="hf-page-frame" style={{ width: PAGE_W * PX * zoom, height: PAGE_H * PX * zoom }}>
                 <div className="hf-page" style={{ width: PAGE_W * PX, height: PAGE_H * PX, transform: `scale(${zoom})` }} data-testid="hf-page">
                   <div className="hf-margins" style={{ left: MARGIN.left * PX, right: MARGIN.right * PX, top: Math.max(20, frames[headerBand].heightMm + 2) * PX, bottom: Math.max(20, frames[footerBand].heightMm + 2) * PX }}>
-                    <span>Corps du document</span>
+                    <span>{tr("tpl.corpsDuDocument")}</span>
                   </div>
                   {renderBand(headerBand, false)}
                   {renderBand(footerBand, true)}
@@ -1009,8 +1009,8 @@ export default function HeaderFooterEditor({
             </div>
           </div>
           {showPreview && (
-            <aside className="hf-preview" aria-label="Aperçu PDF">
-              <div className="hf-preview-head">{previewState || "Aperçu PDF"}</div>
+            <aside className="hf-preview" aria-label={tr("tpl.apercuPdf")}>
+              <div className="hf-preview-head">{previewState || tr("tpl.apercuPdf")}</div>
               <div className="hf-preview-pages">{pdf ? <PdfPreview pdfBase64={pdf} zoom={0.55} /> : null}</div>
             </aside>
           )}

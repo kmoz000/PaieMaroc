@@ -1,5 +1,7 @@
 // Pure model of the stamp / signature blocks (no TipTap import: helpers.ts,
 // loaded before the editor chunk, serialises them). See doc-assets.ts.
+import { t as tr } from "../i18n";
+
 export type AssetKind = "cachet" | "signature";
 export type AssetAlign = "left" | "center" | "right";
 export type DocAssetAttrs = {
@@ -22,14 +24,14 @@ export const ASSET_MIN_MM = 15;
 export const ASSET_MAX_MM = 90;
 export const ASSET_SIZES: Record<AssetKind, { label: string; mm: number }[]> = {
   cachet: [
-    { label: "Petit", mm: 30 },
-    { label: "Moyen", mm: 40 },
-    { label: "Grand", mm: 50 },
+    { get label() { return tr("tpl.sizePetit"); }, mm: 30 },
+    { get label() { return tr("tpl.sizeMoyen"); }, mm: 40 },
+    { get label() { return tr("tpl.sizeGrand"); }, mm: 50 },
   ],
   signature: [
-    { label: "Petite", mm: 35 },
-    { label: "Moyenne", mm: 50 },
-    { label: "Grande", mm: 65 },
+    { get label() { return tr("tpl.sizePetite"); }, mm: 35 },
+    { get label() { return tr("tpl.sizeMoyenne"); }, mm: 50 },
+    { get label() { return tr("tpl.sizeGrande"); }, mm: 65 },
   ],
 };
 export const defaultWidthMm = (kind: AssetKind) =>
@@ -106,15 +108,15 @@ export function assetLabel(
   a: Pick<DocAssetAttrs, "kind" | "signatory">,
   source: AssetSource,
 ) {
-  if (a.kind === "cachet") return "Cachet de la société";
+  if (a.kind === "cachet") return tr("tpl.cachetDeLaSociete");
   const s = a.signatory
     ? source.signatories.find((o) => o.id === a.signatory)
     : source.signatories[0];
   return s
-    ? `Signature — ${s.name || "sans nom"}`
+    ? tr("tpl.signatureDe", { name: s.name || tr("tpl.sansNomLower") })
     : a.signatory
-      ? "Signature — signataire supprimé"
-      : "Signature du signataire par défaut";
+      ? tr("tpl.signatureSignataireSupprime")
+      : tr("tpl.signatureDuSignataireParDefaut");
 }
 
 export function normalizeAttrs(

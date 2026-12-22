@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useEditorState, type Editor } from "@tiptap/react";
 import { FONTS, MAX_IMAGE_BYTES, marginMM, type PageSetup } from "./helpers";
 import { Select } from "../ds-select";
+import { t as tr } from "../i18n";
 import { canMergeInRow, cellHasAsset } from "./extensions";
 import { ASSET_MAX_MM, ASSET_MIN_MM, ASSET_SIZES, normalizeAttrs, type AssetSource, type DocAssetAttrs } from "./asset-attrs";
 
@@ -10,9 +11,9 @@ export const LINE_HEIGHTS = [1, 1.15, 1.35, 1.5, 2];
 const TEXT_COLORS = ["#111827", "#1b2a4a", "#4b5563", "#c00000", "#e36c09", "#b45309", "#00a651", "#0070c0", "#7030a0"];
 const HIGHLIGHTS = ["#fff176", "#c6efce", "#bdd7ee", "#fce4d6", "#e2d0f2", "#d9d9d9"];
 export const MARGIN_PRESETS: { label: string; mm: number }[] = [
-  { label: "Normale (20 mm)", mm: 20 },
-  { label: "Étroite (12,7 mm)", mm: 12.7 },
-  { label: "Large (25,4 mm)", mm: 25.4 },
+  { get label() { return tr("tpl.margeNormale"); }, mm: 20 },
+  { get label() { return tr("tpl.margeEtroite"); }, mm: 12.7 },
+  { get label() { return tr("tpl.margeLarge"); }, mm: 25.4 },
 ];
 
 export type RibbonTab = "accueil" | "insertion" | "page" | "affichage";
@@ -177,7 +178,7 @@ function MenuItem({ label, onClick, disabled, on, icon }: { label: string; onCli
   );
 }
 
-const ALIGN_LABELS = { left: "À gauche", center: "Centré", right: "À droite" } as const;
+const ALIGN_LABELS = { left: "tpl.aGauche", center: "tpl.centre", right: "tpl.aDroite" } as const;
 
 function TableGrid({ onPick }: { onPick: (rows: number, cols: number) => void }) {
   const [hover, setHover] = useState({ r: 0, c: 0 });
@@ -201,7 +202,7 @@ function TableGrid({ onPick }: { onPick: (rows: number, cols: number) => void })
           );
         })}
       </div>
-      <div className="wd-grid-label">{hover.r ? `${hover.c} colonne(s) × ${hover.r} ligne(s)` : "Insérer un tableau"}</div>
+      <div className="wd-grid-label">{hover.r ? tr("tpl.gridSize", { cols: hover.c, rows: hover.r }) : tr("tpl.insererUnTableau")}</div>
     </div>
   );
 }
@@ -285,29 +286,29 @@ export default function Ribbon(p: RibbonProps) {
       const text = await navigator.clipboard.readText();
       editor.chain().focus().insertContent(text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] ?? c)).run();
     } catch {
-      p.onError("Collage refusé par le système : utilisez Ctrl/Cmd + V.");
+      p.onError(tr("tpl.collageRefuse"));
     }
   };
   const margins = [p.page.marginTop, p.page.marginRight, p.page.marginBottom, p.page.marginLeft].map(marginMM);
   const preset = MARGIN_PRESETS.find((m) => margins.every((v) => Math.abs(v - m.mm) < 0.05));
   const lineHeightLabel = (v: number) => String(v).replace(".", ",");
-  const alignLabels = { left: "Aligner à gauche (Ctrl+L)", center: "Centrer (Ctrl+E)", right: "Aligner à droite (Ctrl+R)", justify: "Justifier (Ctrl+J)" } as const;
+  const alignLabels = { left: tr("tpl.alignerAGauche"), center: tr("tpl.centrer"), right: tr("tpl.alignerADroite"), justify: tr("tpl.justifier") };
 
   return (
     <div className="wd-ribbon">
-      <div className="wd-toolbar" role="toolbar" aria-label="Mise en forme">
+      <div className="wd-toolbar" role="toolbar" aria-label={tr("tpl.miseEnForme")}>
         <div className="wd-cluster">
-          <Tb label="Annuler (Ctrl+Z)" disabled={dis || !s.canUndo} onClick={() => chain().undo().run()}>
+          <Tb label={tr("tpl.annulerCtrlZ")} disabled={dis || !s.canUndo} onClick={() => chain().undo().run()}>
             {Icon.undo}
           </Tb>
-          <Tb label="Rétablir (Ctrl+Y)" disabled={dis || !s.canRedo} onClick={() => chain().redo().run()}>
+          <Tb label={tr("tpl.retablirCtrlY")} disabled={dis || !s.canRedo} onClick={() => chain().redo().run()}>
             {Icon.redo}
           </Tb>
         </div>
 
         <div className="wd-cluster">
           <Select
-            aria-label="Style"
+            aria-label={tr("tpl.style")}
             className="wd-select wd-style-select"
             disabled={dis}
             value={String(s.h)}
@@ -317,13 +318,13 @@ export default function Ribbon(p: RibbonProps) {
               else chain().setParagraph().run();
             }}
           >
-            <option value="0">Normal</option>
-            <option value="1">Titre 1</option>
-            <option value="2">Titre 2</option>
-            <option value="3">Titre 3</option>
+            <option value="0">{tr("tpl.normal")}</option>
+            <option value="1">{tr("tpl.titreN", { n: 1 })}</option>
+            <option value="2">{tr("tpl.titreN", { n: 2 })}</option>
+            <option value="3">{tr("tpl.titreN", { n: 3 })}</option>
           </Select>
           <Select
-            aria-label="Police"
+            aria-label={tr("tpl.police")}
             className="wd-select wd-font"
             disabled={dis}
             value={s.font || p.page.fontFamily}
@@ -336,7 +337,7 @@ export default function Ribbon(p: RibbonProps) {
             ))}
           </Select>
           <Select
-            aria-label="Taille de police"
+            aria-label={tr("tpl.tailleDePolice")}
             className="wd-select wd-size"
             disabled={dis}
             value={String(size)}
@@ -351,31 +352,31 @@ export default function Ribbon(p: RibbonProps) {
         </div>
 
         <div className="wd-cluster">
-          <Tb label="Gras (Ctrl+B)" active={s.bold} disabled={dis} onClick={() => chain().toggleBold().run()}>
+          <Tb label={tr("tpl.gras")} active={s.bold} disabled={dis} onClick={() => chain().toggleBold().run()}>
             <span className="wd-glyph b">B</span>
           </Tb>
-          <Tb label="Italique (Ctrl+I)" active={s.italic} disabled={dis} onClick={() => chain().toggleItalic().run()}>
+          <Tb label={tr("tpl.italique")} active={s.italic} disabled={dis} onClick={() => chain().toggleItalic().run()}>
             <span className="wd-glyph i">I</span>
           </Tb>
-          <Tb label="Souligné (Ctrl+U)" active={s.underline} disabled={dis} onClick={() => chain().toggleUnderline().run()}>
+          <Tb label={tr("tpl.souligne")} active={s.underline} disabled={dis} onClick={() => chain().toggleUnderline().run()}>
             <span className="wd-glyph u">U</span>
           </Tb>
-          <Tb label="Barré" active={s.strike} disabled={dis} onClick={() => chain().toggleStrike().run()}>
+          <Tb label={tr("tpl.barre")} active={s.strike} disabled={dis} onClick={() => chain().toggleStrike().run()}>
             <span className="wd-glyph s">S</span>
           </Tb>
-          <Popover label="Couleur du texte" disabled={dis} className="wd-tb" icon={Icon.textColor(s.color || "#c00000")}>
-            {(close) => <Swatches colors={TEXT_COLORS} none="Automatique" onPick={(c) => (chain().setStyleAttr("color", c).run(), close())} />}
+          <Popover label={tr("tpl.couleurDuTexte")} disabled={dis} className="wd-tb" icon={Icon.textColor(s.color || "#c00000")}>
+            {(close) => <Swatches colors={TEXT_COLORS} none={tr("tpl.automatique")} onPick={(c) => (chain().setStyleAttr("color", c).run(), close())} />}
           </Popover>
-          <Popover label="Surlignage" disabled={dis} className="wd-tb" icon={Icon.highlight}>
-            {(close) => <Swatches colors={HIGHLIGHTS} none="Aucun" onPick={(c) => (chain().setStyleAttr("backgroundColor", c).run(), close())} />}
+          <Popover label={tr("tpl.surlignage")} disabled={dis} className="wd-tb" icon={Icon.highlight}>
+            {(close) => <Swatches colors={HIGHLIGHTS} none={tr("tpl.aucun")} onPick={(c) => (chain().setStyleAttr("backgroundColor", c).run(), close())} />}
           </Popover>
-          <Tb label="Effacer la mise en forme" disabled={dis} onClick={() => chain().unsetAllMarks().run()}>
+          <Tb label={tr("tpl.effacerLaMiseEnForme")} disabled={dis} onClick={() => chain().unsetAllMarks().run()}>
             {Icon.clear}
           </Tb>
         </div>
 
         <div className="wd-cluster">
-          <Popover label="Alignement" disabled={dis} className="wd-tb" icon={<AlignIcon kind={s.align} />}>
+          <Popover label={tr("tpl.alignement")} disabled={dis} className="wd-tb" icon={<AlignIcon kind={s.align} />}>
             {(close) => (
               <div className="wd-menu" role="menu">
                 {(["left", "center", "right", "justify"] as const).map((a) => (
@@ -384,23 +385,23 @@ export default function Ribbon(p: RibbonProps) {
               </div>
             )}
           </Popover>
-          <Tb label="Liste à puces" active={s.bullet} disabled={dis} onClick={() => chain().toggleBulletList().run()}>
+          <Tb label={tr("tpl.listeAPuces")} active={s.bullet} disabled={dis} onClick={() => chain().toggleBulletList().run()}>
             {Icon.bullets}
           </Tb>
-          <Tb label="Liste numérotée" active={s.ordered} disabled={dis} onClick={() => chain().toggleOrderedList().run()}>
+          <Tb label={tr("tpl.listeNumerotee")} active={s.ordered} disabled={dis} onClick={() => chain().toggleOrderedList().run()}>
             {Icon.numbers}
           </Tb>
-          <Tb label="Diminuer le retrait" disabled={dis} onClick={() => chain().outdent().run()}>
+          <Tb label={tr("tpl.diminuerLeRetrait")} disabled={dis} onClick={() => chain().outdent().run()}>
             {Icon.outdent}
           </Tb>
-          <Tb label="Augmenter le retrait" disabled={dis} onClick={() => chain().indent().run()}>
+          <Tb label={tr("tpl.augmenterLeRetrait")} disabled={dis} onClick={() => chain().indent().run()}>
             {Icon.indent}
           </Tb>
-          <Popover label="Interligne" disabled={dis} className="wd-tb" icon={Icon.lineHeight}>
+          <Popover label={tr("tpl.interligne")} disabled={dis} className="wd-tb" icon={Icon.lineHeight}>
             {(close) => (
               <div className="wd-menu" role="menu">
                 <MenuItem
-                  label={`Par défaut (${lineHeightLabel(p.page.lineHeight)})`}
+                  label={tr("tpl.parDefautValue", { value: lineHeightLabel(p.page.lineHeight) })}
                   on={!s.lineHeight}
                   onClick={() => (chain().setLineHeight(null).run(), close())}
                 />
@@ -413,7 +414,7 @@ export default function Ribbon(p: RibbonProps) {
         </div>
 
         <div className="wd-cluster">
-          <Popover label="Tableau" disabled={dis} className="wd-tb" icon={Icon.table}>
+          <Popover label={tr("tpl.tableau")} disabled={dis} className="wd-tb" icon={Icon.table}>
             {(close) => (
               <div className="wd-table-pop">
                 <TableGrid
@@ -423,34 +424,34 @@ export default function Ribbon(p: RibbonProps) {
                   }}
                 />
                 {s.inTable && (
-                  <div className="wd-menu" role="menu" aria-label="Modifier le tableau">
+                  <div className="wd-menu" role="menu" aria-label={tr("tpl.modifierLeTableau")}>
                     <hr className="wd-menu-sep" />
-                    <MenuItem label="Insérer une ligne au-dessus" onClick={() => (chain().addRowBefore().run(), close())} />
-                    <MenuItem label="Insérer une ligne en dessous" onClick={() => (chain().addRowAfter().run(), close())} />
-                    <MenuItem label="Insérer une colonne à gauche" onClick={() => (chain().addColumnBefore().run(), close())} />
-                    <MenuItem label="Insérer une colonne à droite" onClick={() => (chain().addColumnAfter().run(), close())} />
-                    <MenuItem label="Supprimer la ligne" onClick={() => (chain().deleteRow().run(), close())} />
-                    <MenuItem label="Supprimer la colonne" onClick={() => (chain().deleteColumn().run(), close())} />
+                    <MenuItem label={tr("tpl.insererLigneAuDessus")} onClick={() => (chain().addRowBefore().run(), close())} />
+                    <MenuItem label={tr("tpl.insererLigneEnDessous")} onClick={() => (chain().addRowAfter().run(), close())} />
+                    <MenuItem label={tr("tpl.insererColonneAGauche")} onClick={() => (chain().addColumnBefore().run(), close())} />
+                    <MenuItem label={tr("tpl.insererColonneADroite")} onClick={() => (chain().addColumnAfter().run(), close())} />
+                    <MenuItem label={tr("tpl.supprimerLaLigne")} onClick={() => (chain().deleteRow().run(), close())} />
+                    <MenuItem label={tr("tpl.supprimerLaColonne")} onClick={() => (chain().deleteColumn().run(), close())} />
                     <hr className="wd-menu-sep" />
-                    <MenuItem label="Fusionner les cellules (sur une même ligne)" disabled={!s.canMerge} onClick={() => (chain().mergeCells().run(), close())} />
-                    <MenuItem label="Fractionner la cellule" disabled={!s.canSplit} onClick={() => (chain().splitCell().run(), close())} />
-                    <MenuItem label="Ligne d'en-tête (activer / désactiver)" onClick={() => (chain().toggleHeaderRow().run(), close())} />
+                    <MenuItem label={tr("tpl.fusionnerLesCellules")} disabled={!s.canMerge} onClick={() => (chain().mergeCells().run(), close())} />
+                    <MenuItem label={tr("tpl.fractionnerLaCellule")} disabled={!s.canSplit} onClick={() => (chain().splitCell().run(), close())} />
+                    <MenuItem label={tr("tpl.ligneDenTete")} onClick={() => (chain().toggleHeaderRow().run(), close())} />
                     <MenuItem
-                      label="Bordures du tableau"
+                      label={tr("tpl.borduresDuTableau")}
                       on={s.tableBorders}
                       onClick={() => (chain().updateAttributes("table", { borders: !s.tableBorders }).run(), close())}
                     />
                     <hr className="wd-menu-sep" />
-                    <MenuItem label="Supprimer le tableau" onClick={() => (chain().deleteTable().run(), close())} />
+                    <MenuItem label={tr("tpl.supprimerLeTableau")} onClick={() => (chain().deleteTable().run(), close())} />
                   </div>
                 )}
               </div>
             )}
           </Popover>
-          <Tb label="Image" disabled={dis || s.inTable} onClick={() => imageInput.current?.click()}>
+          <Tb label={tr("tpl.image")} disabled={dis || s.inTable} onClick={() => imageInput.current?.click()}>
             {Icon.image}
           </Tb>
-          <Tb label="Logo de la société" disabled={dis || s.inTable} onClick={() => chain().insertContent({ type: "image", attrs: { logo: true } }).run()}>
+          <Tb label={tr("tpl.logoDeLaSociete")} disabled={dis || s.inTable} onClick={() => chain().insertContent({ type: "image", attrs: { logo: true } }).run()}>
             {Icon.logo}
           </Tb>
           <input
@@ -462,34 +463,34 @@ export default function Ribbon(p: RibbonProps) {
               const file = e.target.files?.[0];
               e.target.value = "";
               if (!file) return;
-              if (!/^image\/(png|jpeg)$/.test(file.type)) return p.onError("Seules les images PNG ou JPEG sont acceptées.");
-              if (file.size > MAX_IMAGE_BYTES) return p.onError("Image trop lourde : 600 Ko au maximum.");
+              if (!/^image\/(png|jpeg)$/.test(file.type)) return p.onError(tr("tpl.seulesLesImagesPngJpeg"));
+              if (file.size > MAX_IMAGE_BYTES) return p.onError(tr("tpl.imageTropLourde"));
               p.onImage(file);
             }}
           />
-          <Popover label="Champs" disabled={dis} className="wd-tb" icon={Icon.field}>
+          <Popover label={tr("tpl.champs")} disabled={dis} className="wd-tb" icon={Icon.field}>
             {(close) => (
               <div className="wd-menu" role="menu">
-                <MenuItem label="Insérer un champ…" onClick={() => (close(), p.openFields())} />
+                <MenuItem label={tr("tpl.insererUnChamp")} onClick={() => (close(), p.openFields())} />
                 <hr className="wd-menu-sep" />
-                <MenuItem label="Date du jour" onClick={() => (chain().insertField("date_document", false).run(), close())} />
-                <MenuItem label="Lieu et date" onClick={() => (chain().insertField("lieu_date", false).run(), close())} />
-                <MenuItem label="Bloc signature" onClick={() => (chain().insertField("bloc_signature", true).run(), close())} />
+                <MenuItem label={tr("tpl.dateDuJour")} onClick={() => (chain().insertField("date_document", false).run(), close())} />
+                <MenuItem label={tr("tpl.lieuEtDate")} onClick={() => (chain().insertField("lieu_date", false).run(), close())} />
+                <MenuItem label={tr("tpl.blocSignature")} onClick={() => (chain().insertField("bloc_signature", true).run(), close())} />
               </div>
             )}
           </Popover>
-          <Tb label="Cachet" disabled={dis || s.cellHasAsset} onClick={() => chain().insertDocAsset({ kind: "cachet" }).run()}>
+          <Tb label={tr("tpl.cachet")} disabled={dis || s.cellHasAsset} onClick={() => chain().insertDocAsset({ kind: "cachet" }).run()}>
             {Icon.stamp}
           </Tb>
-          <Popover label="Signature" disabled={dis || s.cellHasAsset} className="wd-tb" icon={Icon.signature}>
+          <Popover label={tr("tpl.signature")} disabled={dis || s.cellHasAsset} className="wd-tb" icon={Icon.signature}>
             {(close) => (
-              <div className="wd-menu wd-sign-menu" role="menu" aria-label="Choisir le signataire">
+              <div className="wd-menu wd-sign-menu" role="menu" aria-label={tr("tpl.choisirLeSignataire")}>
                 {[
-                  { id: "", label: "Signataire par défaut", hint: assets.signatories[0]?.name || "saisi à la génération" },
+                  { id: "", label: tr("tpl.signataireParDefaut"), hint: assets.signatories[0]?.name || tr("tpl.saisiALaGeneration") },
                   ...assets.signatories.map((sig) => ({
                     id: sig.id,
-                    label: sig.name || "Sans nom",
-                    hint: [sig.title, sig.imagePng ? "" : "sans image"].filter(Boolean).join(" · "),
+                    label: sig.name || tr("tpl.sansNom"),
+                    hint: [sig.title, sig.imagePng ? "" : tr("tpl.sansImage")].filter(Boolean).join(" · "),
                   })),
                 ].map((o) => (
                   <button
@@ -509,34 +510,34 @@ export default function Ribbon(p: RibbonProps) {
                 <hr className="wd-menu-sep" />
                 <label className="wd-check">
                   <input type="checkbox" checked={sigStamp} onChange={(e) => setSigStamp(e.target.checked)} />
-                  Cachet superposé à la signature
+                  {tr("tpl.cachetSuperposeALaSignature")}
                 </label>
                 <label className="wd-check">
                   <input type="checkbox" checked={sigCaption} onChange={(e) => setSigCaption(e.target.checked)} />
-                  Nom et qualité sous la signature
+                  {tr("tpl.nomEtQualiteSousLaSignature")}
                 </label>
                 {assets.signatories.length === 0 && (
-                  <p className="wd-menu-hint">Ajoutez les signatures et le cachet dans Paramètres société › En-tête des documents.</p>
+                  <p className="wd-menu-hint">{tr("tpl.ajoutezLesSignatures")}</p>
                 )}
               </div>
             )}
           </Popover>
-          <Tb label="Saut de page (Ctrl+Entrée)" disabled={dis} onClick={() => chain().insertPageBreak().run()}>
+          <Tb label={tr("tpl.sautDePageCtrl")} disabled={dis} onClick={() => chain().insertPageBreak().run()}>
             {Icon.pageBreak}
           </Tb>
-          <Tb label="Ligne horizontale" disabled={dis} onClick={() => chain().setHorizontalRule().run()}>
+          <Tb label={tr("tpl.ligneHorizontale")} disabled={dis} onClick={() => chain().setHorizontalRule().run()}>
             {Icon.rule}
           </Tb>
         </div>
 
         <div className="wd-cluster end">
-          <Popover label="Mise en page" align="end" className="wd-tb" icon={Icon.page}>
+          <Popover label={tr("tpl.miseEnPage")} align="end" className="wd-tb" icon={Icon.page}>
             {() => (
               <div className="wd-form-pop">
                 <div className="wd-field">
                   <span className="wd-field-label">Marges</span>
                   <Select
-                    aria-label="Marges"
+                    aria-label={tr("tpl.marges")}
                     className="wd-select"
                     disabled={dis}
                     value={customMargins || !preset ? "custom" : String(preset.mm)}
@@ -552,20 +553,20 @@ export default function Ribbon(p: RibbonProps) {
                         {m.label}
                       </option>
                     ))}
-                    <option value="custom">Personnalisées…</option>
+                    <option value="custom">{tr("tpl.personnalisees")}</option>
                   </Select>
                   {(customMargins || !preset) && (
                     <div className="wd-margins">
                       {(
                         [
-                          ["marginTop", "Haut"],
-                          ["marginBottom", "Bas"],
-                          ["marginLeft", "Gauche"],
-                          ["marginRight", "Droite"],
+                          ["marginTop", "tpl.haut"],
+                          ["marginBottom", "tpl.bas"],
+                          ["marginLeft", "tpl.gauche"],
+                          ["marginRight", "tpl.droite"],
                         ] as const
                       ).map(([key, label]) => (
                         <label key={key} className="wd-inline-field">
-                          <span>{label}</span>
+                          <span>{tr(label)}</span>
                           <input
                             type="number"
                             min={5}
@@ -582,27 +583,27 @@ export default function Ribbon(p: RibbonProps) {
                   )}
                 </div>
                 <div className="wd-field">
-                  <span className="wd-field-label">Orientation</span>
-                  <div className="wd-seg" role="group" aria-label="Orientation">
+                  <span className="wd-field-label">{tr("tpl.orientation")}</span>
+                  <div className="wd-seg" role="group" aria-label={tr("tpl.orientation")}>
                     <button type="button" className={!p.page.landscape ? "on" : ""} aria-pressed={!p.page.landscape} disabled={dis} onClick={() => p.setPage({ landscape: false })}>
-                      Portrait
+                      {tr("tpl.portrait")}
                     </button>
                     <button type="button" className={p.page.landscape ? "on" : ""} aria-pressed={p.page.landscape} disabled={dis} onClick={() => p.setPage({ landscape: true })}>
-                      Paysage
+                      {tr("tpl.paysage")}
                     </button>
                   </div>
                 </div>
                 <div className="wd-field">
-                  <span className="wd-field-label">Texte par défaut</span>
+                  <span className="wd-field-label">{tr("tpl.texteParDefaut")}</span>
                   <div className="wd-field-row">
-                    <Select aria-label="Police par défaut" className="wd-select wd-font" disabled={dis} value={p.page.fontFamily} onChange={(e) => p.setPage({ fontFamily: e.target.value })}>
+                    <Select aria-label={tr("tpl.policeParDefaut")} className="wd-select wd-font" disabled={dis} value={p.page.fontFamily} onChange={(e) => p.setPage({ fontFamily: e.target.value })}>
                       {p.fonts.map((f) => (
                         <option key={f} value={f}>
                           {f}
                         </option>
                       ))}
                     </Select>
-                    <Select aria-label="Taille par défaut" className="wd-select wd-size-pt" disabled={dis} value={String(p.page.fontSize)} onChange={(e) => p.setPage({ fontSize: Number(e.target.value) })}>
+                    <Select aria-label={tr("tpl.tailleParDefaut")} className="wd-select wd-size-pt" disabled={dis} value={String(p.page.fontSize)} onChange={(e) => p.setPage({ fontSize: Number(e.target.value) })}>
                       {[8, 9, 10, 10.5, 11, 11.5, 12, 13, 14, 15, 16].map((v) => (
                         <option key={v} value={String(v)}>
                           {String(v).replace(".", ",")} pt
@@ -610,7 +611,7 @@ export default function Ribbon(p: RibbonProps) {
                       ))}
                     </Select>
                   </div>
-                  <Select aria-label="Interligne par défaut" className="wd-select" disabled={dis} value={String(p.page.lineHeight)} onChange={(e) => p.setPage({ lineHeight: Number(e.target.value) })}>
+                  <Select aria-label={tr("tpl.interligneParDefaut")} className="wd-select" disabled={dis} value={String(p.page.lineHeight)} onChange={(e) => p.setPage({ lineHeight: Number(e.target.value) })}>
                     {[...new Set([...LINE_HEIGHTS, 1.25, 1.75, 2.5, p.page.lineHeight])].sort((a, b) => a - b).map((v) => (
                       <option key={v} value={String(v)}>
                         Interligne {lineHeightLabel(v)}
@@ -619,26 +620,26 @@ export default function Ribbon(p: RibbonProps) {
                   </Select>
                 </div>
                 <div className="wd-field">
-                  <span className="wd-field-label">En-tête et pied de page</span>
+                  <span className="wd-field-label">{tr("tpl.enTeteEtPiedDePage")}</span>
                   <label className="wd-check">
                     <input type="checkbox" disabled={dis} checked={!p.page.hideHeader} onChange={(e) => p.setPage({ hideHeader: !e.target.checked })} />
-                    En-tête de la société
+                    {tr("tpl.enTeteDeLaSociete")}
                   </label>
                   <label className="wd-check">
                     <input type="checkbox" disabled={dis} checked={!p.page.hideFooter} onChange={(e) => p.setPage({ hideFooter: !e.target.checked })} />
-                    Pied de page légal
+                    {tr("tpl.piedDePageLegal")}
                   </label>
                 </div>
               </div>
             )}
           </Popover>
-          <Popover label="Affichage" align="end" className="wd-tb" icon={Icon.view}>
+          <Popover label={tr("tpl.affichage")} align="end" className="wd-tb" icon={Icon.view}>
             {() => (
               <div className="wd-form-pop">
                 <div className="wd-field">
-                  <span className="wd-field-label">Zoom</span>
+                  <span className="wd-field-label">{tr("tpl.zoom")}</span>
                   <div className="wd-field-row">
-                    <input type="range" aria-label="Zoom" min={50} max={200} step={10} value={Math.round(p.zoom * 100)} onChange={(e) => p.setZoom(Number(e.target.value) / 100)} />
+                    <input type="range" aria-label={tr("tpl.zoom")} min={50} max={200} step={10} value={Math.round(p.zoom * 100)} onChange={(e) => p.setZoom(Number(e.target.value) / 100)} />
                     <span className="wd-zoom-val">{Math.round(p.zoom * 100)} %</span>
                   </div>
                   <div className="wd-field-row">
@@ -646,33 +647,33 @@ export default function Ribbon(p: RibbonProps) {
                       100 %
                     </button>
                     <button type="button" className="wd-mini" onClick={p.fitWidth}>
-                      Largeur de page
+                      {tr("tpl.largeurDePage")}
                     </button>
                   </div>
                 </div>
                 <div className="wd-field">
-                  <span className="wd-field-label">Afficher</span>
+                  <span className="wd-field-label">{tr("tpl.afficher")}</span>
                   <label className="wd-check">
                     <input type="checkbox" checked={p.showRuler} onChange={(e) => p.setShowRuler(e.target.checked)} />
-                    Règle
+                    {tr("tpl.regle")}
                   </label>
                   <label className="wd-check">
                     <input type="checkbox" checked={p.showExamples} onChange={(e) => p.setShowExamples(e.target.checked)} />
-                    Champs : valeurs d'exemple
+                    {tr("tpl.champsValeursDexemple")}
                   </label>
                 </div>
               </div>
             )}
           </Popover>
-          <Popover label="Plus d'actions" align="end" className="wd-tb no-caret" icon={Icon.more}>
+          <Popover label={tr("tpl.plusDactions")} align="end" className="wd-tb no-caret" icon={Icon.more}>
             {(close) => (
               <div className="wd-menu" role="menu">
-                <MenuItem label="Couper" disabled={dis} onClick={() => (close(), void clipboard("cut"))} />
-                <MenuItem label="Copier" onClick={() => (close(), void clipboard("copy"))} />
-                <MenuItem label="Coller" disabled={dis} onClick={() => (close(), void clipboard("paste"))} />
+                <MenuItem label={tr("tpl.couper")} disabled={dis} onClick={() => (close(), void clipboard("cut"))} />
+                <MenuItem label={tr("tpl.copier")} onClick={() => (close(), void clipboard("copy"))} />
+                <MenuItem label={tr("tpl.coller")} disabled={dis} onClick={() => (close(), void clipboard("paste"))} />
                 <hr className="wd-menu-sep" />
-                <MenuItem label="Agrandir la police" disabled={dis} onClick={() => stepSize(1)} />
-                <MenuItem label="Réduire la police" disabled={dis} onClick={() => stepSize(-1)} />
+                <MenuItem label={tr("tpl.agrandirLaPolice")} disabled={dis} onClick={() => stepSize(1)} />
+                <MenuItem label={tr("tpl.reduireLaPolice")} disabled={dis} onClick={() => stepSize(-1)} />
               </div>
             )}
           </Popover>
@@ -683,19 +684,19 @@ export default function Ribbon(p: RibbonProps) {
           height when nothing is selected, so selecting never moves the page. */}
       <div className="wd-contextbar">
         {s.asset ? (
-          <div className="wd-context" role="group" aria-label={s.asset.kind === "cachet" ? "Cachet sélectionné" : "Signature sélectionnée"}>
-            <span className="wd-context-title">{s.asset.kind === "cachet" ? "Cachet" : "Signature"}</span>
-            <Select aria-label="Taille" className="wd-select" disabled={dis} value={String(s.asset.widthMm)} onChange={(e) => setAsset({ widthMm: Number(e.target.value) })}>
+          <div className="wd-context" role="group" aria-label={s.asset.kind === "cachet" ? tr("tpl.cachetSelectionne") : tr("tpl.signatureSelectionnee")}>
+            <span className="wd-context-title">{s.asset.kind === "cachet" ? tr("tpl.cachet") : tr("tpl.signature")}</span>
+            <Select aria-label={tr("tpl.taille")} className="wd-select" disabled={dis} value={String(s.asset.widthMm)} onChange={(e) => setAsset({ widthMm: Number(e.target.value) })}>
               {[...new Set([...ASSET_SIZES[s.asset.kind].map((o) => o.mm), s.asset.widthMm])].sort((a, b) => a - b).map((mm) => (
                 <option key={mm} value={String(mm)}>
-                  {(ASSET_SIZES[s.asset!.kind].find((o) => o.mm === mm)?.label ?? "Personnalisée") + ` (${mm} mm)`}
+                  {(ASSET_SIZES[s.asset!.kind].find((o) => o.mm === mm)?.label ?? tr("tpl.personnalisee")) + ` (${mm} mm)`}
                 </option>
               ))}
             </Select>
             <label className="wd-inline-field">
               <input
                 type="number"
-                aria-label="Largeur en mm"
+                aria-label={tr("tpl.largeurEnMm")}
                 min={ASSET_MIN_MM}
                 max={ASSET_MAX_MM}
                 disabled={dis}
@@ -705,42 +706,42 @@ export default function Ribbon(p: RibbonProps) {
               mm
             </label>
             {(["left", "center", "right"] as const).map((a) => (
-              <Tb key={a} label={ALIGN_LABELS[a]} active={s.asset!.align === a} disabled={dis} onClick={() => setAsset({ align: a })}>
+              <Tb key={a} label={tr(ALIGN_LABELS[a])} active={s.asset!.align === a} disabled={dis} onClick={() => setAsset({ align: a })}>
                 <AlignIcon kind={a} />
               </Tb>
             ))}
             {s.asset.kind === "signature" && (
               <>
-                <Select aria-label="Signataire" className="wd-select" disabled={dis} value={s.asset.signatory} onChange={(e) => setAsset({ signatory: e.target.value })}>
-                  <option value="">Signataire par défaut</option>
+                <Select aria-label={tr("tpl.signataire")} className="wd-select" disabled={dis} value={s.asset.signatory} onChange={(e) => setAsset({ signatory: e.target.value })}>
+                  <option value="">{tr("tpl.signataireParDefaut")}</option>
                   {assets.signatories.map((sig) => (
                     <option key={sig.id} value={sig.id}>
-                      {sig.name || "Sans nom"}
+                      {sig.name || tr("tpl.sansNom")}
                     </option>
                   ))}
-                  {s.asset.signatory && !assets.signatories.some((sig) => sig.id === s.asset!.signatory) && <option value={s.asset.signatory}>Signataire supprimé</option>}
+                  {s.asset.signatory && !assets.signatories.some((sig) => sig.id === s.asset!.signatory) && <option value={s.asset.signatory}>{tr("tpl.signataireSupprime")}</option>}
                 </Select>
                 <label className="wd-check">
                   <input type="checkbox" disabled={dis} checked={s.asset.withCachet} onChange={(e) => setAsset({ withCachet: e.target.checked })} />
-                  Cachet superposé
+                  {tr("tpl.cachetSuperpose")}
                 </label>
                 <label className="wd-check">
                   <input type="checkbox" disabled={dis} checked={s.asset.caption} onChange={(e) => setAsset({ caption: e.target.checked })} />
-                  Nom et qualité
+                  {tr("tpl.nomEtQualite")}
                 </label>
               </>
             )}
           </div>
         ) : s.image ? (
-          <div className="wd-context" role="group" aria-label="Image sélectionnée">
-            <span className="wd-context-title">Image</span>
+          <div className="wd-context" role="group" aria-label={tr("tpl.imageSelectionnee")}>
+            <span className="wd-context-title">{tr("tpl.image")}</span>
             {(["left", "center", "right"] as const).map((a) => (
-              <Tb key={a} label={`Image ${ALIGN_LABELS[a].toLowerCase()}`} active={s.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()}>
+              <Tb key={a} label={tr("tpl.imageAlign", { align: tr(ALIGN_LABELS[a]).toLowerCase() })} active={s.align === a} disabled={dis} onClick={() => chain().setTextAlign(a).run()}>
                 <AlignIcon kind={a} />
               </Tb>
             ))}
             <label className="wd-inline-field">
-              Largeur
+              {tr("tpl.largeur")}
               <input
                 type="number"
                 min={20}
@@ -754,7 +755,7 @@ export default function Ribbon(p: RibbonProps) {
             </label>
           </div>
         ) : (
-          <span className="wd-context-hint">Sélectionnez un cachet, une signature ou une image pour régler sa taille et sa position.</span>
+          <span className="wd-context-hint">{tr("tpl.selectionnezUnCachet")}</span>
         )}
       </div>
     </div>

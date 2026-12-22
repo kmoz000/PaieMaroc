@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { findChrome, launchOptions } from "./browser.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
@@ -31,12 +32,8 @@ export const BIN = need("E2E_BIN");
 export const ASSETS = need("E2E_ASSETS");
 export const PG_BIN = need("PAIEMAROC_PG_BIN");
 export const SHOTS = join(RUN_DIR, "screenshots");
-// E2E_CHROME, else the cached Playwright headless shell, else a local Chromium/Chrome.
-const CHROME = process.env.E2E_CHROME || [
-  `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-mac-arm64/chrome-headless-shell`,
-  "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-].find((path) => existsSync(path)) || "chrome-headless-shell (E2E_CHROME)";
+// E2E_CHROME, else any cached Playwright headless shell, else a local browser (lib/browser.mjs).
+const CHROME = findChrome() || "chrome-headless-shell (E2E_CHROME)";
 // Every process we start is recorded here; run.sh kills leftovers even if node dies.
 const PIDS = join(RUN_DIR, "pids");
 const PGDATAS = join(RUN_DIR, "pgdata.list");
@@ -140,7 +137,7 @@ let browserPromise;
 function browser() {
   // Fails fast (missing executable, 30 s launch cap) instead of leaving the spec to hang.
   browserPromise ??= existsSync(CHROME)
-    ? chromium.launch({ executablePath: CHROME, timeout: 30000 })
+    ? chromium.launch({ executablePath: CHROME, timeout: 30000, ...launchOptions() })
     : Promise.reject(new Error(`navigateur introuvable : ${CHROME} (réglez E2E_CHROME)`));
   return browserPromise;
 }

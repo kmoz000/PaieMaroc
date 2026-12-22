@@ -12,7 +12,7 @@ import {
   SaveTelemetrySettings,
   SendCrashReport,
 } from "../wailsjs/go/main/App";
-import { t } from "./i18n";
+import { intlLocale, t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { BusyButton } from "./form-controls";
 
@@ -176,7 +176,7 @@ export function PrivacyPanel() {
 
 function formatDate(iso: string) {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString("fr-MA");
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(intlLocale());
 }
 
 /** Paramètres › Diagnostic: the local crash log, always kept, never sent without consent. */

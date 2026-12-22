@@ -13,6 +13,8 @@ import {
   UntrustMCPCertificate,
 } from "../wailsjs/go/main/App";
 import { t, type MessageKey } from "./i18n";
+import { translateError } from "./i18n/errors";
+import { useFormValidation } from "./form-validation";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
 import { Switch } from "./ds-switch";
@@ -57,9 +59,28 @@ const PLACEHOLDER_KEY = "rxp_…";
 const scopeKey = (scope: string) => `mcp.scope.${scope.replace(".", "_")}` as MessageKey;
 const scopeHint = (scope: string) => `mcp.scopeHint.${scope.replace(".", "_")}` as MessageKey;
 
+const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
+
+/** Backend messages are shown translated; JavaScript runtime errors (a missing
+ * binding in the browser preview, a bug) are never shown raw. */
 function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  if (!isNative()) return t("mcp.desktopOnly");
+  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) return t("common.operationFailed");
+  return translateError(error);
 }
+
+/** Browser preview (no Go backend): a stopped server and one sample key. */
+const demoStatus: Status = {
+  enabled: false, running: false, port: 8765, url: "http://127.0.0.1:8765/mcp", error: "", exePath: "",
+  activeKeys: 1, scopes: [...SCOPES], toolCount: 42, https: false, caPath: "", certTrusted: false, certExpires: "",
+};
+const demoKey = (id: number, name: string, scopes: string[], siteIds: string[], days: number): Key => {
+  const now = new Date();
+  return {
+    id, name, prefix: `rxp_demo${id}`, scopes, siteIds, createdAt: now.toISOString(),
+    expiresAt: days > 0 ? new Date(now.getTime() + days * 86_400_000).toISOString() : "", lastUsedAt: "", revokedAt: "",
+  };
+};
 
 function keyState(key: Key): "revoked" | "expired" | "active" {
   if (key.revokedAt) return "revoked";
@@ -90,6 +111,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
   const [busy, setBusy] = useState(false);
   const [port, setPort] = useState("");
   const [name, setName] = useState("");
+  const keyForm = useFormValidation();
   const [scopes, setScopes] = useState<string[]>(["read"]);
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [expires, setExpires] = useState("90");
@@ -118,6 +140,14 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
       setAudit((nextAudit ?? []) as Audit[]);
       setSites(((nextSites ?? []) as Site[]).map((s) => ({ id: s.id, name: s.name })));
     } catch (error) {
+      if (!isNative()) {
+        setStatus(demoStatus);
+        setPort(String(demoStatus.port));
+        setKeys((current) => (current.length ? current : [demoKey(1, "Assistant (démo)", ["read"], [], 90)]));
+        setAudit([]);
+        setSites([{ id: "SITE-01", name: "Siège principal" }]);
+        return;
+      }
       setMessage(errorText(error));
     }
   }, []);
@@ -281,25 +311,43 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </header>
         <form
+          ref={keyForm.ref}
           className="mcp-key-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (!keyForm.validate()) return;
             void run(async () => {
-              const created = (await CreateMCPKey({
+              const request = {
                 name,
                 scopes: sqlBlocked ? scopes.filter((s) => !SQL_SCOPES.has(s)) : scopes,
                 siteIds,
                 expiresInDays: Number(expires),
-              } as never)) as { key: Key; secret: string };
+              };
+              let created: { key: Key; secret: string };
+              try {
+                created = (await CreateMCPKey(request as never)) as { key: Key; secret: string };
+              } catch (error) {
+                if (isNative()) throw error;
+                // Browser preview: a sample key kept in this screen only.
+                const key = demoKey(Date.now(), request.name, request.scopes, request.siteIds, request.expiresInDays);
+                setKeys((current) => [key, ...current]);
+                setSecret({ name: key.name, value: `${key.prefix}_${Math.random().toString(36).slice(2, 14)}` });
+                setName("");
+                keyForm.reset();
+                return;
+              }
               setSecret({ name: created.key.name, value: created.secret });
               setName("");
+              keyForm.reset();
               await load();
             });
           }}
         >
           <label className="field mcp-name">
             <span className="mcp-label">{t("mcp.keyName")}</span>
-            <input value={name} maxLength={80} placeholder={t("mcp.keyNamePlaceholder")} onChange={(event) => setName(event.target.value)} required />
+            <input name="name" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} required aria-invalid={Boolean(keyForm.errors.name)} />
+            {keyForm.errors.name && <small className="field-error">{keyForm.errors.name}</small>}
           </label>
           <fieldset className="mcp-scopes">
             <legend className="mcp-label">{t("mcp.scopes")}</legend>
@@ -436,7 +484,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
         {keys.length === 0 ? (
           <p className="mcp-empty">{t("mcp.noKeys")}</p>
         ) : (
-          <div className="mcp-table-wrap">
+          <div className="mcp-table-wrap table-scroll">
             <table className="mcp-table">
               <thead>
                 <tr>
@@ -444,7 +492,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
                   <th>{t("mcp.access")}</th>
                   <SortableTh sortKey="lastUsed" sort={sort} onSort={onSort}>{t("mcp.lastUsed")}</SortableTh>
                   <SortableTh sortKey="expiry" sort={sort} onSort={onSort}>{t("mcp.expiry")}</SortableTh>
-                  <th />
+                  <th className="col-actions" />
                 </tr>
               </thead>
               <tbody>
@@ -472,7 +520,7 @@ export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {
                       <td>
                         {state === "active" ? (key.expiresAt ? day(key.expiresAt) : t("mcp.never")) : <span className="mcp-badge">{t(`mcp.state.${state}` as MessageKey)}</span>}
                       </td>
-                      <td className="mcp-actions">
+                      <td className="mcp-actions col-actions">
                         {state === "active" && (
                           <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmRevoke(key)}>
                             {t("mcp.revoke")}

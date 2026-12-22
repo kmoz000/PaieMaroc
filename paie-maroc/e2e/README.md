@@ -11,8 +11,25 @@ Worker run locally, and a fake update server. Nothing touches
 cd paie-maroc
 make e2e                      # everything (about 2.5 minutes, build included)
 make e2e SPEC=core            # only specs/*core*.test.mjs
-make e2e-clean                # leftovers of a run killed with SIGKILL
+make e2e-clean                # leftovers of runs killed with SIGKILL (live runs are skipped)
+make shot PAGE=hrdocs ARGS="--sidebar=closed --lang=fr,ar --click=.some-button"
+make audit-layout ARGS="--only=hrdocs"
 ```
+
+Watch the tests: `E2E_HEADED=1` (any of `make e2e`, `make shot`,
+`make audit-layout`; `--headed` for `shot.mjs`) opens a visible Chromium
+window and slows each action (`E2E_SLOWMO`, default 250 ms).
+
+Every heavy job goes through `e2e/heavy.sh <command>` (the make targets do it):
+one job at a time on the machine (`$TMPDIR/radex-heavy.lock`, shared with the
+manual `mkdir` loop; owner PID recorded, a dead owner's lock is taken over),
+started only when enough memory is available (`E2E_MIN_FREE_MB`, default
+1500), lock released on exit or Ctrl-C.
+
+`e2e/shot.mjs` is the quick visual check: Vite on a free port, one page
+(`--page=<nav id>`), optional clicks to reach a state (`--click=<css>`,
+repeatable), `--sidebar=closed`, `--widths`, `--lang`, `--theme`, `--full`;
+prints each screenshot path and the layout inspector's findings.
 
 Requirements:
 
@@ -23,15 +40,17 @@ Requirements:
   `/Applications/Radex Paie & RH.app`. Never from a real data folder.
 - Go, Node, the frontend `node_modules`, the relay `node_modules` (installed by
   `npm ci` in `../relay` if missing; `wrangler` runs with `--local` only).
-- The cached Playwright headless shell
-  `~/Library/Caches/ms-playwright/chromium_headless_shell-1254` (matches the
-  pinned `playwright-core` 1.65.0; no browser is downloaded), else
-  `/Applications/Chromium.app` or Google Chrome. Override with `E2E_CHROME`.
+- A headless browser, found by `lib/browser.mjs` for every script (harness,
+  layout audit, shot): `E2E_CHROME`, else any cached Playwright headless shell
+  (newest version first; no browser is downloaded), else Chromium, Chrome,
+  Edge or Brave in `/Applications`.
 
 Options: `E2E_KEEP=1` keeps the run dir (logs, screenshots) on success;
 `E2E_REUSE_BUILD=<dir>` reuses a previous build (`<dir>/bin`, `<dir>/dist`,
 or the run dir of an `E2E_KEEP=1` run, whose `build/` is kept).
-A run refuses to start when swap use is above 2.5 GB.
+A run refuses to start when less than `E2E_MIN_FREE_MB` (1500) of memory is
+available (free + inactive + purgeable pages; the swap total is not used, it
+stays high long after the pressure is gone). `E2E_IGNORE_SWAP=1` skips the check.
 
 ## How it works
 
@@ -102,7 +121,7 @@ PERF_UPDATE_BUDGETS=1 make e2e-perf # re-derive budgets.json from this run (× 1
 
 Both use their own Go cache (`$TMPDIR/paie-gocache-perf`, deleted at the end),
 one browser, at most two app instances at a time, and accept the usual
-options (`E2E_KEEP`, `E2E_REUSE_BUILD`, `E2E_IGNORE_SWAP=1` to bypass the swap
+options (`E2E_KEEP`, `E2E_REUSE_BUILD`, `E2E_IGNORE_SWAP=1` to bypass the memory
 guard). Other knobs: `PERF_REPS` (repetitions, default 3), `PERF_SCALE`
 (dataset factor; by default 1, or 0.5 / 0.25 when less than 2.5 GB / 1.2 GB of
 memory is available — logged and written in the results), `E2E_PERF_RESULTS`

@@ -6,11 +6,6 @@
   height: 24px;
   flex: none;
 }
-/* The empty slot keeps the title-bar layout; it is not a chip. */
-.frame-origin > .sidebar-toggle-slot {
-  padding: 0;
-  border: 0;
-}
 .sidebar-toggle {
   padding: 0;
   border: 0;
@@ -36,9 +31,59 @@
 .sidebar-toggle[aria-expanded="false"] {
   color: #eef5f0;
 }
+/* Closed = icon rail, as in Finder / Mail / Xcode with a compact sidebar:
+   the page icons stay, labels and numbers go, the name shows as a tooltip.
+   Same colours and active state as the open sidebar, so nothing jumps. */
 .app-shell.sidebar-closed {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-rail-w, 56px) minmax(0, 1fr);
 }
 .app-shell.sidebar-closed > .sidebar {
+  padding-inline: 0;
+}
+.sidebar-closed .sidebar nav {
+  margin-inline: 0;
+  padding-top: 2px;
+  gap: var(--space-2);
+  scrollbar-width: none;
+}
+.sidebar-closed .sidebar nav section > small,
+.sidebar-closed .sidebar nav .nav-code,
+.sidebar-closed .sidebar nav button > span:last-child {
+  display: none;
+}
+/* Section titles become a short hairline between groups. */
+.sidebar-closed .sidebar nav section + section::before {
+  content: "";
+  height: 1px;
+  margin: 0 16px var(--space-2);
+  background: var(--sb-line);
+}
+.sidebar-closed .sidebar nav button {
+  width: 38px;
+  min-height: 34px;
+  padding: 0;
+  justify-self: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+}
+.sidebar-closed .sidebar nav button svg {
+  width: 17px;
+  height: 17px;
+}
+.sidebar-closed .sidebar nav button.active {
+  box-shadow: 0 3px 8px #00000033;
+}
+.sidebar-closed .sidebar-bottom {
+  margin-inline: 9px;
+  flex-direction: column;
+  gap: 8px;
+}
+.sidebar-closed .sidebar-bottom .account {
+  width: auto;
+  flex: none;
+  padding: 4px;
+  justify-content: center;
+}
+.sidebar-closed .sidebar-bottom .account > span {
   display: none;
 }

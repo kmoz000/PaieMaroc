@@ -454,8 +454,8 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
                 : t("wizard.adminJoinNote")}
           </p>
         )}
-        <Field label={t("wizard.fullName")} value={admin.displayName} onChange={set("displayName")} error={errors.displayName} autoComplete="name" placeholder="Karim Benali" />
-        <Field label={t("auth.username")} value={admin.username} onChange={set("username")} error={errors.username} autoComplete="username" placeholder="admin.paie" />
+        <Field label={t("wizard.fullName")} value={admin.displayName} onChange={set("displayName")} error={errors.displayName} autoComplete="name" />
+        <Field label={t("auth.username")} value={admin.username} onChange={set("username")} error={errors.username} autoComplete="username" />
         <PasswordField label={t("auth.password")} value={admin.password} onChange={set("password")} autoComplete="new-password" invalid={Boolean(errors.password)} describedBy="rx-strength">
           <div id="rx-strength" className="rx-strength" data-score={strength.score}>
             <meter min={0} max={4} value={strength.score} aria-label={t("wizard.strength.aria")} />
@@ -480,7 +480,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             aria-invalid={errors.token ? true : undefined} aria-describedby={errors.token ? "rx-join-error" : undefined} />
           {errors.token && <small id="rx-join-error" className="rx-field-error">{translateKnown(errors.token)}</small>}
         </div>
-        <Field label={t("wizard.instanceName")} optional value={instanceLabel} onChange={setInstanceLabel} placeholder={t("wizard.instancePlaceholder")} />
+        <Field label={t("wizard.instanceName")} optional value={instanceLabel} onChange={setInstanceLabel} />
       </>
     );
   } else if (step === "recover") {

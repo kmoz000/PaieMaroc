@@ -331,6 +331,7 @@ export function SearchSelect({
   required = false,
   compact = false,
   disabled = false,
+  error,
 }: {
   label: string;
   value: string;
@@ -342,6 +343,8 @@ export function SearchSelect({
   required?: boolean;
   compact?: boolean;
   disabled?: boolean;
+  /** Form-level message (form-validation.ts), under the control. */
+  error?: string;
 }) {
   const id = useId();
   const listId = `${id}-list`;
@@ -362,7 +365,7 @@ export function SearchSelect({
     setOpen(false);
   };
   return (
-    <label className={`field pm-control pm-combo select-control ${compact ? "compact-control" : ""}`} htmlFor={id}>
+    <label className={`field pm-control pm-combo select-control ${compact ? "compact-control" : ""} ${error ? "invalid" : ""}`} htmlFor={id}>
       <span className="control-label">
         {label}
         {hint && <small>{hint}</small>}
@@ -378,8 +381,10 @@ export function SearchSelect({
             setOpen(true);
             setActive(0);
           }}
-          onFocus={(event) => {
-            event.target.select();
+          // Plain focus (Tab, autofocus) keeps the list closed so it never covers
+          // the next fields; typing, a click or ArrowDown opens it.
+          onFocus={(event) => event.target.select()}
+          onMouseDown={() => {
             setOpen(true);
             setActive(Math.max(0, options.findIndex((option) => option.value === value)));
           }}
@@ -396,6 +401,8 @@ export function SearchSelect({
           aria-expanded={visible}
           aria-controls={listId}
           aria-activedescendant={visible && active >= 0 ? `${listId}-${active}` : undefined}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-error` : undefined}
         />
         {visible && (
           <SuggestionList
@@ -407,6 +414,11 @@ export function SearchSelect({
           />
         )}
       </span>
+      {error && (
+        <small className="field-error" id={`${id}-error`}>
+          {error}
+        </small>
+      )}
     </label>
   );
 }

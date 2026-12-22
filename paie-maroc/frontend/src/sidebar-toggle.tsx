@@ -1,7 +1,8 @@
 // Show / hide the left sidebar, the way native macOS apps do it (Finder,
 // Mail, Notes): a sidebar button in the title bar right after the app name,
 // ⌃⌘S on macOS (View › « Afficher/Masquer la barre latérale »), Ctrl+Shift+S
-// elsewhere. Closed means fully hidden: the workspace takes the whole width.
+// elsewhere. Closed means a narrow icon rail (labels as tooltips); the
+// workspace takes the freed width.
 // No animation (motion rule: 50 ms or none; a width tween would reflow the
 // workspace on every frame).
 //
@@ -79,7 +80,7 @@ export function toggleSidebar(source: "button" | "key" | "menu" = "button") {
   lastToggle = now;
   const open = !state.open;
   if (!open) {
-    // Focus never stays on a hidden element: the toggle takes it.
+    // Focus never stays on an element that changes shape under it: the toggle takes it.
     const sidebar = document.getElementById(SIDEBAR_ID);
     if (sidebar && document.activeElement && sidebar.contains(document.activeElement)) {
       document.getElementById(SIDEBAR_TOGGLE_ID)?.focus();

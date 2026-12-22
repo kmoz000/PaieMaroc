@@ -458,7 +458,7 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
   const done = items.filter((item) => item.done).length;
   return (
     <div className="backdrop">
-      <form className="dialog compact site-setup-dialog" onSubmit={save} aria-label={t("setup.configurationDuSite", { siteId: facts?.name ?? siteId })}>
+      <form className="dialog compact site-setup-dialog" noValidate onSubmit={save} aria-label={t("setup.configurationDuSite", { siteId: facts?.name ?? siteId })}>
         <div className="dialog-head">
           <div>
             <span className="eyebrow">SITE {siteId}</span>
@@ -489,11 +489,11 @@ export function SiteSetupDialog({ siteId, onClose, onSaved }: { siteId: string; 
           <div className="site-setup-fields">
             <label className="field">
               <span>{t("setup.nDaffiliationCnssDuSite")}</span>
-              <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" placeholder="6389408" maxLength={maInputMax.cnssAffiliate} />
+              <input value={cnss} onChange={(event) => setCnss(event.target.value)} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} />
             </label>
             <label className="field">
               <span>{t("setup.ribDuSite24Chiffres")}</span>
-              <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" placeholder="011780000012345678901296" maxLength={maInputMax.rib} />
+              <input value={rib} onChange={(event) => setRib(event.target.value)} inputMode="numeric" maxLength={maInputMax.rib} />
             </label>
           </div>
         )}

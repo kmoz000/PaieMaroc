@@ -84,7 +84,7 @@ export function RelayJoinChoice({ preview, value, onChange, disabled = false }: 
         <label className="field pm-control">
           <span className="control-label">{t("relay.join.targetId")}</span>
           <span className="control-shell">
-            <input value={value.targetSiteId} maxLength={32} placeholder="SITE-04" disabled={disabled || !migrate || branch}
+            <input value={value.targetSiteId} maxLength={32} disabled={disabled || !migrate || branch}
               onChange={(e) => onChange({ ...value, targetSiteId: e.target.value.toUpperCase() })} />
           </span>
         </label>

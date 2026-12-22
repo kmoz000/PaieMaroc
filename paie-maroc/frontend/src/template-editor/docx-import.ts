@@ -1,6 +1,7 @@
 // Converts a Word document (rendered to DOM by docx-preview) into the template
 // HTML subset. The converter is a pure function on a DOM tree so it can be unit
 // tested; importDocx() does the rendering.
+import { t as i18nT } from "../i18n";
 import { MAX_IMAGE_BYTES, dataUrlBytes, escapeHtml, textToChips, toStorageHtml } from "./helpers";
 
 export type ConvertResult = { html: string; warnings: string[] };
@@ -108,7 +109,7 @@ export function convertDocxDom(root: Element, read: StyleReader = defaultReader)
   const image = (el: Element) => {
     const src = el.getAttribute("src") ?? "";
     if (!/^data:image\/(png|jpeg|jpg);base64,/i.test(src)) {
-      warnings.add("Images dans un format non pris en charge (seuls PNG et JPEG sont conservés)");
+      warnings.add(i18nT("tpl.docxImagesFormat"));
       return "";
     }
     if (dataUrlBytes(src) > MAX_IMAGE_BYTES) {
@@ -128,7 +129,7 @@ export function convertDocxDom(root: Element, read: StyleReader = defaultReader)
     if (tag === "br") return "<br>";
     if (tag === "img") return image(el);
     if (tag === "svg") {
-      warnings.add("Formes et dessins");
+      warnings.add(i18nT("tpl.docxFormes"));
       return "";
     }
     if (tag === "sup" || tag === "sub") warnings.add("Exposants / indices (convertis en texte normal)");
@@ -175,8 +176,8 @@ export function convertDocxDom(root: Element, read: StyleReader = defaultReader)
       for (const cell of Array.from(tr.children)) {
         const tag = cell.tagName.toLowerCase();
         if (tag !== "td" && tag !== "th") continue;
-        if (Number(cell.getAttribute("rowspan")) > 1) warnings.add("Cellules fusionnées verticalement");
-        if (cell.querySelector("table")) warnings.add("Tableaux imbriqués");
+        if (Number(cell.getAttribute("rowspan")) > 1) warnings.add(i18nT("tpl.docxCellulesFusionnees"));
+        if (cell.querySelector("table")) warnings.add(i18nT("tpl.docxTableauxImbriques"));
         const span = Number(cell.getAttribute("colspan"));
         const colspan = span > 1 && span <= 20 ? ` colspan="${span}"` : "";
         const sub = convertDocxDom(cell, read);
@@ -204,22 +205,22 @@ export function convertDocxDom(root: Element, read: StyleReader = defaultReader)
       const cls = typeof c.className === "string" ? c.className : "";
       if (SKIP.has(tag)) continue;
       if (tag === "header" || /docx-header|docx-footer/.test(cls) || tag === "footer") {
-        warnings.add("En-têtes et pieds de page Word (remplacés par l'en-tête de la société)");
+        warnings.add(i18nT("tpl.docxEnTetes"));
         continue;
       }
       if (/docx-footnote|docx-endnote|footnotes|endnotes/.test(cls) || tag === "aside") {
-        warnings.add("Notes de bas de page");
+        warnings.add(i18nT("tpl.docxNotes"));
         continue;
       }
       if (tag === "svg") {
-        warnings.add("Formes et dessins");
+        warnings.add(i18nT("tpl.docxFormes"));
         continue;
       }
       if (/textbox|docx-shape/i.test(cls)) {
-        warnings.add("Zones de texte et formes");
+        warnings.add(i18nT("tpl.docxZones"));
       }
       const s = read(c);
-      if (s && Number(s.columnCount) > 1) warnings.add("Colonnes multiples");
+      if (s && Number(s.columnCount) > 1) warnings.add(i18nT("tpl.docxColonnes"));
       if (tag === "table") table(c);
       else if (tag === "ul" || tag === "ol") {
         flushList();
@@ -295,7 +296,7 @@ export async function importDocx(file: File): Promise<ConvertResult> {
     const parts: ConvertResult[] = sections.map((s) => convertDocxDom(s));
     const html = parts.map((p) => p.html).join('<div data-page-break="true"></div>');
     const warnings = [...new Set(parts.flatMap((p) => p.warnings))];
-    if (host.querySelector("header")) warnings.push("En-têtes et pieds de page Word (remplacés par l'en-tête de la société)");
+    if (host.querySelector("header")) warnings.push(i18nT("tpl.docxEnTetes"));
     return { html, warnings: [...new Set(warnings)] };
   } finally {
     host.remove();

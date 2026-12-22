@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t as tr } from "../i18n";
 
 /** Renders a base64 PDF onto canvases at true A4 scale (× zoom). pdfjs is loaded on demand. */
 export default function PdfPreview({ pdfBase64, zoom }: { pdfBase64: string; zoom: number }) {
@@ -51,7 +52,7 @@ export default function PdfPreview({ pdfBase64, zoom }: { pdfBase64: string; zoo
 
   return (
     <div className="wd-preview-pages">
-      {error && <p className="wd-error" role="alert">Aperçu impossible : {error}</p>}
+      {error && <p className="wd-error" role="alert">{tr("tpl.apercuImpossible", { error })}</p>}
       <div ref={host} className="wd-preview-canvases" />
     </div>
   );

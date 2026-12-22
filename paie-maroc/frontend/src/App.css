@@ -602,13 +602,25 @@ button:disabled {
   justify-content: space-between;
   gap: 8px;
 }
+/* A hint that does not fit beside its label drops under it and wraps: never
+   cut, never widening the field (and so the grid column) past its panel. */
+.control-label {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .control-label small {
-  overflow: hidden;
+  min-width: 0;
   color: var(--text-muted);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  /* Ranges and formats (« 0–6 », « 0–30 », « A–Z · 0–9 ») keep their order
+     in the Arabic interface: the hint takes its own text direction. */
+  unicode-bidi: plaintext;
+}
+.pm-control {
+  min-width: 0;
 }
 .control-shell {
   position: relative;
@@ -962,7 +974,7 @@ button:disabled {
 }
 .form-warning ul {
   margin: 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1267,15 +1279,6 @@ button:disabled {
   font-weight: var(--fw-heading);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.frame-origin > span {
-  padding: 3px 5px;
-  border: 1px solid #ffffff18;
-  border-radius: var(--radius-xs);
-  color: #93a89b;
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--tracking-caps);
 }
 .frame-center {
   display: flex;
@@ -2579,17 +2582,26 @@ td span small {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-4);
   color: var(--text-muted);
   font-size: var(--fs-xs);
 }
 .statusbar span {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
+/* One line whatever the message (a long export error would otherwise grow the
+   bar and squeeze the label): the full text is in the feedback panel and the tooltip. */
 .statusbar strong {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-secondary);
   font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .action-panel {
   margin-top: 15px;
@@ -2692,12 +2704,19 @@ td span small {
 .employee-dialog > .dialog-head,
 .employee-dialog > .secure-note,
 .employee-dialog > .dialog-error,
-.employee-dialog > .dialog-warning,
 .employee-dialog > .dialog-actions {
   flex: none;
 }
+/* A long warnings list (new employee: CIN, CNSS, RIB…) scrolls on its own
+   instead of squeezing the form to a couple of rows on a 700 px window. */
+.employee-dialog > .dialog-warning {
+  flex: 0 1 auto;
+  min-height: 44px;
+  max-height: 30vh;
+  overflow-y: auto;
+}
 .employee-form-body {
-  min-height: 0;
+  min-height: min(260px, 36vh);
   flex: 1 1 auto;
   overflow-y: auto;
   /* Fields keep their width when errors or optional sections make it scroll. */
@@ -3767,8 +3786,46 @@ td span small {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+/* Tracks never grow with their content (a long name, a nowrap table, an
+   error): children shrink to the column, and messages take a full row. */
+.form-grid > * {
+  min-width: 0;
+}
+.form-grid > .form-error,
+.form-grid > .form-warning,
+.form-grid > .form-success {
+  grid-column: 1 / -1;
+}
+/* Inputs of one row line up even when a label or hint takes an extra line:
+   each field spans two rows of the grid (label band, control band) through a
+   subgrid, its label sits at the bottom of the band, and an error goes under
+   its own control without moving the neighbour's. Only in grids made of
+   fields, toggles and full-row items: a taller block (colour picker, photo)
+   would stretch the label band. Toggles and other fields take two rows. */
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-control:not(.compact-control):not(:has(textarea, > :nth-child(4):not(.pm-calendar))) {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  /* Its single column never grows with a nowrap value (a long select option). */
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0;
+}
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-control:not(.compact-control):not(:has(textarea, > :nth-child(4):not(.pm-calendar))) > .control-label {
+  align-self: end;
+}
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-control:not(.compact-control):not(:has(textarea, > :nth-child(4):not(.pm-calendar))) > :is(.control-shell, .field-error) {
+  grid-area: 2 / 1;
+  align-self: start;
+}
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-control:not(.compact-control):not(:has(textarea, > :nth-child(4):not(.pm-calendar))) > .field-error {
+  margin-top: calc(var(--control-h) + 5px);
+}
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-toggle,
+:is(.form-grid, .settings-grid):not(:has(> :not(.pm-control, .pm-toggle, .span-two, .pay-items-editor, .form-error, .form-warning, .form-success, h2, h3, h4, legend))) > .pm-control:is(.compact-control, :has(textarea, > :nth-child(4):not(.pm-calendar))) {
+  grid-row: span 2;
 }
 .device-capabilities {
   margin-top: 15px;
@@ -3792,6 +3849,7 @@ td span small {
 .dialog-actions {
   margin-top: 18px;
   display: flex;
+  flex-wrap: wrap; /* buttons never wrap their text: a row too narrow moves whole buttons down */
   justify-content: flex-end;
   gap: 8px;
 }
@@ -4195,6 +4253,11 @@ td span small {
 .dialog.compact {
   width: min(420px, 94vw);
 }
+/* A grid dialog (implicit auto column) must not grow past its width because
+   of a wide child (nowrap buttons, tables): children may shrink. */
+.dialog > * {
+  min-width: 0;
+}
 .dialog-head {
   margin-bottom: var(--space-5);
   gap: var(--space-4);
@@ -4218,7 +4281,7 @@ td span small {
   font-size: var(--fs-xl);
 }
 .form-grid.two {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .span-two {
   grid-column: 1/-1;
@@ -4354,7 +4417,7 @@ td span small {
   white-space: nowrap;
 }
 .signature-print-group {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .signature-toolbar-space {
   flex: 1;
@@ -4805,6 +4868,10 @@ td span small {
 .pay-overtime .field {
   width: 110px;
 }
+/* « +25 % » keeps its order in the Arabic interface. */
+.pay-overtime .field > .control-label {
+  unicode-bidi: plaintext;
+}
 .pay-mutuelle .field {
   flex: 1 1 200px;
 }
@@ -4830,6 +4897,12 @@ td span small {
 .pay-items-head .button {
   white-space: nowrap;
 }
+/* The visible picker is the DsSelect wrapper (the native select is hidden):
+   it takes the free width, whatever the language. */
+.pay-items-head > .ds-select {
+  flex: 1 1 240px;
+  min-width: 0;
+}
 .pay-items-table input:not([type="checkbox"]),
 .pay-items-table select {
   width: 100%;
@@ -4842,6 +4915,11 @@ td span small {
 }
 .pay-items-table td {
   padding: var(--space-1) var(--space-2);
+  vertical-align: middle;
+}
+/* A two-line header (« Montant (MAD) ») keeps the others on its last line. */
+.pay-items-table thead th {
+  vertical-align: bottom;
 }
 /* The label column takes the room left by the fixed-size columns (code, type,
    the two checkboxes, amount): labels stay readable at 1100 px. */
@@ -5153,7 +5231,7 @@ td span small {
 .settings-section { display: grid; gap: var(--space-4); padding: var(--space-5); }
 .settings-section > header h2 { margin: 0; font-size: var(--fs-md); }
 .settings-section > header p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--fs-xs); }
-.settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-3); border: 0; margin: 0; padding: 0; min-width: 0; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: var(--space-3); border: 0; margin: 0; padding: 0; min-width: 0; }
 .settings-accounts { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .settings-accounts th, .settings-accounts td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: start; vertical-align: top; }
 .settings-accounts thead th { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--text-muted); }
@@ -5177,7 +5255,7 @@ td span small {
 @media (max-width: 1080px) { .hrdocs-layout { grid-template-columns: 1fr; } }
 
 /* Composer: controls gathered into labelled groups, divided by a hairline. */
-.hrdocs-form { display: grid; gap: var(--space-4); padding: var(--space-5); align-content: start; }
+.hrdocs-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-5); align-content: start; min-width: 0; }
 .hrdocs-group { display: grid; gap: var(--space-3); }
 .hrdocs-group + .hrdocs-group { padding-top: var(--space-4); border-top: 1px solid var(--border); }
 /* Specificity (0,3,0) to outrank document-output.css `.hrdocs .hrdocs-form h2`,
@@ -5215,12 +5293,21 @@ td span small {
 }
 
 /* Solde de tout compte details + the live running total. */
-.hrdocs-stc { display: grid; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); margin: 0; min-width: 0; }
+.hrdocs-stc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); margin: 0; min-width: 0; }
 .hrdocs-stc legend { padding: 0 6px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-secondary); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
 .hrdocs-stc-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
 .hrdocs-stc-table caption { text-align: start; font-weight: var(--fw-semibold); padding-bottom: 4px; color: var(--text-secondary); }
 .hrdocs-stc-table th, .hrdocs-stc-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: start; font-weight: var(--fw-regular); }
 .hrdocs-stc-table td { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Each value is isolated (<bdi>): « 16 an(s) 2 mois », « − 500,00 MAD » keep
+   their order in Arabic while the column stays aligned to the end. */
+/* The composer column is narrow (≤ 400 px): hints go under their label and wrap,
+   long row labels wrap, so nothing in the STC block can widen the column. */
+.hrdocs-stc .control-label { flex-direction: column; align-items: flex-start; gap: 2px; }
+.hrdocs-stc .control-label small { max-width: 100%; white-space: normal; line-height: 1.35; }
+.hrdocs-stc-table th { white-space: normal; overflow-wrap: anywhere; }
+/* Row labels of a key/value table: sentence case, not column-header caps. */
+.hrdocs-stc-table tbody th { text-transform: none; letter-spacing: normal; font-size: var(--fs-xs); color: var(--text-secondary); background: transparent; }
 .hrdocs-stc-table tfoot th, .hrdocs-stc-table tfoot td { font-weight: var(--fw-bold); color: var(--text-primary); border-bottom: 0; padding-top: 6px; }
 
 .hrdocs-actions { display: flex; justify-content: flex-end; }
@@ -5254,8 +5341,11 @@ td span small {
 /* === page: parametres societe (layout pass) === */
 .settings-body { display: grid; gap: var(--space-4); min-width: 0; }
 .settings-section > header p { font-size: var(--fs-sm); line-height: var(--lh-base); }
-.settings-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: var(--space-4); row-gap: var(--space-3); }
-.settings-accounts td, .settings-accounts tbody th { vertical-align: middle; }
+.settings-grid { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); /* never wider than a narrow fieldset */ column-gap: var(--space-4); row-gap: var(--space-3); }
+/* Top-aligned rows: an error under one account input grows its row without
+   moving the other input of the row; text cells sit on the inputs' line. */
+.settings-accounts td, .settings-accounts tbody th { vertical-align: top; }
+.settings-accounts tbody th, .settings-accounts td:nth-child(2) { padding-top: calc(6px + (var(--control-h-sm) - 1lh) / 2); }
 .settings-accounts tbody th {
   color: var(--text-strong);
   font-size: var(--fs-sm);
@@ -5372,8 +5462,23 @@ td span small {
 .att-week-table { width: 100%; }
 .att-week-table .att-week-day { text-align: center; white-space: nowrap; }
 .att-week-table td:first-child { white-space: nowrap; }
-.att-week-table td:first-child small { margin-inline-start: 6px; }
+/* The gap sits on the name: the matricule may be forced LTR, which would put
+   its own inline-start margin on the wrong side in Arabic. */
+.att-week-table td:first-child strong { margin-inline-end: 6px; }
 .att-week-cell { padding: 4px !important; text-align: center; }
+/* « ✓ 9 h 07 » keeps its order in the Arabic interface. */
+.att-week-cell .button { unicode-bidi: plaintext; }
+/* Zoomed displays (below 1120 CSS px): the matricule goes under the name and
+   two-word headers (« Première entrée ») take two lines, so the week grid and
+   the daily view fit without sideways scrolling. */
+@media (max-width: 1119px) {
+  .att-week-table td:first-child { white-space: normal; }
+  .att-week-table td:first-child small { display: block; }
+  .att-week-table td:first-child strong { margin-inline-end: 0; }
+  .att-week-table .att-week-cell .button { min-width: 56px; }
+  .att-week-table .att-week-day,
+  .attendance-table th { white-space: normal; }
+}
 .att-week-cell .button { width: 100%; min-width: 64px; min-height: var(--control-h-sm); padding: 0 4px; justify-content: center; font-size: var(--fs-xs); white-space: nowrap; }
 .att-day-card {
   padding: var(--space-4);
@@ -5417,7 +5522,7 @@ td span small {
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     column-gap: var(--space-4);
     row-gap: var(--space-3);
-    align-items: end;
+    align-items: start; /* an error under one field never lifts its input above its neighbours */
   }
   .pm-side-form > .eyebrow,
   .pm-side-form > h2,
@@ -5823,7 +5928,7 @@ td span small {
   color: var(--text-body);
 }
 .update-journal li { margin-bottom: 4px; overflow-wrap: anywhere; }
-.update-journal small { color: var(--muted, #63706a); }
+.update-journal small { color: var(--muted, #63706a); direction: ltr; unicode-bidi: isolate; /* « 21/12/2026 21:52 » in order in Arabic */ }
 .update-journal-error { color: var(--warning-fg); }
 
 /* Paramètres › Synchronisation: join token shown once */
@@ -6736,7 +6841,9 @@ td.site-framed {
 .roster-empty, .roster-note { margin: var(--space-3) 0; }
 /* Contrôler: anomalies of the month, each opening the row's variables. */
 .control-issues { margin-block: var(--space-4); }
-.control-issues ul { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+.control-issues ul { list-style: none; margin: 0; padding: var(--space-3) var(--space-4) var(--space-4); display: grid; gap: var(--space-2); }
+/* The legal tip stays with the end of its message instead of dropping alone onto a line. */
+.control-issues li .legal-tip, .control-issues li .info-tip { vertical-align: middle; margin-inline-start: 4px; }
 .control-issues li button { text-align: start; }
 /* Undo toast tied to an action (« Réintégrer »): floats above the status bar
    so showing or dismissing it never moves the page content. */

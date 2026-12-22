@@ -98,7 +98,7 @@ function CalendarIcon() {
   );
 }
 
-export function DateField({label, value, set, compact = false, required = true, min, max, name, rule}: PickerProps & { /** Legal tooltip (« ? ») of the rule behind this date. */ rule?: RuleId }) {
+export function DateField({label, value, set, compact = false, required = true, min, max, name, rule, error}: PickerProps & { /** Legal tooltip (« ? ») of the rule behind this date. */ rule?: RuleId; /** Form-level message (form-validation.ts), under the control. */ error?: string }) {
   const id = useId();
   const locale = useLocale();
   const { monthNames, weekDays } = useMemo(calendarNames, [locale]);
@@ -158,7 +158,7 @@ export function DateField({label, value, set, compact = false, required = true, 
   }
 
   return (
-    <div ref={root} className={`field pm-control date-field ${compact ? "compact-control" : ""} ${invalid ? "invalid" : ""} ${open ? "is-open" : ""}`}>
+    <div ref={root} className={`field pm-control date-field ${compact ? "compact-control" : ""} ${invalid || error ? "invalid" : ""} ${open ? "is-open" : ""}`}>
       {rule ? (
         <span className="control-label">
           <FieldLabel id={id} label={label} rule={rule} />
@@ -195,17 +195,16 @@ export function DateField({label, value, set, compact = false, required = true, 
           }}
           inputMode="numeric"
           autoComplete="off"
-          placeholder={t("dp.jjMmAaaa")}
           maxLength={10}
           required={required}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? `${id}-error` : undefined}
+          aria-invalid={invalid || Boolean(error)}
+          aria-describedby={invalid || error ? `${id}-error` : undefined}
         />
         <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={t("dp.ouvrirLeCalendrier", { label })} aria-expanded={open}>
           <CalendarIcon />
         </button>
       </span>
-      {invalid && <small className="field-error" id={`${id}-error`}>{t("dp.dateInvalideOuHorsPeriode")}</small>}
+      {(invalid || error) && <small className="field-error" id={`${id}-error`}>{invalid ? t("dp.dateInvalideOuHorsPeriode") : error}</small>}
       {open && (
         <div className="pm-calendar" role="dialog" aria-label={`Calendrier — ${label}`}>
           <header>
@@ -225,7 +224,7 @@ export function DateField({label, value, set, compact = false, required = true, 
                   className={`${outside ? "outside" : ""} ${iso === value ? "selected" : ""} ${iso === localISO(new Date()) ? "today" : ""}`}
                   onClick={() => choose(iso)}
                   disabled={!inRange(iso, min, max)}
-                  aria-label={day.toLocaleDateString("fr-MA", {dateStyle: "long"})}
+                  aria-label={day.toLocaleDateString(intlLocale(), {dateStyle: "long"})}
                   aria-pressed={iso === value}
                 >{day.getDate()}</button>
               );
@@ -241,7 +240,7 @@ export function DateField({label, value, set, compact = false, required = true, 
   );
 }
 
-export function MonthField({label, value, set, required = true}: Omit<PickerProps, "compact" | "min" | "max">) {
+export function MonthField({label, value, set, required = true, name, error}: Omit<PickerProps, "compact" | "min" | "max"> & { /** Form-level message (form-validation.ts), under the control. */ error?: string }) {
   const id = useId();
   const locale = useLocale();
   const { monthNames, monthShort } = useMemo(calendarNames, [locale]);
@@ -265,19 +264,19 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
   return (
-    <div ref={root} className={`field pm-control date-field month-field ${invalid ? "invalid" : ""} ${open ? "is-open" : ""}`}>
+    <div ref={root} className={`field pm-control date-field month-field ${invalid || error ? "invalid" : ""} ${open ? "is-open" : ""}`}>
       <label className="control-label" htmlFor={id}>{label}<small>{t("dp.mmAaaa")}</small></label>
       <span className="control-shell date-control-shell">
         <input
           ref={input}
           id={id}
+          name={name}
           value={draft}
           required={required}
           inputMode="numeric"
           autoComplete="off"
-          placeholder={t("dp.mmAaaa")}
           maxLength={7}
-          aria-invalid={invalid}
+          aria-invalid={invalid || Boolean(error)}
           onChange={(event) => {
             const raw = event.target.value;
             const parsedISO = /^\d{4}-\d{2}$/.test(raw) ? parseMonthInput(raw) : null;
@@ -299,7 +298,7 @@ export function MonthField({label, value, set, required = true}: Omit<PickerProp
         />
         <button type="button" className="date-trigger" onClick={() => setOpen((current) => !current)} aria-label={t("dp.choisirLeMois", { label })} aria-expanded={open}><CalendarIcon /></button>
       </span>
-      {invalid && <small className="field-error">{t("dp.moisInvalide")}</small>}
+      {(invalid || error) && <small className="field-error">{invalid ? t("dp.moisInvalide") : error}</small>}
       {open && (
         <div className="pm-calendar pm-month-picker" role="dialog" aria-label={`Mois — ${label}`}>
           <header>

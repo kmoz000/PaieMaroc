@@ -1033,7 +1033,7 @@ function DocumentDialog({ talent, close, notify }: { talent: Talent; close: () =
               ))}
             </div>
             <DateField label={t("hr.dateDemission")} value={form.issueDate} set={(v) => setForm((f) => ({ ...f, issueDate: v }))} />
-            <Input label={t("hr.signataire")} value={form.signatoryName} set={(v) => setForm((f) => ({ ...f, signatoryName: v }))} placeholder={t("hr.nomEtPrenom")} required />
+            <Input label={t("hr.signataire")} value={form.signatoryName} set={(v) => setForm((f) => ({ ...f, signatoryName: v }))} required />
             <Input label={t("hr.qualite")} value={form.signatoryTitle} set={(v) => setForm((f) => ({ ...f, signatoryTitle: v }))} />
             {form.kind === "lettre_recommandation" && (
               <label className="field pm-control">

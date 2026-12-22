@@ -13,7 +13,7 @@ function Shell({ username, mac }: { username: string; mac: boolean }) {
   const open = useSidebarController(username, mac);
   return (
     <div className={open ? "app-shell" : "app-shell sidebar-closed"}>
-      <aside id={SIDEBAR_ID} hidden={!open}>
+      <aside id={SIDEBAR_ID}>
         <button type="button">Paie</button>
       </aside>
       <main>workspace</main>
@@ -84,17 +84,17 @@ describe("sidebar toggle", () => {
     expect(button).toHaveAttribute("aria-controls", SIDEBAR_ID);
     expect(button).toHaveAttribute("aria-expanded", "true");
     expect(button).toHaveAccessibleName("Masquer la barre latérale");
-    expect(aside()).toBeVisible();
+    expect(aside().parentElement).not.toHaveClass("sidebar-closed");
 
     fireEvent.click(button);
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveAccessibleName("Afficher la barre latérale");
-    expect(aside()).not.toBeVisible();
+    expect(aside().parentElement).toHaveClass("sidebar-closed");
     expect(aside().parentElement).toHaveClass("sidebar-closed");
 
     fireEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(aside()).toBeVisible();
+    expect(aside().parentElement).not.toHaveClass("sidebar-closed");
   });
 
   it("toggles with Control+Command+S on macOS and stops the event", () => {
@@ -128,7 +128,7 @@ describe("sidebar toggle", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("moves focus to the toggle when the focused element is hidden", () => {
+  it("moves focus to the toggle when the sidebar collapses under it", () => {
     render(<Harness />);
     const inner = screen.getByRole("button", { name: "Paie" });
     inner.focus();
@@ -144,7 +144,7 @@ describe("sidebar toggle", () => {
 
     render(<Harness username="admin" />);
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(aside()).not.toBeVisible();
+    expect(aside().parentElement).toHaveClass("sidebar-closed");
     cleanup();
 
     render(<Harness username="paie" />);

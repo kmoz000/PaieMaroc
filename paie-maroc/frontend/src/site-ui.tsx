@@ -55,7 +55,7 @@ export function SiteColorPicker({
   value,
   onChange,
   usedBy = {},
-  legend = "Couleur du site",
+  legend = t("wizard.siteColor"),
 }: {
   value: string;
   onChange: (hex: string) => void;

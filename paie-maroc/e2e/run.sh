@@ -32,8 +32,23 @@ export PAIEMAROC_PG_BIN
 export GOCACHE="${E2E_GOCACHE:-$TMP/paie-gocache-e2e}"
 if [ "${1:-}" = "--cleanup" ]; then
   # Leftovers of a run killed with SIGKILL (no trap): processes then clusters.
+  # Only runs whose run.sh is gone: a live run (another session or agent)
+  # is never touched.
   for run in "$TMP"/paie-e2e-run.*; do
     [ -d "$run" ] || continue
+    owner="$(cat "$run/run.pid" 2>/dev/null || true)"
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      echo "e2e: $run is live (run.sh pid $owner), skipped"; continue
+    fi
+    # A kept run dir that a live run reuses as its build (E2E_REUSE_BUILD).
+    in_use=""
+    for other in "$TMP"/paie-e2e-run.*; do
+      [ "$other" != "$run" ] && [ -f "$other/reuse" ] || continue
+      opid="$(cat "$other/run.pid" 2>/dev/null || true)"
+      [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null || continue
+      case "$(cat "$other/reuse")" in "$run"|"$run"/*) in_use="$other" ;; esac
+    done
+    [ -n "$in_use" ] && { echo "e2e: $run is reused by live run $in_use, skipped"; continue; }
     for pidfile in "$run"/pids/*.pid; do
       [ -f "$pidfile" ] && { pkill -TERM -P "$(cat "$pidfile")" 2>/dev/null; kill -TERM "$(cat "$pidfile")" 2>/dev/null; }
     done
@@ -54,6 +69,8 @@ if [ -n "$REUSE" ] && [ ! -x "$REUSE/bin/RadexPaieRH" ]; then
 fi
 
 export E2E_RUN_DIR="$(mktemp -d "$TMP/paie-e2e-run.XXXXXX")"
+echo $$ > "$E2E_RUN_DIR/run.pid"   # --cleanup skips the dirs of live runs
+[ -n "$REUSE" ] && echo "$REUSE" > "$E2E_RUN_DIR/reuse"   # and the dirs they reuse
 BUILD_DIR="${REUSE:-$E2E_RUN_DIR/build}"
 export E2E_BIN="$BUILD_DIR/bin/RadexPaieRH"
 export E2E_ASSETS="$BUILD_DIR/dist"
@@ -95,10 +112,20 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 [ -x "$PAIEMAROC_PG_BIN/pg_ctl" ] || { echo "e2e: PostgreSQL binaries not found in $PAIEMAROC_PG_BIN (set PAIEMAROC_PG_BIN)"; exit 1; }
-swap_mb="$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/' | cut -d. -f1)"
-if [ "${swap_mb:-0}" -gt 2500 ] && [ "${E2E_IGNORE_SWAP:-}" != 1 ]; then
-  echo "e2e: swap used ${swap_mb} MB > 2.5 GB, try again later"; exit 1
+# Memory gate: what macOS can hand out without swapping (free + inactive +
+# purgeable + speculative pages). The swap total is not a signal: it stays
+# high long after the pressure is gone. E2E_MIN_FREE_MB (default 1500);
+# E2E_IGNORE_SWAP=1 (old name) or E2E_IGNORE_MEMORY=1 skips the check.
+if [ "${E2E_IGNORE_SWAP:-}${E2E_IGNORE_MEMORY:-}" = "" ] && command -v vm_stat >/dev/null 2>&1; then
+  avail_mb="$(vm_stat | awk '
+    /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) size = $i }
+    /Pages (free|inactive|purgeable|speculative):/ { gsub("\\.", "", $NF); n += $NF }
+    END { if (!size) size = 16384; printf "%d", n * size / 1048576 }')"
+  if [ "${avail_mb:-0}" -lt "${E2E_MIN_FREE_MB:-1500}" ]; then
+    echo "e2e: only ${avail_mb} MB of memory available (< ${E2E_MIN_FREE_MB:-1500} MB): close something or run through e2e/heavy.sh, which waits"; exit 1
+  fi
 fi
+(cd "$E2E_DIR" && node --input-type=module -e 'const m = await import("./lib/browser.mjs"); if (!m.findChrome()) { console.error("e2e: no headless browser found: install Chromium or Chrome, or set E2E_CHROME"); process.exit(1); }') || exit 1
 
 if [ -z "$REUSE" ]; then
   echo "e2e: building frontend and app (-tags dev,e2e) into $BUILD_DIR"

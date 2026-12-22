@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { ResetDatabaseToZero } from "../wailsjs/go/main/App";
 import { pt } from "./command-palette/palette-messages";
 import { BusyButton, Input } from "./form-controls";
+import { useFormValidation } from "./form-validation";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import "./reset-database-dialog.css";
@@ -23,6 +24,7 @@ export default function ResetDatabaseDialog({ onClose, onDone }: { onClose: () =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ready = password !== "" && phraseMatches(phrase);
+  const form = useFormValidation();
 
   function close() {
     if (!busy) onClose();
@@ -30,7 +32,7 @@ export default function ResetDatabaseDialog({ onClose, onDone }: { onClose: () =
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (!form.validate() || !ready || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -45,6 +47,8 @@ export default function ResetDatabaseDialog({ onClose, onDone }: { onClose: () =
   return (
     <div className="backdrop reset-backdrop" onMouseDown={close}>
       <form
+        ref={form.ref}
+        noValidate
         className="dialog compact reset-dialog"
         role="dialog"
         aria-modal="true"
@@ -65,8 +69,8 @@ export default function ResetDatabaseDialog({ onClose, onDone }: { onClose: () =
           <span>{pt("reset.snapshot")}</span>
         </div>
         <div className="reset-fields">
-          <Input label={pt("reset.password")} type="password" value={password} set={setPassword} disabled={busy} required />
-          <Input label={pt("reset.phrase", { phrase: RESET_CONFIRM_PHRASE })} value={phrase} set={setPhrase} disabled={busy} required />
+          <Input name="password" label={pt("reset.password")} type="password" value={password} set={setPassword} disabled={busy} required error={form.errors.password} />
+          <Input name="phrase" label={pt("reset.phrase", { phrase: RESET_CONFIRM_PHRASE })} value={phrase} set={setPhrase} disabled={busy} required error={form.errors.phrase} />
         </div>
         {error && <div className="form-error dialog-error">{error}</div>}
         <div className="dialog-actions">

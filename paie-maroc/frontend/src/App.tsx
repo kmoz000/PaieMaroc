@@ -167,13 +167,14 @@ import { BANK_TRANSFER_FORMATS, employeeSiteId, exportCompanyFor, exportSavedMes
 import { ExportFeedback, formatExportWarning, useExportFeedback, type ExportWarning } from "./export-feedback";
 import { CNSSSituations, type PreEstablishedLine } from "./cnss-situations";
 import { guardLeave, useUnsavedGuard } from "./unsaved-changes";
-import { applyUserLocale, formatAmount, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
+import { applyUserLocale, formatAmount, intlLocale, setUserLanguageSaver, t, useLocale, type MessageKey } from "./i18n";
 import { translateError, translateKnown } from "./i18n/errors";
 import "./App.css";
 import "./motion.css";
 import { SIDEBAR_ID, SidebarToggleButton, useSidebarController } from "./sidebar-toggle";
 import { Select } from "./ds-select";
 import { BusyButton, SearchInput } from "./form-controls";
+import { useFormValidation } from "./form-validation";
 import { employeeImportNotice } from "./import-summary";
 import { WarningsHost, clearWarnings, showWarnings } from "./warnings-list";
 
@@ -997,7 +998,6 @@ function DesktopFrame({ children }: { children: ReactNode }) {
         <div className="frame-origin">
           <strong>Radex Paie & RH</strong>
           <SidebarToggleButton mac={isMac} />
-          <span>{t("app.posteLocal")}</span>
         </div>
         <div className="frame-center">
           <Icon name="lock" size={11} />
@@ -1791,8 +1791,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   return (
     <GuideProvider page={route} username={user.username} navigate={(next: Route) => guardLeave(() => setRoute(next))}>
     <div className={sidebarOpen ? "app-shell" : "app-shell sidebar-closed"}>
-      <aside id={SIDEBAR_ID} className="sidebar" hidden={!sidebarOpen}>
-        <nav aria-label={t("nav.aria")} data-tour={sidebarOpen ? "nav" : undefined}>
+      <aside id={SIDEBAR_ID} className="sidebar">
+        <nav aria-label={t("nav.aria")} data-tour="nav">
           {visibleSections.map((section) => (
             <section key={section.label}>
               <small>{section.label}</small>
@@ -1801,6 +1801,11 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   key={value}
                   className={route === value ? "active" : ""}
                   onClick={() => goTo(value)}
+                  // Icon rail (sidebar closed): the label is hidden, so it
+                  // becomes the tooltip and the accessible name.
+                  title={sidebarOpen ? undefined : label}
+                  aria-label={sidebarOpen ? undefined : label}
+                  aria-current={route === value ? "page" : undefined}
                 >
                   <span className="nav-code">
                     {String(
@@ -1815,7 +1820,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <button className="account" onClick={() => goTo("settings")} title={t("nav.settings")}>
+          <button
+            className="account"
+            onClick={() => goTo("settings")}
+            title={sidebarOpen ? t("nav.settings") : `${user.displayName} · ${roleName(user.role)}`}
+            aria-label={sidebarOpen ? undefined : `${user.displayName} · ${roleName(user.role)} — ${t("nav.settings")}`}
+          >
             <b>{initials(user.displayName)}</b>
             <span>
               <strong>{user.displayName}</strong>
@@ -2087,7 +2097,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             <span>
               {t("app.postgresqlPaginationBorneeCalculGo")}
             </span>
-            <strong>{message || t("shell.privateData")}</strong>
+            <strong title={message || undefined}>{message || t("shell.privateData")}</strong>
           </footer>
           <WarningsHost />
         </div>
@@ -3007,7 +3017,7 @@ function PayrollPage({
                       >
                         {employee ? `${employee.firstName} ${employee.lastName}` : issue.employeeId} ({issue.employeeId})
                       </button>{" "}
-                      · {issue.message}
+                      · {translateKnown(issue.message)}
                       {ruleForIssue(issue.field, issue.message) && <LegalTip rule={ruleForIssue(issue.field, issue.message)!} />}
                     </li>
                   );
@@ -3303,6 +3313,7 @@ export function SitesPage({
   const [syncingId, setSyncingId] = useState("");
   // Inline format errors (ma-validation.ts; the server re-checks in store.SaveSite).
   const [siteErrors, setSiteErrors] = useState<Partial<Record<SiteField, string>>>({});
+  const siteForm = useFormValidation();
   const setSiteField = (field: SiteField, value: string) => {
     setDraft({ ...draft, [field]: value });
     setSiteErrors((current) => ({ ...current, [field]: undefined }));
@@ -3347,6 +3358,7 @@ export function SitesPage({
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (!siteForm.validate()) return;
     const issues = validateSiteDraft(draft);
     if (Object.keys(issues).length) {
       setSiteErrors(issues);
@@ -3362,6 +3374,7 @@ export function SitesPage({
       }
       setDraft({ ...draft, id: "", name: "", address: "", cnssAffiliate: "", rib: "", syncEndpoint: "", syncToken: "", color: "" });
       setSiteErrors({});
+      siteForm.reset();
       notify(t("app.siteEnregistre", { id: draft.id }));
     } catch (err) {
       const message = friendlyError(err);
@@ -3424,7 +3437,7 @@ export function SitesPage({
         <section className="panel users-panel">
           <div className="panel-head">
             <div>
-              <h2>Établissements ({sites.length})</h2>
+              <h2>{t("app.sitesTitle", { count: sites.length })}</h2>
               <p>{t("app.chaqueSitePeutEtreSynchronise")}</p>
             </div>
           </div>
@@ -3440,7 +3453,7 @@ export function SitesPage({
               <span>
                 <strong>{s.name} {s.isLocal && <em>{t("app.local")}</em>}</strong>
                 <small>{s.id} · CNSS {s.cnssAffiliate || "—"} · {s.syncEndpoint || t("app.localUniquement")}</small>
-                <small>Synchro : {siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
+                <small>{t("app.synchroLabel")}{siteSyncLabel(s.lastSyncStatus)}{s.lastSyncAt && s.lastSyncStatus !== "never" ? ` · ${displayDateTime(s.lastSyncAt)}` : ""}</small>
                 {/* Legacy per-site WireGuard/LAN sync token retired: all sync now
                     goes through the self-contained relay group keys (relay-sync). */}
               </span>
@@ -3474,11 +3487,11 @@ export function SitesPage({
             </div>
           ))}
         </section>
-        <form className="panel invite-card pm-side-form" onSubmit={save}>
+        <form ref={siteForm.ref} className="panel invite-card pm-side-form" noValidate onSubmit={save}>
           <h2>{editing ? `Modifier le site ${draft.id}` : t("app.ajouterModifierUnSite")}</h2>
           <h3 className="pm-form-section">{t("wizard.identity")}</h3>
-          <TextField label={t("app.codeSite")} value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} placeholder={t("app.odysseePark")} />
-          <TextField label={t("wizard.siteName")} value={draft.name} set={(name) => setSiteField("name", name)} placeholder={t("app.odysseeParkArtus")} error={siteErrors.name} maxLength={maLimits.name} />
+          <TextField name="id" label={t("app.codeSite")} value={draft.id} set={(v) => setDraft({ ...draft, id: v.toUpperCase() })} error={siteForm.errors.id} />
+          <TextField name="name" label={t("wizard.siteName")} value={draft.name} set={(name) => setSiteField("name", name)} error={siteErrors.name || siteForm.errors.name} maxLength={maLimits.name} />
           <SiteColorPicker value={draftColor} onChange={(color) => setDraft({ ...draft, color })} usedBy={usedBy} />
           <PictureField
             label={t("pic.siteLogo")}
@@ -3497,12 +3510,12 @@ export function SitesPage({
               <small>Adresse, n° CNSS et RIB de « {prefill.from} », modifiables ensuite.</small>
             </div>
           )}
-          <TextField label={t("wizard.address")} value={draft.address} set={(address) => setSiteField("address", address)} placeholder={t("app.agadirCasablanca")} required={false} error={siteErrors.address} maxLength={maLimits.address} />
-          <TextField name="cnssAffiliate" rule="cnssAffiliate" label={t("app.nAffilieCnss")} value={draft.cnssAffiliate} set={(cnssAffiliate) => setSiteField("cnssAffiliate", cnssAffiliate)} placeholder={t("wizard.cnssHint")} required={false} error={siteErrors.cnssAffiliate} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} onBlur={checkSiteOnBlur("cnssAffiliate", checkCNSSAffiliate)} />
-          <TextField name="rib" rule="rib" label={t("app.ribDuSite")} value={draft.rib} set={(rib) => setSiteField("rib", rib)} placeholder={t("app.24Chiffres")} required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
+          <TextField label={t("wizard.address")} value={draft.address} set={(address) => setSiteField("address", address)} required={false} error={siteErrors.address} maxLength={maLimits.address} />
+          <TextField name="cnssAffiliate" rule="cnssAffiliate" label={t("app.nAffilieCnss")} value={draft.cnssAffiliate} set={(cnssAffiliate) => setSiteField("cnssAffiliate", cnssAffiliate)} hint={t("wizard.cnssHint")} required={false} error={siteErrors.cnssAffiliate} inputMode="numeric" maxLength={maInputMax.cnssAffiliate} onBlur={checkSiteOnBlur("cnssAffiliate", checkCNSSAffiliate)} />
+          <TextField name="rib" rule="rib" label={t("app.ribDuSite")} value={draft.rib} set={(rib) => setSiteField("rib", rib)} hint={t("app.24Chiffres")} required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
           <h3 className="pm-form-section">{t("settings.tab.sync")}</h3>
-          <TextField label={t("app.endpointSynchroWireguardLan")} value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} placeholder="10.255.255.2:8443" required={false} />
-          <TextField label={t("app.jetonDeSynchroPartage")} value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" placeholder={t("app.secretInterSites")} required={false} />
+          <TextField label={t("app.endpointSynchroWireguardLan")} value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} required={false} />
+          <TextField label={t("app.jetonDeSynchroPartage")} value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" required={false} />
           <label className="pm-check">
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
             {t("app.passerParLeTunnelWireguard")}
@@ -3530,7 +3543,7 @@ const allModulesList: { id: Route; label: MessageKey }[] = [
   { id: "settings", label: "nav.settings" },
 ];
 
-function AccessPage({
+export function AccessPage({
   current,
   sites,
   notify,
@@ -3549,6 +3562,8 @@ function AccessPage({
     [permUser, setPermUser] = useState<User | null>(null),
     [permModules, setPermModules] = useState<string[]>(["*"]),
     [permSites, setPermSites] = useState<string[]>(["*"]);
+  const addForm = useFormValidation(),
+    resetForm = useFormValidation();
   const load = () =>
     isNative
       ? ListUsers().then((value) => setUsers(value as User[]))
@@ -3569,6 +3584,7 @@ function AccessPage({
   }, []);
   async function add(event: FormEvent) {
     event.preventDefault();
+    if (!addForm.validate()) return;
     try {
       if (isNative)
         await CreateUser({ displayName, username, password, role } as never);
@@ -3576,6 +3592,7 @@ function AccessPage({
       setDisplayName("");
       setUsername("");
       setPassword("");
+      addForm.reset();
       await load();
       notify(t("app.compteCree", { created }));
     } catch (error) {
@@ -3610,7 +3627,7 @@ function AccessPage({
   }
   async function saveReset(event: FormEvent) {
     event.preventDefault();
-    if (!reset) return;
+    if (!reset || !resetForm.validate()) return;
     try {
       if (isNative) await ResetUserPassword(reset.id, resetPassword);
       notify(t("app.motDePasseDeReinitialise", { displayName: reset.displayName }));
@@ -3733,29 +3750,33 @@ function AccessPage({
             </div>
           ))}
         </section>
-        <form className="panel invite-card pm-side-form" onSubmit={add}>
+        <form ref={addForm.ref} className="panel invite-card pm-side-form" noValidate onSubmit={add}>
           <h2>{t("app.ajouterUnUtilisateur")}</h2>
           <p>
             {t("app.leMotDePasseTemporaire")}
           </p>
           <TextField
+            name="displayName"
             label={t("wizard.fullName")}
             value={displayName}
             set={setDisplayName}
-            placeholder={t("app.salmaAlaoui")}
+            error={addForm.errors.displayName}
           />
           <TextField
+            name="username"
             label={t("auth.username")}
             value={username}
             set={setUsername}
-            placeholder="salma.rh"
+            error={addForm.errors.username}
           />
           <TextField
+            name="password"
             label={t("app.motDePasseTemporaire")}
             value={password}
             set={setPassword}
+            error={addForm.errors.password}
             type="password"
-            placeholder={t("app.12CaracteresMinimum")}
+            hint={t("app.12CaracteresMinimum")}
           />
           <SelectField label={t("app.role")} value={role} set={setRole}>
             <option value="manager">{t("role.payroll")}</option>
@@ -3769,18 +3790,20 @@ function AccessPage({
       </div>
       {reset && (
         <div className="backdrop">
-          <form className="dialog compact" onSubmit={saveReset}>
+          <form ref={resetForm.ref} className="dialog compact" noValidate onSubmit={saveReset}>
             <DialogHead
               eyebrow={t("app.securite")}
               title={t("app.reinitialiser", { displayName: reset.displayName })}
               close={() => setReset(null)}
             />
             <TextField
+              name="resetPassword"
               label={t("app.nouveauMotDePasse")}
               value={resetPassword}
               set={setResetPassword}
+              error={resetForm.errors.resetPassword}
               type="password"
-              placeholder={t("app.12CaracteresMinimum")}
+              hint={t("app.12CaracteresMinimum")}
             />
             <div className="dialog-actions">
               <button
@@ -3797,7 +3820,7 @@ function AccessPage({
       )}
       {permUser && (
         <div className="backdrop" onMouseDown={() => setPermUser(null)}>
-          <form className="dialog compact" onSubmit={savePermissions} onMouseDown={(e) => e.stopPropagation()}>
+          <form className="dialog compact" noValidate onSubmit={savePermissions} onMouseDown={(e) => e.stopPropagation()}>
             <DialogHead
               eyebrow={t("app.restrictionDesModulesSites")}
               title={permUser.displayName}
@@ -4093,11 +4116,16 @@ function AttendancePage({
     }
   }
 
+  const holidayForm = useFormValidation(),
+    leaveForm = useFormValidation(),
+    policyForm = useFormValidation();
   async function saveHoliday(event: FormEvent) {
     event.preventDefault();
+    if (!holidayForm.validate()) return;
     try {
       if (isNative) await SaveAttendanceHoliday(holidayDraft as never);
       setHolidayDraft({ ...holidayDraft, name: "" });
+      holidayForm.reset();
       await loadReferenceData();
       notify(t("app.jourSpecialEnregistreAvecSon"));
     } catch (error) {
@@ -4115,6 +4143,7 @@ function AttendancePage({
   }
   async function savePolicy(event: FormEvent) {
     event.preventDefault();
+    if (!policyForm.validate()) return;
     try {
       if (isNative) await SaveAttendanceWorkPolicy(policy as never);
       setSavedPolicy(policy);
@@ -4206,6 +4235,7 @@ function AttendancePage({
 
   async function saveLeave(event: FormEvent) {
     event.preventDefault();
+    if (!leaveForm.validate()) return;
     try {
       if (isNative) {
         await SaveEmployeeLeave({ id: 0, ...leaveDraft, status: "approved" } as never);
@@ -4231,6 +4261,7 @@ function AttendancePage({
       }
       await refreshLeaveBalance(leaveDraft.employeeId);
       setLeaveDraft({ ...leaveDraft, note: "" });
+      leaveForm.reset();
       notify(t("app.congeAbsenceEnregistre"));
     } catch (error) {
       notify(friendlyError(error));
@@ -4332,7 +4363,7 @@ function AttendancePage({
         <div className="page-title-actions">
           {isAdmin && (
             <button className="button secondary" onClick={() => setEditing("new")}>
-              Pointage manuel
+              {t("app.pointageManuel")}
             </button>
           )}
           <BusyButton busy={syncing} busyText={t("app.synchronisation")} className="button primary" onClick={synchronize} disabled={!isAdmin}>
@@ -4391,17 +4422,17 @@ function AttendancePage({
                 </div>
               </div>
               <div className="att-quick-grid">
-                <SearchSelect label={t("app.salarie")} value={quickEmployeeId} set={setQuickEmployeeId} compact options={employeeOptions(employees, "Choisir un salarié…")} />
+                <SearchSelect label={t("app.salarie")} value={quickEmployeeId} set={setQuickEmployeeId} compact options={employeeOptions(employees, t("app.choisirUnSalarieEllipsis"))} />
                 <DateField label={t("app.date")} value={quickDate} set={setQuickDate} compact />
                 <TextField label={t("app.heure")} type="time" value={quickTime} set={setQuickTime} compact />
-                <TextField label={t("app.note")} value={quickNote} set={setQuickNote} placeholder={t("app.exTeletravailMission")} compact required={false} />
+                <TextField label={t("app.note")} value={quickNote} set={setQuickNote} compact required={false} />
               </div>
             </section>
           )}
           <section className="panel attendance-filters">
             <DateField label={t("app.du")} value={filter.from} set={(from) => setFilter({ ...filter, from })} compact />
             <DateField label={t("app.au")} value={filter.to} set={(to) => setFilter({ ...filter, to })} compact />
-            <SearchSelect label={t("app.salarie")} value={filter.employeeId} set={(employeeId) => setFilter({ ...filter, employeeId })} compact options={employeeOptions(employees, "Tous les salariés")} />
+            <SearchSelect label={t("app.salarie")} value={filter.employeeId} set={(employeeId) => setFilter({ ...filter, employeeId })} compact options={employeeOptions(employees, t("app.tousLesSalaries"))} />
             <SelectField label={t("app.pointeuse")} value={String(filter.deviceId)} set={(value) => setFilter({ ...filter, deviceId: Number(value) })} compact required={false}>
               <option value="0">{t("app.toutesLesPointeuses")}</option>
               {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
@@ -4416,7 +4447,7 @@ function AttendancePage({
             <span><small>{t("app.syncAuto")}</small><strong>{t("app.5Min")}</strong></span>
           </div>
           {page.unlinked > 0 && (
-            <div className="banner attendance-warning"><Icon name="warning" /><div><strong>{page.unlinked} événement(s) attendent un salarié</strong><small>Associez l’ID ZKTeco depuis la page Pointeuses; l’historique déjà reçu sera rattaché automatiquement.</small></div></div>
+            <div className="banner attendance-warning"><Icon name="warning" /><div><strong>{t("app.unlinkedEvents", { count: page.unlinked })}</strong><small>{t("app.unlinkedEventsHelp")}</small></div></div>
           )}
           <section className="panel table-panel attendance-table">
             <div className="panel-head">
@@ -4456,7 +4487,7 @@ function AttendancePage({
                         
   return (
                             <th key={d} className="att-week-day">
-                              {new Date(`${d}T12:00:00`).toLocaleDateString("fr-MA", { weekday: "short", day: "2-digit" })}
+                              {new Date(`${d}T12:00:00`).toLocaleDateString(intlLocale(), { weekday: "short", day: "2-digit" })}
                               {isHol ? " ★" : ""}
                             </th>
                           );
@@ -4545,13 +4576,13 @@ function AttendancePage({
               <VirtualTable
                 count={sortedEvents.length}
                 colSpan={7}
-                head={<thead><tr><SortableTh sortKey="salarie" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.salarie2")}</SortableTh><SortableTh sortKey="when" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.dateHeure")}</SortableTh><SortableTh sortKey="sens" sort={eventSort.sort} onSort={eventSort.onSort}>SENS</SortableTh><th>PREUVE</th><SortableTh sortKey="pointeuse" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.pointeuse2")}</SortableTh><th>{t("app.etat")}</th><th><span className="visually-hidden">{t("app.actions")}</span></th></tr></thead>}
+                head={<thead><tr><SortableTh sortKey="salarie" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.salarie2")}</SortableTh><SortableTh sortKey="when" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.dateHeure")}</SortableTh><SortableTh sortKey="sens" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.sensHeader")}</SortableTh><th>{t("app.preuveHeader")}</th><SortableTh sortKey="pointeuse" sort={eventSort.sort} onSort={eventSort.onSort}>{t("app.pointeuse2")}</SortableTh><th>{t("app.etat")}</th><th><span className="visually-hidden">{t("app.actions")}</span></th></tr></thead>}
                 renderRow={(index, rowProps) => {
                   const punch = sortedEvents[index];
                   return (
                     <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
                       <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || t("app.nonRattache")}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
-                      <td>{new Date(punch.occurredAt).toLocaleString("fr-MA")}</td>
+                      <td>{new Date(punch.occurredAt).toLocaleString(intlLocale())}</td>
                       <td><em className="badge neutral">{punch.direction === "entry" ? t("app.entree") : punch.direction === "exit" ? t("app.sortie") : t("app.aQualifier")}</em></td>
                       <td>{verificationLabel(punch.verification)}</td>
                       <td>{punch.deviceName || t("app.saisieManuelle")}</td>
@@ -4638,10 +4669,10 @@ function AttendancePage({
             </div>
             {leaveBalance && (
               <div className="attendance-metrics att-leave-metrics">
-                <span><small>{t("app.droitAnnuel")} <LegalTip rule="leave" /></small><strong>{leaveBalance.annualEntitlement} j</strong></span>
-                <span><small>{t("app.acquisADate")}</small><strong>{leaveBalance.accruedDays} j</strong></span>
-                <span><small>{t("app.prisPayes")}</small><strong>{leaveBalance.takenPaidDays} j</strong></span>
-                <span><small>{t("app.soldeRestant")}</small><strong>{leaveBalance.remainingDays} j</strong></span>
+                <span><small>{t("app.droitAnnuel")} <LegalTip rule="leave" /></small><strong>{t("unit.days", { days: leaveBalance.annualEntitlement })}</strong></span>
+                <span><small>{t("app.acquisADate")}</small><strong>{t("unit.days", { days: leaveBalance.accruedDays })}</strong></span>
+                <span><small>{t("app.prisPayes")}</small><strong>{t("unit.days", { days: leaveBalance.takenPaidDays })}</strong></span>
+                <span><small>{t("app.soldeRestant")}</small><strong>{t("unit.days", { days: leaveBalance.remainingDays })}</strong></span>
               </div>
             )}
             <div className="table-scroll">
@@ -4649,10 +4680,10 @@ function AttendancePage({
                 <thead>
                   <tr>
                     <SortableTh sortKey="salarie" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.salarie2")}</SortableTh>
-                    <SortableTh sortKey="type" sort={leaveSort.sort} onSort={leaveSort.onSort}>TYPE</SortableTh>
+                    <SortableTh sortKey="type" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.typeHeader")}</SortableTh>
                     <SortableTh sortKey="period" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.periode")}</SortableTh>
                     <SortableTh sortKey="days" sort={leaveSort.sort} onSort={leaveSort.onSort}>{t("app.col.days")}</SortableTh>
-                    <th>NOTE</th>
+                    <th>{t("app.noteHeader")}</th>
                     <th />
                   </tr>
                 </thead>
@@ -4666,7 +4697,7 @@ function AttendancePage({
                         </em>
                       </td>
                       <td>{l.startDate} → {l.endDate}</td>
-                      <td>{l.days} j</td>
+                      <td>{t("unit.days", { days: l.days })}</td>
                       <td>{l.note || "—"}</td>
                       <td>
                         {isAdmin && (
@@ -4682,7 +4713,7 @@ function AttendancePage({
               {leaves.length === 0 && <div className="empty-table">{t("app.aucunCongeOuAbsenceEnregistre")}</div>}
             </div>
           </section>
-          <form className="panel holiday-form pm-side-form" onSubmit={saveLeave}>
+          <form ref={leaveForm.ref} className="panel holiday-form pm-side-form" noValidate onSubmit={saveLeave}>
             <h2>{t("app.enregistrerUnConge")}</h2>
             <SearchSelect
               label={t("app.salarie")}
@@ -4704,9 +4735,11 @@ function AttendancePage({
               <option value="exceptionnel">{t("app.absenceExceptionnelleMariageNaissance")}</option>
               <option value="sans_solde">{t("leave.sans_solde")}</option>
             </SelectField>
-            <DateField label={t("app.du")} value={leaveDraft.startDate} set={(startDate) => setLeaveDraft({ ...leaveDraft, startDate })} />
-            <DateField label={t("app.au")} value={leaveDraft.endDate} set={(endDate) => setLeaveDraft({ ...leaveDraft, endDate })} />
+            <DateField name="startDate" label={t("app.du")} value={leaveDraft.startDate} set={(startDate) => setLeaveDraft({ ...leaveDraft, startDate })} error={leaveForm.errors.startDate} />
+            <DateField name="endDate" label={t("app.au")} value={leaveDraft.endDate} set={(endDate) => setLeaveDraft({ ...leaveDraft, endDate })} error={leaveForm.errors.endDate} />
             <TextField
+              name="days"
+              error={leaveForm.errors.days}
               label={t("app.nombreDeJoursOuvrables")}
               type="number"
               value={String(leaveDraft.days)}
@@ -4720,7 +4753,6 @@ function AttendancePage({
               label={t("app.motifJustificatif")}
               value={leaveDraft.note}
               set={(note) => setLeaveDraft({ ...leaveDraft, note })}
-              placeholder={t("app.exCertificatMedicalCongeAnnuel")}
               required={false}
             />
             <button className="button primary wide" disabled={!isAdmin}>{t("app.enregistrerLeConge")}</button>
@@ -4744,10 +4776,10 @@ function AttendancePage({
       {view === "calendar" && (
         <div className="attendance-calendar-layout">
           <section className="panel holiday-list">
-            <div className="panel-head"><div><h2>Calendrier {month}</h2><p>Les dates fixes sont chargées automatiquement; les fêtes religieuses restent à confirmer.</p></div></div>
+            <div className="panel-head"><div><h2>{t("app.calendrierMonth", { month })}</h2><p>{t("app.calendrierLead")}</p></div></div>
             {holidays.map((holiday) => (
               <article key={holiday.date}>
-                <time>{holiday.date.slice(8, 10)}<small>{new Date(`${holiday.date}T12:00:00`).toLocaleDateString("fr-MA", { month: "short" })}</small></time>
+                <time>{holiday.date.slice(8, 10)}<small>{new Date(`${holiday.date}T12:00:00`).toLocaleDateString(intlLocale(), { month: "short" })}</small></time>
                 <span><strong>{holiday.name}</strong><small>{holiday.kind === "company" ? t("app.jourEntreprise") : holiday.kind === "religious" ? t("app.feteReligieuse") : t("app.feteNationale")} · {holiday.status === "confirmed" ? t("app.confirme") : t("app.aConfirmer")}</small></span>
                 <b>+{holiday.premiumBasisPoints / 100}%</b>
                 {isAdmin && holiday.kind === "company" && <button className="icon-button" onClick={() => removeHoliday(holiday.date)} aria-label={`Supprimer ${holiday.name}`}><Icon name="trash" /></button>}
@@ -4755,41 +4787,41 @@ function AttendancePage({
             ))}
             {holidays.length === 0 && <div className="empty-table">{t("app.aucunJourFerieNiJour")}</div>}
           </section>
-          <form className="panel holiday-form pm-side-form" onSubmit={saveHoliday}>
+          <form ref={holidayForm.ref} className="panel holiday-form pm-side-form" noValidate onSubmit={saveHoliday}>
             <span className="eyebrow">{t("app.regleExceptionnelle")}</span><h2>{t("app.ajouterUnJourSpecial")}</h2>
-            <DateField label={t("app.date")} value={holidayDraft.date} set={(date) => setHolidayDraft({ ...holidayDraft, date })} />
-            <TextField label={t("app.libelle")} value={holidayDraft.name} set={(name) => setHolidayDraft({ ...holidayDraft, name })} placeholder={t("app.exInventaireAnnuel")} />
+            <DateField name="date" label={t("app.date")} value={holidayDraft.date} set={(date) => setHolidayDraft({ ...holidayDraft, date })} error={holidayForm.errors.date} />
+            <TextField name="name" label={t("app.libelle")} value={holidayDraft.name} set={(name) => setHolidayDraft({ ...holidayDraft, name })} error={holidayForm.errors.name} />
             <SelectField label={t("app.type")} value={holidayDraft.kind} set={(kind) => setHolidayDraft({ ...holidayDraft, kind: kind as Holiday["kind"] })}>
               <option value="company">{t("app.jourSpecialEntreprise")}</option><option value="religious">{t("app.feteReligieuse")}</option><option value="national">{t("app.feteNationale")}</option>
             </SelectField>
-            <TextField label={t("app.majorationHoraire")} type="number" value={String(holidayDraft.premiumBasisPoints / 100)} set={(value) => setHolidayDraft({ ...holidayDraft, premiumBasisPoints: Math.round(Number(value) * 100) })} min={0} max={500} step={1} />
+            <TextField name="premium" error={holidayForm.errors.premium} label={t("app.majorationHoraire")} type="number" value={String(holidayDraft.premiumBasisPoints / 100)} set={(value) => setHolidayDraft({ ...holidayDraft, premiumBasisPoints: Math.round(Number(value) * 100) })} min={0} max={500} step={1} />
             <SelectField label={t("app.validation")} value={holidayDraft.status} set={(status) => setHolidayDraft({ ...holidayDraft, status: status as Holiday["status"] })}>
               <option value="confirmed">{t("app.confirme")}</option><option value="provisional">{t("app.aConfirmer")}</option>
             </SelectField>
-            <TextField label={t("app.sourceDecision")} value={holidayDraft.source} set={(source) => setHolidayDraft({ ...holidayDraft, source })} />
+            <TextField name="source" label={t("app.sourceDecision")} value={holidayDraft.source} set={(source) => setHolidayDraft({ ...holidayDraft, source })} error={holidayForm.errors.source} />
             <button className="button primary wide" disabled={!isAdmin}>{t("app.enregistrerLeJourEtSon")}</button>
           </form>
         </div>
       )}
 
       {view === "rules" && (
-        <form className="panel attendance-rules" onSubmit={savePolicy}>
+        <form ref={policyForm.ref} className="panel attendance-rules" noValidate onSubmit={savePolicy}>
           <div className="rules-heading"><div><span className="eyebrow">{t("app.referentielVersionne")}</span><h2>{t("app.tempsDeTravailEtMajorations")}</h2><p>{t("app.basePriveeNonAgricole44")}</p></div><em>{policy.rulesVersion}</em></div>
           <div className="form-grid rules-grid">
             <SelectField label={t("app.secteur")} value={policy.sector} set={(sector) => setPolicy({ ...policy, sector: sector as WorkPolicy["sector"], weeklyMinutes: sector === "agricultural" ? (ENGINE_RULES.workTime.annualHoursAgricultural * 60) / 52 : ENGINE_RULES.workTime.legalWeeklyHours * 60 })}>
               <option value="non_agricultural">{t("app.nonAgricole")}</option><option value="agricultural">{t("app.agricole")}</option>
             </SelectField>
-            <TextField rule="workTime" label={t("app.dureeHebdomadaireHeures")} type="number" value={String(policy.weeklyMinutes / 60)} set={(value) => setPolicy({ ...policy, weeklyMinutes: Math.round(Number(value) * 60) })} min={1} max={168} step={0.25} />
-            <TextField label={t("app.debutPlageDeJour")} type="time" value={policy.dayStart} set={(dayStart) => setPolicy({ ...policy, dayStart })} />
-            <TextField label={t("app.finPlageDeJour")} type="time" value={policy.dayEnd} set={(dayEnd) => setPolicy({ ...policy, dayEnd })} />
-            <TextField label={t("app.pauseQuotidienneMin")} type="number" value={String(policy.breakMinutes)} set={(value) => setPolicy({ ...policy, breakMinutes: Number(value) })} min={0} max={720} />
-            <TextField label={t("app.toleranceRetardMin")} type="number" value={String(policy.graceMinutes)} set={(value) => setPolicy({ ...policy, graceMinutes: Number(value) })} min={0} max={180} />
-            <TextField rule="attendancePremiums" label={t("app.majorationJourOuvrable")} type="number" value={String(policy.dayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, dayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField rule="attendancePremiums" label={t("app.majorationNuitOuvrable")} type="number" value={String(policy.nightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, nightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField rule="attendancePremiums" label={t("app.reposHebdomadaireDeJour")} type="number" value={String(policy.restDayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restDayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
-            <TextField rule="attendancePremiums" label={t("app.reposHebdomadaireDeNuit")} type="number" value={String(policy.restNightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restNightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="workTime" name="weeklyHours" error={policyForm.errors.weeklyHours} label={t("app.dureeHebdomadaireHeures")} type="number" value={String(policy.weeklyMinutes / 60)} set={(value) => setPolicy({ ...policy, weeklyMinutes: Math.round(Number(value) * 60) })} min={1} max={168} step={0.25} />
+            <TextField name="dayStart" error={policyForm.errors.dayStart} label={t("app.debutPlageDeJour")} type="time" value={policy.dayStart} set={(dayStart) => setPolicy({ ...policy, dayStart })} />
+            <TextField name="dayEnd" error={policyForm.errors.dayEnd} label={t("app.finPlageDeJour")} type="time" value={policy.dayEnd} set={(dayEnd) => setPolicy({ ...policy, dayEnd })} />
+            <TextField name="breakMinutes" error={policyForm.errors.breakMinutes} label={t("app.pauseQuotidienneMin")} type="number" value={String(policy.breakMinutes)} set={(value) => setPolicy({ ...policy, breakMinutes: Number(value) })} min={0} max={720} />
+            <TextField name="graceMinutes" error={policyForm.errors.graceMinutes} label={t("app.toleranceRetardMin")} type="number" value={String(policy.graceMinutes)} set={(value) => setPolicy({ ...policy, graceMinutes: Number(value) })} min={0} max={180} />
+            <TextField rule="attendancePremiums" name="dayPremium" error={policyForm.errors.dayPremium} label={t("app.majorationJourOuvrable")} type="number" value={String(policy.dayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, dayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" name="nightPremium" error={policyForm.errors.nightPremium} label={t("app.majorationNuitOuvrable")} type="number" value={String(policy.nightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, nightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" name="restDayPremium" error={policyForm.errors.restDayPremium} label={t("app.reposHebdomadaireDeJour")} type="number" value={String(policy.restDayPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restDayPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
+            <TextField rule="attendancePremiums" name="restNightPremium" error={policyForm.errors.restNightPremium} label={t("app.reposHebdomadaireDeNuit")} type="number" value={String(policy.restNightPremiumBasisPoints / 100)} set={(value) => setPolicy({ ...policy, restNightPremiumBasisPoints: Math.round(Number(value) * 100) })} min={0} />
           </div>
-          <div className="legal-control"><Icon name="shield" /><div><strong>{t("app.gardeFouDeCalcul")}</strong><small>Les congés, absences justifiées, repos compensateur et conventions collectives peuvent changer le résultat. Le journal calcule une proposition; il ne modifie pas le brut mensuel sans validation dédiée.</small></div></div>
+          <div className="legal-control"><Icon name="shield" /><div><strong>{t("app.gardeFouDeCalcul")}</strong><small>{t("app.gardeFouHelp")}</small></div></div>
           <div className="dialog-actions"><button className="button primary" disabled={!isAdmin}>{t("app.enregistrerLesRegles")}</button></div>
         </form>
       )}
@@ -4810,7 +4842,7 @@ function AttendancePage({
   );
 }
 
-function AttendancePunchDialog({
+export function AttendancePunchDialog({
   value,
   employees,
   devices,
@@ -4838,12 +4870,14 @@ function AttendancePunchDialog({
     [history, setHistory] = useState<{ id: number; action: string; reason: string; changedBy: string; changedAt: string }[]>([]),
     [error, setError] = useState("");
   const [occurredDate, occurredTime = ""] = occurredAt.split("T");
+  const form = useFormValidation();
   useEffect(() => {
     if (value?.id && isNative) ListAttendancePunchChanges(value.id).then((rows) => setHistory(rows as typeof history)).catch(() => undefined);
   }, [value?.id]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
+    if (!form.validate()) return;
     try {
       const input = {
         id: value?.id || 0,
@@ -4865,13 +4899,13 @@ function AttendancePunchDialog({
 
   return (
     <div className="backdrop" onMouseDown={close}>
-      <form className="dialog attendance-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
+      <form ref={form.ref} className="dialog attendance-dialog" noValidate onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
         <DialogHead eyebrow={value ? t("app.correctionAuditee") : t("app.saisieControlee")} title={value ? t("app.corrigerLePointage") : t("app.ajouterUnPointage")} close={close} />
         <div className="form-grid two">
-          <SearchSelect label={t("app.salarie")} value={employeeId} set={setEmployeeId} required options={employeeOptions(employees, "Choisir…")} />
+          <SearchSelect name="employeeId" label={t("app.salarie")} value={employeeId} set={setEmployeeId} required placeholder="" error={form.errors.employeeId} options={employeeOptions(employees)} />
           <div className="date-time-fields">
-            <DateField label={t("app.date")} value={occurredDate} set={(date) => setOccurredAt(`${date}T${occurredTime || "08:00"}`)} />
-            <TextField label={t("app.heure")} type="time" value={occurredTime} set={(time) => setOccurredAt(`${occurredDate}T${time}`)} />
+            <DateField name="occurredDate" label={t("app.date")} value={occurredDate} set={(date) => setOccurredAt(`${date}T${occurredTime || "08:00"}`)} error={form.errors.occurredDate} />
+            <TextField name="occurredTime" label={t("app.heure")} type="time" value={occurredTime} set={(time) => setOccurredAt(`${occurredDate}T${time}`)} error={form.errors.occurredTime} />
           </div>
           <SelectField label={t("app.sens")} value={direction} set={(next) => setDirection(next as Punch["direction"])}>
             <option value="entry">{t("app.entree")}</option><option value="exit">{t("app.sortie")}</option><option value="unknown">{t("app.aQualifier")}</option>
@@ -4882,10 +4916,10 @@ function AttendancePunchDialog({
           <SelectField label={t("app.pointeuseDorigine")} value={String(deviceId)} set={(next) => setDeviceId(Number(next))} required={false}>
             <option value="0">{t("app.aucuneSaisieManuelle")}</option>{devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
           </SelectField>
-          <TextField label={t("app.note")} value={note} set={setNote} required={false} placeholder={t("app.justificatifOuContexte")} />
-          {value && <div className="span-two"><TextField label={t("app.motifObligatoireDeLaCorrection")} value={reason} set={setReason} placeholder={t("app.auMoins5Caracteres")} minLength={5} /></div>}
+          <TextField label={t("app.note")} value={note} set={setNote} required={false} />
+          {value && <div className="span-two"><TextField name="reason" label={t("app.motifObligatoireDeLaCorrection")} value={reason} set={setReason} hint={t("app.auMoins5Caracteres")} minLength={5} error={form.errors.reason} /></div>}
         </div>
-        {history.length > 0 && <div className="audit-strip"><strong>{t("app.historiqueImmuable")}</strong>{history.map((item) => <span key={item.id}><b>{item.changedBy}</b> · {item.reason} · {new Date(item.changedAt).toLocaleString("fr-MA")}</span>)}</div>}
+        {history.length > 0 && <div className="audit-strip"><strong>{t("app.historiqueImmuable")}</strong>{history.map((item) => <span key={item.id}><b>{item.changedBy}</b> · {item.reason} · {new Date(item.changedAt).toLocaleString(intlLocale())}</span>)}</div>}
         {error && <div className="form-error dialog-error"><Icon name="warning" />{error}</div>}
         <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary">{value ? t("app.enregistrerLaCorrection") : t("app.ajouterAuJournal")}</button></div>
       </form>
@@ -4895,9 +4929,9 @@ function AttendancePunchDialog({
 
 function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter; close: () => void; notify: (value: string) => void }) {
   const options = [
-      ["employeeId", "Matricule"], ["employeeName", "Salarié"], ["occurredAt", "Date et heure"],
-      ["direction", "Sens"], ["deviceName", "Pointeuse"], ["deviceUserId", "ID pointeuse"],
-      ["verification", "Méthode"], ["source", "Source"], ["note", "Note"], ["edited", "Corrigé"],
+      ["employeeId", t("field.matricule")], ["employeeName", t("app.salarie")], ["occurredAt", t("app.colDateTime")],
+      ["direction", t("app.sens")], ["deviceName", t("app.pointeuse")], ["deviceUserId", t("app.idPointeuse")],
+      ["verification", t("app.methode")], ["source", t("app.source")], ["note", t("app.note")], ["edited", t("app.corrige")],
     ],
     [columns, setColumns] = useState(options.slice(0, 8).map(([key]) => key)),
     [busy, setBusy] = useState(false),
@@ -4920,7 +4954,7 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
 
   return (
     <div className="backdrop" onMouseDown={close}>
-      <form className="dialog compact export-dialog" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
+      <form className="dialog compact export-dialog" noValidate onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
         <DialogHead eyebrow={t("app.exportSurMesure")} title={t("app.choisirLesColonnes")} close={close} />
         <p className="dialog-intro">{t("app.leFiltreActuelEstConserve")}</p>
         <div className="column-picker">{options.map(([key, label]) => (
@@ -4935,15 +4969,15 @@ function AttendanceExportDialog({ filter, close, notify }: { filter: PunchFilter
 
 /** Site sync status stored by the backend ("never", "ok (12 enregistrements)", "error: …") in French. */
 export function siteSyncLabel(value: string | undefined) {
-  if (!value || value === "never") return "jamais synchronisé";
-  if (value.startsWith("ok")) return `réussie${value.slice(2)}`;
-  if (value.startsWith("error:")) return `échec — ${value.slice(6).trim()}`;
+  if (!value || value === "never") return t("app.siteSyncNever");
+  if (value.startsWith("ok")) return t("app.siteSyncOk", { rest: value.slice(2) });
+  if (value.startsWith("error:")) return t("app.siteSyncError", { error: value.slice(6).trim() });
   return value;
 }
 
 function displayDateTime(value: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("fr-MA");
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(intlLocale());
 }
 
 /** AAAA-MM-JJ → JJ/MM/AAAA (Moroccan display); other values unchanged. */
@@ -5007,8 +5041,12 @@ function DevicesPage({
         maxEvents: 50000,
       });
   }, []);
+  // The « Lier » row has its own button (it never went through the form's
+  // validation): its fields must not block saving the device.
+  const deviceForm = useFormValidation({ exclude: ".link-form" });
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!deviceForm.validate()) return;
     try {
       const saved = isNative
         ? await SaveAttendanceDevice(editing as never)
@@ -5129,18 +5167,22 @@ function DevicesPage({
             <div className="empty-table">{t("app.aucunePointeuseConfigureeRenseignezLe")}</div>
           )}
         </section>
-        <form className="panel device-form" onSubmit={save}>
+        <form ref={deviceForm.ref} className="panel device-form" noValidate onSubmit={save}>
           <h2>{editing.id ? t("app.modifierLaPointeuse") : t("app.nouvellePointeuse")}</h2>
           <div className="form-grid">
             <TextField
+              name="name"
               label={t("field.lastName")}
               value={editing.name}
               set={(value) => setEditing({ ...editing, name: value })}
+              error={deviceForm.errors.name}
             />
             <TextField
+              name="model"
               label={t("app.modele")}
               value={editing.model}
               set={(value) => setEditing({ ...editing, model: value })}
+              error={deviceForm.errors.model}
             />
             <SelectField
               label={t("app.modeDeConnexion")}
@@ -5167,23 +5209,28 @@ function DevicesPage({
               <option value="wireguard">{t("app.wireguardEspaceUtilisateur")}</option>
             </SelectField>
             <TextField
+              name="host"
               label={t("app.adresseIpHote")}
               value={editing.host}
               set={(value) => setEditing({ ...editing, host: value })}
+              error={deviceForm.errors.host}
             />
             <TextField
+              name="port"
               label={t("app.port")}
               value={String(editing.port)}
               set={(value) => setEditing({ ...editing, port: Number(value) })}
+              error={deviceForm.errors.port}
             />
             {editing.protocol === "adms" && (
               <TextField
+                name="serialNumber"
+                error={deviceForm.errors.serialNumber}
                 label={t("app.nDeSerieZkteco")}
                 value={editing.serialNumber}
                 set={(value) =>
                   setEditing({ ...editing, serialNumber: value })
                 }
-                placeholder={t("app.exClqf24001234")}
                 hint={t("app.doitCorrespondreExactementAuParametre")}
                 pattern="[A-Za-z0-9._-]{1,64}"
                 maxLength={64}
@@ -5239,13 +5286,12 @@ function DevicesPage({
                 set={setLinkEmployee}
                 compact
                 required
-                options={employeeOptions(employees, "Choisir…")}
+                options={employeeOptions(employees, t("emp.choose"))}
               />
               <TextField
                 label={t("app.idPointeuse")}
                 value={deviceUserID}
                 set={setDeviceUserID}
-                placeholder={t("app.idZkteco")}
                 compact
               />
               <button
@@ -5441,8 +5487,10 @@ function PointerConnectivityPanel({
     }
   }
 
+  const pointerForm = useFormValidation();
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!pointerForm.validate()) return;
     setSaving(true);
     setError("");
     try {
@@ -5528,7 +5576,7 @@ function PointerConnectivityPanel({
           <strong>{status.wireGuardHandshake ? t("app.handshakeEtabli") : t("app.enAttenteDuPremierHandshake")}</strong>
           <small>Endpoint résolu : {status.wireGuardResolvedEndpoint || t("app.enAttente")}</small>
         </div>
-        <TextField label={t("app.ipDeLaPointeuseA")} value={testTarget} set={setTestTarget} placeholder="10.255.255.34" inputMode="decimal" />
+        <TextField label={t("app.ipDeLaPointeuseA")} value={testTarget} set={setTestTarget} inputMode="decimal" />
         <BusyButton type="button" busy={testingTunnel} busyText={t("app.test")} className="button secondary" onClick={testTunnel}>
           {t("app.testerLePing")}
         </BusyButton>
@@ -5540,7 +5588,7 @@ function PointerConnectivityPanel({
       </div>}
 
       {open && (
-        <form className="pointer-setup" onSubmit={save}>
+        <form ref={pointerForm.ref} className="pointer-setup" noValidate onSubmit={save}>
           <fieldset>
             <legend><span>01</span><div><strong>{t("app.collecteurPushAdms")}</strong><small>{t("app.aActiverSeulementSiUne")}</small></div></legend>
             <label className="pointer-check">
@@ -5548,13 +5596,13 @@ function PointerConnectivityPanel({
               <span><strong>{t("app.recevoirLesJournauxDesPointeuses")}</strong><small>{t("app.ecouteLocaleLimiteeAuxReseaux")}</small></span>
             </label>
             {draft.hook.enabled && <div className="pointer-grid">
-              <TextField label={t("app.adresseDecoute")} value={draft.hook.bindAddress} set={(bindAddress) => setDraft({ ...draft, hook: { ...draft.hook, bindAddress } })} hint={t("app.0000Ecoute")} />
-              <TextField label={t("app.portAdms")} type="number" value={String(draft.hook.port)} set={(port) => setDraft({ ...draft, hook: { ...draft.hook, port: Number(port) } })} min={1} max={65535} />
-              <TextField label={t("app.reseauxDePointeusesAutorises")} value={draft.hook.allowedNetworks.join(", ")} set={(value) => setDraft({ ...draft, hook: { ...draft.hook, allowedNetworks: networkList(value) } })} hint={t("app.cidrSeparesParDesVirgules")} placeholder="192.168.10.0/24" />
+              <TextField name="bindAddress" error={pointerForm.errors.bindAddress} label={t("app.adresseDecoute")} value={draft.hook.bindAddress} set={(bindAddress) => setDraft({ ...draft, hook: { ...draft.hook, bindAddress } })} hint={t("app.0000Ecoute")} />
+              <TextField name="admsPort" error={pointerForm.errors.admsPort} label={t("app.portAdms")} type="number" value={String(draft.hook.port)} set={(port) => setDraft({ ...draft, hook: { ...draft.hook, port: Number(port) } })} min={1} max={65535} />
+              <TextField name="allowedNetworks" error={pointerForm.errors.allowedNetworks} label={t("app.reseauxDePointeusesAutorises")} value={draft.hook.allowedNetworks.join(", ")} set={(value) => setDraft({ ...draft, hook: { ...draft.hook, allowedNetworks: networkList(value) } })} hint={t("app.cidrSeparesParDesVirgules")} />
               <div className="firewall-copy"><Icon name="shield" /><span><strong>{t("app.autorisationDuPareFeu")}</strong><small>{status?.firewallGuidance}</small></span></div>
               <label className="pointer-check consent">
-                <input type="checkbox" checked={draft.hook.firewallConsent} onChange={(event) => setDraft({ ...draft, hook: { ...draft.hook, firewallConsent: event.target.checked } })} required />
-                <span><strong>{t("app.jautoriseCetteEcouteEntrante")}</strong><small>{t("app.jeLimiteraiLaccesAuReseau")}</small></span>
+                <input type="checkbox" checked={draft.hook.firewallConsent} onChange={(event) => setDraft({ ...draft, hook: { ...draft.hook, firewallConsent: event.target.checked } })} name="firewallConsent" aria-invalid={Boolean(pointerForm.errors.firewallConsent)} required />
+                <span><strong>{t("app.jautoriseCetteEcouteEntrante")}</strong><small>{t("app.jeLimiteraiLaccesAuReseau")}</small>{pointerForm.errors.firewallConsent && <small className="field-error">{pointerForm.errors.firewallConsent}</small>}</span>
               </label>
             </div>}
           </fieldset>
@@ -5572,20 +5620,20 @@ function PointerConnectivityPanel({
                 <button type="button" className="button secondary" onClick={importConfiguration} disabled={!importText.trim()}>{t("app.analyserEtRemplir")}</button>
               </div>
               <div className="pointer-grid wireguard-grid">
-                <TextField label={t("app.adressePriveeRadexPaieRh")} value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} placeholder="10.77.0.2/32" />
-                <TextField label="[Interface] PrivateKey" type="password" value={draft.wireGuard.privateKey || ""} set={(privateKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, privateKey } })} required={!status?.config.wireGuard.hasPrivateKey} autoComplete="new-password" hint={status?.config.wireGuard.hasPrivateKey ? t("app.laisserVidePourConserverLa") : t("app.clePriveeDeCetteApplication")} />
-                <TextField label="[Peer] PublicKey" value={draft.wireGuard.peerPublicKey} set={(peerPublicKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, peerPublicKey } })} hint={t("app.clePubliqueDeLaPasserelle")} />
-                <TextField label="Passerelle WireGuard · [Peer] Endpoint" value={draft.wireGuard.endpoint} set={(endpoint) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, endpoint } })} placeholder={t("app.vpnSocieteMa51820")} hint={t("app.nomDnsOuAdresseIp")} />
-                <TextField label={t("app.sousReseauxDistantsDesPointeuses")} value={draft.wireGuard.allowedIPs.join(", ")} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, allowedIPs: networkList(value) } })} hint={t("app.lesRoutesParDefautSont")} placeholder="10.90.0.0/24" />
-                <TextField label={t("app.clePrepartageeOptionnelle")} type="password" value={draft.wireGuard.presharedKey || ""} set={(presharedKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, presharedKey } })} required={false} autoComplete="new-password" />
+                <TextField name="wgAddress" error={pointerForm.errors.wgAddress} label={t("app.adressePriveeRadexPaieRh")} value={draft.wireGuard.address} set={(address) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, address } })} />
+                <TextField name="privateKey" error={pointerForm.errors.privateKey} label="[Interface] PrivateKey" type="password" value={draft.wireGuard.privateKey || ""} set={(privateKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, privateKey } })} required={!status?.config.wireGuard.hasPrivateKey} autoComplete="new-password" hint={status?.config.wireGuard.hasPrivateKey ? t("app.laisserVidePourConserverLa") : t("app.clePriveeDeCetteApplication")} />
+                <TextField name="peerPublicKey" error={pointerForm.errors.peerPublicKey} label="[Peer] PublicKey" value={draft.wireGuard.peerPublicKey} set={(peerPublicKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, peerPublicKey } })} hint={t("app.clePubliqueDeLaPasserelle")} />
+                <TextField name="endpoint" error={pointerForm.errors.endpoint} label="Passerelle WireGuard · [Peer] Endpoint" value={draft.wireGuard.endpoint} set={(endpoint) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, endpoint } })} hint={t("app.nomDnsOuAdresseIp")} />
+                <TextField name="allowedIPs" error={pointerForm.errors.allowedIPs} label={t("app.sousReseauxDistantsDesPointeuses")} value={draft.wireGuard.allowedIPs.join(", ")} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, allowedIPs: networkList(value) } })} hint={t("app.lesRoutesParDefautSont")} />
+                <TextField name="presharedKey" error={pointerForm.errors.presharedKey} label={t("app.clePrepartageeOptionnelle")} type="password" value={draft.wireGuard.presharedKey || ""} set={(presharedKey) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, presharedKey } })} required={false} autoComplete="new-password" />
               </div>
               <div className="wireguard-identity">
                 <div><small>{t("app.clePubliqueLocaleACopier")}</small><strong>{localPublicKey || t("app.generezDabordLidentiteRadexPaie")}</strong></div>
                 <button type="button" className="button secondary" onClick={generateIdentity}>{t("app.genererLidentite")}</button>
               </div>
               <div className="pointer-grid compact-network-grid">
-                <TextField label={t("app.maintienNatSecondes")} type="number" value={String(draft.wireGuard.persistentKeepaliveSeconds)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, persistentKeepaliveSeconds: Number(value) } })} min={0} max={3600} hint={t("app.25SRecommandeDerriereNat")} />
-                <TextField label="MTU" type="number" value={String(draft.wireGuard.mtu)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, mtu: Number(value) } })} min={1280} max={9000} />
+                <TextField name="keepalive" error={pointerForm.errors.keepalive} label={t("app.maintienNatSecondes")} type="number" value={String(draft.wireGuard.persistentKeepaliveSeconds)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, persistentKeepaliveSeconds: Number(value) } })} min={0} max={3600} hint={t("app.25SRecommandeDerriereNat")} />
+                <TextField name="mtu" error={pointerForm.errors.mtu} label="MTU" type="number" value={String(draft.wireGuard.mtu)} set={(value) => setDraft({ ...draft, wireGuard: { ...draft.wireGuard, mtu: Number(value) } })} min={1280} max={9000} />
               </div>
             </>}
           </fieldset>
@@ -5802,7 +5850,7 @@ function EmployeeDialog({
                 <>
                   {" · "}
                   <button type="button" className="link-button" onClick={openFiche}>
-                    Modifier la fiche (Collaborateurs)
+                    {t("app.editEmployeeFile")}
                   </button>
                 </>
               )}
@@ -5889,12 +5937,12 @@ function EmployeeDialog({
             value={employee.idDocType || ""}
             set={(idDocType) => update({ ...employee, idDocType }, "idDocType")}
             required={!employee.cin}
+            error={errors.idDocType}
           >
             <option value="">{t("emp.choose")}</option>
             <option value="passport">{t("idDoc.passport")}</option>
             <option value="residence">{t("idDoc.residence")}</option>
           </SelectField>
-          {errors.idDocType && <p className="form-error" role="alert">{errors.idDocType}</p>}
           <TextField
             name="idDocNumber"
             label={t("field.idDocNumber")}
@@ -6225,7 +6273,6 @@ function EmployeeDialog({
             label={t("wizard.bank")}
             value={employee.bankName || ""}
             set={(bankName) => update({ ...employee, bankName }, "bankName")}
-            placeholder={t("app.attijariwafaBmceCih")}
             required={false}
             error={errors.bankName}
             maxLength={maLimits.name}
@@ -6380,13 +6427,17 @@ function PeriodDialog({
 }) {
   const [period, setPeriod] = useState(() => suggestNextPeriod(periods.map((item) => item.period), new Date())),
     [source, setSource] = useState(periods[0]?.period || "");
+  const form = useFormValidation();
 
   return (
     <div className="backdrop">
       <form
+        ref={form.ref}
         className="dialog compact"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (!form.validate()) return;
           create(period, source);
         }}
       >
@@ -6395,7 +6446,7 @@ function PeriodDialog({
           title={t("app.creerUnMois")}
           close={close}
         />
-        <MonthField label={t("app.periode2")} value={period} set={setPeriod} />
+        <MonthField name="period" label={t("app.periode2")} value={period} set={setPeriod} error={form.errors.period} />
         <SelectField
           label={t("app.reprendreLesSalairesDe")}
           value={source}
@@ -6570,6 +6621,7 @@ function SelectField({
   required = true,
   name,
   rule,
+  error,
 }: {
   label: string;
   value: string;
@@ -6581,13 +6633,15 @@ function SelectField({
   name?: string;
   /** Legal tooltip (« ? ») of the rule behind this field. */
   rule?: RuleId;
+  /** Shown under the control, inside the field (never as an extra grid cell). */
+  error?: string;
 }) {
   const id = useId();
 
   return (
     <FieldRoot
       rule={rule}
-      className={`field pm-control select-control ${compact ? "compact-control" : ""}`}
+      className={`field pm-control select-control ${compact ? "compact-control" : ""} ${error ? "invalid" : ""}`}
       htmlFor={id}
     >
       <span className="control-label">
@@ -6601,10 +6655,17 @@ function SelectField({
           value={value}
           onChange={(event) => set(event.target.value)}
           required={required}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-error` : undefined}
         >
           {children}
         </Select>
       </span>
+      {error && (
+        <small className="field-error" id={`${id}-error`}>
+          {translateKnown(error)}
+        </small>
+      )}
     </FieldRoot>
   );
 }

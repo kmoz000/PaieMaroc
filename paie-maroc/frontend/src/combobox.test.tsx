@@ -111,6 +111,24 @@ describe("SearchSelect", () => {
     await userEvent.keyboard("{Enter}");
     expect(pick).toHaveBeenLastCalledWith("EMP-0002");
   });
+
+  it("stays closed on plain focus and opens on click, typing or ArrowDown", async () => {
+    render(<Picker onPick={vi.fn()} />);
+    const input = screen.getByRole("combobox", { name: /Salarié/ });
+    await userEvent.tab();
+    expect(input).toHaveFocus();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.queryAllByRole("option").length).toBeGreaterThan(0);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await userEvent.click(input);
+    expect(screen.queryAllByRole("option").length).toBeGreaterThan(0);
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await userEvent.type(input, "h");
+    expect(screen.queryAllByRole("option").length).toBeGreaterThan(0);
+  });
 });
 
 describe("filterChoices", () => {

@@ -27,7 +27,7 @@ import {
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
 import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
-import { t, type MessageKey } from "./i18n";
+import { intlLocale, t, type MessageKey } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
@@ -210,9 +210,9 @@ export function contactURL(email: string): string {
   return `mailto:${email}?subject=${subject}`;
 }
 
-const formatTime = (ms: number) => (ms ? new Date(ms).toLocaleString("fr-MA") : "—");
+const formatTime = (ms: number) => (ms ? new Date(ms).toLocaleString(intlLocale()) : "—");
 /** Table cells: date and time without seconds. */
-const formatShortTime = (ms: number) => (ms ? new Date(ms).toLocaleString("fr-MA", { dateStyle: "short", timeStyle: "short" }) : "—");
+const formatShortTime = (ms: number) => (ms ? new Date(ms).toLocaleString(intlLocale(), { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return "0 o";
@@ -478,7 +478,7 @@ export function RelayBackupSectionView({
       </header>
       <dl className="settings-facts">
         <dt>{t("relay.espaceUtilise")}</dt><dd>{formatBytes(used)} / {formatBytes(quota)}</dd>
-        <dt>{t("relay.dernierEnvoiDepuisCePoste")}</dt><dd>{status.lastBackupAt ? new Date(status.lastBackupAt).toLocaleString("fr-MA") : "—"}</dd>
+        <dt>{t("relay.dernierEnvoiDepuisCePoste")}</dt><dd>{status.lastBackupAt ? new Date(status.lastBackupAt).toLocaleString(intlLocale()) : "—"}</dd>
       </dl>
       {manage ? (
         <>
@@ -659,7 +659,7 @@ export function RelayKeyBackupSection({ status, onChanged }: { status: RelayStat
           </button>
         </dd>
         <dt>{t("relay.v2.kb.last")}</dt>
-        <dd>{lastAt ? new Date(lastAt).toLocaleString("fr-MA") : t("relay.v2.kb.never")}</dd>
+        <dd>{lastAt ? new Date(lastAt).toLocaleString(intlLocale()) : t("relay.v2.kb.never")}</dd>
       </dl>
       {copied === "ok" && <p role="status">{t("relay.v2.kb.copied")}</p>}
       {copied === "fail" && <p className="form-error" role="alert">{t("relay.v2.kb.copyFailed")}</p>}
@@ -773,7 +773,7 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
         <dt>{t("relay.chaine")}</dt><dd>événement {status.lastSeq} / {status.headSeq} · clé n° {status.epoch || 1}</dd>
         <dt>{t("relay.enAttenteDEnvoi")}</dt><dd>{status.pending} modification(s)</dd>
         {status.skipped > 0 && <><dt>{t("relay.ignores")}</dt><dd>{status.skipped} événement(s) refusé(s) à la vérification</dd></>}
-        <dt>{t("relay.derniereSynchronisation")}</dt><dd>{status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleString("fr-MA") : "—"}</dd>
+        <dt>{t("relay.derniereSynchronisation")}</dt><dd>{status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleString(intlLocale()) : "—"}</dd>
       </dl>
       {status.state === "pending" && (
         <p className="settings-alert" role="status">
@@ -853,7 +853,7 @@ export function RelaySetupSection({ status, busy, run }: {
           </label>
           <label className="field pm-control">
             <span className="control-label">{t("relay.nomDuGroupe")}</span>
-            <span className="control-shell"><input value={groupLabel} maxLength={80} placeholder={t("relay.maSociete")} onChange={(e) => setGroupLabel(e.target.value)} /></span>
+            <span className="control-shell"><input value={groupLabel} maxLength={80} onChange={(e) => setGroupLabel(e.target.value)} /></span>
           </label>
           <label className="field pm-control">
             <span className="control-label">{t("wizard.instanceName")}</span>
@@ -887,7 +887,7 @@ export function RelaySetupSection({ status, busy, run }: {
         <div className="settings-actions settings-inline">
           <label className="field pm-control">
             <span className="control-label">{t("wizard.instanceName")}</span>
-            <span className="control-shell"><input value={joinLabel} maxLength={80} placeholder={t("relay.siteDeTanger")} onChange={(e) => setJoinLabel(e.target.value)} /></span>
+            <span className="control-shell"><input value={joinLabel} maxLength={80} onChange={(e) => setJoinLabel(e.target.value)} /></span>
           </label>
           <BusyButton busy={busy === "join" && !joinPreview} busyText={t("auth.signingIn")} type="button" className="button primary"
             disabled={busy !== "" || !token.trim() || joinPreview !== null}
@@ -1067,7 +1067,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
           ))}
           <label className="field pm-control">
             <span className="control-label">{t("relay.v2.branchSitesOther")}</span>
-            <span className="control-shell"><input value={otherSites} placeholder={t("relay.site02")} onChange={(e) => setOtherSites(e.target.value)} /></span>
+            <span className="control-shell"><input value={otherSites} onChange={(e) => setOtherSites(e.target.value)} /></span>
           </label>
           <p className="muted">{t("relay.v2.branchSitesHint")}</p>
         </fieldset>
@@ -1086,7 +1086,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
         {!branch && (
           <label className="field pm-control">
             <span className="control-label">Sites (vide = tous)</span>
-            <span className="control-shell"><input value={sites} placeholder={t("relay.site02")} onChange={(e) => setSites(e.target.value)} /></span>
+            <span className="control-shell"><input value={sites} onChange={(e) => setSites(e.target.value)} /></span>
           </label>
         )}
         <label className="field pm-control compact-control">
@@ -1136,7 +1136,7 @@ export function RelayInviteSection({ status, siteIds = [] }: { status: RelayStat
           <div className="settings-actions settings-inline">
             <label className="field pm-control">
               <span className="control-label">{t("relay.eMailDuDestinataire")}</span>
-              <span className="control-shell"><input type="email" value={recipient} placeholder={t("relay.responsableSiteMa")}
+              <span className="control-shell"><input type="email" value={recipient}
                 onChange={(e) => { setRecipient(e.target.value); setMailError(""); }} /></span>
             </label>
             <button type="button" className="button secondary" onClick={() => {
@@ -1252,16 +1252,16 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
                 <td className="col-actions">
                   <div className="row-actions">
                   {onSafetyNumber && !member.isSelf && member.status === "active" && (
-                    <button type="button" className="button secondary" disabled={busy !== ""} title={t("relay.v3.safetyNumber")} onClick={() => void openSafety(member)}>
+                    <button type="button" className="button secondary small" disabled={busy !== ""} title={t("relay.v3.safetyNumber")} onClick={() => void openSafety(member)}>
                       {t("relay.v3.verify")}
                     </button>
                   )}
                   {canRegrant && onRegrant && member.kind === "branch" && member.status === "active" && (
-                    <button type="button" className="button secondary" disabled={busy !== ""}
+                    <button type="button" className="button secondary small" disabled={busy !== ""}
                       onClick={() => setUpgrade({ member, picked: [], other: "", confirming: false })}>{t("relay.v2.upgrade")}</button>
                   )}
                   {canRevoke && !member.isSelf && member.role !== "owner" && member.status !== "revoked" && (
-                    <button type="button" className="button danger" disabled={busy !== ""} onClick={() => setConfirm(member)}>{t("relay.revoquer")}</button>
+                    <button type="button" className="button danger small" disabled={busy !== ""} onClick={() => setConfirm(member)}>{t("relay.revoquer")}</button>
                   )}
                   </div>
                 </td>
@@ -1307,7 +1307,7 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
             ))}
             <label className="field pm-control">
               <span className="control-label">{t("relay.v2.branchSitesOther")}</span>
-              <span className="control-shell"><input value={upgrade.other} placeholder={t("relay.site02")} onChange={(e) => setUpgrade({ ...upgrade, other: e.target.value })} /></span>
+              <span className="control-shell"><input value={upgrade.other} onChange={(e) => setUpgrade({ ...upgrade, other: e.target.value })} /></span>
             </label>
           </div>
           <div className="settings-actions">

@@ -12,6 +12,7 @@ import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
 import { BusyButton } from "./form-controls";
+import { useFormValidation } from "./form-validation";
 import { confirmDialog } from "./ui-dialogs";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
@@ -109,6 +110,7 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
     [busy, setBusy] = useState(false),
     [secret, setSecret] = useState<{ username: string; site: string; password: string } | null>(null),
     [editing, setEditing] = useState<{ site: RemoteUserSite; input: RemoteUserInput; modules: string; siteIds: string } | null>(null);
+  const editorForm = useFormValidation();
   const load = useCallback(async () => {
     if (!isNative()) return;
     try {
@@ -160,7 +162,7 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
   }
   function submitEditor(event: FormEvent) {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || !editorForm.validate()) return;
     void send(editing.site, { ...editing.input, allowedModules: parseList(editing.modules), siteIds: parseList(editing.siteIds) });
   }
 
@@ -266,7 +268,7 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
         </article>
       ))}
       {editing && (
-        <form className="remote-user-form" onSubmit={submitEditor} aria-label={t("ru.compteSur", { siteLabel: editing.site.label })}>
+        <form ref={editorForm.ref} className="remote-user-form" noValidate onSubmit={submitEditor} aria-label={t("ru.compteSur", { siteLabel: editing.site.label })}>
           <h3>
             {editing.input.op === "create" ? t("ru.nouveauCompte") : `Modifier ${editing.input.username}`} · {editing.site.label}
           </h3>
@@ -277,11 +279,15 @@ export function RemoteUsersPanel({ notify }: { notify: (message: string) => void
               readOnly={editing.input.op !== "create"}
               onChange={(e) => setEditing({ ...editing, input: { ...editing.input, username: e.target.value } })}
               required
+              name="username"
+              aria-invalid={Boolean(editorForm.errors.username)}
             />
+            {editorForm.errors.username && <small className="field-error">{editorForm.errors.username}</small>}
           </label>
           <label>
             {t("ru.nomAffiche")}
-            <input value={editing.input.displayName} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, displayName: e.target.value } })} required />
+            <input name="displayName" value={editing.input.displayName} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, displayName: e.target.value } })} required aria-invalid={Boolean(editorForm.errors.displayName)} />
+            {editorForm.errors.displayName && <small className="field-error">{editorForm.errors.displayName}</small>}
           </label>
           <label>
             {t("app.role")}
@@ -348,8 +354,10 @@ export function ChangePasswordScreen<T>({
     [again, setAgain] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const form = useFormValidation();
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!form.validate()) return;
     if (next !== again) {
       setError(t("ru.lesDeuxNouveauxMotsDe"));
       return;
@@ -371,21 +379,24 @@ export function ChangePasswordScreen<T>({
   return (
     <div className="rx-auth">
     <main className="rx-auth-main">
-      <form className="rx-auth-card" onSubmit={submit} aria-label={t("ru.choisirUnNouveauMotDe")}>
+      <form ref={form.ref} className="rx-auth-card" noValidate onSubmit={submit} aria-label={t("ru.choisirUnNouveauMotDe")}>
         <span className="eyebrow">{t("ru.motDePasseTemporaire")}</span>
         <h1>Bonjour {displayName}</h1>
         <p>{t("ru.votreAdministrateurVousADonne")}</p>
         <label className="field">
           <span className="control-label">{t("app.motDePasseTemporaire")}</span>
-          <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+          <input name="current" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required aria-invalid={Boolean(form.errors.current)} />
+          {form.errors.current && <small className="field-error">{form.errors.current}</small>}
         </label>
         <label className="field">
           <span className="control-label">{t("ru.nouveauMotDePasse12")}</span>
-          <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+          <input name="next" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required aria-invalid={Boolean(form.errors.next)} />
+          {form.errors.next && <small className="field-error">{form.errors.next}</small>}
         </label>
         <label className="field">
           <span className="control-label">{t("ru.confirmerLeNouveauMotDe")}</span>
-          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />
+          <input name="again" type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required aria-invalid={Boolean(form.errors.again)} />
+          {form.errors.again && <small className="field-error">{form.errors.again}</small>}
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="dialog-actions">

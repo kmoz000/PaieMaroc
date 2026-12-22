@@ -102,8 +102,11 @@ function Amount({ label, value, onChange, hint, tip }: { label: string; value?: 
   return (
     <label className="field pm-control" htmlFor={id}>
       <span className="control-label">
-        {label}
-        {tip}
+        {/* Label and its legal tip stay together; the hint goes to the end. */}
+        <span className="control-label-main">
+          {label}
+          {tip}
+        </span>
         {hint && <small>{hint}</small>}
       </span>
       <span className="control-shell">
@@ -153,9 +156,9 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
       </legend>
       <div className="pay-mode" role="radiogroup" aria-label={t("pie.modeDeCalculDuSalaire")}>
         {([
-          ["gross", "Brut saisi"],
-          ["base", "Salaire de base"],
-          ["net", "Net cible (net → brut)"],
+          ["gross", t("pie.mode.gross")],
+          ["base", t("pie.mode.base")],
+          ["net", t("pie.mode.net")],
         ] as const).map(([value, label]) => (
           <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} onClick={() => onChange(withPayMode(employee, value))}>
             {label}
@@ -170,8 +173,12 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
       )}
       {mode !== "gross" && (
         <div className="pay-overtime">
-          <span className="control-label">{t("pie.heuresSupplementairesDuMois")}</span>
-          <LegalTip rule="overtime" />
+          <span className="control-label">
+            <span className="control-label-main">
+              {t("pie.heuresSupplementairesDuMois")}
+              <LegalTip rule="overtime" />
+            </span>
+          </span>
           <Hours label="+25 %" value={employee.overtimeHours25} onChange={(h) => onChange({ ...employee, overtimeHours25: h })} />
           <Hours label="+50 %" value={employee.overtimeHours50} onChange={(h) => onChange({ ...employee, overtimeHours50: h })} />
           <Hours label="+100 %" value={employee.overtimeHours100} onChange={(h) => onChange({ ...employee, overtimeHours100: h })} />

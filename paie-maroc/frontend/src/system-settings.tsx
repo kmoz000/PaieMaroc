@@ -147,7 +147,7 @@ export function BackupPanel({ isAdmin, onRestored }: { isAdmin: boolean; onResto
       <header className="settings-section-head">
         <div>
           <h3 id="backup-title">{t("sys.sauvegardeEtRestauration")}</h3>
-          <p>Copie complète des données et de la configuration ; faites-en une après chaque clôture.</p>
+          <p>{t("sys.copieCompleteDesDonnees")}</p>
         </div>
       </header>
       <div className="settings-actions">

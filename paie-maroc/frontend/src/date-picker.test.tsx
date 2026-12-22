@@ -15,6 +15,16 @@ describe("Radex Paie & RH date picker", () => {
     expect(parseMonthInput("13/2026")).toBeNull();
   });
 
+  it("shows the expected format once, as the label hint, never as a placeholder too", () => {
+    render(<><DateField label="Date de sortie" value="" set={() => {}} /><MonthField label="Période" value="" set={() => {}} /></>);
+    const day = screen.getByRole("textbox", {name: /Date de sortie/});
+    const month = screen.getByRole("textbox", {name: /Période/});
+    expect(day).not.toHaveAttribute("placeholder");
+    expect(month).not.toHaveAttribute("placeholder");
+    expect(screen.getByText("JJ/MM/AAAA")).toBeVisible();
+    expect(screen.getByText("MM/AAAA")).toBeVisible();
+  });
+
   it("supports keyboard entry and reports invalid calendar dates", async () => {
     const user = userEvent.setup();
     function Fixture() {
