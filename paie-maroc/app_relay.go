@@ -36,6 +36,9 @@ type relayRuntime struct {
 	ctx     context.Context
 	e2e     relayE2E        // « Mode test e2e » (memory only) and coordinator waiters
 	join    *relayJoinState // joining with local data (app_relay_join.go)
+	// legacyTemplates: the pending whole-set copy of the templates sent for
+	// 0.5.32 postes (app_hrdocs.go, relayEmitLegacyTemplates).
+	legacyTemplates *time.Timer
 }
 
 type RelayCreateInput struct {
@@ -55,6 +58,8 @@ type RelayJoinInput struct {
 	// (migrate; optional, a free SITE-NN otherwise).
 	TargetSiteID   string `json:"targetSiteId"`
 	TargetSiteName string `json:"targetSiteName"`
+	// device: join by device ID (app_relay_device.go), not by token.
+	device *deviceJoin
 }
 
 type RelayInviteInput struct {
@@ -131,6 +136,9 @@ func (app *App) startRelay(ctx context.Context, dataDir string) {
 			log.Printf("relais: plan d'adhésion sans identité abandonné")
 			app.dropJoinPlan()
 		}
+		if errors.Is(err, os.ErrNotExist) {
+			app.resumeDevicePoll() // a join by device ID asked before a restart
+		}
 		return
 	}
 	app.relay.engine = engine
@@ -153,6 +161,7 @@ func (app *App) stopRelay() {
 	if app.relay == nil {
 		return
 	}
+	app.flushLegacyTemplates()
 	app.relay.mu.Lock()
 	engine := app.relay.engine
 	app.relay.mu.Unlock()
@@ -179,13 +188,18 @@ func (app *App) pauseRelay() func() {
 
 func (app *App) relayOptions() relaysync.Options {
 	return relaysync.Options{
-		ConfigPath: relaysync.ConfigPath(app.relay.dataDir),
-		State:      relaysync.StoreState{Store: app.store},
+		ConfigPath:       relaysync.ConfigPath(app.relay.dataDir),
+		DeviceAuthorized: app.deviceAuthorized,
+		// Every live session starts with a hello (app_hourly_gate.go).
+		SessionStarted: app.onRelaySession,
+		State:          relaysync.StoreState{Store: app.store},
 		Applier: relaysync.StoreApplier{
 			Target: app.store,
+			// The hooks below run inside the apply transaction: no database
+			// read (Snapshot, not Status: the store has one connection).
 			Self: func() string {
 				if engine := app.relayEngine(); engine != nil {
-					return engine.Status(app.ctx).Kid
+					return engine.Snapshot().Kid
 				}
 				return ""
 			},
@@ -193,14 +207,14 @@ func (app *App) relayOptions() relaysync.Options {
 			UserCommandApplied: func() { go app.relayPublishUserDirectory() },
 			Sites: func() string {
 				if engine := app.relayEngine(); engine != nil {
-					return engine.Status(app.ctx).Sites
+					return engine.Snapshot().Sites
 				}
 				return "*"
 			},
 			Blobs: relaysync.NewBlobReassembler(),
 			SelfMember: func() relaysync.Member {
 				if engine := app.relayEngine(); engine != nil {
-					status := engine.Status(app.ctx)
+					status := engine.Snapshot()
 					return relaysync.Member{Kid: status.Kid, Label: status.Label, Role: status.Role, Kind: status.Kind}
 				}
 				return relaysync.Member{}
@@ -210,6 +224,10 @@ func (app *App) relayOptions() relaysync.Options {
 			RemoteApplied: func(change relaysync.Change) {
 				app.markClosedFromChain(change)
 				relayLive.changed()
+				if change.Kind == relaysync.KindDeviceAuthorize {
+					// A device joined or left the group: the hourly-pay gate rereads the postes.
+					go app.readMembersOnEvent("appareil du groupe")
+				}
 			},
 			// One session per user across the group (app_session_group.go).
 			SessionClaimed: app.relaySessionClaimed,
@@ -521,6 +539,32 @@ func (app *App) relayAllow(kind, site string) error {
 	return relaysync.CheckWrite(status.Role, status.Sites, relaysync.Change{Kind: kind, Site: relaySite(site)})
 }
 
+// relayEdit is relayAllow for a local edit of a synchronised record: it also
+// holds the sync engine's edit gate until release (call it once the change is
+// queued, usually deferred), so a remote change is never applied between the
+// store write and the emission stamping its time (lost update, and postes
+// converging on an older value).
+func (app *App) relayEdit(kind, site string) (func(), error) {
+	if err := app.relayAllow(kind, site); err != nil {
+		return func() {}, err
+	}
+	return app.relayEngine().BeginLocalEdit(), nil
+}
+
+// relayAllowStoredEmployee refuses an edit of an employee whose stored site
+// this poste does not cover in the group (a stale copy of an employee moved
+// to another branch): the group would refuse it anyway, after the fact.
+func (app *App) relayAllowStoredEmployee(kind, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	stored, err := app.store.GetEmployee(app.ctx, id)
+	if err != nil {
+		return nil // a new employee: checked on its own site
+	}
+	return app.relayAllow(kind, stored.SiteID)
+}
+
 func relaySite(site string) string {
 	site = strings.ToUpper(strings.TrimSpace(site))
 	if site == "" {
@@ -694,9 +738,24 @@ func (app *App) navetteChanges(month string, entries []store.NavetteEntry) ([]re
 	}
 	var changes []relaysync.Change
 	for _, site := range order {
-		list := bySite[site]
-		for start := 0; start < len(list); start += 400 {
-			chunk := list[start:min(start+400, len(list))]
+		// Half-day cells travel in their own changes: a poste of an older
+		// model refuses their codes, and must still apply the whole days.
+		var whole, halves []store.NavetteEntry
+		for _, entry := range bySite[site] {
+			if store.IsHalfDayNavetteCode(entry.Code) {
+				halves = append(halves, entry)
+			} else {
+				whole = append(whole, entry)
+			}
+		}
+		list := append(whole, halves...)
+		for start, split := 0, len(whole); start < len(list); {
+			end := min(start+400, len(list))
+			if start < split && end > split {
+				end = split
+			}
+			chunk := list[start:end]
+			start = end
 			change, err := relaysync.NewChange(relaysync.KindNavetteSave, site, relaysync.NavetteData{SiteID: site, Month: month, Entries: chunk})
 			if err != nil {
 				return nil, err
@@ -850,24 +909,33 @@ func (app *App) relaySeed(ctx context.Context, engine *relaysync.Engine) error {
 	} else if err := app.relayEmitMany(ctx, engine, reminderMarks); err != nil {
 		return err
 	}
+	// Leaves and attendance punches recorded before the group.
+	leavesAndPunches, err := app.relayLeaveAndPunchChanges(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := app.relayEmitMany(ctx, engine, leavesAndPunches); err != nil {
+		return err
+	}
 	periods, err := app.store.ListPeriods(ctx)
 	if err != nil {
 		return err
 	}
 	for _, period := range periods {
-		if period.Status != store.PeriodDraft {
-			continue
+		if period.Status == store.PeriodDraft {
+			create, err := relaysync.NewChange(relaysync.KindPeriodCreate, "*", store.CreatePeriodInput{Period: period.Period})
+			if err != nil {
+				return err
+			}
+			if err := app.relayEmitMany(ctx, engine, []relaysync.Change{create}); err != nil {
+				return err
+			}
+			if err := app.relayEmitPeriodEmployees(ctx, engine, period.Period); err != nil {
+				return err
+			}
 		}
-		create, err := relaysync.NewChange(relaysync.KindPeriodCreate, "*", store.CreatePeriodInput{Period: period.Period})
-		if err != nil {
-			return err
-		}
-		if err := app.relayEmitMany(ctx, engine, []relaysync.Change{create}); err != nil {
-			return err
-		}
-		if err := app.relayEmitPeriodEmployees(ctx, engine, period.Period); err != nil {
-			return err
-		}
+		// The navette of every month: a closed month's pays travel frozen in
+		// its archive (relayEmitClosedMonths, after this), its navette here.
 		rows, err := app.store.ListNavette(ctx, "", period.Period)
 		if err != nil {
 			continue
@@ -913,8 +981,8 @@ func (app *App) relayDocumentModelChanges(ctx context.Context) ([]relaysync.Chan
 	if err != nil {
 		return nil, err
 	}
-	if len(templates) > 0 {
-		if err := add(relaysync.KindDocTemplatesSave, "*", templates); err != nil {
+	for i := range templates {
+		if err := add(relaysync.KindDocTemplateSave, "*", relaysync.DocTemplateData{ID: templates[i].ID, Template: &templates[i]}); err != nil {
 			return nil, err
 		}
 	}
@@ -1023,4 +1091,13 @@ func (app *App) relayEmitAllTalents(ctx context.Context, engine *relaysync.Engin
 		cursor = page.NextCursor
 	}
 	return app.relayEmitMany(ctx, engine, changes)
+}
+
+// RelayQuarantinedCount returns how many changes received from the group
+// were refused by the data model and quarantined (never applied).
+func (app *App) RelayQuarantinedCount() (int, error) {
+	if _, err := app.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return app.store.CountQuarantinedChanges(app.ctx)
 }

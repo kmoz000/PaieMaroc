@@ -28,7 +28,7 @@ func TestUserCommandsTravelThroughTheChain(t *testing.T) {
 	options := func(db *store.Store) Options {
 		return Options{Protocol: 1, ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
 			Target:             db,
-			Self:               func() string { return engines[db].Status(ctx).Kid },
+			Self:               func() string { return engines[db].Snapshot().Kid },
 			UserCommandApplied: func() { applied[db]++ },
 		}}
 	}
@@ -152,7 +152,7 @@ func TestUserCommandsV2BranchEndToEnd(t *testing.T) {
 	options := func(db *store.Store) Options {
 		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
 			Target: db,
-			Self:   func() string { return engines[db].Status(ctx).Kid },
+			Self:   func() string { return engines[db].Snapshot().Kid },
 		}}
 	}
 	main, err := CreateGroup(ctx, options(mainDB), relay.server.URL, "Société", "Siège")
@@ -258,7 +258,7 @@ func TestUserCommandsV2AllSitesCloneAcknowledged(t *testing.T) {
 	options := func(db *store.Store) Options {
 		return Options{ConfigPath: ConfigPath(t.TempDir()), State: StoreState{db}, Applier: StoreApplier{
 			Target: db,
-			Self:   func() string { return engines[db].Status(ctx).Kid },
+			Self:   func() string { return engines[db].Snapshot().Kid },
 		}}
 	}
 	main, err := CreateGroup(ctx, options(mainDB), relay.server.URL, "Société", "Siège")

@@ -69,6 +69,8 @@ var trackedEmployeeFields = []struct {
 	{"exemptCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.ExemptCentimes, 10) }},
 	{"baseSalaryCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.BaseSalaryCentimes, 10) }},
 	{"targetNetCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.TargetNetCentimes, 10) }},
+	{"hourlyPaid", func(e payroll.Employee) string { return strconv.FormatBool(e.HourlyPaid) }},
+	{"hourlyRateCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.HourlyRateCentimes, 10) }},
 	{"mutuelleEmployeeCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.MutuelleEmployeeCentimes, 10) }},
 	{"mutuelleEmployerCentimes", func(e payroll.Employee) string { return strconv.FormatInt(e.MutuelleEmployerCentimes, 10) }},
 	{"cimrRateBp", func(e payroll.Employee) string { return strconv.Itoa(e.CIMRRateBP) }},
@@ -100,7 +102,7 @@ var trackedEmployeeFields = []struct {
 // journalRosterChange records that an employee was removed from (before =
 // month) or put back into (after = month) a draft month, as a "change" row
 // of the employee file (field payrollMonth).
-func journalRosterChange(ctx context.Context, tx *sql.Tx, employeeID, period string, removed bool) error {
+func journalRosterChange(ctx context.Context, tx *Tx, employeeID, period string, removed bool) error {
 	change := FieldChange{Field: "payrollMonth", After: period}
 	if removed {
 		change = FieldChange{Field: "payrollMonth", Before: period}
@@ -137,7 +139,7 @@ func diffEmployee(before, after payroll.Employee) []FieldChange {
 }
 
 // masterInTx reads the stored master record inside tx (found=false when new).
-func masterInTx(ctx context.Context, tx *sql.Tx, id string) (payroll.Employee, bool, error) {
+func masterInTx(ctx context.Context, tx *Tx, id string) (payroll.Employee, bool, error) {
 	var e payroll.Employee
 	var profileJSON string
 	err := tx.QueryRowContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
@@ -159,7 +161,7 @@ func masterInTx(ctx context.Context, tx *sql.Tx, id string) (payroll.Employee, b
 // its transaction, after the write: "create" for a new employee, a "transfer" row when the
 // site changes and a "change" row for every other modified field. A save that
 // changes nothing writes nothing.
-func journalEmployeeSave(ctx context.Context, tx *sql.Tx, before payroll.Employee, existed bool, id string) error {
+func journalEmployeeSave(ctx context.Context, tx *Tx, before payroll.Employee, existed bool, id string) error {
 	// Diff what was stored: the upsert keeps some old values when the input is empty.
 	after, _, err := masterInTx(ctx, tx, id)
 	if err != nil {
@@ -203,7 +205,7 @@ func journalEmployeeSave(ctx context.Context, tx *sql.Tx, before payroll.Employe
 	return nil
 }
 
-func deleteEmployeeJournals(ctx context.Context, tx *sql.Tx, id string) error {
+func deleteEmployeeJournals(ctx context.Context, tx *Tx, id string) error {
 	for _, table := range []string{"employee_changes", "hr_document_log"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE employee_id = ?`, strings.TrimSpace(id)); err != nil {
 			return fmt.Errorf("suppression de l'historique: %w", err)
@@ -237,7 +239,7 @@ func (store *Store) RecordHRDocument(ctx context.Context, record HRDocumentRecor
 	}
 	sum := sha256.Sum256([]byte(record.InputJSON))
 	userID, label := actorFrom(ctx)
-	_, err := store.db.ExecContext(ctx, `INSERT INTO hr_document_log
+	_, err := store.q().ExecContext(ctx, `INSERT INTO hr_document_log
 		(employee_id, kind, title, input_hash, input_json, last_action, created_by, created_by_label)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (employee_id, input_hash) DO UPDATE SET
@@ -258,11 +260,9 @@ func (store *Store) RecordHRDocument(ctx context.Context, record HRDocumentRecor
 func (store *Store) GetPeriodEmployee(ctx context.Context, period, id string) (payroll.Employee, error) {
 	var employee payroll.Employee
 	var profileJSON, variablesJSON, snapshotJSON string
-	err := store.db.QueryRowContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
-		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
-		WHERE pe.period = ? AND pe.employee_id = ?`, period, id).Scan(&employee.ID, &employee.FirstName, &employee.LastName,
+	err := store.q().QueryRowContext(ctx, `SELECT `+periodEmployeeColumns+`
+		FROM `+periodEmployeeFrom+`
+		WHERE pe.period = ? AND pe.employee_id = ? AND `+periodEmployeeHeld, period, id).Scan(&employee.ID, &employee.FirstName, &employee.LastName,
 		&employee.CIN, &employee.CNSS, &employee.RIB, &employee.DaysWorked, &employee.Dependants,
 		&employee.GrossCentimes, &employee.ExemptCentimes, &employee.AdvanceCentimes,
 		&employee.HireDate, &employee.JobTitle, &employee.SiteID, &profileJSON, &variablesJSON, &snapshotJSON)
@@ -440,7 +440,7 @@ func (store *Store) EmployeeTimeline(ctx context.Context, employeeID string, kin
 		args = append(args, limit+1)
 		query := `SELECT key, ref, at, a, b, c, d, e, n1, n2, f1 FROM (` + source.inner + `) s
 			WHERE length(key) = 19 AND ` + where + ` ORDER BY key COLLATE "C" DESC, ref COLLATE "C" DESC LIMIT ?`
-		result, err := store.db.QueryContext(ctx, query, args...)
+		result, err := store.q().QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("historique du salarié (%s): %w", source.kind, err)
 		}

@@ -121,7 +121,7 @@ func (store *Store) CreateRememberedSession(ctx context.Context, userID int64, d
 	}
 	secret := base64.RawURLEncoding.EncodeToString(raw[:])
 	now = now.UTC()
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
@@ -171,7 +171,7 @@ func (store *Store) UseRememberedSession(ctx context.Context, token, deviceID st
 	now = now.UTC()
 	var userID int64
 	var verifier, stamp, rowDevice, createdText, expiresText string
-	err := store.db.QueryRowContext(ctx, `SELECT user_id, verifier_hash, user_stamp, device_id, created_at, expires_at
+	err := store.q().QueryRowContext(ctx, `SELECT user_id, verifier_hash, user_stamp, device_id, created_at, expires_at
 		FROM remembered_sessions WHERE id = $1`, id).Scan(&userID, &verifier, &stamp, &rowDevice, &createdText, &expiresText)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrRememberInvalid
@@ -180,7 +180,7 @@ func (store *Store) UseRememberedSession(ctx context.Context, token, deviceID st
 		return 0, fmt.Errorf("lecture de la session mémorisée: %w", err)
 	}
 	refuse := func() (int64, error) {
-		if _, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1`, id); err != nil {
+		if _, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1`, id); err != nil {
 			return 0, fmt.Errorf("suppression de la session mémorisée: %w", err)
 		}
 		return 0, ErrRememberInvalid
@@ -199,7 +199,7 @@ func (store *Store) UseRememberedSession(ctx context.Context, token, deviceID st
 	var username, passwordHash, userCreated string
 	var enabled, paused int
 	var mustChange bool
-	err = store.db.QueryRowContext(ctx, `SELECT username, password_hash, created_at, enabled, paused, must_change_password = 1
+	err = store.q().QueryRowContext(ctx, `SELECT username, password_hash, created_at, enabled, paused, must_change_password = 1
 		FROM users WHERE id = $1`, userID).Scan(&username, &passwordHash, &userCreated, &enabled, &paused, &mustChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refuse()
@@ -212,7 +212,7 @@ func (store *Store) UseRememberedSession(ctx context.Context, token, deviceID st
 		return refuse()
 	}
 	// The WHERE re-checks the verifier: a concurrent revoke wins.
-	result, err := store.db.ExecContext(ctx, `UPDATE remembered_sessions SET last_used_at = $2, expires_at = $3
+	result, err := store.q().ExecContext(ctx, `UPDATE remembered_sessions SET last_used_at = $2, expires_at = $3
 		WHERE id = $1 AND verifier_hash = $4`,
 		id, now.Format(time.RFC3339), rememberExpiry(created, now).Format(time.RFC3339), verifier)
 	if err != nil {
@@ -231,36 +231,36 @@ func (store *Store) DeleteRememberedToken(ctx context.Context, token string) err
 	if !ok {
 		return nil
 	}
-	_, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1 AND verifier_hash = $2`, id, hashRememberSecret(secret))
+	_, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1 AND verifier_hash = $2`, id, hashRememberSecret(secret))
 	return err
 }
 
 // RevokeRememberedSessionsForUser removes every remembered session of a user
 // (password change, pause, disable; hook for the single-session rule).
 func (store *Store) RevokeRememberedSessionsForUser(ctx context.Context, userID int64) error {
-	_, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions WHERE user_id = $1`, userID)
+	_, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions WHERE user_id = $1`, userID)
 	return err
 }
 
 // RevokeRememberedSession removes one remembered session (administrator).
 func (store *Store) RevokeRememberedSession(ctx context.Context, id int64) error {
-	_, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1`, id)
+	_, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions WHERE id = $1`, id)
 	return err
 }
 
 // PurgeRememberedSessions removes every remembered session (base replaced).
 func (store *Store) PurgeRememberedSessions(ctx context.Context) error {
-	_, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions`)
+	_, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions`)
 	return err
 }
 
 // ListRememberedSessions lists the unexpired remembered sessions, newest use
 // first (expired rows are dropped on the way).
 func (store *Store) ListRememberedSessions(ctx context.Context, now time.Time) ([]RememberedSession, error) {
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions WHERE expires_at <= $1`, now.UTC().Format(time.RFC3339)); err != nil {
+	if _, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions WHERE expires_at <= $1`, now.UTC().Format(time.RFC3339)); err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT r.id, r.user_id, u.display_name, u.username, r.device_name, r.created_at, r.last_used_at, r.expires_at
+	rows, err := store.q().QueryContext(ctx, `SELECT r.id, r.user_id, u.display_name, u.username, r.device_name, r.created_at, r.last_used_at, r.expires_at
 		FROM remembered_sessions r JOIN users u ON u.id = r.user_id ORDER BY r.last_used_at DESC, r.id DESC`)
 	if err != nil {
 		return nil, err
@@ -293,7 +293,7 @@ func (store *Store) RememberedTokenCreatedAt(ctx context.Context, token string) 
 		return time.Time{}, ErrRememberInvalid
 	}
 	var created string
-	if err := store.db.QueryRowContext(ctx, `SELECT created_at FROM remembered_sessions WHERE id = $1`, id).Scan(&created); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT created_at FROM remembered_sessions WHERE id = $1`, id).Scan(&created); err != nil {
 		return time.Time{}, err
 	}
 	return time.Parse(time.RFC3339, created)

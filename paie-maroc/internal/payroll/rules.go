@@ -16,6 +16,10 @@ const (
 	MaxOvertimeHours = 200
 	MaxDependants    = 20
 	MaxDaysWorked    = 30
+	// MaxHoursWorked bounds the normal hours of an hourly employee's month.
+	MaxHoursWorked = 300
+	// MaxCNSSDays: the e-BDS declares at most 26 days a month.
+	MaxCNSSDays = 26
 
 	// Annual paid leave (Code du travail art. 231-232): 1.5 working days per
 	// month of service (18 a year), + 1.5 days per full 5 years of seniority, capped at 30.

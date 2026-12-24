@@ -95,17 +95,13 @@ export function plural(count: number, words: string) {
 
 /** Items of « Terminer la configuration du site ». */
 export function siteSetupItems(site: SetupSiteFacts): SiteSetupItem[] {
-  const items: SiteSetupItem[] = [
+  return [
     { id: "name", label: "Nom du site", done: site.name.trim() !== "", optional: false },
     { id: "color", label: "Couleur du site", done: site.color.trim() !== "", optional: false },
     { id: "cnss", label: "N° d’affiliation CNSS", done: site.hasCnssAffiliate, optional: false },
     { id: "rib", label: "RIB du site", done: site.hasRib, optional: false },
     { id: "employees", label: "Salariés rattachés", done: site.employees > 0, optional: false },
   ];
-  if (!site.isLocal) {
-    items.push({ id: "sync", label: "Point de synchronisation et jeton", done: site.hasSyncEndpoint && site.hasSyncToken, optional: true });
-  }
-  return items;
 }
 
 /** Site ready for the « Sites » step: colour, CNSS affiliate and RIB (employees are tracked by their own step). */

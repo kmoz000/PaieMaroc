@@ -353,7 +353,7 @@ func employeeFieldLabel(field string) string {
 
 func (store *Store) employeeNotices(ctx context.Context, query DataNoticeQuery, allowed func(string) bool,
 	count func(DataNotice), result *DataNotices) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
 		gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees ORDER BY id`)
 	if err != nil {
@@ -413,6 +413,8 @@ func applyNoticeProfile(employee *payroll.Employee, raw string) {
 		Address            string `json:"address"`
 		BaseSalaryCentimes int64  `json:"baseSalaryCentimes"`
 		TargetNetCentimes  int64  `json:"targetNetCentimes"`
+		HourlyPaid         bool   `json:"hourlyPaid"`
+		HourlyRate         int64  `json:"hourlyRateCentimes"`
 		Nationality        string `json:"nationality"`
 		IDDocType          string `json:"idDocType"`
 		IDDocNumber        string `json:"idDocNumber"`
@@ -424,6 +426,7 @@ func applyNoticeProfile(employee *payroll.Employee, raw string) {
 	}
 	employee.ContractType, employee.BirthDate, employee.Address = profile.ContractType, profile.BirthDate, profile.Address
 	employee.BaseSalaryCentimes, employee.TargetNetCentimes = profile.BaseSalaryCentimes, profile.TargetNetCentimes
+	employee.HourlyPaid, employee.HourlyRateCentimes = profile.HourlyPaid, profile.HourlyRate
 	employee.Nationality, employee.IDDocType, employee.IDDocNumber = profile.Nationality, profile.IDDocType, profile.IDDocNumber
 	employee.IDDocExpiry, employee.ExitDate = profile.IDDocExpiry, profile.ExitDate
 }
@@ -432,7 +435,7 @@ func applyNoticeProfile(employee *payroll.Employee, raw string) {
 // employees with no day entered, and attendance devices without any punch
 // in the month (attendance not imported).
 func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT p.period,
+	rows, err := store.q().QueryContext(ctx, `SELECT p.period,
 		(SELECT count(*) FROM payroll_entries e WHERE e.period = p.period),
 		(SELECT count(*) FROM payroll_entries e WHERE e.period = p.period AND e.days_worked = 0),
 		(SELECT count(*) FROM payroll_entries e JOIN employees m ON m.id = e.employee_id
@@ -459,7 +462,7 @@ func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
 		return nil, err
 	}
 	var devices int
-	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM attendance_devices`).Scan(&devices); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT count(*) FROM attendance_devices`).Scan(&devices); err != nil {
 		return nil, fmt.Errorf("contrôle du pointage: %w", err)
 	}
 	notices := []DataNotice{}
@@ -483,7 +486,7 @@ func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
 		if devices > 0 {
 			if month, err := time.Parse("2006-01", item.period); err == nil {
 				var punches bool
-				if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM attendance_punches
+				if err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM attendance_punches
 					WHERE occurred_at >= ? AND occurred_at < ?)`, month.Format("2006-01-02"),
 					month.AddDate(0, 1, 0).Format("2006-01-02")).Scan(&punches); err != nil {
 					return nil, fmt.Errorf("contrôle du pointage: %w", err)

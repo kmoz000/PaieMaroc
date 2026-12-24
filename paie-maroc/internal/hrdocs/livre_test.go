@@ -30,7 +30,7 @@ func TestRenderLivrePDFIsLandscapeWithTotals(t *testing.T) {
 	disableCompression = true
 	defer func() { disableCompression = false }()
 	rows := livreRows(t, 3)
-	pdf, err := RenderLivrePDF(testCompany(), Letterhead{}, "2026-10", payroll.RulesVersion, rows)
+	pdf, err := RenderLivrePDF(testCompany(), "2026-10", payroll.RulesVersion, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,20 +50,41 @@ func TestRenderLivrePDFIsLandscapeWithTotals(t *testing.T) {
 			t.Errorf("PDF sans %q", want)
 		}
 	}
+	dump(t, "livre-sample.pdf", pdf.Data)
+}
+
+// The Livre de paie prints no letterhead (no logo, no designed header or
+// footer, no legal footer line): a compact identity line heads each page.
+func TestRenderLivrePDFHasNoLetterhead(t *testing.T) {
+	rows := livreRows(t, 60)
+	text := uncompressed(t, func() (PDF, error) { return RenderLivrePDF(testCompany(), "2026-10", payroll.RulesVersion, rows) })
+	for _, want := range []string{testCompany().Name, "ICE : " + testCompany().ICE, "N\xb0 CNSS : " + testCompany().AffiliateCNSS,
+		"LIVRE DE PAIE", "OCTOBRE 2026", "Page 1 /", "Page 2 /"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("livre misses %q", want)
+		}
+	}
+	// FooterLine would print "RC …", "IF …" and "ICE 0023…" (no colon); a logo
+	// would be an image XObject.
+	for _, banned := range []string{"RC " + testCompany().RC, "ICE " + testCompany().ICE, "IF " + testCompany().IF, "/Subtype /Image"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("livre prints letterhead %q", banned)
+		}
+	}
 }
 
 func TestRenderLivrePDFPaginatesBigMonths(t *testing.T) {
-	pdf, err := RenderLivrePDF(testCompany(), Letterhead{}, "2026-10", payroll.RulesVersion, livreRows(t, 200))
+	pdf, err := RenderLivrePDF(testCompany(), "2026-10", payroll.RulesVersion, livreRows(t, 200))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pdf.Pages < 5 {
 		t.Fatalf("200 salariés sur %d page(s)", pdf.Pages)
 	}
-	if _, err := RenderLivrePDF(testCompany(), Letterhead{}, "2026-13", payroll.RulesVersion, livreRows(t, 1)); err == nil {
+	if _, err := RenderLivrePDF(testCompany(), "2026-13", payroll.RulesVersion, livreRows(t, 1)); err == nil {
 		t.Fatal("période invalide acceptée")
 	}
-	if _, err := RenderLivrePDF(testCompany(), Letterhead{}, "2026-10", payroll.RulesVersion, nil); err == nil {
+	if _, err := RenderLivrePDF(testCompany(), "2026-10", payroll.RulesVersion, nil); err == nil {
 		t.Fatal("livre vide accepté")
 	}
 }

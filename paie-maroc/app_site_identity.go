@@ -40,7 +40,9 @@ func (app *App) saveSiteIdentity(siteID string, identity store.SiteIdentity, edi
 	if _, err := app.requireAdmin(); err != nil {
 		return store.SiteIdentity{}, err
 	}
-	if err := app.relayAllow(relaysync.KindSiteIdentitySave, siteID); err != nil {
+	release, err := app.relayEdit(relaysync.KindSiteIdentitySave, siteID)
+	defer release()
+	if err != nil {
 		return store.SiteIdentity{}, err
 	}
 	if err := app.snapshotBefore("site-identity", "Identité légale du site "+siteID); err != nil {

@@ -125,7 +125,7 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
 	employee = withComputedGross(employee)
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
@@ -137,7 +137,7 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 }
 
 // upsertInTx is Upsert inside tx (employee already validated and computed).
-func upsertInTx(ctx context.Context, tx *sql.Tx, employee payroll.Employee) error {
+func upsertInTx(ctx context.Context, tx *Tx, employee payroll.Employee) error {
 	if err := checkUniqueIdentifiers(ctx, tx, employee); err != nil {
 		return err
 	}
@@ -193,8 +193,8 @@ func upsertInTx(ctx context.Context, tx *sql.Tx, employee payroll.Employee) erro
 	return nil
 }
 
-// ErrEmployeeHasPayroll refuses deleting an employee whose payslips are recorded
-// (payroll_entries references employees ON DELETE RESTRICT).
+// ErrEmployeeHasPayroll refuses deleting an employee whose payslips are
+// recorded (employeeHasPayslips, employee_scope.go).
 var ErrEmployeeHasPayroll = errors.New("Ce salarié a des bulletins enregistrés : il ne peut pas être supprimé. Utilisez la date de sortie.")
 
 // isForeignKeyViolation reports a PostgreSQL foreign_key_violation (SQLSTATE 23503).
@@ -216,11 +216,16 @@ func (store *Store) Delete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("matricule vide")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("suppression salarié: %w", err)
 	}
 	defer tx.Rollback()
+	if held, err := employeeHasPayslips(ctx, tx, id); err != nil {
+		return err
+	} else if held {
+		return ErrEmployeeHasPayroll
+	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM employees WHERE id = ?`, id)
 	if isForeignKeyViolation(err) {
 		return ErrEmployeeHasPayroll
@@ -280,7 +285,7 @@ func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limi
 	query += ` ORDER BY id LIMIT ?`
 	args = append(args, limit+1)
 
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return Page{}, fmt.Errorf("lecture salariés: %w", err)
 	}
@@ -322,7 +327,7 @@ func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limi
 		items = items[:limit]
 	}
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees WHERE TRUE`+siteSQL, siteArgs...).Scan(&total); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM employees WHERE TRUE`+siteSQL, siteArgs...).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("comptage salariés: %w", err)
 	}
 	return Page{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -331,7 +336,7 @@ func (store *Store) ListInSites(ctx context.Context, cursor, prefix string, limi
 // WalkPayroll calculates rows one at a time in key order. The callback must not
 // retain rows indefinitely; this contract keeps memory usage independent of size.
 func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) error) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib,
 		days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees ORDER BY id`)
 	if err != nil {
@@ -420,6 +425,9 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 		}
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
+		if parseErr == nil && employee.HourlyPaid && hourlyRefusal(ctx) != "" {
+			parseErr = errors.New(hourlyRefusal(ctx))
+		}
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -480,10 +488,10 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 		return ImportStats{}, err
 	}
 
-	var transaction *sql.Tx
+	var transaction *Tx
 	var employeeStatement, periodStatement *sql.Stmt
 	openBatch := func() error {
-		transaction, err = store.db.BeginTx(ctx, nil)
+		transaction, err = store.q().BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -543,6 +551,9 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 		}
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
+		if parseErr == nil && employee.HourlyPaid && hourlyRefusal(ctx) != "" {
+			parseErr = errors.New(hourlyRefusal(ctx))
+		}
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -581,7 +592,7 @@ const schemaLockKey int64 = 0x5061_6965_4d61_726f // "PaieMaro"
 // runs at each start inside one transaction holding an advisory lock.
 func (store *Store) prepare() error {
 	ctx := context.Background()
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("initialisation base: %w", err)
 	}
@@ -659,8 +670,7 @@ func (store *Store) prepare() error {
 			advance_centimes BIGINT NOT NULL,
 			updated_at TEXT NOT NULL DEFAULT paie_now(),
 			PRIMARY KEY(period, employee_id),
-			FOREIGN KEY(period) REFERENCES payroll_periods(period) ON DELETE CASCADE,
-			FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+			FOREIGN KEY(period) REFERENCES payroll_periods(period) ON DELETE CASCADE
 		)`,
 		`CREATE INDEX IF NOT EXISTS payroll_entries_employee_idx ON payroll_entries(employee_id, period)`,
 		`CREATE TABLE IF NOT EXISTS attendance_devices (
@@ -815,6 +825,9 @@ func (store *Store) prepare() error {
 		// merge_key: record of a save queued while sync is off; a later save
 		// of the same record is merged into that row (relaysync Enqueue).
 		`ALTER TABLE relay_outbox ADD COLUMN IF NOT EXISTS merge_key TEXT NOT NULL DEFAULT ''`,
+		// Batch (payload) id given to rows before their first send and reused
+		// on every retry: a lost answer never publishes them twice.
+		`ALTER TABLE relay_outbox ADD COLUMN IF NOT EXISTS batch_id TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS relay_outbox_merge ON relay_outbox (room_id, merge_key) WHERE merge_key <> ''`,
 		`ALTER TABLE relay_cursor ADD COLUMN IF NOT EXISTS epoch BIGINT NOT NULL DEFAULT 0`,
 		// Group-wide identities of synchronised rows whose local key is a
@@ -949,8 +962,12 @@ func (store *Store) prepare() error {
 	statements = append(statements, reminderMarkSchemaStatements...)     // annual reminders done/snooze (reminder_marks.go)
 	statements = append(statements, loginThrottleSchemaStatements...)    // failed-login lockout (login_throttle.go)
 	statements = append(statements, relayClockSchemaStatements...)       // last-writer-wins clocks (relay_clock.go)
+	statements = append(statements, relayQuarantineSchemaStatements...)  // refused sync changes (relay_quarantine.go)
+	statements = append(statements, relayBlobSchemaStatements...)        // blob.chunk slices until complete (relay_blobs.go)
+	statements = append(statements, relayDeviceSchemaStatements...)      // postes authorised by device ID (relay_devices.go)
 	statements = append(statements, sageDefaultsSchemaStatements...)     // AMO default of never-saved installs (settings.go)
 	statements = append(statements, cnssSituationSchemaStatements...)    // e-BDS situation codes (cnss_situations.go)
+	statements = append(statements, payrollEntryLinkStatements...)       // closed lines without their employee (employee_scope.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
@@ -991,8 +1008,8 @@ func (store *Store) prepare() error {
 	return nil
 }
 
-func (store *Store) importTransaction(ctx context.Context) (*sql.Tx, *sql.Stmt, error) {
-	transaction, err := store.db.BeginTx(ctx, nil)
+func (store *Store) importTransaction(ctx context.Context) (*Tx, *sql.Stmt, error) {
+	transaction, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("début lot: %w", err)
 	}
@@ -1122,6 +1139,12 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	}
 	if err := applyCSVProfileColumns(&employee, value); err != nil {
 		return payroll.Employee{}, nil, err
+	}
+	// Optional « payé à l'heure » column: a rate switches the employee to hourly pay.
+	if rate, err := parseOptionalMAD(csvFirst(value, "taux_horaire_mad", "taux_horaire")); err != nil {
+		return payroll.Employee{}, nil, fmt.Errorf("taux horaire: %w", err)
+	} else if rate > 0 {
+		employee.HourlyPaid, employee.HourlyRateCentimes = true, rate
 	}
 	// Warn, never block: sanitize the free text, keep the row and surface the
 	// plausibility notices. Only the calculation-time checks of Validate still
@@ -1297,6 +1320,12 @@ type employeeProfile struct {
 	MutuelleEmployeeCentimes int64 `json:"mutuelleEmployeeCentimes,omitempty"`
 	MutuelleEmployerCentimes int64 `json:"mutuelleEmployerCentimes,omitempty"`
 	TargetNetCentimes        int64 `json:"targetNetCentimes,omitempty"`
+	// Payé à l'heure: flag and hourly rate of the fiche.
+	HourlyPaid         bool  `json:"hourlyPaid,omitempty"`
+	HourlyRateCentimes int64 `json:"hourlyRateCentimes,omitempty"`
+	// HoursWorked: usual hours of the month of an hourly employee, the hours a
+	// new month row starts from (« Ajouter au mois », a new month).
+	HoursWorked float64 `json:"hoursWorked,omitempty"`
 }
 
 func encodeProfileJSON(e payroll.Employee) string {
@@ -1333,6 +1362,11 @@ func encodeProfileJSON(e payroll.Employee) string {
 		MutuelleEmployeeCentimes: e.MutuelleEmployeeCentimes,
 		MutuelleEmployerCentimes: e.MutuelleEmployerCentimes,
 		TargetNetCentimes:        e.TargetNetCentimes,
+		HourlyPaid:               e.HourlyPaid,
+		HourlyRateCentimes:       e.HourlyRateCentimes,
+	}
+	if e.HourlyPaid {
+		p.HoursWorked = e.HoursWorked
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -1372,6 +1406,8 @@ func applyProfileJSON(e *payroll.Employee, raw string) {
 	e.MutuelleEmployeeCentimes = p.MutuelleEmployeeCentimes
 	e.MutuelleEmployerCentimes = p.MutuelleEmployerCentimes
 	e.TargetNetCentimes = p.TargetNetCentimes
+	e.HourlyPaid, e.HourlyRateCentimes = p.HourlyPaid, p.HourlyRateCentimes
+	e.HoursWorked = p.HoursWorked
 }
 
 // profileOverwriteSQL replaces the profile exactly as edited in the UI. The bulk
@@ -1477,7 +1513,7 @@ ON CONFLICT(period, employee_id) DO UPDATE SET
 
 // checkUniqueIdentifiers refuses a CIN, CNSS number or RIB already used by another
 // employee: exports and CNSS declarations would otherwise be rejected later.
-func checkUniqueIdentifiers(ctx context.Context, tx *sql.Tx, employee payroll.Employee) error {
+func checkUniqueIdentifiers(ctx context.Context, tx *Tx, employee payroll.Employee) error {
 	id := strings.TrimSpace(employee.ID)
 	checks := []struct {
 		column, value, label string

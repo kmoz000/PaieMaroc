@@ -56,7 +56,7 @@ describe("setup checklist auto-ticks", () => {
     expect(done(steps)).toEqual(["users", "payroll", "backup"]);
   });
 
-  it("requires colour, CNSS affiliate, RIB and employees on every site; sync is optional", () => {
+  it("requires colour, CNSS affiliate, RIB and employees on every site; no per-site sync item", () => {
     expect(siteComplete(site)).toBe(true);
     expect(siteComplete({ ...site, hasRib: false })).toBe(false);
     expect(siteComplete({ ...site, color: "" })).toBe(false);
@@ -64,7 +64,8 @@ describe("setup checklist auto-ticks", () => {
     expect(siteComplete({ ...site, employees: 0 })).toBe(true);
     expect(siteSetupItems({ ...site, employees: 0 }).find((item) => item.id === "employees")?.done).toBe(false);
     const remote = { ...site, id: "CASA", isLocal: false };
-    expect(siteSetupItems(remote).find((item) => item.id === "sync")).toMatchObject({ optional: true, done: false });
+    // The legacy per-site token can no longer be issued: no « Point de synchronisation et jeton » item.
+    expect(siteSetupItems({ ...remote, hasSyncEndpoint: true }).map((item) => item.id)).toEqual(["name", "color", "cnss", "rib", "employees"]);
     expect(siteComplete(remote)).toBe(true);
     const steps = computeSetupSteps(checklist({ sites: [site, { ...remote, hasCnssAffiliate: false }] }));
     expect(steps.find((s) => s.id === "sites")).toMatchObject({ done: false, detail: expect.stringContaining("1/2") });

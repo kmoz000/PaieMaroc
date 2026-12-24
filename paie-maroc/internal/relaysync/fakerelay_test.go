@@ -39,16 +39,20 @@ type fakeRelay struct {
 	subs     map[*websocket.Conn]string
 
 	// Fault injection.
-	tamperSeq      int64 // flip a ciphertext byte of this event when served
-	breakLinkSeq   int64 // serve this event with a wrong prev
-	rateLimitPosts int   // answer 429 to the next N event posts
-	substituteJoin *Identity
-	posts          int
-	failRekeys     int  // answer 503 to the next N rekeys
-	accepts        int  // WebSocket connections accepted
-	hideRevocation bool // keep listing revoked members as active
-	acceptRevoked  bool // let revoked members post (malicious relay)
-	fakeEpoch      int64
+	tamperSeq        int64                  // flip a ciphertext byte of this event when served
+	breakLinkSeq     int64                  // serve this event with a wrong prev
+	rateLimitPosts   int                    // answer 429 to the next N event posts
+	dropEventAnswers int                    // append the next N posted events, then lose the answer (502)
+	replays          int                    // requests refused for a nonce already seen
+	devices          map[string]*fakeDevice // V3.11 device claims
+	substituteJoin   *Identity
+	posts            int
+	failRekeys       int  // answer 503 to the next N rekeys
+	accepts          int  // WebSocket connections accepted
+	hideRevocation   bool // keep listing revoked members as active
+	wrapConflicts    int  // 409 wrap_exists answered
+	acceptRevoked    bool // let revoked members post (malicious relay)
+	fakeEpoch        int64
 
 	policies     map[string]Policy
 	hidePolicies bool // serve /state without policy statements (malicious relay)
@@ -73,8 +77,10 @@ type fakeRelay struct {
 
 	// Protocol v3 signals (V3.1).
 	signals       []Signal
-	tamperSignals bool // flip a ciphertext byte of every signal pushed or served
-	pushTwice     bool // push every signal twice (dedupe)
+	signalSeqs    bool  // newer relay: a seq per signal and signalsCursor
+	signalSeq     int64 // last seq given
+	tamperSignals bool  // flip a ciphertext byte of every signal pushed or served
+	pushTwice     bool  // push every signal twice (dedupe)
 	forgeFrom     string
 
 	// V3.6 silent relay / V3.7 long-poll.
@@ -149,6 +155,13 @@ func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(blob)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/v1/devices/") {
+		relay.mu.Lock()
+		out, err := relay.deviceGlobal(r, body)
+		relay.mu.Unlock()
+		writeFake(w, out, err)
+		return
+	}
 	match := roomPath.FindStringSubmatch(r.URL.Path)
 	if match == nil {
 		http.NotFound(w, r)
@@ -164,7 +177,15 @@ func (relay *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	relay.mu.Lock()
 	out, err := relay.handle(r, match[1], match[2], body)
+	lose := err == nil && match[2] == "events" && r.Method == http.MethodPost && relay.dropEventAnswers > 0
+	if lose {
+		relay.dropEventAnswers--
+	}
 	relay.mu.Unlock()
+	if lose {
+		w.WriteHeader(http.StatusBadGateway) // appended, but the answer never arrives
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		if err.code == "rate_limited" {
@@ -191,6 +212,9 @@ func (relay *fakeRelay) authenticate(r *http.Request, body []byte, selfKey []byt
 	ts, _ := strconv.ParseInt(r.Header.Get("X-Paie-Ts"), 10, 64)
 	nonce := r.Header.Get("X-Paie-Nonce")
 	sig, err := UnB64(r.Header.Get("X-Paie-Sig"))
+	if relay.nonces[nonce] {
+		relay.replays++
+	}
 	if err != nil || relay.nonces[nonce] {
 		return nil, fail(401, "unauthenticated")
 	}
@@ -238,6 +262,9 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 	if room != relay.room {
 		return nil, fail(404, "room_not_found")
 	}
+	if rest == "join" && strings.Contains(string(body), `"deviceId"`) {
+		return relay.joinDevice(r, body)
+	}
 	if rest == "join" {
 		var req struct {
 			TokenID string     `json:"tokenId"`
@@ -275,6 +302,9 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 	}
 	if caller.Status == StatusRevoked && !relay.acceptRevoked {
 		return nil, fail(403, "revoked")
+	}
+	if strings.HasPrefix(rest, "devices") {
+		return relay.deviceRoom(r, rest, caller, body)
 	}
 	switch {
 	case rest == "state" && r.Method == http.MethodGet:
@@ -437,9 +467,12 @@ func (relay *fakeRelay) handle(r *http.Request, room, rest string, body []byte) 
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 		out := []Signal{}
 		for _, signal := range relay.signals {
-			if signal.TS > after && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
+			if relay.signalAfter(signal, after) && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
 				out = append(out, relay.servedSignal(signal))
 			}
+		}
+		if relay.signalSeqs {
+			return map[string]any{"signals": out, "signalsCursor": relay.signalSeq}, nil
 		}
 		return map[string]any{"signals": out}, nil
 	case rest == "events" && r.Method == http.MethodPost:
@@ -902,17 +935,28 @@ func (relay *fakeRelay) handleV2(r *http.Request, rest string, caller *Member, b
 		!CanGrantKind(caller.Role, caller.Sites, isOwner, req.Role, req.Sites, req.Kind) {
 		return nil, fail(403, "grant_mismatch"), true
 	}
-	common := 0
+	commons := map[int64]bool{}
 	for _, wrap := range req.Wraps {
 		if wrap.Epoch > relay.epoch || !ClaimCoversDomain(req.Sites, wrap.Domain) || !relay.verifyWrapV2(caller, target.Kid, wrap) {
 			return nil, fail(400, "bad_wrap"), true
 		}
 		if wrap.Domain == DomainCommon {
-			common++
+			commons[wrap.Epoch] = true
 		}
 	}
-	if common != int(relay.epoch) {
-		return nil, fail(400, "bad_request"), true
+	if err := relay.wrapConflict(target.Kid, req.Wraps); err != nil {
+		return nil, err, true
+	}
+	// A re-joining member keeps the wraps it had: only the missing ones come.
+	for _, known := range relay.wraps[target.Kid] {
+		if known.Domain == DomainCommon {
+			commons[known.Epoch] = true
+		}
+	}
+	for epoch := int64(1); epoch <= relay.epoch; epoch++ {
+		if !commons[epoch] {
+			return nil, fail(400, "bad_request"), true
+		}
 	}
 	if err := relay.checkLimits(target.Kid, req.Sites, req.Kind); err != nil {
 		return nil, err, true
@@ -953,6 +997,10 @@ func (relay *fakeRelay) postSignal(caller *Member, body []byte) (any, *relayErro
 		return nil, fail(400, "bad_signature")
 	}
 	signal.From = caller.Kid
+	if relay.signalSeqs {
+		relay.signalSeq++
+		signal.Seq = relay.signalSeq
+	}
 	if relay.forgeFrom != "" {
 		signal.From = relay.forgeFrom
 	}
@@ -1011,6 +1059,7 @@ func (relay *fakeRelay) signedRequest(r *http.Request, body []byte) bool {
 	if pub, err := UnB64(r.Header.Get("X-Paie-Pub")); err == nil && len(pub) > 0 {
 		keys = append(keys, pub)
 	}
+	keys = append(keys, relay.deviceSigPubs(kid)...)
 	var probe struct {
 		Member MemberKeys `json:"member"`
 	}
@@ -1063,9 +1112,12 @@ func (relay *fakeRelay) poll(w http.ResponseWriter, r *http.Request) {
 		}
 		result.More = len(result.Events) == 200
 		for _, signal := range relay.signals {
-			if signal.TS > signalsAfter && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
+			if relay.signalAfter(signal, signalsAfter) && signal.From != caller.Kid && (signal.To == SignalToAll || signal.To == caller.Kid) {
 				result.Signals = append(result.Signals, relay.servedSignal(signal))
 			}
+		}
+		if relay.signalSeqs {
+			result.SignalsCursor = relay.signalSeq
 		}
 		wake := relay.wake
 		relay.mu.Unlock()
@@ -1085,4 +1137,12 @@ func (relay *fakeRelay) poll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// signalAfter: a cursor below 10^12 is a seq (newer relay), else a time.
+func (relay *fakeRelay) signalAfter(signal Signal, after int64) bool {
+	if relay.signalSeqs && after < seqCursorLimit {
+		return signal.Seq > after
+	}
+	return signal.TS > after
 }

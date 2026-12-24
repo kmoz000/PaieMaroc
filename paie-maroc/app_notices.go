@@ -37,6 +37,18 @@ func (app *App) GetDataNotices(siteID, cursor string, limit int, blockingOnly bo
 		query.SiteID = ""
 	}
 	notices, err := app.store.DataNotices(app.ctx, query)
+	if err == nil && query.Employees && !blockingOnly {
+		// Hourly employees kept while an older poste joined the group.
+		if notice, ok := app.hourlyPayNotice(sites); ok {
+			notices.General = append(notices.General, notice)
+			notices.Todo++
+		}
+		// Half-day navette cells kept likewise.
+		if notice, ok := app.halfDayNotice(sites); ok {
+			notices.General = append(notices.General, notice)
+			notices.Todo++
+		}
+	}
 	if err != nil || !query.Company || blockingOnly {
 		return notices, err
 	}

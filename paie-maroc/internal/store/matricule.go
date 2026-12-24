@@ -191,7 +191,7 @@ func hasIDIssue(issues []payroll.ValidationIssue) bool {
 
 // GetMatriculeScheme returns the saved scheme, or the default one.
 func (store *Store) GetMatriculeScheme(ctx context.Context) (MatriculeScheme, error) {
-	return matriculeSchemeFrom(ctx, store.db)
+	return matriculeSchemeFrom(ctx, store.q())
 }
 
 type matriculeRowQuerier interface {
@@ -262,7 +262,7 @@ func (store *Store) SaveSharedMatriculeScheme(ctx context.Context, scheme Matric
 	if err != nil {
 		return err
 	}
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
+	if _, err := store.q().ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = paie_now()`, matriculeSchemeKey, string(raw)); err != nil {
 		return fmt.Errorf("enregistrement numérotation des matricules: %w", err)
 	}
@@ -276,7 +276,7 @@ func (store *Store) SaveInstallationCode(ctx context.Context, code string) error
 		return err
 	}
 	raw, _ := json.Marshal(code)
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
+	if _, err := store.q().ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = paie_now()`, matriculeInstallationKey, string(raw)); err != nil {
 		return fmt.Errorf("enregistrement du code d'installation: %w", err)
 	}
@@ -396,7 +396,7 @@ func nextNumber(ctx context.Context, db matriculeQueryer, scheme MatriculeScheme
 // namespace inside tx. The counter row is locked (SELECT … FOR UPDATE) until
 // tx ends, so concurrent creations — other users, other connections — wait
 // and get the following number. Existing matricules are skipped.
-func allocateMatricule(ctx context.Context, tx *sql.Tx, scheme MatriculeScheme, siteID, hireDate string, now time.Time) (string, error) {
+func allocateMatricule(ctx context.Context, tx *Tx, scheme MatriculeScheme, siteID, hireDate string, now time.Time) (string, error) {
 	prefix := scheme.RenderPrefix(siteID, hireDate, now)
 	key := matriculeCounterPrefix + prefix
 	if _, err := tx.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES (?, '0') ON CONFLICT(key) DO NOTHING`, key); err != nil {
@@ -434,16 +434,16 @@ func (store *Store) PeekMatricule(ctx context.Context, siteID, hireDate string) 
 	}
 	prefix := scheme.RenderPrefix(siteID, hireDate, time.Now())
 	var raw string
-	err = store.db.QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = ?`, matriculeCounterPrefix+prefix).Scan(&raw)
+	err = store.q().QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = ?`, matriculeCounterPrefix+prefix).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return MatriculePreview{}, fmt.Errorf("compteur de matricules: %w", err)
 	}
 	counter, _ := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	next, err := nextNumber(ctx, store.db, scheme, prefix, counter, counter == 0)
+	next, err := nextNumber(ctx, store.q(), scheme, prefix, counter, counter == 0)
 	if err != nil {
 		return MatriculePreview{}, err
 	}
-	preview.Value, _, err = firstFree(ctx, store.db, scheme, prefix, next)
+	preview.Value, _, err = firstFree(ctx, store.q(), scheme, prefix, next)
 	return preview, err
 }
 
@@ -500,7 +500,7 @@ func (store *Store) CreateEmployee(ctx context.Context, employee payroll.Employe
 }
 
 func (store *Store) createEmployeeOnce(ctx context.Context, employee payroll.Employee, scheme MatriculeScheme) (payroll.Employee, error) {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return payroll.Employee{}, fmt.Errorf("création salarié: %w", err)
 	}
@@ -544,7 +544,7 @@ func (store *Store) createEmployeeOnce(ctx context.Context, employee payroll.Emp
 	return employee, nil
 }
 
-func matriculeTakenError(_ context.Context, _ *sql.Tx, id string) error {
+func matriculeTakenError(_ context.Context, _ *Tx, id string) error {
 	// The owner is not named: the record may belong to a site the user cannot see.
 	return &ErrMatriculeTaken{ID: id}
 }
@@ -571,7 +571,7 @@ func (store *Store) newImportNumbering(ctx context.Context) (*importNumbering, e
 
 // assign gives employee a matricule when the CSV left it empty. A matricule
 // present in the file is kept (re-imports update the same people).
-func (numbering *importNumbering) assign(ctx context.Context, tx *sql.Tx, employee *payroll.Employee) error {
+func (numbering *importNumbering) assign(ctx context.Context, tx *Tx, employee *payroll.Employee) error {
 	if employee.ID != "" {
 		return nil
 	}

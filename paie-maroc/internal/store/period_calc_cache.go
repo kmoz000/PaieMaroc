@@ -187,7 +187,7 @@ func (store *Store) storeCalcCache(ctx context.Context, calcs []entryCalc) {
 		}
 		return calcs[i].employeeID < calcs[j].employeeID
 	})
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return
 	}
@@ -226,9 +226,9 @@ func (store *Store) periodGrossTotals(ctx context.Context, period string) (map[s
 		args = append(args, period)
 	}
 	totals := map[string]int64{}
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, SUM(pe.calc_engine_gross)
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
-		WHERE pe.calc_rev = ?`+filter+` GROUP BY pe.period`, args...)
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, SUM(pe.calc_engine_gross)
+		FROM `+periodEmployeeFrom+`
+		WHERE `+periodEmployeeHeld+` AND pe.calc_rev = ?`+filter+` GROUP BY pe.period`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("calcul de la masse brute: %w", err)
 	}
@@ -289,7 +289,7 @@ func (store *Store) RequirePeriod(ctx context.Context, period string) error {
 // totals (GetPeriod sums the masse brute).
 func (store *Store) PeriodExists(ctx context.Context, period string) (bool, error) {
 	var exists bool
-	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll_periods WHERE period = ?)`, period).Scan(&exists); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll_periods WHERE period = ?)`, period).Scan(&exists); err != nil {
 		return false, fmt.Errorf("lecture période: %w", err)
 	}
 	return exists, nil

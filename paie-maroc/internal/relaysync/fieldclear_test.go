@@ -56,20 +56,28 @@ func TestFieldMergeClearedFieldsSync(t *testing.T) {
 }
 
 // An older client sends the whole record without Fields: a field held here
-// and absent from its data counts as cleared at the change's time.
-func TestFieldMergeLegacyWholeRecordClears(t *testing.T) {
+// and absent from its data is kept (an older version does not know the
+// fields added since: its save must not wipe them on newer postes), while
+// the fields it sends are applied.
+func TestFieldMergeLegacyWholeRecordKeepsAbsentFields(t *testing.T) {
 	a, b := newMergePoste(t, "kid-a", InstallMain), newMergePoste(t, "kid-b", InstallClone)
 	start := baseEmployee()
 	start.Phone = "0612345678"
 	b.receive(t, a.member, a.saveEmployee(t, t0, start))
-	legacy, err := NewChange(KindEmployeeSave, "SITE-01", baseEmployee())
+	older := baseEmployee()
+	older.FirstName = "Yassine"
+	legacy, err := NewChange(KindEmployeeSave, "SITE-01", older)
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacy.At = t0 + 4000
 	b.receive(t, a.member, wire(t, legacy))
-	if got, _ := b.employee(t, "EMP-0001"); got.Phone != "" {
-		t.Fatalf("legacy save without the phone kept %q", got.Phone)
+	got, _ := b.employee(t, "EMP-0001")
+	if got.Phone != "0612345678" {
+		t.Fatalf("legacy save without the phone wiped it (%q)", got.Phone)
+	}
+	if got.FirstName != "Yassine" {
+		t.Fatalf("legacy save not applied: first name %q", got.FirstName)
 	}
 }
 

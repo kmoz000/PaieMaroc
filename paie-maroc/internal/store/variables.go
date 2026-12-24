@@ -13,6 +13,10 @@ type periodVariables struct {
 	OvertimeHours50  float64           `json:"overtimeHours50,omitempty"`
 	OvertimeHours100 float64           `json:"overtimeHours100,omitempty"`
 	Items            []payroll.PayItem `json:"items,omitempty"`
+	// HalfDay: half a day on top of days_worked (whole days, kept an integer).
+	HalfDay bool `json:"halfDay,omitempty"`
+	// HoursWorked: normal hours of the month of an hourly employee (0 = from the days).
+	HoursWorked float64 `json:"hoursWorked,omitempty"`
 	// Pay freezes the contractual terms used by this month, so editing another
 	// month (which also updates the master record) never changes it. Absent in
 	// rows written before it existed: the master profile applies.
@@ -25,6 +29,8 @@ type periodPay struct {
 	MutuelleEmployerCentimes int64 `json:"mutuelleEmployerCentimes"`
 	TargetNetCentimes        int64 `json:"targetNetCentimes"`
 	CIMRRateBP               int   `json:"cimrRateBp"`
+	HourlyPaid               bool  `json:"hourlyPaid,omitempty"`
+	HourlyRateCentimes       int64 `json:"hourlyRateCentimes,omitempty"`
 }
 
 func payTerms(e payroll.Employee) *periodPay {
@@ -34,6 +40,8 @@ func payTerms(e payroll.Employee) *periodPay {
 		MutuelleEmployerCentimes: e.MutuelleEmployerCentimes,
 		TargetNetCentimes:        e.TargetNetCentimes,
 		CIMRRateBP:               e.CIMRRateBP,
+		HourlyPaid:               e.HourlyPaid,
+		HourlyRateCentimes:       e.HourlyRateCentimes,
 	}
 }
 
@@ -43,6 +51,8 @@ func encodeVariablesJSON(e payroll.Employee) string {
 		OvertimeHours50:  e.OvertimeHours50,
 		OvertimeHours100: e.OvertimeHours100,
 		Items:            e.Items,
+		HalfDay:          e.HalfDay,
+		HoursWorked:      e.HoursWorked,
 		Pay:              payTerms(e),
 	})
 	if err != nil {
@@ -69,12 +79,14 @@ func applyVariablesJSON(e *payroll.Employee, raw string, derive bool) {
 	e.OvertimeHours50 = v.OvertimeHours50
 	e.OvertimeHours100 = v.OvertimeHours100
 	e.Items = payroll.WithSeniorityFlags(v.Items, derive)
+	e.HalfDay, e.HoursWorked = v.HalfDay, v.HoursWorked
 	if v.Pay != nil {
 		e.BaseSalaryCentimes = v.Pay.BaseSalaryCentimes
 		e.MutuelleEmployeeCentimes = v.Pay.MutuelleEmployeeCentimes
 		e.MutuelleEmployerCentimes = v.Pay.MutuelleEmployerCentimes
 		e.TargetNetCentimes = v.Pay.TargetNetCentimes
 		e.CIMRRateBP = v.Pay.CIMRRateBP
+		e.HourlyPaid, e.HourlyRateCentimes = v.Pay.HourlyPaid, v.Pay.HourlyRateCentimes
 	}
 }
 
@@ -153,6 +165,7 @@ func decodePeriodEmployee(e *payroll.Employee, period, profileJSON, variablesJSO
 		}
 	}
 	applyProfileJSON(e, profileJSON)
+	e.HoursWorked = 0 // the month's hours come from its variables only
 	applyVariablesJSON(e, variablesJSON, false)
 	e.Period = period
 }

@@ -41,7 +41,7 @@ func TestEmployeeCumulsSumEveryColumnOverTheYear(t *testing.T) {
 	want := store.Cumuls{Year: "2026", Months: 1, Gross: row.Employee.GrossCentimes, NetTaxable: row.NetTaxable,
 		EmployeeSocial: row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee,
 		CNSSBase:       min(row.TaxableGross, 600_000), IncomeTax: row.IncomeTax, FamilyRelief: row.FamilyRelief,
-		DaysWorked: row.Employee.DaysWorked, NetPay: row.NetPay, EmployerCharges: row.EmployerCost - row.Employee.GrossCentimes}
+		DaysWorked: float64(row.Employee.DaysWorked), NetPay: row.NetPay, EmployerCharges: row.EmployerCost - row.Employee.GrossCentimes}
 	if month != want {
 		t.Fatalf("one month = %+v, want %+v", month, want)
 	}

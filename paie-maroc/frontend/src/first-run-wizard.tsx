@@ -11,7 +11,8 @@ import {
   GetCompanySettings,
   ListSites,
   LoadDemoData,
-  RelayJoin,
+  RelayDeviceInfo,
+  RelayDeviceRequest,
   RelayKeyBackupRestore,
   RestoreDatabase,
   SaveCompanySettings,
@@ -25,7 +26,6 @@ import { AuthBrand, AuthFooter, PasswordField } from "./login-screen";
 import type { AuthResult } from "./login-screen";
 import { defaultSiteColor, siteColorName } from "./site-colors";
 import { SiteColorPicker } from "./site-ui";
-import { validateJoinToken } from "./sync-tokens";
 import { PrivacyChoices } from "./privacy-settings";
 import type { TelemetryChoice } from "./privacy-settings";
 import { t, type MessageKey } from "./i18n";
@@ -35,6 +35,7 @@ import type { RuleId } from "./rules/legal-catalog";
 import { LegalTip } from "./rules/legal-tip";
 import { EmptyBaseSnapshotOffer } from "./snapshot-recovery";
 import { BusyButton } from "./form-controls";
+import "./relay-device.css";
 
 export type StartPath = "new" | "restore" | "join" | "recover";
 type StepId = "welcome" | "company" | "site" | "admin" | "join" | "summary" | "restore" | "recover";
@@ -170,7 +171,8 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     [siteName, setSiteName] = useState("Siège principal"), // i18n-ignore
     [siteColor, setSiteColor] = useState(() => defaultSiteColor([])),
     [admin, setAdmin] = useState<Admin>({ displayName: "", username: "", password: "", confirmation: "" }),
-    [token, setToken] = useState(""),
+    [deviceId, setDeviceId] = useState(""),
+    [deviceCode, setDeviceCode] = useState(""),
     [instanceLabel, setInstanceLabel] = useState(""),
     [recovery, setRecovery] = useState({ relayUrl: DEFAULT_RELAY_URL, room: "", passphrase: "" }),
     [demo, setDemo] = useState(false),
@@ -189,6 +191,18 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
   const step = steps[index];
   const first = useRef(true);
 
+  // The device ID shown on the « join » path (read out to the main site).
+  useEffect(() => {
+    if (path !== "join" || deviceId) return;
+    RelayDeviceInfo()
+      .then((value) => {
+        const info = value as unknown as { deviceId: string; fingerprint?: string };
+        setDeviceId(info.deviceId);
+        setDeviceCode(info.fingerprint ?? "");
+      })
+      .catch(() => undefined);
+  }, [path, deviceId]);
+
   useEffect(() => {
     if (first.current) {
       first.current = false;
@@ -201,10 +215,6 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     if (id === "company") return validateCompany(company);
     if (id === "site") return siteName.trim() ? {} : { siteName: t("wizard.err.siteName") };
     if (id === "admin") return validateAdmin(admin);
-    if (id === "join") {
-      const problem = validateJoinToken(token);
-      return problem ? { token: problem } : {};
-    }
     if (id === "recover") {
       const found: Errors = {};
       if (!/^[0-9a-f]{32}$/i.test(recovery.room.trim())) found.room = t("wizard.err.recoverRoom");
@@ -299,7 +309,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
       if (path === "join") {
         const privacyFailure = await savePrivacy();
         const failure = await once("join", t("wizard.task.join"), () =>
-          RelayJoin({ token: token.replace(/\s+/g, ""), instanceLabel: instanceLabel.trim() } as never),
+          RelayDeviceRequest({ token: "", instanceLabel: instanceLabel.trim(), mode: "", targetSiteId: "", targetSiteName: "" } as never),
         );
         setOutcome(
           failure || privacyFailure
@@ -307,7 +317,7 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
             : {
                 kind: "joined",
                 messages: [
-                  t("wizard.joinSent"),
+                  t("relay.device.waiting", { id: deviceId }),
                 ],
               },
         );
@@ -474,12 +484,17 @@ export function FirstRunWizard({ onSuccess }: { onSuccess: (state: AuthResult) =
     body = (
       <>
         <p className="rx-note">{t("wizard.joinNote")}</p>
-        <div className={`rx-field ${errors.token ? "invalid" : ""}`}>
-          <label htmlFor="rx-join-token">{t("wizard.joinToken")}</label>
-          <textarea id="rx-join-token" rows={3} value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false}
-            aria-invalid={errors.token ? true : undefined} aria-describedby={errors.token ? "rx-join-error" : undefined} />
-          {errors.token && <small id="rx-join-error" className="rx-field-error">{translateKnown(errors.token)}</small>}
-        </div>
+        <dl className="relay-device-id">
+          <div>
+            <dt>{t("relay.device.idLabel")}</dt>
+            <dd><code data-testid="device-id">{deviceId || "…"}</code></dd>
+          </div>
+          <div>
+            <dt>{t("relay.device.fingerprintLabel")}</dt>
+            <dd><code data-testid="device-fingerprint">{deviceCode || "…"}</code></dd>
+          </div>
+        </dl>
+        <p className="rx-note">{t("relay.device.fingerprintHelp")}</p>
         <Field label={t("wizard.instanceName")} optional value={instanceLabel} onChange={setInstanceLabel} />
       </>
     );

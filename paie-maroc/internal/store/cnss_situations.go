@@ -31,7 +31,7 @@ func (store *Store) CNSSSituations(ctx context.Context, period string) (map[stri
 	if !periodPattern.MatchString(period) {
 		return nil, errors.New("la période doit respecter AAAA-MM")
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT cnss, code FROM cnss_situations WHERE period = ?`, period)
+	rows, err := store.q().QueryContext(ctx, `SELECT cnss, code FROM cnss_situations WHERE period = ?`, period)
 	if err != nil {
 		return nil, fmt.Errorf("situations CNSS: %w", err)
 	}
@@ -58,13 +58,13 @@ func (store *Store) SaveCNSSSituation(ctx context.Context, period, number, code 
 		return errors.New("cnss: numéro CNSS du préétabli invalide (9 chiffres)")
 	}
 	if code == "" {
-		_, err := store.db.ExecContext(ctx, `DELETE FROM cnss_situations WHERE period = ? AND cnss = ?`, period, number)
+		_, err := store.q().ExecContext(ctx, `DELETE FROM cnss_situations WHERE period = ? AND cnss = ?`, period, number)
 		return err
 	}
 	if !cnss.ValidSituationCode(code) {
 		return fmt.Errorf("situation: code %q inconnu de l'e-BDS", code)
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO cnss_situations (period, cnss, code) VALUES (?, ?, ?)
+	_, err := store.q().ExecContext(ctx, `INSERT INTO cnss_situations (period, cnss, code) VALUES (?, ?, ?)
 		ON CONFLICT (period, cnss) DO UPDATE SET code = excluded.code, updated_at = paie_now()`, period, number, code)
 	return err
 }

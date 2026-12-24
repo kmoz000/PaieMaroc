@@ -63,6 +63,11 @@ const (
 	// Older clients skip them.
 	KindLetterheadSave   = "letterhead.save"
 	KindDocTemplatesSave = "doc_templates.save"
+	// doc_template.save (schema version 2): one template, merged per
+	// template (last writer wins on « tpl:<id> »), Deleted as a tombstone.
+	// New postes emit it; the whole-set doc_templates.save of 0.5.x postes
+	// is merged per template too and never removes a template.
+	KindDocTemplateSave = "doc_template.save"
 	// blob.chunk carries one slice of an over-size global-config change (a
 	// letterhead with a logo, a large template set) that exceeds the per-event
 	// budget; the receiver reassembles the slices into the inner change. Older
@@ -106,6 +111,11 @@ const (
 // CNSS number. Older clients ignore it.
 const KindCNSSSituationSave = "cnss_situation.save"
 
+// KindDeviceAuthorize records in the group a poste authorised (or revoked)
+// by its device ID (V3.11): the allowlist every main-site admin manages.
+// Written by the owner or an all-sites admin.
+const KindDeviceAuthorize = "device.authorize"
+
 // MaxCiphertext is the relay's per-event ciphertext limit.
 const MaxCiphertext = 256 << 10
 
@@ -134,6 +144,7 @@ var kindScope = map[string]string{
 	KindInstallationCode:     ScopePayroll,
 	KindLetterheadSave:       ScopeSettings,
 	KindDocTemplatesSave:     ScopeSettings,
+	KindDocTemplateSave:      ScopeSettings,
 	KindBlobChunk:            ScopeSettings,
 
 	KindTalentSave:             ScopePayroll,
@@ -146,6 +157,7 @@ var kindScope = map[string]string{
 	KindSiteIdentitySave: ScopeSettings,
 
 	KindCNSSSituationSave: ScopePayroll,
+	KindDeviceAuthorize:   ScopeSettings,
 
 	KindSessionClaim:       ScopePayroll,
 	KindPeriodArchive:      ScopePayroll,
@@ -156,7 +168,7 @@ var kindScope = map[string]string{
 // regardless of their site claim — one shared global set, last save wins. A
 // site-scoped admin may write these even though their claim does not cover "*".
 var globalConfigKinds = map[string]bool{
-	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true,
+	KindLetterheadSave: true, KindDocTemplatesSave: true, KindDocTemplateSave: true, KindBlobChunk: true,
 }
 
 // IsGlobalConfigKind reports whether a kind is a company-wide config kind a
@@ -195,6 +207,9 @@ type Event struct {
 	CT     string `json:"ct"`
 	Sig    string `json:"sig"`
 	Hash   string `json:"hash,omitempty"`
+	// BID is the sender's payload id, the same on every retry of one batch:
+	// the relay's dedupe key (not signed; never trusted for anything else).
+	BID string `json:"bid,omitempty"`
 }
 
 // Head is the tip of the chain.
@@ -220,6 +235,13 @@ type Change struct {
 	// receiver applies each field newer than its own clock of that field.
 	// Absent (older clients): whole-record last writer wins on At.
 	Fields map[string]int64 `json:"fields,omitempty"`
+	// SV is the version of the data model the change was written with
+	// (schema.go); absent from 0.5.x postes (lenient decoding). Older
+	// receivers ignore it.
+	SV int `json:"sv,omitempty"`
+	// Ext lists the fields of Data added by a model newer than version 1
+	// (field → version): a receiver of an older model sets them aside.
+	Ext map[string]int `json:"ext,omitempty"`
 	// Edited (local, never sent) lists the fields the user changed in the
 	// form of a field-merged save; nil: unknown, every field whose value
 	// differs from the last one known here counts as changed.
@@ -302,7 +324,7 @@ const MainSite = "SITE-01"
 var commonKinds = map[string]bool{
 	KindSettingsSave: true, KindMatriculeScheme: true, KindInstallationCode: true, KindPeriodCreate: true,
 	KindPeriodReopen: true, KindPeriodDelete: true, KindPeriodClose: true, KindUserDirectory: true, KindUserCommand: true,
-	KindLetterheadSave: true, KindDocTemplatesSave: true, KindBlobChunk: true, KindSiteIdentitySave: true,
+	KindLetterheadSave: true, KindDocTemplatesSave: true, KindDocTemplateSave: true, KindBlobChunk: true, KindSiteIdentitySave: true,
 	KindSessionClaim: true, KindPeriodArchiveClose: true,
 }
 

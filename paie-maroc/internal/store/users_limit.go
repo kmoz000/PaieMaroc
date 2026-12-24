@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 )
 
@@ -34,7 +33,7 @@ func (err UserLimitError) Error() string {
 
 // checkUserLimit refuses one more active account (inside tx, before the
 // write). Only enabled accounts count; existing accounts are never disabled.
-func (store *Store) checkUserLimit(ctx context.Context, tx *sql.Tx) error {
+func (store *Store) checkUserLimit(ctx context.Context, tx *Tx) error {
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE enabled = 1`).Scan(&active); err != nil {
 		return fmt.Errorf("comptage des comptes: %w", err)

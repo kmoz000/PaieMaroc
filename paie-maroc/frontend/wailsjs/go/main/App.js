@@ -322,6 +322,10 @@ export function GetUpgradeBackupNotice() {
   return window['go']['main']['App']['GetUpgradeBackupNotice']();
 }
 
+export function HourlyPayStatus(arg1) {
+  return window['go']['main']['App']['HourlyPayStatus'](arg1);
+}
+
 export function ImportEmployeesCSV() {
   return window['go']['main']['App']['ImportEmployeesCSV']();
 }
@@ -522,6 +526,14 @@ export function PrintTalentDocument(arg1, arg2) {
   return window['go']['main']['App']['PrintTalentDocument'](arg1, arg2);
 }
 
+export function RelayAuthorizeDevice(arg1) {
+  return window['go']['main']['App']['RelayAuthorizeDevice'](arg1);
+}
+
+export function RelayAuthorizedDevices() {
+  return window['go']['main']['App']['RelayAuthorizedDevices']();
+}
+
 export function RelayBackupDelete(arg1) {
   return window['go']['main']['App']['RelayBackupDelete'](arg1);
 }
@@ -540,6 +552,18 @@ export function RelayBackupUpload() {
 
 export function RelayCreateGroup(arg1) {
   return window['go']['main']['App']['RelayCreateGroup'](arg1);
+}
+
+export function RelayDeviceCheck(arg1) {
+  return window['go']['main']['App']['RelayDeviceCheck'](arg1);
+}
+
+export function RelayDeviceInfo() {
+  return window['go']['main']['App']['RelayDeviceInfo']();
+}
+
+export function RelayDeviceRequest(arg1) {
+  return window['go']['main']['App']['RelayDeviceRequest'](arg1);
 }
 
 export function RelayIssueJoinToken(arg1) {
@@ -566,8 +590,20 @@ export function RelayKeyBackupUpload(arg1) {
   return window['go']['main']['App']['RelayKeyBackupUpload'](arg1);
 }
 
+export function RelayLookupDevice(arg1) {
+  return window['go']['main']['App']['RelayLookupDevice'](arg1);
+}
+
 export function RelayMembers() {
   return window['go']['main']['App']['RelayMembers']();
+}
+
+export function RelayNearbyDevices() {
+  return window['go']['main']['App']['RelayNearbyDevices']();
+}
+
+export function RelayQuarantinedCount() {
+  return window['go']['main']['App']['RelayQuarantinedCount']();
 }
 
 export function RelayRegrantMember(arg1) {
@@ -576,6 +612,10 @@ export function RelayRegrantMember(arg1) {
 
 export function RelayReset() {
   return window['go']['main']['App']['RelayReset']();
+}
+
+export function RelayRevokeDevice(arg1) {
+  return window['go']['main']['App']['RelayRevokeDevice'](arg1);
 }
 
 export function RelayRevokeMember(arg1) {

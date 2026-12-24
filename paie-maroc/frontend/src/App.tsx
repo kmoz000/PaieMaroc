@@ -109,7 +109,7 @@ import {
   validateEmployee,
 } from "./employee-validation";
 import type { Employee, Severity } from "./employee-validation";
-import { isItemized } from "./employee-validation";
+import { exactDaysWorked, isItemized, withExactDays } from "./employee-validation";
 import {
   checkCIMR,
   checkCIN,
@@ -130,6 +130,7 @@ import {DateField, MonthField} from "./date-picker";
 import { Combobox, SearchSelect, employeeOptions, resetSuggestionCache } from "./combobox";
 import { parseWireGuardConfig } from "./wireguard-config";
 import { PayItemsEditor } from "./pay-items-editor";
+import { useHourlyGate, useHourlyGatePolling } from "./hourly-gate";
 import { formatMAD } from "./format";
 import { PayslipExportActions, PayslipWithData, loadPayslipView } from "./payslip";
 import { LivreExportActions } from "./livre-export";
@@ -912,6 +913,8 @@ export default function App() {
   // the current language at render time).
   useLocale();
   const signedInAs = state?.authenticated ? (state.user?.username ?? "") : "";
+  // Hourly pay gate (older postes in the sync group), read ahead of the fiche.
+  useHourlyGatePolling(Boolean(signedInAs) || !isNative);
   // Each user keeps their own language; signed out, the device default applies.
   // Applied at sign-in only (a later state refresh never flips the language);
   // a choice made while signed in is saved in the database.
@@ -2313,7 +2316,7 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
                 </span>
               </div>
             </td>
-            <td className="num col-optional">{row.employee.daysWorked}</td>
+            <td className="num col-optional">{exactDaysWorked(row.employee)}</td>
             <td className="num">{money(row.employee.grossCentimes)}</td>
             <td className="num negative">
               −{" "}
@@ -2918,8 +2921,8 @@ function PayrollPage({
                   <tbody>
                     <tr>
                       <td>10 · Jours travaillés <LegalTip rule="daysWorked" /></td>
-                      {batch.rows.map((r) => <td key={r.employee.id}>{r.employee.daysWorked.toFixed(2)}</td>)}
-                      <td><strong>{batch.rows.reduce((s, r) => s + r.employee.daysWorked, 0).toFixed(2)}</strong></td>
+                      {batch.rows.map((r) => <td key={r.employee.id}>{exactDaysWorked(r.employee).toFixed(2)}</td>)}
+                      <td><strong>{batch.rows.reduce((s, r) => s + exactDaysWorked(r.employee), 0).toFixed(2)}</strong></td>
                     </tr>
                     <tr>
                       <td>30 · Salaire de Base</td>
@@ -3554,7 +3557,6 @@ export function SitesPage({
           <TextField name="rib" rule="rib" label={t("app.ribDuSite")} value={draft.rib} set={(rib) => setSiteField("rib", rib)} hint={t("app.24Chiffres")} required={false} error={siteErrors.rib} inputMode="numeric" maxLength={maInputMax.rib} onBlur={checkSiteOnBlur("rib", checkRIB)} />
           <h3 className="pm-form-section">{t("settings.tab.sync")}</h3>
           <TextField label={t("app.endpointSynchroWireguardLan")} value={draft.syncEndpoint} set={(syncEndpoint) => setDraft({ ...draft, syncEndpoint })} required={false} />
-          <TextField label={t("app.jetonDeSynchroPartage")} value={draft.syncToken || ""} set={(syncToken) => setDraft({ ...draft, syncToken })} type="password" required={false} />
           <label className="pm-check">
             <input type="checkbox" checked={draft.useWireGuard} onChange={(e) => setDraft({ ...draft, useWireGuard: e.target.checked })} />
             {t("app.passerParLeTunnelWireguard")}
@@ -5710,6 +5712,7 @@ function EmployeeDialog({
   focus?: string;
 }) {
   const fiche = mode === "fiche";
+  const hourlyGate = useHourlyGate();
   const [employee, setEmployee] = useState(value),
     [error, setError] = useState(""),
     [errors, setErrors] = useState<EmployeeErrors>({}),
@@ -6024,16 +6027,14 @@ function EmployeeDialog({
             label={t("app.joursCeMois")}
             hint="0–30"
             type="number"
-            value={String(employee.daysWorked)}
+            value={String(exactDaysWorked(employee))}
             set={(daysWorked) =>
-              update(
-                { ...employee, daysWorked: Number(daysWorked) },
-                "daysWorked",
-              )
+              update(withExactDays(employee, Number(daysWorked)), "daysWorked")
             }
             error={errors.daysWorked}
             min={0}
             max={30}
+            step={hourlyGate.blocked && !value.halfDay ? 1 : 0.5}
           />
           )}
           {fiche && (<>
@@ -6133,6 +6134,8 @@ function EmployeeDialog({
           />
           )}
           <PayItemsEditor
+            hourlyGate={hourlyGate}
+            monthly={!fiche}
             employee={employee}
             onChange={(next) => update(next, "items")}
           />

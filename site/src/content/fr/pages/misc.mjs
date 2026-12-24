@@ -21,7 +21,7 @@ export function faq() {
   const groups = FAQ.map(
     (g) => `<section class="faq-group" aria-labelledby="${g.id}">
   <h2 id="${g.id}">${h(g.title)}</h2>
-  ${g.items.map((it) => `<details class="faq"><summary>${h(it.q)}</summary><div class="faq__body">${it.a}</div></details>`).join("\n  ")}
+  ${g.items.map((it) => `<details class="faq"><summary>${h(it.q).replace(/ ([?!:;])/g, "&nbsp;$1")}</summary><div class="faq__body">${it.a}</div></details>`).join("\n  ")}
 </section>`,
   ).join("\n");
   const count = FAQ.reduce((n, g) => n + g.items.length, 0);
@@ -33,10 +33,12 @@ export function faq() {
     ),
   };
   const body = `${head("FAQ", "Questions fréquentes", `${count} réponses sur l’installation, les données, la conformité, le multi-sites et l’offre.`)}
-<div class="section"><div class="narrow">
-  <nav class="toc" aria-label="Rubriques"><ul>${FAQ.map((g) => `<li><a href="#${g.id}">${h(g.title)}</a></li>`).join("")}</ul></nav>
+<div class="section section--tight"><div class="wrap aside-layout">
+  <nav class="toc toc--side" aria-label="Rubriques"><ul>${FAQ.map((g) => `<li><a href="#${g.id}">${h(g.title)}</a></li>`).join("")}</ul></nav>
+  <div>
   ${groups}
   <p class="muted">Pas de réponse ? <a href="/contact/">Contactez-nous</a> ou consultez la page <a href="/support/">Support</a>.</p>
+  </div>
 </div></div>`;
   return {
     path: "/faq/",
@@ -184,11 +186,22 @@ export function changelog() {
 }
 
 export function notFound() {
-  const body = `<section class="notfound"><div class="narrow">
-  <p class="code" aria-hidden="true">404</p>
-  <h1>Page introuvable</h1>
-  <p class="lead">Cette page n’existe pas ou a été déplacée.</p>
-  <p class="hero__actions hero__actions--center"><a class="btn btn--primary" href="/">Accueil</a> <a class="btn btn--ghost" href="/faq/">FAQ</a> <a class="btn btn--ghost" href="/contact/">Contact</a></p>
+  const body = `<section class="notfound"><div class="wrap notfound__grid">
+  <div class="notfound__copy">
+    <p class="label">Erreur 404</p>
+    <h1>Page introuvable</h1>
+    <p class="lead">Cette page n’existe pas ou a été déplacée. Comme un bulletin sans salarié : l’en-tête est imprimé, le reste est vide.</p>
+    <p class="actions"><a class="btn btn--primary" href="/">Accueil</a><a class="btn btn--ghost" href="/faq/">FAQ</a><a class="btn btn--ghost" href="/contact/">Contact</a></p>
+  </div>
+  <div class="blank" aria-hidden="true">
+    <div class="blank__half blank__half--top">
+      <div class="blank__row"><p class="blank__co">Radex Paie &amp; RH</p><p class="blank__box"><b>BULLETIN DE PAIE</b>Période : introuvable</p></div>
+      <p class="blank__name"><span>Salarié : aucun</span><span>Matricule 404</span></p>
+      <p class="blank__empty">Aucune ligne à imprimer.</p>
+    </div>
+    <div class="blank__cut"></div>
+    <div class="blank__half blank__half--bottom"></div>
+  </div>
 </div></section>`;
   return { path: "/404.html", title: "Page introuvable", description: "Cette page n’existe pas.", body, noindex: true, sitemap: false, file: "404.html" };
 }

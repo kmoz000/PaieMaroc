@@ -93,7 +93,7 @@ func resolvePersonUID(stored, incoming string) string {
 	return stored
 }
 
-func recordConflictTx(ctx context.Context, tx *sql.Tx, kind, dedupe, entity, site, author, detail string) error {
+func recordConflictTx(ctx context.Context, tx *Tx, kind, dedupe, entity, site, author, detail string) error {
 	sum := sha256.Sum256([]byte(kind + "\x00" + dedupe))
 	_, err := tx.ExecContext(ctx, `INSERT INTO sync_conflicts (dedupe_key, kind, entity_id, site_id, author_label, detail)
 		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING`,
@@ -107,7 +107,7 @@ func recordConflictTx(ctx context.Context, tx *sql.Tx, kind, dedupe, entity, sit
 // identityConflictTx compares an incoming record with the local one of the
 // same matricule. A read error refuses (never "new" by default); a different
 // person is recorded as a conflict and reported as ErrIdentityConflict.
-func identityConflictTx(ctx context.Context, tx *sql.Tx, incoming payroll.Employee, author string) (bool, error) {
+func identityConflictTx(ctx context.Context, tx *Tx, incoming payroll.Employee, author string) (bool, error) {
 	id := strings.TrimSpace(incoming.ID)
 	var one int
 	err := tx.QueryRowContext(ctx, `SELECT 1 FROM employees WHERE id = ? FOR UPDATE`, id).Scan(&one)
@@ -141,7 +141,7 @@ func (store *Store) ApplyRemoteEmployee(ctx context.Context, employee payroll.Em
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
 	employee = withComputedGross(employee)
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
@@ -168,7 +168,7 @@ func (store *Store) CheckRemoteIdentity(ctx context.Context, employee payroll.Em
 	if strings.TrimSpace(employee.PersonUID) == "" && employee.IdentityKey() == "" {
 		return nil // nothing to compare (older client, redacted data)
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("contrôle d'identité: %w", err)
 	}
@@ -199,7 +199,7 @@ type SyncConflict struct {
 
 // OpenSyncConflicts lists the unresolved conflicts, newest first.
 func (store *Store) OpenSyncConflicts(ctx context.Context) ([]SyncConflict, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, kind, entity_id, site_id, author_label, detail, created_at
+	rows, err := store.q().QueryContext(ctx, `SELECT id, kind, entity_id, site_id, author_label, detail, created_at
 		FROM sync_conflicts WHERE resolved_at = '' ORDER BY id DESC LIMIT 500`)
 	if err != nil {
 		return nil, fmt.Errorf("conflits de synchronisation: %w", err)
@@ -219,7 +219,7 @@ func (store *Store) OpenSyncConflicts(ctx context.Context) ([]SyncConflict, erro
 // SyncConflictByID returns one conflict (resolved or not).
 func (store *Store) SyncConflictByID(ctx context.Context, id int64) (SyncConflict, error) {
 	var c SyncConflict
-	err := store.db.QueryRowContext(ctx, `SELECT id, kind, entity_id, site_id, author_label, detail, created_at
+	err := store.q().QueryRowContext(ctx, `SELECT id, kind, entity_id, site_id, author_label, detail, created_at
 		FROM sync_conflicts WHERE id = ?`, id).Scan(&c.ID, &c.Kind, &c.EntityID, &c.SiteID, &c.AuthorLabel, &c.Detail, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, errors.New("conflit introuvable")
@@ -230,7 +230,7 @@ func (store *Store) SyncConflictByID(ctx context.Context, id int64) (SyncConflic
 // ResolveSyncConflict marks a conflict as handled (it leaves the
 // notifications; the same conflict received again stays resolved).
 func (store *Store) ResolveSyncConflict(ctx context.Context, id int64) error {
-	_, err := store.db.ExecContext(ctx, `UPDATE sync_conflicts SET resolved_at = paie_now() WHERE id = ? AND resolved_at = ''`, id)
+	_, err := store.q().ExecContext(ctx, `UPDATE sync_conflicts SET resolved_at = paie_now() WHERE id = ? AND resolved_at = ''`, id)
 	if err != nil {
 		return fmt.Errorf("conflit de synchronisation: %w", err)
 	}
@@ -274,7 +274,7 @@ func NormalizeInstallationCode(code string) (string, error) {
 // InstallationCodeOwner returns the member kid that claimed code ("" if none).
 func (store *Store) InstallationCodeOwner(ctx context.Context, code string) (string, error) {
 	var kid string
-	err := store.db.QueryRowContext(ctx, `SELECT member_kid FROM relay_installation_codes WHERE code = ?`,
+	err := store.q().QueryRowContext(ctx, `SELECT member_kid FROM relay_installation_codes WHERE code = ?`,
 		strings.ToUpper(strings.TrimSpace(code))).Scan(&kid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -287,7 +287,7 @@ func (store *Store) InstallationCodeOwner(ctx context.Context, code string) (str
 
 // InstallationCodes lists the codes claimed in the group (kid → code).
 func (store *Store) InstallationCodes(ctx context.Context) (map[string]string, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT member_kid, code FROM relay_installation_codes`)
+	rows, err := store.q().QueryContext(ctx, `SELECT member_kid, code FROM relay_installation_codes`)
 	if err != nil {
 		return nil, fmt.Errorf("codes d'installation: %w", err)
 	}
@@ -316,7 +316,7 @@ func (store *Store) ApplyInstallationCodeClaim(ctx context.Context, kid, label, 
 	if kid == "" {
 		return errors.New("installationCode: membre inconnu")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("codes d'installation: %w", err)
 	}
@@ -354,14 +354,14 @@ func (store *Store) ApplyInstallationCodeClaim(ctx context.Context, kid, label, 
 // open here (nil when the month is absent or closed), with their site.
 func (store *Store) OpenMonthLines(ctx context.Context, period string) (map[string]string, error) {
 	var status string
-	err := store.db.QueryRowContext(ctx, `SELECT status FROM payroll_periods WHERE period = ?`, period).Scan(&status)
+	err := store.q().QueryRowContext(ctx, `SELECT status FROM payroll_periods WHERE period = ?`, period).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && status == PeriodClosed) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
 		LEFT JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? ORDER BY pe.employee_id`, period)
 	if err != nil {
 		return nil, err
@@ -382,7 +382,7 @@ func (store *Store) OpenMonthLines(ctx context.Context, period string) (map[stri
 // (same list as the conflicts; once per dedupe key).
 // Writes: INSERT INTO sync_conflicts.
 func (store *Store) RecordSyncNotice(ctx context.Context, kind, dedupe, entity, site, author, detail string) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

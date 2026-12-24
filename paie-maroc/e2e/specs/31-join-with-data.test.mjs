@@ -19,9 +19,11 @@ const own = (id, firstName, cin, rib) => ({
 describe("sync: joining a group with local data, no restart", () => {
   before(async () => {
     relay = await startRelay();
-    a = await startInstance("join-a");
-    b = await startInstance("join-b");
-    c = await startInstance("join-c");
+    // The device-ID join claims on PAIEMAROC_RELAY_URL (default: the hosted relay): keep it local.
+    const env = { PAIEMAROC_RELAY_URL: relay.url };
+    a = await startInstance("join-a", { env });
+    b = await startInstance("join-b", { env });
+    c = await startInstance("join-c", { env });
     [ua, ub, uc] = await Promise.all([a.open(), b.open(), c.open()]);
     for (const view of [ua, ub, uc]) {
       await view.ready();
@@ -100,11 +102,20 @@ describe("sync: joining a group with local data, no restart", () => {
     await page.waitForSelector(".sidebar nav button");
     await uc.nav("Paramètres société");
     await page.getByRole("tab", { name: "Synchronisation" }).click();
-    const join = page.locator('section[aria-labelledby="relay-join-title"]');
-    await join.getByLabel("Jeton d'invitation").fill(state.token);
+    // Invitation tokens are gone from the UI: C asks by its device ID, A authorises that ID.
+    const join = page.locator('section[aria-labelledby="relay-device-join-title"]');
+    // The ID shows « … » until RelayDeviceInfo answers.
+    const deviceId = await waitFor("identifiant du poste affiché", async () => {
+      const text = (await join.getByTestId("device-id").innerText()).trim();
+      return /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) ? text : null;
+    }, { timeout: 15000, interval: 200 });
     await join.getByLabel("Nom de ce poste").fill("Agence C");
-    await join.getByRole("button", { name: "Rejoindre", exact: true }).click();
-    await join.getByText("Ce poste contient déjà des données").waitFor();
+    const ask = join.getByRole("button", { name: "Rejoindre mon groupe", exact: true });
+    await ask.click();
+    await join.getByRole("status").filter({ hasText: deviceId }).waitFor();
+    await ua.call("RelayAuthorizeDevice", { deviceId, role: "admin", kind: "clone", sites: "", confirmNewKeys: false });
+    await ask.click();
+    await join.getByText("Ce poste contient déjà des données").waitFor({ timeout: 30000 });
     const confirm = join.getByRole("button", { name: "Rejoindre le groupe" });
     assert.equal(await confirm.isDisabled(), true, "confirmation possible sans choix");
     await uc.shot("join-choice-1100");

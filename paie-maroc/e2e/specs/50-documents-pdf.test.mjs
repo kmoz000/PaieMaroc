@@ -148,7 +148,7 @@ describe("documents: PDF export", () => {
     const month = join(app.dialogs, "bulletins.pdf");
     app.answerSave(month);
     await ui.call("SavePayslipsPDF", { period: MONTH, employeeIds: [], zip: false });
-    assert.ok(assertPDF(month, 2) >= 2, "one page per employee");
+    assert.ok(assertPDF(month, 2) >= 2, "two bulletins per sheet");
 
     const archive = join(app.dialogs, "bulletins.zip");
     app.answerSave(archive);

@@ -85,6 +85,9 @@ describe("site colours", () => {
     await userEvent.click(screen.getByRole("button", { name: "Modifier Agadir" }));
     expect(screen.getByLabelText("Nom du site")).toHaveValue("Agadir");
     expect(screen.getByRole("radio", { name: "Bleu" })).toBeChecked();
+    // The legacy per-site token is no longer shown or edited (the stored one is kept).
+    expect(screen.queryByLabelText(/jeton/i)).toBeNull();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Enregistrer le site" }));
     await waitFor(() => expect(saveSiteEdit).toHaveBeenCalled());
     expect(saveSiteEdit.mock.calls[0][1]).toMatchObject({ id: "SITE-02", color: "#1E5AA8", syncToken: "" });

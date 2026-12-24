@@ -29,7 +29,7 @@ export type SidebarKey = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaK
 /** ⌃⌘S on macOS, Ctrl+Shift+S elsewhere; exact modifiers. Matches the key or
  * the physical S key (Arabic or other non-Latin layouts). */
 export function isSidebarShortcut(event: SidebarKey, mac: boolean): boolean {
-  const isS = event.key.toLowerCase() === "s" || event.code === "KeyS";
+  const isS = (event.key ?? "").toLowerCase() === "s" || event.code === "KeyS";
   if (!isS || event.altKey) return false;
   return mac
     ? event.ctrlKey && event.metaKey && !event.shiftKey

@@ -14,7 +14,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(naviga
 
 /** Ctrl+K (⌘K on macOS), without Shift/Alt. */
 export function isPaletteShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">) {
-  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
+  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key ?? "").toLowerCase() === "k";
 }
 
 export function CommandPaletteHost(props: PaletteHostProps) {

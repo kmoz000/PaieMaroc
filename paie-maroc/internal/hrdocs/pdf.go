@@ -113,6 +113,8 @@ type writer struct {
 	pendingIdentity        *pdfIdentity    // applied by the next newPage (setIdentity)
 	frameValues            map[string]string
 	frameImages            map[string]bool
+	noFooter               bool // payslip sheets: no footer, no page number (two bulletins per page)
+	paged                  bool // a payslip on full pages: its rubrics continue on the next page
 }
 
 func newWriter(page PageSetup, company Company, letterhead Letterhead, showHeader, showFooter bool) *writer {
@@ -386,6 +388,9 @@ func (w *writer) header() float64 {
 }
 
 func (w *writer) footer() {
+	if w.noFooter {
+		return
+	}
 	if w.frames != nil && w.showFooter {
 		band := w.frames.footerFor(w.f.PageNo())
 		w.drawFrame(band, w.pageH-band.HeightMM)

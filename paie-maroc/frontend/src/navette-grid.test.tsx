@@ -50,7 +50,7 @@ describe("keyToNavetteCode", () => {
   it("ignores other keys", () => {
     expect(keyToNavetteCode("x")).toBeNull();
     expect(keyToNavetteCode("ArrowUp")).toBeNull();
-    expect(keyToNavetteCode("1")).toBeNull();
+    expect(keyToNavetteCode("9")).toBeNull(); // 1–4 are the half-day codes
   });
 });
 

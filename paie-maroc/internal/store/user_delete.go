@@ -50,7 +50,7 @@ func (store *Store) DeleteUser(ctx context.Context, actorID, targetID int64, act
 	}
 	defer userDeletes.Delete(key)
 
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return auth.User{}, fmt.Errorf("suppression du compte: %w", err)
 	}
@@ -77,7 +77,7 @@ func (store *Store) DeleteUser(ctx context.Context, actorID, targetID int64, act
 		// the transaction is released (the pool holds a single connection).
 		_ = tx.Rollback()
 		var exists bool
-		if rerr := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)`, targetID).Scan(&exists); rerr != nil {
+		if rerr := store.q().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)`, targetID).Scan(&exists); rerr != nil {
 			return auth.User{}, fmt.Errorf("lecture du compte: %w", rerr)
 		}
 		if exists {

@@ -120,7 +120,7 @@ type node struct {
 func nodeOptions(t *testing.T) (Options, *memState, *recorder, string) {
 	dir := t.TempDir()
 	state, rec := &memState{}, &recorder{}
-	return Options{ConfigPath: ConfigPath(dir), State: state, Applier: rec}, state, rec, dir
+	return Options{ConfigPath: ConfigPath(dir), State: state, Applier: rec, LaxSchema: true}, state, rec, dir
 }
 
 func newOwner(t *testing.T, relay *fakeRelay) *node {
@@ -227,7 +227,7 @@ func TestGroupJoinAndSync(t *testing.T) {
 		t.Fatalf("identity dir mode %v", dirInfo.Mode().Perm())
 	}
 	// A restarted engine resumes from its saved identity and cursor.
-	again, err := NewEngine(Options{ConfigPath: ConfigPath(twin.dir), State: twin.state, Applier: twin.rec})
+	again, err := NewEngine(Options{ConfigPath: ConfigPath(twin.dir), State: twin.state, Applier: twin.rec, LaxSchema: true})
 	if err != nil {
 		t.Fatal(err)
 	}

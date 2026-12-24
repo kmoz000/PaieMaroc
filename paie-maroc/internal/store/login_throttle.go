@@ -79,7 +79,7 @@ func loginLockFor(failures, free int) time.Duration {
 // checkLoginLock returns a *auth.LockedError while the username or every login is locked.
 func (store *Store) checkLoginLock(ctx context.Context, normalized string) error {
 	var until string
-	err := store.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(locked_until), '') FROM login_throttle
+	err := store.q().QueryRowContext(ctx, `SELECT COALESCE(MAX(locked_until), '') FROM login_throttle
 		WHERE key IN (?, ?)`, loginUserKey(normalized), loginGlobalKey).Scan(&until)
 	if err != nil {
 		return fmt.Errorf("lecture des tentatives de connexion: %w", err)
@@ -110,7 +110,7 @@ func (store *Store) recordLoginFailure(ctx context.Context, normalized string) e
 	}{{loginUserKey(normalized), loginUserFreeFailures}, {loginGlobalKey, loginGlobalFreeFailures}} {
 		var failures int
 		// One atomic upsert: concurrent failures each get their own count.
-		if err := store.db.QueryRowContext(ctx, `INSERT INTO login_throttle (key, failures, last_failure_at)
+		if err := store.q().QueryRowContext(ctx, `INSERT INTO login_throttle (key, failures, last_failure_at)
 			VALUES (?, 1, ?)
 			ON CONFLICT (key) DO UPDATE SET
 				failures = CASE WHEN login_throttle.last_failure_at < ? THEN 1 ELSE login_throttle.failures + 1 END,
@@ -123,7 +123,7 @@ func (store *Store) recordLoginFailure(ctx context.Context, normalized string) e
 			continue
 		}
 		until := now.Add(lock).Format(loginTimeLayout)
-		if _, err := store.db.ExecContext(ctx, `UPDATE login_throttle SET locked_until = ?
+		if _, err := store.q().ExecContext(ctx, `UPDATE login_throttle SET locked_until = ?
 			WHERE key = ? AND locked_until < ?`, until, counter.key, until); err != nil {
 			return fmt.Errorf("verrouillage des connexions: %w", err)
 		}
@@ -132,7 +132,7 @@ func (store *Store) recordLoginFailure(ctx context.Context, normalized string) e
 		}
 	}
 	// Keep the table small: forget counters idle for an hour and unlocked.
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM login_throttle
+	if _, err := store.q().ExecContext(ctx, `DELETE FROM login_throttle
 		WHERE last_failure_at < ? AND locked_until < ?`, stale, stamp); err != nil {
 		log.Printf("connexion: purge des tentatives: %v", err)
 	}

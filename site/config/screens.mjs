@@ -124,7 +124,7 @@ export const SCREENS = {
 // Feature explorer tabs: label, short intro, and the screens shown in the tab.
 export const TABS = [
   { id: "paie", label: "Paie", title: "Préparer la paie du mois", intro: "Reprise du mois précédent, saisie rapide, contrôles et clôture réversible.", screens: ["payroll"] },
-  { id: "bulletins", label: "Bulletins", title: "Des bulletins complets et justes", intro: "Parts salariale et patronale, IR 2026, cumuls annuels, impression A4 ou PDF.", screens: ["payslip"] },
+  { id: "bulletins", label: "Bulletins", title: "Des bulletins complets et justes", intro: "Parts salariale et patronale, IR au barème de l’année, cumuls annuels, deux bulletins par feuille A4 ou PDF.", screens: ["payslip"] },
   { id: "navette", label: "Navette", title: "Présence et pointeuses", intro: "État navette, congés, jours fériés et pointeuses ZKTeco, reportés dans la paie.", screens: ["navette"] },
   { id: "exports", label: "Exports CNSS · banque · Sage", title: "Déclarer et payer sans ressaisie", intro: "e-BDS Damancom, virements SIMT 500 / ISO 20022 et OD de paie Sage 100 Comptabilité i7.", screens: ["exports", "cnss"] },
   { id: "documents", label: "Documents RH", title: "Documents RH à votre en-tête", intro: "Éditeur de modèles façon Word, champs de fusion et signature de documents.", screens: ["templates"] },

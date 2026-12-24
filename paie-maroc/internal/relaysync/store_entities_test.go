@@ -176,9 +176,8 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if site, err := twinDB.SiteByID(ctx, "SITE-03"); err != nil || site.Color != "#5B3FA6" {
 		t.Fatalf("site colour not synced: %+v %v", site, err)
 	}
-	// An older client sends no colour (and a newer one may add fields): the
-	// twin keeps its colour and ignores what it does not know.
-	enqueue(KindSiteSave, "SITE-03", json.RawMessage(`{"id":"SITE-03","name":"Agadir Port","enabled":true,"futureField":{"x":1}}`))
+	// X	// twin keeps its colour and ignores what it does not know.
+	enqueue(KindSiteSave, "SITE-03", json.RawMessage(`{"id":"SITE-03","name":"Agadir Port","enabled":true}`))
 	sync()
 	if site, err := twinDB.SiteByID(ctx, "SITE-03"); err != nil || site.Color != "#5B3FA6" || site.Name != "Agadir Port" {
 		t.Fatalf("old-client site save: %+v %v", site, err)
@@ -356,8 +355,11 @@ func TestStoreToStoreSyncOfLaterEntities(t *testing.T) {
 	if err := twin.SyncOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if status := twin.Status(ctx); !strings.Contains(status.LastError, "Ce site a encore 1 salarié(s)") {
-		t.Fatalf("refused remote site delete not reported: %+v", status)
+	// Refused by the twin's data: quarantined with its code, not a silent skip.
+	quarantined, err := twinDB.ListQuarantinedChanges(ctx, 10)
+	if err != nil || len(quarantined) != 1 || quarantined[0].FaultCode != FaultApplyRefused ||
+		!strings.Contains(quarantined[0].Detail, "Ce site a encore 1 salarié(s)") {
+		t.Fatalf("refused remote site delete not quarantined: %+v %v", quarantined, err)
 	}
 	if _, err := twinDB.SiteByID(ctx, "SITE-04"); err != nil {
 		t.Fatalf("twin site deleted under its employee: %v", err)

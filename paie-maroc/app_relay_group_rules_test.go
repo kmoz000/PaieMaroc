@@ -142,8 +142,9 @@ func TestRelaySeedSendsClosedMonthsToJoiners(t *testing.T) {
 		t.Fatalf("closed month overwritten: %d pays, closedAt %q", len(kept.Snapshots), kept.ClosedAt)
 	}
 
-	// Branch joiner (SITE-02 only): only its site's pays; an employee it does
-	// not hold (moved away) is skipped instead of failing the month.
+	// Branch joiner (SITE-02 only): only its site's pays, including the pay
+	// of an employee it does not hold (moved away since): a closed line is
+	// history of the site where it was earned and stands on its snapshot.
 	branch := newTestApp(t).store
 	branchApplier := relaysync.StoreApplier{Target: branch, Blobs: relaysync.NewBlobReassembler(),
 		Self: func() string { return "branch-kid" }, Sites: func() string { return "SITE-02" }}
@@ -164,8 +165,8 @@ func TestRelaySeedSendsClosedMonthsToJoiners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mine.Snapshots) != 9 { // 10 SITE-02 pays, EMP-0004 skipped
-		t.Fatalf("branch holds %d pays, want 9", len(mine.Snapshots))
+	if len(mine.Snapshots) != 10 { // 10 SITE-02 pays, EMP-0004's included
+		t.Fatalf("branch holds %d pays, want 10", len(mine.Snapshots))
 	}
 	for id, snapshot := range mine.Snapshots {
 		if store.SnapshotSite(snapshot) != "SITE-02" {

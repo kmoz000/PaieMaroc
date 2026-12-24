@@ -200,7 +200,7 @@ func (applier StoreApplier) applyArchive(ctx context.Context, author Member, cha
 			return err
 		}
 	}
-	applied, err := archiveTarget.ApplyPeriodArchive(ctx, data.CloseID, data.Period, data.ClosedAt, data.Sites,
+	applied, err := archiveTarget.ApplyPeriodArchive(store.WithCloserModel(ctx, change.SV), data.CloseID, data.Period, data.ClosedAt, data.Sites,
 		func(site string) bool { return SitesCover(mine, site) })
 	if done != nil {
 		done(applied && err == nil)

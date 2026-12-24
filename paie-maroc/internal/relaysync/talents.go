@@ -245,6 +245,10 @@ func DescribeChange(change Change) (entityID, summary string) {
 		return "", "En-tête des documents modifié"
 	case KindDocTemplatesSave:
 		return "", "Modèles de documents modifiés"
+	case KindDocTemplateSave:
+		var data DocTemplateData
+		_ = json.Unmarshal(change.Data, &data)
+		return clean(data.ID), "Modèle de document " + clean(data.ID) + " modifié"
 	case KindSiteIdentitySave:
 		return clean(ids.SiteID), "Identité du site " + clean(ids.SiteID) + " modifiée"
 	case KindTalentSave:

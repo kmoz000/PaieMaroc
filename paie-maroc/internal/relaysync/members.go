@@ -38,6 +38,9 @@ type Member struct {
 	RevokeSig   string `json:"revokeSig,omitempty"`
 	// Kind is the installation kind of a v2 claim (main, clone, branch).
 	Kind string `json:"kind,omitempty"`
+	// DeviceID: the member joined by device ID (V3.11); a pending one is
+	// completed by the admin poste that holds its authorisation (new epoch).
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 // Keys decodes the member's public keys.
@@ -107,7 +110,9 @@ type Roster struct {
 	// Revoked maps a kid to the last seq it may author, from verified
 	// revocation statements (plus the engine's own sticky record).
 	Revoked map[string]int64
-	keys    map[string]PublicKeys
+	// RevokedTS: the signed time of each verified revocation.
+	RevokedTS map[string]int64
+	keys      map[string]PublicKeys
 }
 
 // CanRevoke applies the revocation rules: the owner revokes anyone but
@@ -228,7 +233,7 @@ func verifyRoster(room, salt, ownerKid string, members []Member, policy Admissio
 	if err != nil {
 		return Roster{}, errors.New("relaysync: sel de salle invalide")
 	}
-	roster := Roster{Room: room, OwnerKid: ownerKid, Members: map[string]Member{}, Revoked: map[string]int64{}, keys: map[string]PublicKeys{}}
+	roster := Roster{Room: room, OwnerKid: ownerKid, Members: map[string]Member{}, Revoked: map[string]int64{}, RevokedTS: map[string]int64{}, keys: map[string]PublicKeys{}}
 	pending := map[string]Member{}
 	for _, member := range members {
 		if member.Status == StatusActive || member.Status == StatusRevoked {
@@ -289,6 +294,7 @@ func verifyRoster(room, salt, ownerKid string, members []Member, policy Admissio
 			continue
 		}
 		roster.Revoked[member.Kid] = member.RevokeAfter
+		roster.RevokedTS[member.Kid] = member.RevokeTS
 	}
 	return roster, nil
 }

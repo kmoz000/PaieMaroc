@@ -2165,6 +2165,22 @@ export namespace main {
 	    }
 	}
 	
+	export class HourlyPayStatus {
+	    blocked: boolean;
+	    postes: string[];
+	    unread?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HourlyPayStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.blocked = source["blocked"];
+	        this.postes = source["postes"];
+	        this.unread = source["unread"];
+	    }
+	}
 	export class LargeExportInput {
 	    format: string;
 	    company: exporter.Company;
@@ -2770,6 +2786,158 @@ export namespace main {
 	        this.instanceLabel = source["instanceLabel"];
 	    }
 	}
+	export class RelayDeviceAuthorizeInput {
+	    deviceId: string;
+	    role: string;
+	    kind: string;
+	    sites: string;
+	    confirmNewKeys: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayDeviceAuthorizeInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.role = source["role"];
+	        this.kind = source["kind"];
+	        this.sites = source["sites"];
+	        this.confirmNewKeys = source["confirmNewKeys"];
+	    }
+	}
+	export class RelayDeviceRecordView {
+	    deviceId: string;
+	    label: string;
+	    os: string;
+	    firstSeen: number;
+	    lastSeen: number;
+	    newKeys: boolean;
+	    fingerprint: string;
+	    status: string;
+	    role: string;
+	    sites: string;
+	    kind: string;
+	    authorizedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayDeviceRecordView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.label = source["label"];
+	        this.os = source["os"];
+	        this.firstSeen = source["firstSeen"];
+	        this.lastSeen = source["lastSeen"];
+	        this.newKeys = source["newKeys"];
+	        this.fingerprint = source["fingerprint"];
+	        this.status = source["status"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.kind = source["kind"];
+	        this.authorizedAt = source["authorizedAt"];
+	    }
+	}
+	export class RelayJoinPreview {
+	    employees: number;
+	    periods: number;
+	    payrollEntries: number;
+	    navette: number;
+	    leaves: number;
+	    punches: number;
+	    talents: number;
+	    sites: store.JoinSiteCount[];
+	    hasData: boolean;
+	    kind: string;
+	    relayHost: string;
+	    needsChoice: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayJoinPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employees = source["employees"];
+	        this.periods = source["periods"];
+	        this.payrollEntries = source["payrollEntries"];
+	        this.navette = source["navette"];
+	        this.leaves = source["leaves"];
+	        this.punches = source["punches"];
+	        this.talents = source["talents"];
+	        this.sites = this.convertValues(source["sites"], store.JoinSiteCount);
+	        this.hasData = source["hasData"];
+	        this.kind = source["kind"];
+	        this.relayHost = source["relayHost"];
+	        this.needsChoice = source["needsChoice"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class RelayDeviceView {
+	    deviceId: string;
+	    os: string;
+	    label: string;
+	    fingerprint: string;
+	    status: string;
+	    kind: string;
+	    role: string;
+	    sites: string;
+	    preview?: RelayJoinPreview;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayDeviceView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.os = source["os"];
+	        this.label = source["label"];
+	        this.fingerprint = source["fingerprint"];
+	        this.status = source["status"];
+	        this.kind = source["kind"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.preview = this.convertValues(source["preview"], RelayJoinPreview);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RelayInvite {
 	    token: string;
 	    kind: string;
@@ -2832,58 +3000,7 @@ export namespace main {
 	        this.targetSiteName = source["targetSiteName"];
 	    }
 	}
-	export class RelayJoinPreview {
-	    employees: number;
-	    periods: number;
-	    payrollEntries: number;
-	    navette: number;
-	    leaves: number;
-	    punches: number;
-	    talents: number;
-	    sites: store.JoinSiteCount[];
-	    hasData: boolean;
-	    kind: string;
-	    relayHost: string;
-	    needsChoice: boolean;
 	
-	    static createFrom(source: any = {}) {
-	        return new RelayJoinPreview(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.employees = source["employees"];
-	        this.periods = source["periods"];
-	        this.payrollEntries = source["payrollEntries"];
-	        this.navette = source["navette"];
-	        this.leaves = source["leaves"];
-	        this.punches = source["punches"];
-	        this.talents = source["talents"];
-	        this.sites = this.convertValues(source["sites"], store.JoinSiteCount);
-	        this.hasData = source["hasData"];
-	        this.kind = source["kind"];
-	        this.relayHost = source["relayHost"];
-	        this.needsChoice = source["needsChoice"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class RelayJoinView {
 	    mode: string;
 	    phase: string;
@@ -3060,6 +3177,7 @@ export namespace main {
 	    pending: number;
 	    skipped: number;
 	    lastError: string;
+	    clockWarning?: string;
 	    lastSyncAt: string;
 	    rateLimitBps: number;
 	    tokenMaxUses: number;
@@ -3112,6 +3230,7 @@ export namespace main {
 	        this.pending = source["pending"];
 	        this.skipped = source["skipped"];
 	        this.lastError = source["lastError"];
+	        this.clockWarning = source["clockWarning"];
 	        this.lastSyncAt = source["lastSyncAt"];
 	        this.rateLimitBps = source["rateLimitBps"];
 	        this.tokenMaxUses = source["tokenMaxUses"];
@@ -3727,6 +3846,10 @@ export namespace payroll {
 	    mutuelleEmployeeCentimes?: number;
 	    mutuelleEmployerCentimes?: number;
 	    targetNetCentimes?: number;
+	    halfDay?: boolean;
+	    hourlyPaid?: boolean;
+	    hourlyRateCentimes?: number;
+	    hoursWorked?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Employee(source);
@@ -3783,6 +3906,10 @@ export namespace payroll {
 	        this.mutuelleEmployeeCentimes = source["mutuelleEmployeeCentimes"];
 	        this.mutuelleEmployerCentimes = source["mutuelleEmployerCentimes"];
 	        this.targetNetCentimes = source["targetNetCentimes"];
+	        this.halfDay = source["halfDay"];
+	        this.hourlyPaid = source["hourlyPaid"];
+	        this.hourlyRateCentimes = source["hourlyRateCentimes"];
+	        this.hoursWorked = source["hoursWorked"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3827,6 +3954,7 @@ export namespace payroll {
 	    overtimePay: number;
 	    seniorityBonus: number;
 	    seniorityBase?: number;
+	    hoursHundredths?: number;
 	    taxableGains: number;
 	    exemptGains: number;
 	    otherDeductions: number;
@@ -3864,6 +3992,7 @@ export namespace payroll {
 	        this.overtimePay = source["overtimePay"];
 	        this.seniorityBonus = source["seniorityBonus"];
 	        this.seniorityBase = source["seniorityBase"];
+	        this.hoursHundredths = source["hoursHundredths"];
 	        this.taxableGains = source["taxableGains"];
 	        this.exemptGains = source["exemptGains"];
 	        this.otherDeductions = source["otherDeductions"];
@@ -5188,6 +5317,7 @@ export namespace store {
 	    mat: number;
 	    cn: number;
 	    paidDays: number;
+	    paidHalves: number;
 	    total: number;
 	
 	    static createFrom(source: any = {}) {
@@ -5212,6 +5342,7 @@ export namespace store {
 	        this.mat = source["mat"];
 	        this.cn = source["cn"];
 	        this.paidDays = source["paidDays"];
+	        this.paidHalves = source["paidHalves"];
 	        this.total = source["total"];
 	    }
 	}
@@ -5274,6 +5405,36 @@ export namespace store {
 	    }
 	}
 	
+	export class RelayDevice {
+	    deviceId: string;
+	    kid: string;
+	    role: string;
+	    sites: string;
+	    kind: string;
+	    label: string;
+	    os: string;
+	    status: string;
+	    at: number;
+	    by: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RelayDevice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.kid = source["kid"];
+	        this.role = source["role"];
+	        this.sites = source["sites"];
+	        this.kind = source["kind"];
+	        this.label = source["label"];
+	        this.os = source["os"];
+	        this.status = source["status"];
+	        this.at = source["at"];
+	        this.by = source["by"];
+	    }
+	}
 	export class RememberedSession {
 	    id: number;
 	    userId: number;

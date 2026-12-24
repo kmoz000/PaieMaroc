@@ -201,10 +201,12 @@ func containsString(list []string, value string) bool {
 // relaySignalHandlers are registered on every engine (relayOptions).
 func (app *App) relaySignalHandlers() map[string]relaysync.SignalHandler {
 	return map[string]relaysync.SignalHandler{
-		"test.ping":   app.onTestPing,
-		"test.step":   app.onTestStep,
-		"test.pong":   app.deliverE2E,
-		"test.result": app.deliverE2E,
+		"test.ping":       app.onTestPing,
+		"test.step":       app.onTestStep,
+		"test.pong":       app.deliverE2E,
+		"test.result":     app.deliverE2E,
+		posteHelloKind:    app.onPosteHello, // group versions (app_hourly_gate.go)
+		posteHelloReqKind: app.onPosteHelloReq,
 	}
 }
 

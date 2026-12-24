@@ -22,7 +22,7 @@ func GroupAccountKey(ownerKid, username string) string {
 }
 
 func (store *Store) localGroupAccounts(ctx context.Context) (map[int64]string, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, group_account FROM users WHERE group_account <> ''`)
+	rows, err := store.q().QueryContext(ctx, `SELECT id, group_account FROM users WHERE group_account <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des utilisateurs: %w", err)
 	}
@@ -43,7 +43,7 @@ func (store *Store) localGroupAccounts(ctx context.Context) (map[int64]string, e
 // holds account.
 func (store *Store) directoryListsGroupAccount(ctx context.Context, account string) (bool, error) {
 	var found bool
-	err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM relay_user_directory d,
+	err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM relay_user_directory d,
 		jsonb_array_elements(CASE WHEN jsonb_typeof(d.users_json::jsonb) = 'array' THEN d.users_json::jsonb ELSE '[]'::jsonb END) AS u
 		WHERE u->>'groupAccount' = ?)`, account).Scan(&found)
 	if err != nil {
@@ -56,7 +56,7 @@ func (store *Store) directoryListsGroupAccount(ctx context.Context, account stri
 // local account). selfKid is this poste's member kid ("" without a group).
 func (store *Store) GroupAccountOfUser(ctx context.Context, userID int64, selfKid string) (string, error) {
 	var username, account string
-	if err := store.db.QueryRowContext(ctx, `SELECT username, group_account FROM users WHERE id = ?`, userID).
+	if err := store.q().QueryRowContext(ctx, `SELECT username, group_account FROM users WHERE id = ?`, userID).
 		Scan(&username, &account); err != nil {
 		return "", fmt.Errorf("lecture du compte: %w", err)
 	}
@@ -87,7 +87,7 @@ func (store *Store) UsersOfGroupAccount(ctx context.Context, account, selfKid st
 			username = strings.TrimPrefix(account, prefix)
 		}
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT id FROM users WHERE group_account = ?
+	rows, err := store.q().QueryContext(ctx, `SELECT id FROM users WHERE group_account = ?
 		OR (? <> '' AND group_account = '' AND lower(username) = lower(?))`, account, username, username)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des utilisateurs: %w", err)
@@ -116,7 +116,7 @@ func (store *Store) RevokeRememberedSessionsOfUsersBefore(ctx context.Context, u
 		list[i] = fmt.Sprint(id)
 	}
 	// Compared as times to the millisecond (older rows hold whole seconds).
-	result, err := store.db.ExecContext(ctx, `DELETE FROM remembered_sessions
+	result, err := store.q().ExecContext(ctx, `DELETE FROM remembered_sessions
 		WHERE user_id = ANY(string_to_array(?, ',')::bigint[]) AND created_at::timestamptz <= ?::timestamptz`,
 		strings.Join(list, ","), before.UTC().Format(rememberCreatedLayout))
 	if err != nil {

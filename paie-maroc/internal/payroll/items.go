@@ -104,7 +104,48 @@ func WithSeniorityFlags(items []PayItem, derive bool) []PayItem {
 // Itemized reports whether gross pay is built from base salary and rubrics
 // instead of being typed directly as a single gross amount.
 func (employee Employee) Itemized() bool {
-	return employee.BaseSalaryCentimes > 0 || employee.TargetNetCentimes > 0
+	return employee.BaseSalaryCentimes > 0 || employee.TargetNetCentimes > 0 || employee.HourlyPaid
+}
+
+// DaysWorkedHalves returns the days worked in half-days (25,5 days → 51).
+func (employee Employee) DaysWorkedHalves() int {
+	halves := 2 * max(employee.DaysWorked, 0)
+	if employee.HalfDay {
+		halves++
+	}
+	return halves
+}
+
+// WithDaysHalves sets DaysWorked and HalfDay from a count of half-days.
+func (employee Employee) WithDaysHalves(halves int) Employee {
+	halves = max(halves, 0)
+	employee.DaysWorked, employee.HalfDay = halves/2, halves%2 == 1
+	return employee
+}
+
+// HoursHundredths returns the normal hours paid to an hourly employee × 100:
+// the typed hours of the month, otherwise the days worked on the 191-hour
+// month (26 days = 191 h, a half-day = 191/52 h).
+func (employee Employee) HoursHundredths() int64 {
+	if employee.HoursWorked > 0 {
+		return hundredths(employee.HoursWorked)
+	}
+	halves := int64(min(employee.DaysWorkedHalves(), 2*StandardMonthlyDays))
+	return roundDiv(StandardMonthlyHours*100*halves, 2*StandardMonthlyDays)
+}
+
+// CNSSDeclaredDays returns the whole days declared to the CNSS (e-BDS) for
+// the month, at most 26: the days of presence (days worked from the
+// navette), for monthly and hourly employees alike (hours are not
+// converted into days). A half day is rounded down (à confirmer: no
+// official CNSS rule found for partial days).
+func CNSSDeclaredDays(employee Employee) int {
+	return min(CNSSWorkedDays(employee), MaxCNSSDays)
+}
+
+// CNSSWorkedDays is CNSSDeclaredDays before the 26-day cap.
+func CNSSWorkedDays(employee Employee) int {
+	return max(employee.DaysWorked, 0)
 }
 
 // solveTargetNet finds the smallest base salary whose full-month net pay (before
@@ -121,7 +162,7 @@ func solveTargetNet(employee Employee) (Result, error) {
 		candidate := employee
 		candidate.TargetNetCentimes = 0
 		candidate.BaseSalaryCentimes = base
-		candidate.DaysWorked = StandardMonthlyDays
+		candidate.DaysWorked, candidate.HalfDay = StandardMonthlyDays, false
 		candidate.OvertimeHours25, candidate.OvertimeHours50, candidate.OvertimeHours100 = 0, 0, 0
 		candidate.AdvanceCentimes = 0
 		candidate.Items = nil
@@ -165,7 +206,9 @@ type Composition struct {
 	OvertimePay    int64
 	SeniorityBonus int64
 	// SeniorityBase is the amount the seniority rate applies to.
-	SeniorityBase   int64
+	SeniorityBase int64
+	// HoursHundredths: hours paid × 100 (hourly employees only).
+	HoursHundredths int64
 	TaxableGains    int64
 	ExemptGains     int64
 	OtherDeductions int64
@@ -225,14 +268,24 @@ func compose(employee Employee, rules *RuleSet, seniorityRateBP int) Composition
 		c.Exempt = employee.ExemptCentimes + c.ExemptGains
 		return c
 	}
-	base := employee.BaseSalaryCentimes
-	days := int64(min(max(employee.DaysWorked, 0), StandardMonthlyDays))
-	c.BaseProrated = roundDiv(base*days, StandardMonthlyDays)
 	// Overtime: hourly rate = base / 191 h, majorations 25 %, 50 %, 100 % (Code du travail art. 201).
 	overtimeUnits := hundredths(employee.OvertimeHours25)*overtimeMultiplierPercent(rules.Overtime.Majoration25BP) +
 		hundredths(employee.OvertimeHours50)*overtimeMultiplierPercent(rules.Overtime.Majoration50BP) +
 		hundredths(employee.OvertimeHours100)*overtimeMultiplierPercent(rules.Overtime.Majoration100BP)
-	c.OvertimePay = roundDiv(base*overtimeUnits, StandardMonthlyHours*100*100)
+	if employee.HourlyPaid {
+		// Payé à l'heure: hours × rate; overtime on the hourly rate itself.
+		rate := employee.HourlyRateCentimes
+		c.HoursHundredths = employee.HoursHundredths()
+		c.BaseProrated = roundDiv(rate*c.HoursHundredths, 100)
+		c.OvertimePay = roundDiv(rate*overtimeUnits, 100*100)
+	} else {
+		base := employee.BaseSalaryCentimes
+		// Prorata on half-days (26 days = 52 halves): whole days give the
+		// same amounts as base × days / 26.
+		halves := int64(min(employee.DaysWorkedHalves(), 2*StandardMonthlyDays))
+		c.BaseProrated = roundDiv(base*halves, 2*StandardMonthlyDays)
+		c.OvertimePay = roundDiv(base*overtimeUnits, StandardMonthlyHours*100*100)
+	}
 	// Prime d'ancienneté (art. 350-351): rate applied to base salary, overtime
 	// and the items « soumis ancienneté » (taxable salary elements by default).
 	c.SeniorityBase = c.BaseProrated + c.OvertimePay + seniorityItems

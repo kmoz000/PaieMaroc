@@ -63,7 +63,7 @@ func (store *Store) applyCloseSites(ctx context.Context, closeID, period, closed
 	if covers == nil {
 		covers = func(string) bool { return true }
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -117,8 +117,8 @@ func (store *Store) applyCloseSites(ctx context.Context, closeID, period, closed
 		}
 	}
 	// Remove the entries of covered sites that the closed month does not hold.
-	entries, err := tx.QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
-		LEFT JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ?`, period)
+	entries, err := tx.QueryContext(ctx, `SELECT pe.employee_id, `+periodEmployeeSite+` FROM `+periodEmployeeFrom+`
+		WHERE pe.period = ?`, period)
 	if err != nil {
 		return false, err
 	}
@@ -141,17 +141,8 @@ func (store *Store) applyCloseSites(ctx context.Context, closeID, period, closed
 			return false, fmt.Errorf("clôture %s: %w", period, err)
 		}
 	}
-	if archive {
-		for id := range selected {
-			var known bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM employees WHERE id = ?)`, id).Scan(&known); err != nil {
-				return false, err
-			}
-			if !known {
-				delete(selected, id) // moved to a site this poste does not hold
-			}
-		}
-	}
+	// A line whose employee is not held here (moved since to a site this
+	// poste does not cover) is kept: a closed line stands on its snapshot.
 	if err := writeClosedMonth(ctx, tx, closeID, period, closedAt, selected); err != nil {
 		return false, err
 	}

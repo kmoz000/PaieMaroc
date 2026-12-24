@@ -1,0 +1,136 @@
+{
+  "row": {
+    "employee": {
+      "id": "00077",
+      "firstName": "Sara",
+      "lastName": "Amrani",
+      "cin": "BK654321",
+      "cnss": "123456789",
+      "rib": "230780000012345678907408",
+      "daysWorked": 22,
+      "dependants": 0,
+      "grossCentimes": 360544,
+      "exemptCentimes": 0,
+      "advanceCentimes": 0,
+      "hireDate": "2024-03-01",
+      "period": "2026-11",
+      "overtimeHours25": 4,
+      "halfDay": true,
+      "hourlyPaid": true,
+      "hourlyRateCentimes": 2050,
+      "hoursWorked": 162.5,
+      "paymentMethod": "Espèces",
+      "bankName": "CIH Bank"
+    },
+    "taxableGross": 360544,
+    "employeeCnss": 16152,
+    "employeeAmo": 8148,
+    "employeeCimr": 0,
+    "professionalExpense": 126190,
+    "incomeTax": 0,
+    "netPay": 336244,
+    "employerCnss": 32377,
+    "employerAmo": 14818,
+    "employerCimr": 0,
+    "familyAllowance": 23075,
+    "trainingTax": 5769,
+    "employerCost": 436583,
+    "seniorityYears": 2,
+    "seniorityRateBp": 500,
+    "rulesVersion": "MA-2026.2",
+    "rulesId": "MA-2026-01-01",
+    "baseProrated": 333125,
+    "overtimePay": 10250,
+    "seniorityBonus": 17169,
+    "seniorityBase": 343375,
+    "hoursHundredths": 16250,
+    "taxableGains": 0,
+    "exemptGains": 0,
+    "otherDeductions": 0,
+    "mutuelleEmployee": 0,
+    "mutuelleEmployer": 0,
+    "netTaxable": 210054,
+    "familyRelief": 0
+  },
+  "lines": [
+    {
+      "code": "30",
+      "label": "Salaire horaire",
+      "number": "162,50",
+      "rate": "20,50",
+      "gain": 333125
+    },
+    {
+      "code": "110",
+      "label": "Heures sup. 25 %",
+      "number": "4,00",
+      "gain": 10250
+    },
+    {
+      "code": "200",
+      "label": "Prime d'ancienneté",
+      "base": 343375,
+      "rate": "5,000",
+      "gain": 17169
+    },
+    {
+      "code": "",
+      "label": "Total Brut",
+      "gain": 360544,
+      "total": true
+    },
+    {
+      "code": "7010",
+      "label": "Cotisation CNSS",
+      "base": 360544,
+      "rate": "4,480",
+      "deduction": 16152,
+      "employerRate": "8,980",
+      "employer": 32377
+    },
+    {
+      "code": "7020",
+      "label": "Cotisation AMO",
+      "base": 360544,
+      "rate": "2,260",
+      "deduction": 8148,
+      "employerRate": "2,260",
+      "employer": 8148
+    },
+    {
+      "code": "",
+      "label": "Total Cotisations",
+      "deduction": 24300,
+      "employer": 40525,
+      "total": true
+    },
+    {
+      "code": "7950",
+      "label": "Frais professionnels (déduits de l'IR)",
+      "number": "1 261,90"
+    }
+  ],
+  "name": "AMRANI Sara",
+  "identity": [
+    {
+      "label": "N° CNSS",
+      "value": "123456789"
+    },
+    {
+      "label": "Date d'embauche",
+      "value": "01/03/24"
+    },
+    {
+      "label": "Contrat",
+      "value": "CDI"
+    },
+    {
+      "label": "Règlement",
+      "value": "Espèces"
+    },
+    {
+      "label": "Nb déductions",
+      "value": "0"
+    }
+  ]
+}

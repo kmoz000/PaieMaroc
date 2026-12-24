@@ -459,10 +459,10 @@ func (snapshots *Snapshots) RecordSkipped(reason, cause string) {
 // SnapshotCounts are the employees and months of the open database (checked
 // against a snapshot's manifest after a restore).
 func (store *Store) SnapshotCounts(ctx context.Context) (employees, periods int, err error) {
-	if err = store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&employees); err != nil {
+	if err = store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&employees); err != nil {
 		return 0, 0, err
 	}
-	if err = store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM payroll_periods`).Scan(&periods); err != nil {
+	if err = store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM payroll_periods`).Scan(&periods); err != nil {
 		return 0, 0, err
 	}
 	return employees, periods, nil

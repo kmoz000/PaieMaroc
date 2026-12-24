@@ -400,6 +400,80 @@
         "trainingTax": 5490,
         "employerCost": 415493
       }
+    },
+    {
+      "name": "décembre 2026, 15 000 MAD, 2 personnes à charge (transition, cf. 2027-01)",
+      "note": "Barème 2026 (LF 2025) : frais pro 25 % (\u003e 78 000/an) × 180 000 = 45 000 → plafond 35 000 = 2 916,67 ; NI 11 475,53 → 137 706,36/an : 34 % − 22 000 = 24 820,16 − 2 × 600 = 23 620,16 → IR 1 968,35 ; réduction 2 068,35 − 1 968,35 = 100,00.",
+      "employee": {
+        "id": "V-TRANS-15000",
+        "firstName": "Test",
+        "lastName": "Vecteur",
+        "cin": "",
+        "cnss": "",
+        "rib": "",
+        "daysWorked": 26,
+        "dependants": 2,
+        "grossCentimes": 1500000,
+        "exemptCentimes": 0,
+        "advanceCentimes": 0,
+        "period": "2026-12"
+      },
+      "want": {
+        "gross": 1500000,
+        "taxableGross": 1500000,
+        "seniorityBonus": 0,
+        "employeeCnss": 26880,
+        "employerCnss": 53880,
+        "employeeAmo": 33900,
+        "employerAmo": 61650,
+        "employeeCimr": 0,
+        "employerCimr": 0,
+        "professionalExpense": 291667,
+        "netTaxable": 1147553,
+        "incomeTax": 196835,
+        "familyRelief": 10000,
+        "netPay": 1242385,
+        "familyAllowance": 96000,
+        "trainingTax": 24000,
+        "employerCost": 1735530
+      }
+    },
+    {
+      "name": "décembre 2026, 6 000 MAD, célibataire (transition, cf. 2027-01)",
+      "note": "Frais pro 35 % × 72 000 = 25 200/an = 2 100,00 ; NI 6 000 − 268,80 − 135,60 − 2 100 = 3 495,60 → 41 947,20/an : 10 % − 4 000 = 194,72 → IR 16,23.",
+      "employee": {
+        "id": "V-TRANS-6000",
+        "firstName": "Test",
+        "lastName": "Vecteur",
+        "cin": "",
+        "cnss": "",
+        "rib": "",
+        "daysWorked": 26,
+        "dependants": 0,
+        "grossCentimes": 600000,
+        "exemptCentimes": 0,
+        "advanceCentimes": 0,
+        "period": "2026-12"
+      },
+      "want": {
+        "gross": 600000,
+        "taxableGross": 600000,
+        "seniorityBonus": 0,
+        "employeeCnss": 26880,
+        "employerCnss": 53880,
+        "employeeAmo": 13560,
+        "employerAmo": 24660,
+        "employeeCimr": 0,
+        "employerCimr": 0,
+        "professionalExpense": 210000,
+        "netTaxable": 349560,
+        "incomeTax": 1623,
+        "familyRelief": 0,
+        "netPay": 557937,
+        "familyAllowance": 38400,
+        "trainingTax": 9600,
+        "employerCost": 726540
+      }
     }
   ]
 }

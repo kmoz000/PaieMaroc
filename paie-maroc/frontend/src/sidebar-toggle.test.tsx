@@ -154,3 +154,10 @@ describe("sidebar toggle", () => {
     expect(window.localStorage.getItem(sidebarStorageKey("paie"))).toBeNull();
   });
 });
+
+describe("sidebar shortcut on a keydown without a key", () => {
+  it("returns false instead of throwing (Windows autofill / IME)", () => {
+    const event = { altKey: false, ctrlKey: true, metaKey: true, shiftKey: false } as unknown as Parameters<typeof isSidebarShortcut>[0];
+    expect(isSidebarShortcut(event, true)).toBe(false);
+  });
+});

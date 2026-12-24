@@ -13,8 +13,11 @@ const api = vi.hoisted(() => ({
   PreviewHRDocumentPDF: vi.fn(),
   SaveTemplatePreviewPDF: vi.fn(),
   DefaultDocumentTemplate: vi.fn(),
+  ListPeriods: vi.fn(),
+  RenderPayslipsPDF: vi.fn(),
 }));
 vi.mock("../../wailsjs/go/main/App", () => api);
+vi.mock("./pdf-preview", () => ({ default: ({ pdfBase64 }: { pdfBase64: string }) => <div data-testid="pdf-preview">{pdfBase64}</div> }));
 
 import TemplateWorkspace from "./editor";
 import { DialogHost } from "../ui-dialogs";
@@ -54,6 +57,8 @@ beforeEach(() => {
   api.CheckDocumentTemplate.mockResolvedValue([]);
   api.ListEmployees.mockResolvedValue({ items: [{ id: "E1", firstName: "Sara", lastName: "Bennani" }], nextCursor: "", total: 1 });
   api.GetCompanySettings.mockResolvedValue({ name: "Valoris SARL", address: "1 rue X", city: "Casablanca", ice: "", if: "", rc: "", patente: "", affiliateCnss: "" });
+  api.ListPeriods.mockResolvedValue([{ period: "2026-11" }, { period: "2026-10" }]);
+  api.RenderPayslipsPDF.mockResolvedValue({ name: "Bulletin.pdf", title: "", pdfBase64: "UERG", pages: 1 });
   api.GetLetterhead.mockResolvedValue({ logoPng: "", logoPosition: "left", tagline: "", legalForm: "SARL", capital: "", phone: "", email: "", website: "", footerLine: "", hideFooter: false });
 });
 
@@ -69,6 +74,30 @@ async function ready() {
 }
 
 describe("TemplateWorkspace", () => {
+  it("lists the built-in payslip as a read-only model previewed with the latest month", async () => {
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Bulletin de paie (modèle intégré)" }));
+    expect(await screen.findByTestId("pdf-preview")).toHaveTextContent("UERG");
+    expect(api.RenderPayslipsPDF).toHaveBeenCalledTimes(1);
+    expect(api.RenderPayslipsPDF).toHaveBeenCalledWith({ period: "2026-11", employeeIds: ["E1"], zip: false });
+    expect(screen.getByText("Lecture seule")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dupliquer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renommer" })).not.toBeInTheDocument();
+    expect(api.SaveDocumentTemplate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Attestation de travail/ }));
+    await waitFor(() => expect(screen.queryByTestId("pdf-preview")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Dupliquer" })).toBeInTheDocument();
+    expect(document.querySelector(".wd-doc")?.textContent).toContain("Bonjour");
+  });
+
+  it("explains an empty built-in payslip preview when no month exists", async () => {
+    api.ListPeriods.mockResolvedValue([]);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Bulletin de paie (modèle intégré)" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Aucun mois de paie");
+    expect(api.RenderPayslipsPDF).not.toHaveBeenCalled();
+  });
+
   it("loads the template list with the « Modifié » badge", async () => {
     await ready();
     expect(screen.getByRole("button", { name: /Attestation de travail/ })).toHaveTextContent("Modifié");

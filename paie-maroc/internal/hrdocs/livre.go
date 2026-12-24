@@ -20,7 +20,7 @@ type LivreColumn struct {
 // LivreColumns lists the rubrics in the order of the on-screen Livre de paie.
 func LivreColumns() []LivreColumn {
 	return []LivreColumn{
-		{Title: "Jours", Days: true, Value: func(r payroll.Result) int64 { return int64(r.Employee.DaysWorked * 100) }},
+		{Title: "Jours", Days: true, Value: func(r payroll.Result) int64 { return int64(r.Employee.DaysWorkedHalves()) * 50 }},
 		{Title: "Salaire base", Value: func(r payroll.Result) int64 { return r.Employee.GrossCentimes - r.Employee.ExemptCentimes }},
 		{Title: "Exonéré", Value: func(r payroll.Result) int64 { return r.Employee.ExemptCentimes }},
 		{Title: "Total brut", Value: func(r payroll.Result) int64 { return r.Employee.GrossCentimes }},
@@ -41,8 +41,9 @@ func daysText(hundredths int64) string {
 
 // RenderLivrePDF renders the monthly Livre de paie on landscape A4 pages: one
 // line per employee, the rubric header repeated on every page and a totals line
-// at the end.
-func RenderLivrePDF(company Company, letterhead Letterhead, period, rulesVersion string, rows []payroll.Result) (PDF, error) {
+// at the end. Like the built-in payslip it prints no letterhead (no designed
+// header or footer, no logo): the company identity line heads every page.
+func RenderLivrePDF(company Company, period, rulesVersion string, rows []payroll.Result) (PDF, error) {
 	month, err := time.Parse("2006-01", period)
 	if err != nil {
 		return PDF{}, fmt.Errorf("période invalide: %q", period)
@@ -51,9 +52,8 @@ func RenderLivrePDF(company Company, letterhead Letterhead, period, rulesVersion
 		return PDF{}, errors.New("aucun salarié dans cette période")
 	}
 	page := PageSetup{MarginTop: 10, MarginRight: 8, MarginBottom: 14, MarginLeft: 8, Landscape: true, FontFamily: "Arial", FontSize: 7}
-	// A designed header is shown on the first page; the footer on every page.
-	w := newWriter(page, company, letterhead, letterhead.Layout.Active(), true)
-	w.headerEveryPage = false
+	// No letterhead: only "Page n / N" in the footer when the month spans pages.
+	w := newWriter(page, company, Letterhead{}, false, false)
 	columns := LivreColumns()
 	const rowH, headH, size = 5.0, 7.0, 6.8
 	idW, nameW := 16.0, 42.0

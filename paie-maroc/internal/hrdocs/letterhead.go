@@ -19,8 +19,9 @@ import (
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/mavalid"
 )
 
-// Letterhead is the company « en-tête » printed on HR documents (and on
-// payslips when OnPayslips is set). It is stored apart from the company
+// Letterhead is the company « en-tête » printed on HR documents made from
+// templates. The built-in payslip never prints it (OnPayslips is kept for
+// stored and synced settings, and ignored). It is stored apart from the company
 // settings (app_settings key "letterhead") because the logo is large.
 type Letterhead struct {
 	LogoPNG      string `json:"logoPng"`      // base64 PNG, normalised by NormalizeLogo
@@ -33,7 +34,7 @@ type Letterhead struct {
 	Website      string `json:"website"`
 	FooterLine   string `json:"footerLine"` // empty = built from the company identifiers
 	HideFooter   bool   `json:"hideFooter"`
-	OnPayslips   bool   `json:"onPayslips"`
+	OnPayslips   bool   `json:"onPayslips"` // ignored: the built-in payslip prints no letterhead
 	// Layout is the designed header/footer (frames.go). When enabled it
 	// replaces the classic header and footer on every generated PDF.
 	Layout *Frames `json:"layout,omitempty"`

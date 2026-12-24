@@ -17,6 +17,12 @@ use std::time::Duration;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use worker::*;
 
+/// V3.10: a signal cursor at or above this is a 0.5.x `ts` cursor (ms since 1970), below it a relay seq.
+const LEGACY_SIGNAL_CURSOR: i64 = 1_000_000_000_000;
+
+/// How long a POST /events `bid` is remembered (V3.10).
+const BID_TTL_MS: i64 = 86_400_000;
+
 const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 pub const SCHEMA: &str = "
@@ -72,8 +78,22 @@ CREATE TABLE IF NOT EXISTS presence (
   kid TEXT PRIMARY KEY, state INTEGER NOT NULL, view TEXT NOT NULL, at INTEGER NOT NULL);
 ";
 
+/// V3.10: idempotent POST /events (`bid` per author, kept 24 h) and the D1 mirror outbox (written in the same
+/// transaction as the change it mirrors, flushed after the answer is decided, retried by the alarm).
+const SCHEMA_V4: &str = "
+CREATE TABLE IF NOT EXISTS event_bids (
+  kid TEXT NOT NULL, bid TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kid, bid));
+CREATE INDEX IF NOT EXISTS event_bids_at ON event_bids(at);
+CREATE TABLE IF NOT EXISTS authorizations (
+  device_id TEXT PRIMARY KEY, kid TEXT NOT NULL, sig_pub TEXT NOT NULL, x_pub TEXT NOT NULL, kem_pub TEXT NOT NULL,
+  role TEXT NOT NULL, sites TEXT NOT NULL, kind TEXT NOT NULL, iat INTEGER NOT NULL, claim_sig TEXT NOT NULL,
+  issuer TEXT NOT NULL, wraps TEXT NOT NULL, sealed TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mirror_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, query TEXT NOT NULL, args TEXT NOT NULL, at INTEGER NOT NULL);
+";
+
 /// Columns added after v1 rooms already existed (CREATE TABLE IF NOT EXISTS does not add them to live objects).
-const UPGRADES: [(&str, &str, &str); 7] = [
+const UPGRADES: [(&str, &str, &str); 9] = [
     ("room", "protocol", "INTEGER NOT NULL DEFAULT 1"),
     ("room", "max_clones_per_site", "INTEGER NOT NULL DEFAULT 5"),
     ("room", "max_branch_sites", "INTEGER NOT NULL DEFAULT 3"),
@@ -81,12 +101,16 @@ const UPGRADES: [(&str, &str, &str); 7] = [
     ("members", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("tokens", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("events", "domain", "TEXT NOT NULL DEFAULT ''"),
+    // V3.10: server-assigned signal order (the signed `ts` is the sender's clock and cannot be a cursor).
+    ("room", "signal_seq", "INTEGER NOT NULL DEFAULT 0"),
+    ("signals", "seq", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 pub fn upgrade_schema(sql: &SqlStorage) -> Result<()> {
     sql.exec(SCHEMA, None)?;
     sql.exec(SCHEMA_V2, None)?;
     sql.exec(SCHEMA_V3, None)?;
+    sql.exec(SCHEMA_V4, None)?;
     let mut columns: HashMap<&str, HashSet<String>> = HashMap::new();
     for (table, column, definition) in UPGRADES {
         if !columns.contains_key(table) {
@@ -97,6 +121,11 @@ pub fn upgrade_schema(sql: &SqlStorage) -> Result<()> {
         if !names.contains(column) {
             sql.exec(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), None)?;
             names.insert(column.to_string());
+            if (table, column) == ("signals", "seq") {
+                // Signals stored before V3.10 get their insertion order; the room counter continues after them.
+                sql.exec("UPDATE signals SET seq = rowid", None)?;
+                sql.exec("UPDATE room SET signal_seq = (SELECT coalesce(max(seq), 0) FROM signals)", None)?;
+            }
         }
     }
     Ok(())
@@ -200,6 +229,9 @@ enum Route {
     GetSignals,
     Poll,
     Batch,
+    DevicesNearby,
+    DeviceLookup(String),
+    Device(String, String),
 }
 
 fn route_of(method: &Method, rest: &str) -> Option<Route> {
@@ -224,7 +256,17 @@ fn route_of(method: &Method, rest: &str) -> Option<Route> {
         (Get, "signals") => Route::GetSignals,
         (Get, "poll") => Route::Poll,
         (Post, "batch") => Route::Batch,
+        (Get, "devices") => Route::DevicesNearby,
         _ => {
+            if let Some(d) = rest.strip_prefix("devices/") {
+                return match (method, d.split_once('/')) {
+                    (Get, None) if crate::devices::is_device_id(d) => Some(Route::DeviceLookup(d.to_string())),
+                    (Post, Some((id, action))) if crate::devices::is_device_id(id) && matches!(action, "authorize" | "revoke") => {
+                        Some(Route::Device(id.to_string(), action.to_string()))
+                    }
+                    _ => None,
+                };
+            }
             if let Some(id) = rest.strip_prefix("tokens/") {
                 if *method == Delete && is_token_id(id) {
                     return Some(Route::RevokeToken(id.to_string()));
@@ -396,6 +438,11 @@ pub struct RoomDO {
     buckets: RefCell<HashMap<String, (f64, f64)>>,
     seen_mirror: RefCell<HashMap<String, i64>>,
     waiters: RefCell<Vec<Waiter>>,
+    /// Highest signal seq answered to each member by /poll or /signals: a 0.5.x client's `ts` cursor does not
+    /// move past signals with an older `ts`, so readiness ignores what it was already given (no 1 s busy loop).
+    delivered: RefCell<HashMap<String, i64>>,
+    /// Single-flight flush of the D1 mirror outbox.
+    flushing: Cell<bool>,
 }
 
 impl DurableObject for RoomDO {
@@ -414,13 +461,15 @@ impl DurableObject for RoomDO {
             buckets: RefCell::new(HashMap::new()),
             seen_mirror: RefCell::new(HashMap::new()),
             waiters: RefCell::new(Vec::new()),
+            delivered: RefCell::new(HashMap::new()),
+            flushing: Cell::new(false),
         }
     }
 
     async fn fetch(&self, req: Request) -> Result<Response> {
         let authed = Cell::new(false);
         let accepts_gzip = req.headers().get("accept-encoding").ok().flatten().is_some_and(|e| e.to_ascii_lowercase().contains("gzip"));
-        Ok(match self.route(req, &authed).await {
+        Ok(with_date(match self.route(req, &authed).await {
             Ok(mut res) => {
                 // V3.9: verified answers are gzipped by the runtime (native, outside the wasm CPU budget) when the
                 // client accepts it; the silent 404 is never touched.
@@ -432,7 +481,13 @@ impl DurableObject for RoomDO {
             }
             Err(e) if authed.get() => e.to_response(),
             Err(_) => silent(),
-        })
+        }))
+    }
+
+    /// Retries the D1 mirror writes that failed after their change committed.
+    async fn alarm(&self) -> Result<Response> {
+        self.flush_mirror().await;
+        Response::ok("")
     }
 
     async fn websocket_message(&self, ws: WebSocket, message: WebSocketIncomingMessage) -> Result<()> {
@@ -536,6 +591,61 @@ impl RoomDO {
                 }
             }
         });
+    }
+
+    /// Queues a D1 mirror write. Call it inside the transaction of the change it mirrors: the write then exists
+    /// exactly when the change does, and `flush_mirror` delivers it (in order) whenever D1 answers.
+    fn outbox(&self, query: &str, args: Vec<Value>) -> R<()> {
+        self.x("INSERT INTO mirror_outbox (query, args, at) VALUES (?, ?, ?)", a!(query, Value::Array(args).to_string(), now()))?;
+        Ok(())
+    }
+
+    /// Sends the queued mirror writes to D1, oldest first; never fails the caller. On a D1 error the rest stays
+    /// queued and the alarm retries in 30 s. Single-flight: a flush already running picks up new rows itself.
+    /// Each queued statement is idempotent (an upsert of identity columns or an UPDATE to fixed values).
+    async fn flush_mirror(&self) {
+        if self.flushing.replace(true) {
+            return;
+        }
+        let mut failed = false;
+        loop {
+            let rows: Vec<Value> = match self.q("SELECT id, query, args FROM mirror_outbox ORDER BY id LIMIT 1", a!()) {
+                Ok(rows) => rows,
+                Err(_) => break,
+            };
+            let Some(row) = rows.into_iter().next() else { break };
+            let id = row["id"].as_i64().unwrap_or(0);
+            let query = row["query"].as_str().unwrap_or_default().to_string();
+            let args: Vec<JsValue> = serde_json::from_str::<Vec<Value>>(row["args"].as_str().unwrap_or("[]"))
+                .unwrap_or_default()
+                .iter()
+                .map(|v| match v {
+                    Value::Number(n) => JsValue::from_f64(n.as_f64().unwrap_or(0.0)),
+                    Value::String(s) => JsValue::from_str(s),
+                    _ => JsValue::NULL,
+                })
+                .collect();
+            let sent = async {
+                let db = self.env.d1("DB")?;
+                db.prepare(&query).bind(&args)?.run().await
+            };
+            match sent.await {
+                Ok(_) => {
+                    let _ = self.x("DELETE FROM mirror_outbox WHERE id = ?", a!(id));
+                }
+                Err(e) => {
+                    console_error!("D1 mirror write deferred (retried by the alarm): {e}");
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        self.flushing.set(false);
+        if failed {
+            if let Err(e) = self.state.storage().set_alarm(30_000i64).await {
+                console_error!("D1 mirror: alarm not set: {e}");
+            }
+        }
     }
 
     // ---------------------------------------------------------------- routing
@@ -646,6 +756,12 @@ impl RoomDO {
             Route::PostSignal => self.post_signal(&room, &member, &body),
             Route::GetSignals => self.get_signals(&url, &room, &member),
             Route::Poll => self.poll(&url, &member).await,
+            Route::DevicesNearby => self.devices_nearby(&req, &room, &member).await,
+            Route::DeviceLookup(id) => self.device_lookup(&room, &member, &id).await,
+            Route::Device(id, action) => match action.as_str() {
+                "authorize" => self.device_authorize(&room, &member, &id, &body).await,
+                _ => self.device_revoke(&room, &member, &id).await,
+            },
             Route::ListBackups | Route::Backup(_) => {
                 if room.protocol == 2 && member.sites != "*" {
                     // V2.10: full-database backups are sealed with the @all key; a branch site never reads them.
@@ -731,6 +847,16 @@ impl RoomDO {
         Ok(())
     }
 
+    /// Tokens in the member's bucket now (refilled, nothing charged).
+    fn available(&self, room: &RoomRow, kid: &str) -> f64 {
+        let rate = room.rate_limit_bps as f64;
+        let capacity = bucket_capacity(rate);
+        match self.buckets.borrow().get(kid) {
+            Some((tokens, at)) => capacity.min(tokens + ((js_sys::Date::now() - at) / 1000.0) * rate),
+            None => capacity,
+        }
+    }
+
     fn touch(&self, room: &RoomRow, member: &MemberRow) -> R<()> {
         let now = now();
         self.x("UPDATE members SET last_seen_at = ? WHERE kid = ?", a!(now, member.kid.as_str()))?;
@@ -759,6 +885,9 @@ impl RoomDO {
         });
         if v2 {
             v["kind"] = json!(row.kind);
+        }
+        if let Some(device) = row.token_id.strip_prefix("device:") {
+            v["deviceId"] = json!(device); // V3.11: joined through a device authorisation
         }
         v
     }
@@ -905,8 +1034,16 @@ impl RoomDO {
             return Err(bad_request("signature de revendication invalide"));
         }
         let exists = || HttpError::new(409, "room_exists", "salle déjà enregistrée");
-        if self.room()?.is_some() {
-            return Err(exists());
+        // V3.10: an identical retry (same owner, salt and claim) of a registration that completed gets its answer.
+        let retried = |room: &RoomRow| -> R<Option<Response>> {
+            let owner = self.member(&room.owner_kid)?;
+            if room.owner_kid != caller_kid || room.salt != b64(&salt) || owner.is_none_or(|o| o.claim_sig != b64(&claim_sig) || o.iat != iat) {
+                return Ok(None);
+            }
+            Ok(Some(Self::registered(room)?))
+        };
+        if let Some(room) = self.room()? {
+            return retried(&room)?.ok_or_else(exists);
         }
         let defaults = global_settings(&self.env).await?;
         let (clones, branches, users) = (
@@ -920,21 +1057,35 @@ impl RoomDO {
         let reserve = async {
             let s1 = db
                 .prepare(
-                    "INSERT INTO rooms (id, owner_kid, label, created_at, rate_limit_bps, token_max_uses, backup_enabled, backup_quota_bytes, suspended,
+                    "INSERT OR IGNORE INTO rooms (id, owner_kid, label, created_at, rate_limit_bps, token_max_uses, backup_enabled, backup_quota_bytes, suspended,
              protocol, max_clones_per_site, max_branch_sites, max_users_per_installation)
            VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)",
                 )
                 .bind(&[js(room_id), js(caller_kid), js(&label), jn(now), jn(DEFAULT_RATE_LIMIT_BPS), jn(DEFAULT_TOKEN_MAX_USES), jn(protocol), jn(clones), jn(branches), jn(users)])?;
             let s2 = db
-                .prepare("INSERT INTO members (room_id, kid, label, role, sites, status, joined_at, last_seen_at, kind) VALUES (?, ?, ?, 'owner', '*', 'active', ?, ?, 'main')")
+                .prepare("INSERT OR IGNORE INTO members (room_id, kid, label, role, sites, status, joined_at, last_seen_at, kind) VALUES (?, ?, ?, 'owner', '*', 'active', ?, ?, 'main')")
                 .bind(&[js(room_id), js(caller_kid), js(&keys.label), jn(now), jn(now)])?;
             db.batch(vec![s1, s2]).await
         };
-        if reserve.await.is_err() {
-            return Err(exists());
+        // A D1 error is transient (503, retryable), never a conflict. A reservation already there is ours when it
+        // names this owner (a retry after a failure past this point, or a concurrent identical request).
+        let reserved = match reserve.await {
+            Ok(results) => results.first().and_then(|r| r.meta().ok().flatten()).and_then(|m| m.changes).unwrap_or(0) > 0,
+            Err(e) => {
+                console_error!("register: D1 reservation failed: {e}");
+                return Err(unavailable());
+            }
+        };
+        if !reserved {
+            let row = db.prepare("SELECT owner_kid FROM rooms WHERE id = ?").bind(&[js(room_id)])?.first::<Value>(None).await;
+            match row {
+                Ok(Some(r)) if r["owner_kid"].as_str() == Some(caller_kid) => {}
+                Ok(Some(_)) => return Err(exists()),
+                Ok(None) | Err(_) => return Err(unavailable()),
+            }
         }
-        if self.room()?.is_some() {
-            return Err(exists());
+        if let Some(room) = self.room()? {
+            return retried(&room)?.ok_or_else(exists);
         }
         self.tx(|| {
             self.x(
@@ -961,10 +1112,15 @@ impl RoomDO {
             Ok(())
         })?;
         let room = self.room()?.ok_or_else(HttpError::internal)?;
-        if !v2 {
-            return json_status(json!({ "room": room_id, "epoch": 1, "settings": Self::settings_view(&room) }), 201);
+        Self::registered(&room)
+    }
+
+    /// The 201 of a registration (also answered to an identical retry).
+    fn registered(room: &RoomRow) -> R<Response> {
+        if room.protocol != 2 {
+            return json_status(json!({ "room": room.id, "epoch": 1, "settings": Self::settings_view(room) }), 201);
         }
-        json_status(json!({ "room": room_id, "epoch": 1, "protocol": 2, "settings": Self::settings_view(&room), "limits": Self::limits_view(&room) }), 201)
+        json_status(json!({ "room": room.id, "epoch": 1, "protocol": 2, "settings": Self::settings_view(room), "limits": Self::limits_view(room) }), 201)
     }
 
     async fn join(&self, room: &RoomRow, body: &[u8], caller_kid: &str) -> R<Response> {
@@ -973,6 +1129,9 @@ impl RoomDO {
         }
         let input = parse_json(body)?;
         let Some(input) = input.as_object() else { return Err(bad_request("corps invalide")) };
+        if has(input, "deviceId") {
+            return self.join_device(room, input, caller_kid).await;
+        }
         let token_id = js_string(input.get("tokenId"));
         let secret = b64_field(input, "secret").filter(|s| s.len() == 32);
         let join_mac = b64_field(input, "joinMac").filter(|s| s.len() == 32);
@@ -983,6 +1142,20 @@ impl RoomDO {
         let token: Option<Value> = self.q("SELECT * FROM tokens WHERE id = ?", a!(token_id.as_str()))?.into_iter().next();
         let token = token.filter(|t| timing_safe_equal(t["secret_hash"].as_str().unwrap_or_default(), &secret_hash));
         let Some(token) = token else { return Err(HttpError::new(403, "bad_token", "jeton d'invitation invalide")) };
+        // V3.10: an identical retry (same token, keys and join MAC, still pending) gets the original answer, even
+        // when that join used the token's last use.
+        if let Some(m) = self.member(caller_kid)? {
+            if m.status == "pending"
+                && m.token_id == token_id
+                && m.join_mac == b64(&join_mac)
+                && m.sig_pub == b64(&keys.sig_pub)
+                && m.x_pub == b64(&keys.x_pub)
+                && m.kem_pub == b64(&keys.kem_pub)
+            {
+                self.flush_mirror().await;
+                return json_status(json!({ "status": "pending", "kid": caller_kid }), 202);
+            }
+        }
         let num = |k: &str| token[k].as_i64().unwrap_or(0);
         let text = |k: &str| token[k].as_str().unwrap_or_default().to_string();
         if num("revoked") != 0 {
@@ -1010,14 +1183,284 @@ impl RoomDO {
          VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)",
                 a!(caller_kid, keys.label.as_str(), role.as_str(), sites.as_str(), b64(&keys.sig_pub), b64(&keys.x_pub), b64(&keys.kem_pub), token_id.as_str(), b64(&join_mac), now, now, kind.as_str()),
             )?;
+            self.outbox(
+                "INSERT INTO members (room_id, kid, label, role, sites, status, joined_at, last_seen_at, kind) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                 ON CONFLICT (room_id, kid) DO UPDATE SET label = excluded.label, role = excluded.role, sites = excluded.sites, kind = excluded.kind",
+                vec![json!(room.id), json!(caller_kid), json!(keys.label), json!(role), json!(sites), json!(now), json!(now), json!(if room.protocol == 2 { kind.as_str() } else { "main" })],
+            )?;
             Ok(())
         })?;
         self.broadcast(&json!({ "t": "member", "kid": caller_kid, "status": "pending" }));
-        self.db()?
-            .prepare("INSERT OR REPLACE INTO members (room_id, kid, label, role, sites, status, joined_at, last_seen_at, kind) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)")
-            .bind(&[js(&room.id), js(caller_kid), js(&keys.label), js(&role), js(&sites), jn(now), jn(now), js(if room.protocol == 2 { &kind } else { "main" })])?
-            .run()
-            .await?;
+        self.flush_mirror().await;
+        json_status(json!({ "status": "pending", "kid": caller_kid }), 202)
+    }
+
+    // ------------------------------------------------------------- devices (V3.11)
+
+    fn require_device_admin(room: &RoomRow, member: &MemberRow) -> R<()> {
+        if room.protocol != 2 {
+            return Err(protocol_mismatch(1));
+        }
+        require_admin(member)
+    }
+
+    fn authorization(&self, device_id: &str) -> R<Option<Value>> {
+        Ok(self.q::<Value>("SELECT * FROM authorizations WHERE device_id = ?", a!(device_id))?.into_iter().next())
+    }
+
+    fn authorization_view(a: &Value) -> Value {
+        json!({ "status": a["status"], "role": a["role"], "sites": a["sites"], "kind": a["kind"], "kid": a["kid"], "by": a["issuer"], "at": a["at"] })
+    }
+
+    async fn device_lookup(&self, room: &RoomRow, member: &MemberRow, device_id: &str) -> R<Response> {
+        Self::require_device_admin(room, member)?;
+        lim::throttle_key(&self.env, "device_lookup", &member.kid, 60, 3_600_000, "lookup_rate_limited", "trop de recherches d'appareils, réessayez plus tard").await?;
+        let row = crate::devices::read_claim(&self.db()?, device_id).await?.ok_or_else(|| HttpError::new(404, "device_unknown", "appareil inconnu"))?;
+        let mut view = crate::devices::claim_view(&row, true);
+        if let Some(a) = self.authorization(device_id)? {
+            view["authorization"] = Self::authorization_view(&a);
+        }
+        json(view)
+    }
+
+    /// Discoverable claims of the last 30 minutes posted from the caller's public IP (salted hash), at most 20.
+    async fn devices_nearby(&self, req: &Request, room: &RoomRow, member: &MemberRow) -> R<Response> {
+        Self::require_device_admin(room, member)?;
+        lim::throttle_key(&self.env, "device_lookup", &member.kid, 60, 3_600_000, "lookup_rate_limited", "trop de recherches d'appareils, réessayez plus tard").await?;
+        let rows = self
+            .db()?
+            .prepare("SELECT * FROM device_claims WHERE ip_hash = ? AND discoverable_until > ? ORDER BY last_seen DESC LIMIT 20")
+            .bind(&[js(&lim::ip_hash(req, &self.env)), jn(now())])?
+            .all()
+            .await
+            .map_err(|_| unavailable())?
+            .results::<Value>()?;
+        json(json!({ "devices": rows.iter().map(|r| crate::devices::claim_view(r, false)).collect::<Vec<_>>() }))
+    }
+
+    async fn device_authorize(&self, room: &RoomRow, caller: &MemberRow, device_id: &str, body: &[u8]) -> R<Response> {
+        Self::require_device_admin(room, caller)?;
+        self.require_admitter(room, caller)?;
+        let input = parse_json(body)?;
+        let Some(input) = input.as_object() else { return Err(bad_request("corps invalide")) };
+        let kid = input.get("kid").and_then(Value::as_str).filter(|k| is_kid(k));
+        let role = input.get("role").and_then(Value::as_str).filter(|r| is_role(r));
+        let sites = input.get("sites").and_then(Value::as_str).filter(|s| is_sites(s));
+        let kind = input.get("kind").and_then(Value::as_str).filter(|k| is_grant_kind(k));
+        let iat = as_int(input.get("iat"), 0.0, 1e15);
+        let claim_sig = b64_field(input, "claimSig");
+        let wraps_in = input.get("wraps").and_then(Value::as_array);
+        let sealed = input.get("sealed").and_then(Value::as_str);
+        let (Some(kid), Some(role), Some(sites), Some(kind), Some(iat), Some(claim_sig), Some(wraps_in), Some(sealed)) = (kid, role, sites, kind, iat, claim_sig, wraps_in, sealed) else {
+            return Err(bad_request("autorisation invalide"));
+        };
+        if unb64(sealed).is_none() {
+            return Err(bad_request("invitation scellée invalide"));
+        }
+        if unb64(sealed).is_some_and(|b| b.len() > L::SEALED_INVITE) {
+            return Err(HttpError::new(413, "too_large", "invitation scellée trop volumineuse"));
+        }
+        let ok = || json(json!({ "deviceId": device_id, "kid": kid, "status": "authorized", "role": role, "sites": sites, "kind": kind }));
+        let previous = self.authorization(device_id)?;
+        if let Some(p) = previous.as_ref().filter(|p| p["status"].as_str() == Some("active") && p["kid"].as_str() == Some(kid)) {
+            if p["iat"].as_i64() == Some(iat) && p["claim_sig"].as_str() == Some(b64(&claim_sig).as_str()) {
+                self.flush_mirror().await; // identical retry
+                return ok();
+            }
+            if p["iat"].as_i64().unwrap_or(0) >= iat {
+                return Err(HttpError::new(409, "stale_claim", "une autorisation plus récente est déjà enregistrée"));
+            }
+        }
+        let row = crate::devices::read_claim(&self.db()?, device_id).await?.ok_or_else(|| HttpError::new(404, "device_unknown", "appareil inconnu"))?;
+        let promote = row["kid"].as_str() != Some(kid);
+        let prefix = if promote { "pending_" } else { "" };
+        if promote && row["pending_kid"].as_str() != Some(kid) {
+            return Err(HttpError::new(409, "key_mismatch", "la clé de l'appareil a changé : relisez la demande").extra("kid", row["kid"].clone()));
+        }
+        let field = |k: &str| row[format!("{prefix}{k}").as_str()].as_str().unwrap_or_default().to_string();
+        let (sig_pub, x_pub, kem_pub) = (field("sig_pub"), field("x_pub"), field("kem_pub"));
+        self.require_grant(room, caller, role, sites, kind)?;
+        let d = |v: &str| unb64(v).ok_or_else(HttpError::internal);
+        let kh = keys_hash(&d(&sig_pub)?, &d(&x_pub)?, &d(&kem_pub)?);
+        let caller_key = unb64(&caller.sig_pub).ok_or_else(HttpError::internal)?;
+        if !verify_ed25519(&caller_key, &canonical_claim2(&room.id, kid, role, sites, &kh, &caller.kid, iat, kind), &claim_sig) {
+            return Err(bad_request("signature de revendication invalide"));
+        }
+        let sites_owned = sites.to_string();
+        let wraps = self.check_wraps2(&room.id, &caller_key, wraps_in, None, Some(kid), &|_| Some(sites_owned.clone()))?;
+        let current = self.room()?.ok_or_else(HttpError::internal)?;
+        self.require_admitter(&current, caller)?;
+        if !Self::covers_epochs(&wraps, current.epoch) {
+            return Err(bad_request("une clé du domaine commun est requise pour chaque époque"));
+        }
+        match self.member(kid)? {
+            Some(m) if m.status == "active" => return Err(HttpError::new(409, "member_exists", "cette instance est déjà membre")),
+            // A revoked member comes back only through an authorisation newer than its revocation (owner decision).
+            Some(m) if m.status == "revoked" && iat <= m.revoke_ts => return Err(HttpError::new(403, "revoked", "membre révoqué")),
+            _ => {}
+        }
+        self.check_limits(&current, kid, sites, kind, None)?;
+        if promote {
+            // Re-confirmation by an admin: the pending key becomes the pinned one (guarded on the current value).
+            let res = self
+                .db()?
+                .prepare(
+                    "UPDATE device_claims SET kid = pending_kid, sig_pub = pending_sig_pub, x_pub = pending_x_pub, kem_pub = pending_kem_pub,
+                     pending_kid = '', pending_sig_pub = '', pending_x_pub = '', pending_kem_pub = '' WHERE device_id = ? AND pending_kid = ? AND kid = ?",
+                )
+                .bind(&[js(device_id), js(kid), js(row["kid"].as_str().unwrap_or_default())])?
+                .run()
+                .await
+                .map_err(|_| unavailable())?;
+            if res.meta()?.and_then(|m| m.changes).unwrap_or(0) != 1 {
+                return Err(HttpError::new(409, "key_mismatch", "la clé de l'appareil a changé : relisez la demande"));
+            }
+            console_log!("devices: {device_id} re-pinned to {kid} by {} in {}", caller.kid, room.id);
+        }
+        let wraps_json: Vec<Value> = wraps.iter().map(|w| json!({ "epoch": w.epoch, "domain": w.domain, "wrap": w.wrap, "sig": w.sig })).collect();
+        let at = now();
+        self.tx(|| {
+            self.x(
+                "INSERT OR REPLACE INTO authorizations (device_id, kid, sig_pub, x_pub, kem_pub, role, sites, kind, iat, claim_sig, issuer, wraps, sealed, status, at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+                a!(device_id, kid, sig_pub.as_str(), x_pub.as_str(), kem_pub.as_str(), role, sites, kind, iat, b64(&claim_sig), caller.kid.as_str(), Value::Array(wraps_json).to_string(), sealed, at),
+            )?;
+            self.outbox(
+                "INSERT INTO device_auths (room_id, device_id, kid, status, role, sites, kind, sealed, at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)
+                 ON CONFLICT (room_id, device_id) DO UPDATE SET kid = excluded.kid, status = 'active', role = excluded.role, sites = excluded.sites,
+                 kind = excluded.kind, sealed = excluded.sealed, at = excluded.at",
+                vec![json!(room.id), json!(device_id), json!(kid), json!(role), json!(sites), json!(kind), json!(sealed), json!(at)],
+            )
+        })?;
+        self.flush_mirror().await;
+        ok()
+    }
+
+    async fn device_revoke(&self, room: &RoomRow, caller: &MemberRow, device_id: &str) -> R<Response> {
+        Self::require_device_admin(room, caller)?;
+        self.require_admitter(room, caller)?;
+        let a = self.authorization(device_id)?.ok_or_else(|| HttpError::new(404, "not_authorized", "aucune autorisation pour cet appareil"))?;
+        if a["status"].as_str() != Some("revoked") {
+            let at = now();
+            self.tx(|| {
+                self.x("UPDATE authorizations SET status = 'revoked', at = ? WHERE device_id = ?", a!(at, device_id))?;
+                self.outbox("UPDATE device_auths SET status = 'revoked', at = ? WHERE room_id = ? AND device_id = ?", vec![json!(at), json!(room.id), json!(device_id)])
+            })?;
+        }
+        self.flush_mirror().await;
+        json(json!({ "deviceId": device_id, "status": "revoked" }))
+    }
+
+    /// A "*" wrap for every epoch 1..=epoch.
+    fn covers_epochs(wraps: &[Wrap2], epoch: i64) -> bool {
+        let mut common: Vec<i64> = wraps.iter().filter(|w| w.domain == "*").map(|w| w.epoch).collect();
+        common.sort();
+        common.len() as i64 == epoch && common.iter().enumerate().all(|(i, e)| *e == i as i64 + 1) && !wraps.iter().any(|w| w.epoch > epoch)
+    }
+
+    /// V3.11 join by an authorised deviceId: the member is created active (claim and wraps from the authorisation)
+    /// when the wraps still cover the current epoch, else pending for an admin's admit2.
+    async fn join_device(&self, room: &RoomRow, input: &Map<String, Value>, caller_kid: &str) -> R<Response> {
+        if room.protocol != 2 {
+            return Err(protocol_mismatch(room.protocol));
+        }
+        let device_id = input.get("deviceId").and_then(Value::as_str).filter(|d| crate::devices::is_device_id(d)).ok_or_else(|| bad_request("identifiant d'appareil invalide"))?;
+        let keys = parse_member_keys(input.get("member"))?;
+        let not_authorized = || HttpError::new(403, "not_authorized", "appareil non autorisé dans ce groupe");
+        let a = self.authorization(device_id)?.ok_or_else(not_authorized)?;
+        if a["status"].as_str() == Some("revoked") {
+            return Err(HttpError::new(403, "device_revoked", "autorisation de l'appareil révoquée"));
+        }
+        let text = |k: &str| a[k].as_str().unwrap_or_default().to_string();
+        if text("kid") != caller_kid || text("sig_pub") != b64(&keys.sig_pub) || text("x_pub") != b64(&keys.x_pub) || text("kem_pub") != b64(&keys.kem_pub) {
+            return Err(not_authorized());
+        }
+        let (role, sites, kind) = (text("role"), text("sites"), text("kind"));
+        let mut rejoin = false;
+        if let Some(m) = self.member(caller_kid)? {
+            if m.status == "revoked" && a["iat"].as_i64().unwrap_or(0) > m.revoke_ts {
+                // Re-authorised after its revocation (claim iat newer than the signed revocation): back in.
+                console_log!("devices: revoked member {caller_kid} re-joins {} through device {device_id} (authorised by {})", room.id, text("issuer"));
+                rejoin = true;
+            } else {
+                self.flush_mirror().await;
+                return match m.status.as_str() {
+                    "active" => json(json!({ "status": "active", "kid": caller_kid, "kind": m.kind })),
+                    "pending" => json_status(json!({ "status": "pending", "kid": caller_kid }), 202),
+                    _ => Err(HttpError::new(403, "revoked", "membre révoqué")),
+                };
+            }
+        }
+        let pending = self.count("SELECT count(*) AS n FROM members WHERE status = 'pending'", a!())?;
+        let total = self.count("SELECT count(*) AS n FROM members WHERE status != 'revoked'", a!())?;
+        if pending >= L::PENDING_MEMBERS || total >= L::MEMBERS {
+            return Err(HttpError::new(429, "too_many_members", "trop de membres"));
+        }
+        let wraps: Vec<Wrap2> = serde_json::from_str::<Vec<Value>>(&text("wraps"))?
+            .iter()
+            .map(|w| Wrap2 {
+                epoch: w["epoch"].as_i64().unwrap_or(0),
+                domain: w["domain"].as_str().unwrap_or_default().to_string(),
+                kid: caller_kid.to_string(),
+                wrap: w["wrap"].as_str().unwrap_or_default().to_string(),
+                sig: w["sig"].as_str().unwrap_or_default().to_string(),
+            })
+            .collect();
+        let current = self.room()?.ok_or_else(HttpError::internal)?;
+        let active = Self::covers_epochs(&wraps, current.epoch);
+        if active {
+            self.check_limits(&current, caller_kid, &sites, &kind, None)?;
+        }
+        let (issuer, iat, claim_sig) = (text("issuer"), a["iat"].as_i64().unwrap_or(0), text("claim_sig"));
+        let now = now();
+        let status = if active { "active" } else { "pending" };
+        let token = format!("device:{device_id}");
+        self.tx(|| {
+            if rejoin {
+                let changed = self.x(
+                    "UPDATE members SET label = ?, role = ?, sites = ?, status = ?, issuer = ?, iat = ?, claim_sig = ?, token_id = ?, joined_at = ?, last_seen_at = ?,
+                     kind = ?, revoked_by = '', revoke_after = 0, revoke_ts = 0, revoke_sig = '' WHERE kid = ? AND status = 'revoked'",
+                    a!(
+                        keys.label.as_str(), role.as_str(), sites.as_str(), status, if active { issuer.as_str() } else { "" }, if active { iat } else { 0 },
+                        if active { claim_sig.as_str() } else { "" }, token.as_str(), now, now, kind.as_str(), caller_kid
+                    ),
+                )?;
+                if changed != 1 {
+                    return Err(HttpError::new(409, "member_changed", "membre modifié entre-temps, réessayez"));
+                }
+            } else {
+                self.x(
+                    "INSERT INTO members (kid, label, role, sites, status, sig_pub, x_pub, kem_pub, issuer, iat, claim_sig, token_id, joined_at, last_seen_at, kind)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    a!(
+                        caller_kid, keys.label.as_str(), role.as_str(), sites.as_str(), status, b64(&keys.sig_pub), b64(&keys.x_pub), b64(&keys.kem_pub),
+                        if active { issuer.as_str() } else { "" }, if active { iat } else { 0 }, if active { claim_sig.as_str() } else { "" }, token.as_str(), now, now, kind.as_str()
+                    ),
+                )?;
+            }
+            if active {
+                // A re-joining member keeps the wraps it already had (same keys; first wrap wins), gets the others.
+                let fresh: Vec<Wrap2> = wraps
+                    .iter()
+                    .filter(|w| !rejoin || self.count("SELECT count(*) AS n FROM wraps2 WHERE epoch = ? AND domain = ? AND kid = ?", a!(w.epoch, w.domain.as_str(), w.kid.as_str())).unwrap_or(1) == 0)
+                    .cloned()
+                    .collect();
+                self.assert_new_wraps2(&fresh)?;
+                for w in &fresh {
+                    self.insert_wrap2(w, &issuer)?;
+                }
+            }
+            self.outbox(
+                "INSERT INTO members (room_id, kid, label, role, sites, status, joined_at, last_seen_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (room_id, kid) DO UPDATE SET label = excluded.label, role = excluded.role, sites = excluded.sites, kind = excluded.kind, status = excluded.status",
+                vec![json!(room.id), json!(caller_kid), json!(keys.label), json!(role), json!(sites), json!(status), json!(now), json!(now), json!(kind)],
+            )
+        })?;
+        self.broadcast(&json!({ "t": "member", "kid": caller_kid, "status": status }));
+        self.flush_mirror().await;
+        if active {
+            return json(json!({ "status": "active", "kid": caller_kid, "kind": kind }));
+        }
         json_status(json!({ "status": "pending", "kid": caller_kid }), 202)
     }
 
@@ -1063,6 +1506,23 @@ impl RoomDO {
         self.require_admitter(room, caller)?;
         let input = parse_json(body)?;
         let Some(input) = input.as_object().filter(|o| o.get("wraps").is_some_and(Value::is_array)) else { return Err(bad_request("corps invalide")) };
+        // V3.10: an identical retry (this admitter's claim, same iat and signature, already stored) gets the
+        // original answer instead of 409 not_pending.
+        if let Some(t) = self.member(kid)?.filter(|t| t.status == "active") {
+            let same = t.issuer == caller.kid
+                && as_int(input.get("iat"), 0.0, 1e15) == Some(t.iat)
+                && b64_field(input, "claimSig").map(|s| b64(&s)).as_deref() == Some(t.claim_sig.as_str())
+                && input.get("role").and_then(Value::as_str) == Some(t.role.as_str())
+                && input.get("sites").and_then(Value::as_str) == Some(t.sites.as_str())
+                && (room.protocol != 2 || input.get("kind").and_then(Value::as_str) == Some(t.kind.as_str()));
+            if same {
+                self.flush_mirror().await;
+                if room.protocol == 2 {
+                    return json(json!({ "kid": kid, "status": "active", "kind": t.kind }));
+                }
+                return json(json!({ "kid": kid, "status": "active" }));
+            }
+        }
         if room.protocol == 2 {
             return self.admit2(room, caller, kid, input).await;
         }
@@ -1104,10 +1564,11 @@ impl RoomDO {
             for w in &wraps {
                 self.x("INSERT OR REPLACE INTO wraps (epoch, kid, wrap, by, sig) VALUES (?, ?, ?, ?, ?)", a!(w.epoch, kid, w.wrap.as_str(), caller.kid.as_str(), w.sig.as_str()))?;
             }
+            self.outbox("UPDATE members SET status = 'active' WHERE room_id = ? AND kid = ?", vec![json!(room.id), json!(kid)])?;
             Ok(())
         })?;
         self.broadcast(&json!({ "t": "member", "kid": kid, "status": "active" }));
-        self.db()?.prepare("UPDATE members SET status = 'active' WHERE room_id = ? AND kid = ?").bind(&[js(&room.id), js(kid)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "kid": kid, "status": "active" }))
     }
 
@@ -1136,15 +1597,25 @@ impl RoomDO {
             return Err(bad_request("signature de revendication invalide"));
         }
         let sites_owned = sites.to_string();
-        let wraps = self.check_wraps2(&room.id, &caller_key, input["wraps"].as_array().unwrap(), None, Some(kid), &|_| Some(sites_owned.clone()))?;
+        let list = input["wraps"].as_array().unwrap();
+        // A member re-joining after a revocation keeps the wraps it already had (first wrap wins): the admitter
+        // sends only the missing ones, so an empty list is valid when the kept wraps already cover every epoch.
+        let wraps = if list.is_empty() { vec![] } else { self.check_wraps2(&room.id, &caller_key, list, None, Some(kid), &|_| Some(sites_owned.clone()))? };
         let current = self.room()?.ok_or_else(HttpError::internal)?;
         self.require_admitter(&current, caller)?;
         if self.member(kid)?.is_none_or(|m| m.status != "pending") {
             return Err(not_pending());
         }
-        let mut common: Vec<i64> = wraps.iter().filter(|w| w.domain == "*").map(|w| w.epoch).collect();
-        common.sort();
-        if common.len() as i64 != current.epoch || common.iter().enumerate().any(|(i, e)| *e != i as i64 + 1) || wraps.iter().any(|w| w.epoch > current.epoch) {
+        if wraps.iter().any(|w| w.epoch > current.epoch) {
+            return Err(bad_request("une clé du domaine commun est requise pour chaque époque"));
+        }
+        // A different wrap of a slot already held: 409 wrap_exists naming the slot (epoch, domain).
+        self.assert_new_wraps2(&wraps)?;
+        // Union coverage: the kept common wraps plus the sent ones cover every epoch 1..current.
+        let kept: Vec<Value> = self.q("SELECT epoch FROM wraps2 WHERE kid = ? AND domain = '*' AND epoch <= ?", a!(kid, current.epoch))?;
+        let mut common: HashSet<i64> = kept.iter().filter_map(|r| r["epoch"].as_i64()).collect();
+        common.extend(wraps.iter().filter(|w| w.domain == "*").map(|w| w.epoch));
+        if (1..=current.epoch).any(|e| !common.contains(&e)) {
             return Err(bad_request("une clé du domaine commun est requise pour chaque époque"));
         }
         self.check_limits(&current, kid, sites, kind, None)?;
@@ -1154,10 +1625,11 @@ impl RoomDO {
             for w in &wraps {
                 self.insert_wrap2(w, &caller.kid)?;
             }
+            self.outbox("UPDATE members SET status = 'active' WHERE room_id = ? AND kid = ?", vec![json!(room.id), json!(kid)])?;
             Ok(())
         })?;
         self.broadcast(&json!({ "t": "member", "kid": kid, "status": "active" }));
-        self.db()?.prepare("UPDATE members SET status = 'active' WHERE room_id = ? AND kid = ?").bind(&[js(&room.id), js(kid)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "kid": kid, "status": "active", "kind": kind }))
     }
 
@@ -1195,6 +1667,11 @@ impl RoomDO {
         let current = self.room()?.ok_or_else(HttpError::internal)?;
         self.require_admitter(&current, caller)?;
         let fresh = self.member(kid)?.filter(|m| m.status == "active").ok_or_else(not_active)?;
+        if iat == fresh.iat && fresh.issuer == caller.kid && fresh.claim_sig == b64(&claim_sig) && fresh.role == role && fresh.sites == sites && fresh.kind == kind {
+            // V3.10: identical retry of a regrant already stored.
+            self.flush_mirror().await;
+            return json(json!({ "kid": kid, "role": role, "sites": sites, "kind": kind, "iat": iat, "status": "active" }));
+        }
         if iat <= fresh.iat {
             return Err(HttpError::new(409, "stale_claim", "une revendication plus récente est déjà enregistrée"));
         }
@@ -1203,12 +1680,15 @@ impl RoomDO {
             return Err(HttpError::new(409, "dependent_claims", "ce membre a admis des instances que la nouvelle revendication ne couvre plus : réémettez-les d'abord"));
         }
         self.check_limits(&current, kid, sites, kind, Some(&fresh))?;
-        self.x(
-            "UPDATE members SET role = ?, sites = ?, kind = ?, issuer = ?, iat = ?, claim_sig = ? WHERE kid = ?",
-            a!(role, sites, kind, caller.kid.as_str(), iat, b64(&claim_sig), kid),
-        )?;
+        self.tx(|| {
+            self.x(
+                "UPDATE members SET role = ?, sites = ?, kind = ?, issuer = ?, iat = ?, claim_sig = ? WHERE kid = ?",
+                a!(role, sites, kind, caller.kid.as_str(), iat, b64(&claim_sig), kid),
+            )?;
+            self.outbox("UPDATE members SET role = ?, sites = ?, kind = ? WHERE room_id = ? AND kid = ?", vec![json!(role), json!(sites), json!(kind), json!(room.id), json!(kid)])
+        })?;
         self.broadcast(&json!({ "t": "member", "kid": kid, "status": "active" }));
-        self.db()?.prepare("UPDATE members SET role = ?, sites = ?, kind = ? WHERE room_id = ? AND kid = ?").bind(&[js(role), js(sites), js(kind), js(&room.id), js(kid)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "kid": kid, "role": role, "sites": sites, "kind": kind, "iat": iat, "status": "active" }))
     }
 
@@ -1396,16 +1876,19 @@ impl RoomDO {
         if after_seq > self.room()?.map(|r| r.head_seq).unwrap_or(0) {
             return Err(bad_request("position de révocation au-delà de la chaîne"));
         }
-        self.x(
-            "UPDATE members SET status = 'revoked', revoked_by = ?, revoke_after = ?, revoke_ts = ?, revoke_sig = ? WHERE kid = ?",
-            a!(caller.kid.as_str(), after_seq, ts, b64(&sig), kid),
-        )?;
+        self.tx(|| {
+            self.x(
+                "UPDATE members SET status = 'revoked', revoked_by = ?, revoke_after = ?, revoke_ts = ?, revoke_sig = ? WHERE kid = ?",
+                a!(caller.kid.as_str(), after_seq, ts, b64(&sig), kid),
+            )?;
+            self.outbox("UPDATE members SET status = 'revoked' WHERE room_id = ? AND kid = ?", vec![json!(room.id), json!(kid)])
+        })?;
         for ws in self.state.get_websockets_with_tag(kid) {
             let _ = ws.close(Some(4003), Some("revoked"));
         }
         self.broadcast(&json!({ "t": "member", "kid": kid, "status": "revoked" }));
         self.wake(|k| k == kid);
-        self.db()?.prepare("UPDATE members SET status = 'revoked' WHERE room_id = ? AND kid = ?").bind(&[js(&room.id), js(kid)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "kid": kid, "status": "revoked", "epoch": room.epoch, "rekeyRequired": target.status == "active" }))
     }
 
@@ -1426,6 +1909,19 @@ impl RoomDO {
         let caller_key = unb64(&caller.sig_pub).unwrap_or_default();
         let wraps = self.check_wraps(&room.id, &caller_key, list, |w| (Some(json!(epoch)), js_string(w.get("kid"))))?;
         let current = self.room()?.ok_or_else(HttpError::internal)?;
+        if epoch == current.epoch && epoch > 1 {
+            // V3.10: identical retry of the rotation that made this epoch (same wrapper, same wrap bytes for exactly
+            // the same members) gets the original answer.
+            let stored: Vec<Value> = self.q("SELECT kid, wrap, by FROM wraps WHERE epoch = ?", a!(epoch))?;
+            let mut have: Vec<String> = stored.iter().map(|r| format!("{}/{}/{}", r["by"].as_str().unwrap_or_default(), r["kid"].as_str().unwrap_or_default(), r["wrap"].as_str().unwrap_or_default())).collect();
+            let mut given: Vec<String> = wraps.iter().map(|w| format!("{}/{}/{}", caller.kid, w.kid, w.wrap)).collect();
+            have.sort();
+            given.sort();
+            if have == given {
+                self.flush_mirror().await;
+                return json(json!({ "epoch": epoch }));
+            }
+        }
         if epoch != current.epoch + 1 {
             return Err(HttpError::new(409, "epoch_conflict", "époque inattendue").extra("epoch", json!(current.epoch)));
         }
@@ -1441,10 +1937,10 @@ impl RoomDO {
                 self.x("INSERT INTO wraps (epoch, kid, wrap, by, sig) VALUES (?, ?, ?, ?, ?)", a!(epoch, w.kid.as_str(), w.wrap.as_str(), caller.kid.as_str(), w.sig.as_str()))?;
             }
             self.x("UPDATE room SET epoch = ?", a!(epoch))?;
-            Ok(())
+            self.outbox("UPDATE rooms SET epoch = ? WHERE id = ?", vec![json!(epoch), json!(room.id)])
         })?;
         self.broadcast(&json!({ "t": "rekey", "epoch": epoch }));
-        self.db()?.prepare("UPDATE rooms SET epoch = ? WHERE id = ?").bind(&[jn(epoch), js(&room.id)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "epoch": epoch }))
     }
 
@@ -1460,6 +1956,22 @@ impl RoomDO {
         let sites_of = |kid: &str| self.member(kid).ok().flatten().map(|m| m.sites);
         let wraps = self.check_wraps2(&room.id, &caller_key, input["wraps"].as_array().unwrap(), Some(epoch), None, &sites_of)?;
         let current = self.room()?.ok_or_else(HttpError::internal)?;
+        if epoch == current.epoch && epoch > 1 {
+            // V3.10: identical retry (same wrapper, same wrap bytes per domain and member).
+            let stored: Vec<Value> = self.q("SELECT domain, kid, wrap, by FROM wraps2 WHERE epoch = ?", a!(epoch))?;
+            let key = |by: &str, d: &str, k: &str, w: &str| format!("{by}/{d}/{k}/{w}");
+            let mut have: Vec<String> = stored
+                .iter()
+                .map(|r| key(r["by"].as_str().unwrap_or_default(), r["domain"].as_str().unwrap_or_default(), r["kid"].as_str().unwrap_or_default(), r["wrap"].as_str().unwrap_or_default()))
+                .collect();
+            let mut given: Vec<String> = wraps.iter().map(|w| key(&caller.kid, &w.domain, &w.kid, &w.wrap)).collect();
+            have.sort();
+            given.sort();
+            if have == given {
+                self.flush_mirror().await;
+                return json(json!({ "epoch": epoch }));
+            }
+        }
         if epoch != current.epoch + 1 {
             return Err(HttpError::new(409, "epoch_conflict", "époque inattendue").extra("epoch", json!(current.epoch)));
         }
@@ -1495,10 +2007,10 @@ impl RoomDO {
                 self.insert_wrap2(w, &caller.kid)?;
             }
             self.x("UPDATE room SET epoch = ?", a!(epoch))?;
-            Ok(())
+            self.outbox("UPDATE rooms SET epoch = ? WHERE id = ?", vec![json!(epoch), json!(room.id)])
         })?;
         self.broadcast(&json!({ "t": "rekey", "epoch": epoch }));
-        self.db()?.prepare("UPDATE rooms SET epoch = ? WHERE id = ?").bind(&[jn(epoch), js(&room.id)])?.run().await?;
+        self.flush_mirror().await;
         json(json!({ "epoch": epoch }))
     }
 
@@ -1733,7 +2245,23 @@ impl RoomDO {
     fn append_event(&self, room: &RoomRow, author: &MemberRow, body: &[u8]) -> R<Response> {
         let input = parse_json(body)?;
         let Some(input) = input.as_object() else { return Err(bad_request("corps invalide")) };
-        let (event, size) = self.append_value(room, author, input)?;
+        // V3.10 `bid` (optional, unsigned): the same id on every retry of one post. A retry of a post that was
+        // appended is answered 409 duplicate with the head instead of being judged again; 0.5.x clients omit it.
+        let bid = match input.get("bid") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(b)) if (8..=64).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') => Some(b.clone()),
+            Some(_) => return Err(bad_request("identifiant d'envoi invalide")),
+        };
+        if let Some(bid) = &bid {
+            let seen: Vec<Value> = self.q("SELECT seq FROM event_bids WHERE kid = ? AND bid = ? AND at > ?", a!(author.kid.as_str(), bid.as_str(), now() - BID_TTL_MS))?;
+            if let Some(first) = seen.first() {
+                let current = self.room()?.ok_or_else(HttpError::internal)?;
+                return Err(HttpError::new(409, "duplicate", "envoi déjà reçu")
+                    .extra("seq", first["seq"].clone())
+                    .extra("head", json!({ "seq": current.head_seq, "hash": current.head_hash })));
+            }
+        }
+        let (event, size) = self.append_value(room, author, input, bid.as_deref())?;
         self.wake(|_| true);
         self.mirror_events(&room.id, &author.kid, 1, size, event["seq"].as_i64().unwrap_or(0));
         json_status(json!({ "event": event }), 201)
@@ -1762,7 +2290,7 @@ impl RoomDO {
     }
 
     /// Validates and appends one event (`POST /events` body or a batch record); returns it and its ct size.
-    fn append_value(&self, room: &RoomRow, author: &MemberRow, input: &Map<String, Value>) -> R<(Value, i64)> {
+    fn append_value(&self, room: &RoomRow, author: &MemberRow, input: &Map<String, Value>, bid: Option<&str>) -> R<(Value, i64)> {
         let v2 = room.protocol == 2;
         if v2 != has(input, "domain") {
             return Err(protocol_mismatch(room.protocol));
@@ -1830,6 +2358,11 @@ impl RoomDO {
                 a!(seq, prev, author.kid.as_str(), ts, epoch, scope, ct_b64.as_str(), sig_b64.as_str(), hash.as_str(), ct.len() as i64, if v2 { domain.as_str() } else { "" }),
             )?;
             self.x("UPDATE room SET head_seq = ?, head_hash = ?", a!(seq, hash.as_str()))?;
+            if let Some(bid) = bid {
+                let now = now();
+                self.x("DELETE FROM event_bids WHERE at <= ?", a!(now - BID_TTL_MS))?;
+                self.x("INSERT OR REPLACE INTO event_bids (kid, bid, seq, at) VALUES (?, ?, ?, ?)", a!(author.kid.as_str(), bid, seq, now))?;
+            }
             Ok(())
         })?;
         self.broadcast(&json!({ "t": "event", "event": event }));
@@ -1842,9 +2375,13 @@ impl RoomDO {
         let rows: Vec<Value> = self.q(&format!("SELECT {columns} FROM events WHERE seq > ? ORDER BY seq LIMIT ?"), a!(after, limit))?;
         let mut events = vec![];
         let mut bytes: i64 = 0;
+        // V3.10: a page never costs more than the bucket can hold after the request's own up-front charge, nor
+        // more than it holds now; the first event always goes (a reader catching up gets smaller pages, and a 429
+        // only when not even one event is affordable yet, with a Retry-After it can meet).
+        let cap = (L::PAGE_BYTES as f64).min(bucket_capacity(room.rate_limit_bps as f64) - L::MIN_COST).min(self.available(room, &member.kid)) as i64;
         for row in rows {
             let size = row["ct"].as_str().map(|c| c.len()).unwrap_or(0) as i64 + 400;
-            if !events.is_empty() && bytes + size > L::PAGE_BYTES {
+            if !events.is_empty() && bytes + size > cap {
                 break;
             }
             events.push(row);
@@ -1892,7 +2429,7 @@ impl RoomDO {
         let mut failure = None;
         for item in &items {
             match item {
-                crate::binary::BatchItem::Event(m) => match self.append_value(room, member, m) {
+                crate::binary::BatchItem::Event(m) => match self.append_value(room, member, m, None) {
                     Ok((event, size)) => {
                         appended += 1;
                         bytes += size;
@@ -2020,11 +2557,17 @@ impl RoomDO {
             a!(L::SIGNALS_PER_ROOM - 1),
         )?;
         let sig_b64 = b64(&sig);
-        self.x(
-            "INSERT INTO signals (id, sender, recipient, kind, ts, epoch, domain, ct, sig, received_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, '*', ?, ?, ?, ?)",
-            a!(id, author.kid.as_str(), to, kind, ts, epoch, ct_text, sig_b64.as_str(), now, now + L::SIGNAL_TTL_MS),
-        )?;
-        let signal = json!({ "id": id, "from": author.kid, "to": to, "kind": kind, "ts": ts, "epoch": epoch, "domain": "*", "ct": ct_text, "sig": sig_b64 });
+        // V3.10: the relay orders signals (`seq`, per room, never reused); cursors follow it, not the sender's ts.
+        let seq = self.tx(|| {
+            self.x("UPDATE room SET signal_seq = signal_seq + 1", a!())?;
+            let seq = self.count("SELECT signal_seq AS n FROM room", a!())?;
+            self.x(
+                "INSERT INTO signals (id, sender, recipient, kind, ts, epoch, domain, ct, sig, received_at, expires_at, seq) VALUES (?, ?, ?, ?, ?, ?, '*', ?, ?, ?, ?, ?)",
+                a!(id, author.kid.as_str(), to, kind, ts, epoch, ct_text, sig_b64.as_str(), now, now + L::SIGNAL_TTL_MS, seq),
+            )?;
+            Ok(seq)
+        })?;
+        let signal = json!({ "id": id, "from": author.kid, "to": to, "kind": kind, "ts": ts, "epoch": epoch, "domain": "*", "ct": ct_text, "sig": sig_b64, "seq": seq });
         let push = json!({ "t": "signal", "signal": signal }).to_string();
         if to == "*" {
             for ws in self.state.get_websockets() {
@@ -2044,24 +2587,69 @@ impl RoomDO {
         json_status(json!({ "signal": signal }), 201)
     }
 
-    fn pending_signals(&self, kid: &str, after: i64) -> R<Vec<Value>> {
+    /// V3.10 signal cursor → the seq after which signals are pending, and whether it was a legacy cursor. Below
+    /// 10^12 the cursor is a relay seq (`signalsCursor`). From 0.5.x clients it is the largest `ts` they saw (the
+    /// sender's clock): it maps to the seq of the signal carrying that ts, else to the first signal the relay
+    /// received after it, so a fast sender's ts no longer hides later signals.
+    fn signal_floor(&self, kid: &str, after: i64) -> R<(i64, bool)> {
+        if after < LEGACY_SIGNAL_CURSOR {
+            return Ok((after, false));
+        }
+        let at_ts: Vec<Value> = self.q(
+            "SELECT min(seq) AS n FROM signals WHERE ts = ? AND (recipient = ? OR recipient = '*') AND sender <> ?",
+            a!(after, kid, kid),
+        )?;
+        if let Some(n) = at_ts.first().and_then(|r| r["n"].as_i64()) {
+            return Ok((n, true));
+        }
+        let later: Vec<Value> = self.q("SELECT min(seq) AS n FROM signals WHERE received_at > ?", a!(after))?;
+        if let Some(n) = later.first().and_then(|r| r["n"].as_i64()) {
+            return Ok((n - 1, true));
+        }
+        Ok((self.count("SELECT signal_seq AS n FROM room", a!())?, true))
+    }
+
+    /// Signals after `floor` (seq order) for `kid`.
+    fn pending_signals(&self, kid: &str, floor: i64) -> R<Vec<Value>> {
         let rows: Vec<Value> = self.q(
-            "SELECT id, sender, recipient, kind, ts, epoch, domain, ct, sig FROM signals
-             WHERE (recipient = ? OR recipient = '*') AND sender <> ? AND ts > ? AND expires_at > ? ORDER BY ts, received_at LIMIT ?",
-            a!(kid, kid, after, now(), L::SIGNALS_PER_ROOM),
+            "SELECT id, sender, recipient, kind, ts, epoch, domain, ct, sig, seq FROM signals
+             WHERE (recipient = ? OR recipient = '*') AND sender <> ? AND seq > ? AND expires_at > ? ORDER BY seq LIMIT ?",
+            a!(kid, kid, floor, now(), L::SIGNALS_PER_ROOM),
         )?;
         Ok(rows
             .into_iter()
-            .map(|r| json!({ "id": r["id"], "from": r["sender"], "to": r["recipient"], "kind": r["kind"], "ts": r["ts"], "epoch": r["epoch"], "domain": r["domain"], "ct": r["ct"], "sig": r["sig"] }))
+            .map(|r| json!({ "id": r["id"], "from": r["sender"], "to": r["recipient"], "kind": r["kind"], "ts": r["ts"], "epoch": r["epoch"], "domain": r["domain"], "ct": r["ct"], "sig": r["sig"], "seq": r["seq"] }))
             .collect())
+    }
+
+    /// Records what was answered to `kid` and returns the cursor to send back (`signalsCursor`).
+    fn signals_answered(&self, kid: &str, floor: i64, signals: &[Value]) -> i64 {
+        let last = signals.iter().filter_map(|s| s["seq"].as_i64()).max().unwrap_or(0).max(floor);
+        let mut delivered = self.delivered.borrow_mut();
+        let mark = delivered.entry(kid.to_string()).or_insert(0);
+        *mark = (*mark).max(last);
+        last
     }
 
     fn get_signals(&self, url: &Url, room: &RoomRow, member: &MemberRow) -> R<Response> {
         let Some(after) = int_param(url, "after", 0, 0, 9_007_199_254_740_991) else { return Err(bad_request("pagination invalide")) };
-        let signals = self.pending_signals(&member.kid, after)?;
-        let bytes: usize = signals.iter().map(|s| s["ct"].as_str().map(str::len).unwrap_or(0) + 300).sum();
-        self.charge(room, &member.kid, bytes as f64)?;
-        json(json!({ "signals": signals }))
+        let (floor, _) = self.signal_floor(&member.kid, after)?;
+        // V3.10: as event pages, the answer is cut to what the bucket can pay (at least one signal); the cursor only
+        // passes what was answered.
+        let cap = (bucket_capacity(room.rate_limit_bps as f64) - L::MIN_COST).min(self.available(room, &member.kid));
+        let mut signals = vec![];
+        let mut bytes = 0.0;
+        for signal in self.pending_signals(&member.kid, floor)? {
+            let size = (signal["ct"].as_str().map(str::len).unwrap_or(0) + 300) as f64;
+            if !signals.is_empty() && bytes + size > cap {
+                break;
+            }
+            bytes += size;
+            signals.push(signal);
+        }
+        self.charge(room, &member.kid, bytes)?;
+        let cursor = self.signals_answered(&member.kid, floor, &signals);
+        json(json!({ "signals": signals, "signalsCursor": cursor }))
     }
 
     // ------------------------------------------------------------- long-poll (V3.7)
@@ -2087,7 +2675,12 @@ impl RoomDO {
             let state = state.parse::<u8>().map_err(|_| bad_request("présence invalide"))?;
             self.set_presence(member, state, &query_param(url, "view").unwrap_or_default())?;
         }
-        let ready = |room: &RoomRow| -> R<bool> { Ok(room.head_seq > after || !self.pending_signals(&member.kid, signals_after)?.is_empty()) };
+        let (floor, legacy) = self.signal_floor(&member.kid, signals_after)?;
+        // A legacy cursor stays behind signals with an older ts: only signals not yet answered make the poll ready.
+        let ready = |room: &RoomRow| -> R<bool> {
+            let mark = if legacy { floor.max(self.delivered.borrow().get(&member.kid).copied().unwrap_or(0)) } else { floor };
+            Ok(room.head_seq > after || !self.pending_signals(&member.kid, mark)?.is_empty())
+        };
         let room = self.room()?.ok_or_else(HttpError::internal)?;
         if !ready(&room)? && wait > 0 {
             let (tx, rx) = oneshot::channel();
@@ -2105,8 +2698,9 @@ impl RoomDO {
             return Err(HttpError::new(403, "suspended", "salle suspendue par l'opérateur"));
         }
         let (events, head, more) = self.events_page(&room, &me, after, L::DEFAULT_PAGE_EVENTS)?;
-        let signals = self.pending_signals(&me.kid, signals_after)?;
-        json(json!({ "events": events, "head": head, "more": more, "signals": signals, "epoch": room.epoch, "presence": self.presence_list()? }))
+        let signals = self.pending_signals(&me.kid, floor)?;
+        let cursor = self.signals_answered(&me.kid, floor, &signals);
+        json(json!({ "events": events, "head": head, "more": more, "signals": signals, "signalsCursor": cursor, "epoch": room.epoch, "presence": self.presence_list()? }))
     }
 
     // ------------------------------------------------------------- backups
@@ -2155,8 +2749,9 @@ impl RoomDO {
         let row: Vec<Value> = self.q("SELECT size FROM backups WHERE name = ?", a!(name))?;
         let not_found = || HttpError::new(404, "not_found", "sauvegarde introuvable");
         let size = row.first().and_then(|r| r["size"].as_f64()).ok_or_else(not_found)?;
-        // Downloads draw on the member's budget (capped at one bucket so they always fit eventually).
-        self.charge(room, &member.kid, size.min(bucket_capacity(room.rate_limit_bps as f64)))?;
+        // Downloads draw on the member's budget, capped at what a full bucket holds after the request's up-front
+        // charge (V3.10: capped at the whole bucket, a large download could never be paid).
+        self.charge(room, &member.kid, size.min(bucket_capacity(room.rate_limit_bps as f64) - L::MIN_COST))?;
         let object = self.env.bucket("BACKUPS")?.get(format!("rooms/{}/{name}", room.id)).execute().await?.ok_or_else(not_found)?;
         let body = object.body().ok_or_else(not_found)?.response_body()?;
         let headers = Headers::new();
@@ -2225,20 +2820,20 @@ impl RoomDO {
                 int("maxBranchSites", room.max_branch_sites),
                 int("maxUsersPerInstallation", room.max_users_per_installation),
             );
-            self.x(
-                "UPDATE room SET rate_limit_bps = ?, token_max_uses = ?, backup_enabled = ?, backup_quota_bytes = ?, suspended = ?,
+            self.tx(|| {
+                self.x(
+                    "UPDATE room SET rate_limit_bps = ?, token_max_uses = ?, backup_enabled = ?, backup_quota_bytes = ?, suspended = ?,
            max_clones_per_site = ?, max_branch_sites = ?, max_users_per_installation = ?",
-                a!(next.0, next.1, next.2, next.3, next.4, next.5, next.6, next.7),
-            )?;
-            self.buckets.borrow_mut().clear();
-            self.db()?
-                .prepare(
+                    a!(next.0, next.1, next.2, next.3, next.4, next.5, next.6, next.7),
+                )?;
+                self.outbox(
                     "UPDATE rooms SET rate_limit_bps = ?, token_max_uses = ?, backup_enabled = ?, backup_quota_bytes = ?, suspended = ?,
            max_clones_per_site = ?, max_branch_sites = ?, max_users_per_installation = ? WHERE id = ?",
+                    vec![json!(next.0), json!(next.1), json!(next.2), json!(next.3), json!(next.4), json!(next.5), json!(next.6), json!(next.7), json!(room.id)],
                 )
-                .bind(&[jn(next.0), jn(next.1), jn(next.2), jn(next.3), jn(next.4), jn(next.5), jn(next.6), jn(next.7), js(&room.id)])?
-                .run()
-                .await?;
+            })?;
+            self.buckets.borrow_mut().clear();
+            self.flush_mirror().await;
             self.broadcast(&json!({ "t": "settings" }));
             let updated = self.room()?.ok_or_else(HttpError::internal)?;
             return json(json!({ "room": room.id, "protocol": updated.protocol, "settings": Self::settings_view(&updated), "limits": Self::limits_view(&updated) }));

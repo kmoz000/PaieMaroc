@@ -49,8 +49,8 @@ describe.skipIf(!RUST)("V3.1 signals", () => {
     const res = await postSignal(room, room.owner, signal);
     expect(res.status).toBe(201);
     const stored = (await body(res)).signal;
-    expect(stored).toEqual({ ...signal, from: room.owner.kid, id: signal.id, to: a.kid });
-    expect(Object.keys(stored)).toEqual(["id", "from", "to", "kind", "ts", "epoch", "domain", "ct", "sig"]);
+    expect(stored).toEqual({ ...signal, from: room.owner.kid, id: signal.id, to: a.kid, seq: 1 });
+    expect(Object.keys(stored)).toEqual(["id", "from", "to", "kind", "ts", "epoch", "domain", "ct", "sig", "seq"]);
     expect((await body(await getSignals(room, a))).signals).toEqual([stored]);
     expect((await body(await getSignals(room, b))).signals).toEqual([]);
     expect((await body(await getSignals(room, room.owner))).signals).toEqual([]);
@@ -113,7 +113,7 @@ describe.skipIf(!RUST)("V3.1 signals", () => {
     await runInDurableObject(stub, (_i, state) => {
       for (let i = 0; i < 499; i++) {
         state.storage.sql.exec(
-          "INSERT INTO signals VALUES (?, ?, ?, 'test.ping', ?, 1, '*', 'x', 'y', ?, ?)",
+          "INSERT INTO signals (id, sender, recipient, kind, ts, epoch, domain, ct, sig, received_at, expires_at, seq) VALUES (?, ?, ?, 'test.ping', ?, 1, '*', 'x', 'y', ?, ?, 0)",
           `old${i}`, "c".repeat(32), a.kid, now - 1000 + i, now - 1000 + i, now + 600_000,
         );
       }
@@ -237,7 +237,10 @@ describe.skipIf(!RUST)("V3.8 app release proof", () => {
     await expectDenied(await state({ app: { release: app, host: "evil.test" } }), 0);
     await expectDenied(await state({ app: { release: app, path: `/v1/rooms/${room.id}/keys` } }), 0);
     await expectDenied(await state({ app: { release: app, body: new Uint8Array([1]) } }), 0);
-    await expectDenied(await state({ app: { release: app, ts: String(Date.now() - 200_000) } }), 0);
+    // V3.10: the proof window is the signature's (5 minutes); beyond it, the silent 404 still carries Date.
+    await expectDenied(await state({ app: { release: app, ts: String(Date.now() - 5000) } }), 0); // proof of another ts
+    expect((await state({ ts: Date.now() - 200_000, app: { release: app } })).status).toBe(200);
+    await expectDenied(await state({ ts: Date.now() - 301_000, app: { release: app } }), 0);
     await expectDenied(await state({ app: { release: await TestRelease.create() } }), 0); // unknown release
     const event = await makeEvent(room, room.owner, { seq: 0, hash: GENESIS });
     expect((await call(room.owner, "POST", `/v1/rooms/${room.id}/events`, { body: event, app: { release: app } })).status).toBe(201);

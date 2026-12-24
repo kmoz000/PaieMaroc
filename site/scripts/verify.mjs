@@ -91,7 +91,10 @@ let budget = Buffer.byteLength(homeHtml);
 const refs = new Set();
 for (const [, href] of homeHtml.matchAll(/<(?:link rel="stylesheet"|script) (?:href|src)="(\/assets\/[^"]+)"/g)) refs.add(href);
 const css = readFileSync(path.join(dist, homeHtml.match(/href="(\/assets\/site\.[0-9a-f]+\.css)"/)[1]), "utf8");
-for (const [, u] of css.matchAll(/url\((ornaments\/[^)]+)\)/g)) refs.add("/assets/" + u);
+// Fonts (the latin-ext file only loads for characters French pages do not use).
+for (const [, u] of css.matchAll(/url\((fonts\/[^)]+\.woff2)\)/g)) if (!u.includes("-ext")) refs.add("/assets/" + u);
+// Hero A4 sheet (same file for both halves): largest AVIF candidate.
+for (const [, set] of homeHtml.matchAll(/<picture class="sheet__pic">\s*<source type="image\/avif" srcset="([^"]+)"/g)) refs.add(set.split(",").map((x) => x.trim().split(" ")[0]).pop());
 refs.add("/assets/brand/icon.svg");
 refs.add("/favicon.ico");
 const visible = homeHtml.replace(/<div role="tabpanel" class="riad__panel"[\s\S]*?(?=<div role="tabpanel"|<\/div>\n<\/div>)/g, "");

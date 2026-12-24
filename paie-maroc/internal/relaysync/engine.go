@@ -21,6 +21,17 @@ type OutboxItem struct {
 	Scope    string
 	Change   json.RawMessage
 	MergeKey string // record of a save queued while sync is off ("" none)
+	// Batch is the payload id fixed before the first send (BatchState).
+	Batch string
+}
+
+// BatchState is the optional part of a StateStore that makes sends
+// idempotent: the payload id of a batch is stored with its rows before the
+// first POST and reused on every retry, and the rows of a payload found on
+// the chain (answer lost) are deleted instead of being sent again.
+type BatchState interface {
+	AssignRelayBatch(ctx context.Context, room string, ids []int64, batch string) error
+	DeleteRelayBatch(ctx context.Context, room, batch string) (int, error)
 }
 
 // StateStore persists the applied-chain cursor and the outbox in the local
@@ -48,27 +59,29 @@ type Status struct {
 	State      string `json:"state"` // off, connecting, online, pending, revoked, error
 	// Membership is this poste's admission in the group (active, pending,
 	// revoked), known even while sync is off.
-	Membership  string `json:"membership"`
-	RelayURL    string `json:"relayUrl"`
-	Room        string `json:"room"`
-	RoomLabel   string `json:"roomLabel"`
-	Kid         string `json:"kid"`
-	Label       string `json:"label"`
-	Role        string `json:"role"`
-	Sites       string `json:"sites"`
-	IsOwner     bool   `json:"isOwner"`
-	Epoch       int64  `json:"epoch"`
-	LastSeq     int64  `json:"lastSeq"`
-	HeadSeq     int64  `json:"headSeq"`
-	Pending     int    `json:"pending"`
-	Skipped     int    `json:"skipped"`
-	LastError   string `json:"lastError"`
-	LastSyncAt  string `json:"lastSyncAt"`
-	RateLimit   int64  `json:"rateLimitBps"`
-	TokenUses   int64  `json:"tokenMaxUses"`
-	BackupReady bool   `json:"backupEnabled"`
-	BackupQuota int64  `json:"backupQuotaBytes"`
-	BackupUsed  int64  `json:"backupUsedBytes"`
+	Membership string `json:"membership"`
+	RelayURL   string `json:"relayUrl"`
+	Room       string `json:"room"`
+	RoomLabel  string `json:"roomLabel"`
+	Kid        string `json:"kid"`
+	Label      string `json:"label"`
+	Role       string `json:"role"`
+	Sites      string `json:"sites"`
+	IsOwner    bool   `json:"isOwner"`
+	Epoch      int64  `json:"epoch"`
+	LastSeq    int64  `json:"lastSeq"`
+	HeadSeq    int64  `json:"headSeq"`
+	Pending    int    `json:"pending"`
+	Skipped    int    `json:"skipped"`
+	LastError  string `json:"lastError"`
+	// ClockWarning: this poste's clock is far from the relay's (relayclock.go).
+	ClockWarning string `json:"clockWarning,omitempty"`
+	LastSyncAt   string `json:"lastSyncAt"`
+	RateLimit    int64  `json:"rateLimitBps"`
+	TokenUses    int64  `json:"tokenMaxUses"`
+	BackupReady  bool   `json:"backupEnabled"`
+	BackupQuota  int64  `json:"backupQuotaBytes"`
+	BackupUsed   int64  `json:"backupUsedBytes"`
 	// OwnerOnlyAdmit: only the owner admits new instances (owner-signed policy).
 	OwnerOnlyAdmit bool   `json:"ownerOnlyAdmit"`
 	DailyBackup    bool   `json:"dailyBackup"`
@@ -92,14 +105,18 @@ type Status struct {
 
 // Engine keeps one instance in sync with its room.
 type Engine struct {
-	cfgPath  string
-	state    StateStore
-	applier  Applier
-	httpc    *http.Client
-	now      func() time.Time
-	logf     func(format string, args ...any)
-	enqueued func(ctx context.Context, author Member, changes []Change)
-	maxBatch int
+	cfgPath          string
+	state            StateStore
+	applier          Applier
+	httpc            *http.Client
+	now              func() time.Time
+	logf             func(format string, args ...any)
+	enqueued         func(ctx context.Context, author Member, changes []Change)
+	maxBatch         int
+	deviceAuthorized func(deviceID, kid string) (DeviceGrant, bool, error) // Options.DeviceAuthorized
+	sessionStarted   func()                                                // Options.SessionStarted
+	// laxSchema: Options.LaxSchema.
+	laxSchema bool
 	// join prepares the database around the first catch-up (joinhook.go);
 	// joinReady: its BeforeApply succeeded.
 	join      JoinHook
@@ -128,8 +145,18 @@ type Engine struct {
 	sigHandlers map[string]SignalHandler
 	sigSeen     map[string]int64
 	sigAfter    int64
+	// sigSeq: the relay's signal seq cursor (newer relays; 0 = time cursor).
+	sigSeq int64
 	// noPollUntil: the relay has no /poll (V3.7): WebSocket until then.
 	noPollUntil time.Time
+
+	// gate keeps local edits and remote applies apart (editgate.go).
+	gate editGate
+	// payloads: recently applied payload ids (author/id), against a payload
+	// posted twice.
+	payloadMu    sync.Mutex
+	payloads     map[string]int64
+	payloadOrder []string
 
 	kick   chan struct{}
 	life   sync.Mutex // guards cancel/done
@@ -155,6 +182,17 @@ type Options struct {
 	Enqueued func(ctx context.Context, author Member, changes []Change)
 	// Join runs around the first catch-up after admission (nil: nothing).
 	Join JoinHook
+	// LaxSchema skips the data-model check of queued changes (protocol tests
+	// with synthetic payloads only; the app always checks).
+	LaxSchema bool
+	// DeviceAuthorized returns the group's allowlist entry of a device
+	// (deviceId, kid): a pending device member is admitted only when the
+	// entry is "authorized" with the same role, sites and kind. Nil: every
+	// device member (tests).
+	DeviceAuthorized func(deviceID, kid string) (DeviceGrant, bool, error)
+	// SessionStarted is called (in its own goroutine) each time a live
+	// session is up, first connection and every reconnection. Nil: nothing.
+	SessionStarted func()
 }
 
 var (
@@ -179,11 +217,11 @@ func newEngine(options Options, cfg *Config) (*Engine, error) {
 	}
 	engine := &Engine{
 		cfgPath: options.ConfigPath, state: options.State, applier: options.Applier, httpc: options.HTTP,
-		now: options.Now, logf: options.Logf, maxBatch: 160 << 10, enqueued: options.Enqueued,
+		now: options.Now, logf: options.Logf, maxBatch: 160 << 10, enqueued: options.Enqueued, laxSchema: options.LaxSchema, deviceAuthorized: options.DeviceAuthorized, sessionStarted: options.SessionStarted,
 		cfg: cfg, identity: identity, kick: make(chan struct{}, 1), join: options.Join,
 	}
 	if engine.now == nil {
-		engine.now = time.Now
+		engine.now = CorrectedNow // the relay's clock when this one is off (relayclock.go)
 	}
 	if engine.logf == nil {
 		engine.logf = func(string, ...any) {}
@@ -309,6 +347,15 @@ func (engine *Engine) setStatus(update func(*Status)) {
 	engine.statusMu.Unlock()
 }
 
+// Snapshot returns the status without reading the database (no Pending
+// count): for the apply hooks, which run inside the apply transaction on
+// the store's only connection.
+func (engine *Engine) Snapshot() Status {
+	engine.statusMu.RLock()
+	defer engine.statusMu.RUnlock()
+	return engine.status
+}
+
 // Status returns a snapshot.
 func (engine *Engine) Status(ctx context.Context) Status {
 	engine.statusMu.RLock()
@@ -396,8 +443,13 @@ func (engine *Engine) Kick() {
 	}
 }
 
+// errLiveChannelClosed: the live channel (WebSocket or long poll) ended; the
+// session reconnects.
+var errLiveChannelClosed = errors.New("connexion temps réel interrompue")
+
 func (engine *Engine) loop(ctx context.Context) {
 	backoff := time.Second
+	quiet := 0 // transient failures in a row not shown yet
 	for ctx.Err() == nil {
 		started := engine.now()
 		err := engine.session(ctx)
@@ -405,28 +457,41 @@ func (engine *Engine) loop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if engine.now().Sub(started) > time.Minute {
+			backoff, quiet = time.Second, 0
+		}
 		switch {
 		case errors.Is(err, errRevoked):
 			engine.setStatus(func(status *Status) { status.State = "revoked"; status.LastError = err.Error() })
 			return
 		case errors.Is(err, errPending):
 			engine.setStatus(func(status *Status) { status.State = "pending" })
-			backoff = 5 * time.Second
+			backoff, quiet = 5*time.Second, 0
+		case err != nil && transientSyncError(err) && quiet < quietFailures:
+			// A network blip, a relay restart or a dropped live channel:
+			// reconnect quietly (logged only); shown if it lasts.
+			quiet++
+			engine.logf("relaysync: nouvel essai (%d): %v", quiet, err)
+			engine.setStatus(func(status *Status) {
+				if status.State != "error" {
+					status.State = "connecting"
+				}
+			})
 		case err != nil:
 			engine.setStatus(func(status *Status) { status.State = "error" })
 			engine.recordError(err)
-		}
-		if engine.now().Sub(started) > time.Minute {
-			backoff = time.Second
+		default:
+			quiet = 0
 		}
 		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.RetryAfter > backoff {
-			backoff = apiErr.RetryAfter
+		wait := withJitter(backoff)
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > wait {
+			wait = apiErr.RetryAfter
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		if backoff < time.Minute {
 			backoff *= 2
@@ -453,10 +518,16 @@ func (engine *Engine) session(ctx context.Context) error {
 	} else if messages, err = engine.client.Subscribe(ctx); err != nil {
 		return err
 	}
-	engine.setStatus(func(status *Status) { status.Connected = true; status.State = "online"; status.LastError = "" })
+	engine.setStatus(func(status *Status) {
+		status.Connected, status.State, status.LastError, status.ClockWarning = true, "online", "", ClockWarning()
+	})
+	if engine.sessionStarted != nil {
+		go engine.sessionStarted()
+	}
 	if err := engine.SyncOnce(ctx); err != nil {
 		return err
 	}
+	engine.antiEntropyConnected(ctx) // repair.go: handlers, then a summary
 	engine.catchUpSignals(ctx)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -467,13 +538,15 @@ func (engine *Engine) session(ctx context.Context) error {
 			return nil
 		case message, ok := <-messages:
 			if !ok {
-				return errors.New("connexion temps réel interrompue")
+				return errLiveChannelClosed
 			}
 			err = engine.handleMessage(ctx, message)
 		case <-engine.kick:
 			err = engine.locked(ctx, engine.flush)
 		case <-ticker.C:
-			err = engine.SyncOnce(ctx)
+			if err = engine.SyncOnce(ctx); err == nil {
+				engine.antiEntropyTick(ctx) // repair.go: periodic summary
+			}
 		}
 		if err != nil {
 			return err
@@ -636,11 +709,28 @@ func (engine *Engine) refresh(ctx context.Context) error {
 		if !ok || after < known {
 			engine.cfg.Revoked[kid], changed = after, true
 		}
+		if ts := roster.RevokedTS[kid]; ts > engine.cfg.RevokedTS[kid] {
+			engine.cfg.noteRevokedAt(kid, ts)
+			changed = true
+		}
 		if !ok && engine.cfg.v2() && engine.cfg.Role == RoleOwner && roster.Members[kid].RevokedBy != engine.identity.Kid() {
 			// v2: only the owner or an all-sites admin can rotate every
 			// domain; the owner rotates after a revocation by another admin.
 			engine.cfg.RekeyPending = true
 		}
+	}
+	// Re-joined (V3.11): a revoked member back with a verified claim newer
+	// than the revocation held is a member again; an older claim never is.
+	for kid := range engine.cfg.Revoked {
+		member, ok := roster.Members[kid]
+		if _, listed := roster.Revoked[kid]; !ok || listed || member.Status != StatusActive || engine.cfg.revokedSince(kid, member.IAT) {
+			continue
+		}
+		engine.logf("relaysync: membre %s (%s) de nouveau admis : autorisation du %d postérieure à sa révocation du %d",
+			member.Label, kid, member.IAT, engine.cfg.RevokedTS[kid])
+		delete(engine.cfg.Revoked, kid)
+		delete(engine.cfg.RevokedTS, kid)
+		changed = true
 	}
 	for kid, after := range engine.cfg.Revoked {
 		roster.Revoked[kid] = after
@@ -884,6 +974,15 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 	if err != nil {
 		return skip(err.Error())
 	}
+	own := event.Author != "" && event.Author == engine.identity.Kid()
+	if seq, seen := engine.payloadSeq(event.Author, payload.ID); seen && seq != event.Seq {
+		// The same payload twice on the chain (a retry raced a lost
+		// answer): applied once only.
+		engine.logf("relaysync: événement %d : charge %s déjà appliquée, ignorée", event.Seq, payload.ID)
+		return engine.advance(ctx, event, true)
+	}
+	release := engine.gate.beginApply()
+	defer release()
 	for _, change := range payload.Changes {
 		switch {
 		case ScopeOf(change.Kind) == "":
@@ -894,15 +993,83 @@ func (engine *Engine) applyEvent(ctx context.Context, event Event, mayRefresh bo
 			engine.recordError(fmt.Errorf("événement %d: %s hors de la portée %s", event.Seq, change.Kind, event.Scope))
 		case engine.cfg.v2() && DomainOf(change) != event.Domain:
 			engine.recordError(fmt.Errorf("événement %d: %s hors du domaine %s", event.Seq, change.Kind, event.Domain))
-		case !SitesCover(author.Sites, change.Site):
+		case !IsGlobalConfigKind(change.Kind) && !SitesCover(author.Sites, change.Site):
+			// Company-wide config (letterhead, templates, their chunks) is one
+			// shared set any owner/admin may set: CheckWrite's rule.
 			engine.recordError(fmt.Errorf("événement %d: site %s non autorisé pour %s", event.Seq, change.Site, author.Label))
 		case engine.applier != nil:
 			if err := engine.applier.Apply(withEventMeta(ctx, event), author, change); err != nil {
+				var fault *Fault
+				if errors.As(err, &fault) {
+					// Refused by the data model: quarantined (schema.go),
+					// never applied; the stream goes on.
+					engine.logf("relaysync: événement %d mis en quarantaine : %v", event.Seq, fault)
+					continue
+				}
+				if transientApplyError(ctx, err) {
+					// The database or this poste is going away (stop, sleep,
+					// lost connection): the event is applied again from the
+					// start next round (changes are idempotent), never skipped.
+					return fmt.Errorf("événement %d (%s) à rejouer: %w", event.Seq, change.Kind, err)
+				}
 				engine.recordError(fmt.Errorf("événement %d (%s): %w", event.Seq, change.Kind, err))
 			}
 		}
 	}
+	if own && payload.ID != "" {
+		// Our own payload on the chain: its queued rows are sent (an answer
+		// lost on the way must not make us post them again).
+		if batches, ok := engine.state.(BatchState); ok {
+			if _, err := batches.DeleteRelayBatch(ctx, engine.cfg.Room, payload.ID); err != nil {
+				return err
+			}
+		}
+	}
+	engine.markPayload(event.Author, payload.ID, event.Seq)
 	return engine.advance(ctx, event, true)
+}
+
+// recentPayloads bounds the payload ids remembered against duplicates.
+const recentPayloads = 2048
+
+// payloadSeq returns the event seq a payload of this author was applied
+// from (a restored database replays the same events: same seq, applied
+// again; another seq is a duplicate).
+func (engine *Engine) payloadSeq(author, id string) (int64, bool) {
+	if id == "" {
+		return 0, false
+	}
+	engine.payloadMu.Lock()
+	defer engine.payloadMu.Unlock()
+	seq, seen := engine.payloads[author+"/"+id]
+	return seq, seen
+}
+
+func (engine *Engine) markPayload(author, id string, seq int64) {
+	if id == "" {
+		return
+	}
+	engine.payloadMu.Lock()
+	defer engine.payloadMu.Unlock()
+	if engine.payloads == nil {
+		engine.payloads = map[string]int64{}
+	}
+	key := author + "/" + id
+	if _, seen := engine.payloads[key]; seen {
+		return
+	}
+	engine.payloadOrder = append(engine.payloadOrder, key)
+	engine.payloads[key] = seq
+	if len(engine.payloadOrder) > recentPayloads {
+		delete(engine.payloads, engine.payloadOrder[0])
+		engine.payloadOrder = engine.payloadOrder[1:]
+	}
+}
+
+// landed reports our own payload id applied from the chain.
+func (engine *Engine) landed(id string) bool {
+	_, seen := engine.payloadSeq(engine.identity.Kid(), id)
+	return seen
 }
 
 func (engine *Engine) advance(ctx context.Context, event Event, applied bool) error {
@@ -955,6 +1122,27 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 		}
 	}
 	changes = slices.Clone(changes)
+	// Strict data model (schema.go): a change that does not conform is
+	// never published (logged); the conforming ones are queued.
+	kept := changes[:0]
+	var refused *Fault
+	for _, change := range changes {
+		stampSchema(&change)
+		if engine.laxSchema {
+			kept = append(kept, change)
+			continue
+		}
+		if fault := CheckChange(change); fault != nil {
+			engine.logf("relaysync: modification non publiée (modèle de données) : %v", fault)
+			refused = fault
+			continue
+		}
+		kept = append(kept, change)
+	}
+	if len(kept) == 0 {
+		return fmt.Errorf("synchronisation : modification non conforme au modèle de données (%w)", refused)
+	}
+	changes = kept
 	if err := stampLocal(ctx, engine.state, self, engine.now().UTC().UnixMilli(), changes); err != nil {
 		return err
 	}
@@ -1073,8 +1261,10 @@ func (engine *Engine) nextBatch(items []OutboxItem) ([]OutboxItem, string, strin
 	}
 	size := 0
 	end := 0
-	for end < len(items) && items[end].Scope == scope && (!v2 || outboxDomain(items[end]) == domain) {
-		if end > 0 && size+len(items[end].Change) > engine.maxBatch {
+	// A batch already given a payload id is sent again exactly as it was.
+	batchID := items[0].Batch
+	for end < len(items) && items[end].Scope == scope && (!v2 || outboxDomain(items[end]) == domain) && items[end].Batch == batchID {
+		if batchID == "" && end > 0 && size+len(items[end].Change) > engine.maxBatch {
 			break
 		}
 		size += len(items[end].Change) + 1
@@ -1102,11 +1292,20 @@ func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope, domai
 		engine.recordError(fmt.Errorf("modifications abandonnées : domaine %q hors des sites de cette instance", domain))
 		return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
 	}
+	payloadID := batch[0].Batch
+	if payloadID == "" {
+		payloadID = B64(randomBytes(12))
+		if batches, ok := engine.state.(BatchState); ok {
+			if err := batches.AssignRelayBatch(ctx, engine.cfg.Room, ids, payloadID); err != nil {
+				return err
+			}
+		}
+	}
 	plaintext, err := json.Marshal(struct {
 		V       int               `json:"v"`
 		ID      string            `json:"id"`
 		Changes []json.RawMessage `json:"changes"`
-	}{1, B64(randomBytes(12)), changes})
+	}{1, payloadID, changes})
 	if err != nil {
 		return err
 	}
@@ -1129,19 +1328,26 @@ func (engine *Engine) send(ctx context.Context, batch []OutboxItem, scope, domai
 		if err != nil {
 			return err
 		}
+		event.BID = payloadID // relay-side dedupe key (same id on every retry)
 		accepted, err := engine.client.PostEvent(ctx, event)
 		var apiErr *APIError
 		switch {
+		case errors.As(err, &apiErr) && (apiErr.Code == "conflict" || apiErr.Code == "duplicate"):
+			// The chain moved, or this very payload is already on it (an
+			// earlier answer lost): catch up; our own event, if there, removes
+			// the rows (applyEvent) and nothing is posted twice.
+			if err := engine.catchUp(ctx); err != nil {
+				return err
+			}
+			if engine.landed(payloadID) {
+				return nil
+			}
 		case err == nil:
 			// Our own event is applied like any other, in chain order.
 			if err := engine.applyEvent(ctx, accepted, true); err != nil {
 				return err
 			}
 			return engine.state.DeleteRelayOutbox(ctx, engine.cfg.Room, ids)
-		case errors.As(err, &apiErr) && apiErr.Code == "conflict":
-			if err := engine.catchUp(ctx); err != nil {
-				return err
-			}
 		case errors.As(err, &apiErr) && apiErr.Code == "stale_epoch":
 			if err := engine.refresh(ctx); err != nil {
 				return err
@@ -1180,6 +1386,24 @@ func (engine *Engine) admitPending(ctx context.Context) error {
 	if len(pending) == 0 {
 		return nil
 	}
+	var errs []error
+	if engine.cfg.v2() {
+		// Devices authorised by ID: no token, the authorisation is the grant.
+		rest := pending[:0]
+		for _, member := range pending {
+			if member.DeviceID == "" {
+				rest = append(rest, member)
+				continue
+			}
+			if err := engine.admitAuthorizedDevice(ctx, member); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		pending = rest
+		if len(pending) == 0 {
+			return errors.Join(errs...)
+		}
+	}
 	tokens, err := engine.client.Tokens(ctx)
 	if err != nil {
 		return err
@@ -1188,7 +1412,6 @@ func (engine *Engine) admitPending(ctx context.Context) error {
 	for _, token := range tokens {
 		byID[token.ID] = token
 	}
-	var errs []error
 	for _, member := range pending {
 		if err := engine.admitOne(ctx, member, byID[member.TokenID]); err != nil {
 			errs = append(errs, err)
@@ -1585,7 +1808,8 @@ func (engine *Engine) Revoke(ctx context.Context, kid string) error {
 // revokeMember sends a signed revocation (no event by kid after the current
 // head is valid) and records it locally, where it stays.
 func (engine *Engine) revokeMember(ctx context.Context, kid string) error {
-	if err := engine.client.Revoke(ctx, kid, engine.head); err != nil && !IsAPIError(err, "not_member") {
+	ts := engine.now().UnixMilli()
+	if err := engine.client.Revoke(ctx, kid, engine.head, ts); err != nil && !IsAPIError(err, "not_member") {
 		return err
 	}
 	if engine.cfg.Revoked == nil {
@@ -1594,6 +1818,7 @@ func (engine *Engine) revokeMember(ctx context.Context, kid string) error {
 	if _, known := engine.cfg.Revoked[kid]; !known {
 		engine.cfg.Revoked[kid] = engine.head
 	}
+	engine.cfg.noteRevokedAt(kid, ts)
 	return SaveConfig(engine.cfgPath, engine.cfg)
 }
 

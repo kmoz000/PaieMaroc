@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -83,6 +82,7 @@ func BuildNavetteCSV(siteName, month string, rows []NavetteRow) (string, error) 
 		totals.MAT += counts.MAT
 		totals.CN += counts.CN
 		totals.PaidDays += counts.PaidDays
+		totals.PaidHalves += counts.PaidHalves
 		totals.Total += counts.Total
 	}
 	totalRecord := line("TOTAL")
@@ -105,11 +105,12 @@ func safeNavetteCell(value string) string {
 }
 
 func countCells(counts NavetteCounts, employeeID string) []string {
-	values := []int{counts.Present, counts.Present, counts.RCP, counts.CGE, counts.JF, counts.Repos,
-		counts.CGS, counts.MAL, counts.ABS, counts.MAT, counts.CN, counts.PaidDays, counts.Total}
+	values := []float64{counts.Present, counts.Present, counts.RCP, counts.CGE, counts.JF, counts.Repos,
+		counts.CGS, counts.MAL, counts.ABS, counts.MAT, counts.CN, counts.PaidDays, float64(counts.Total)}
 	out := make([]string, 0, len(values)+1)
 	for _, value := range values {
-		out = append(out, strconv.Itoa(value))
+		// Half days print with a French decimal comma (25,5).
+		out = append(out, strings.Replace(strconv.FormatFloat(value, 'f', -1, 64), ".", ",", 1))
 	}
 	return append(out, employeeID)
 }
@@ -249,7 +250,7 @@ func (store *Store) ExportNavetteCSV(ctx context.Context, siteID, month string) 
 	if !isAllSites(siteID) {
 		siteName = strings.TrimSpace(siteID)
 		var name string
-		if err := store.db.QueryRowContext(ctx, `SELECT name FROM sites WHERE id = ?`, siteName).Scan(&name); err == nil && strings.TrimSpace(name) != "" {
+		if err := store.q().QueryRowContext(ctx, `SELECT name FROM sites WHERE id = ?`, siteName).Scan(&name); err == nil && strings.TrimSpace(name) != "" {
 			siteName = name
 		}
 	}
@@ -269,7 +270,7 @@ func (store *Store) ImportNavetteCSV(ctx context.Context, siteID, month, content
 	if err != nil {
 		return NavetteImportResult{}, err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return NavetteImportResult{}, err
 	}
@@ -331,7 +332,7 @@ func (store *Store) ImportNavetteCSV(ctx context.Context, siteID, month, content
 	return result, nil
 }
 
-func employeeNameKeys(ctx context.Context, tx *sql.Tx, employeeID string) ([]string, error) {
+func employeeNameKeys(ctx context.Context, tx *Tx, employeeID string) ([]string, error) {
 	var first, last string
 	if err := tx.QueryRowContext(ctx, `SELECT first_name, last_name FROM employees WHERE id = ?`, employeeID).Scan(&first, &last); err != nil {
 		return nil, err

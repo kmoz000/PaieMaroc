@@ -7,6 +7,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 )
 
 // EmployeeCSVHeader is the register export header. It is readable back by
@@ -17,6 +19,7 @@ var EmployeeCSVHeader = []string{
 	"Salaire brut MAD", "Exonéré MAD", "Avance MAD",
 	"Ville", "Nationalité", "Type pièce", "N° pièce", "Expiration pièce",
 	"Catégorie", "Centre de coût", "Site", "Date de sortie", "Motif de sortie",
+	"Taux horaire MAD",
 }
 
 func csvAmount(centimes int64) string {
@@ -25,6 +28,14 @@ func csvAmount(centimes int64) string {
 		sign, centimes = "-", -centimes
 	}
 	return fmt.Sprintf("%s%d,%02d", sign, centimes/100, centimes%100)
+}
+
+// hourlyRateCSV is the « Taux horaire MAD » cell: empty unless paid by the hour.
+func hourlyRateCSV(e payroll.Employee) string {
+	if !e.HourlyPaid || e.HourlyRateCentimes <= 0 {
+		return ""
+	}
+	return csvAmount(e.HourlyRateCentimes)
 }
 
 // csvText neutralises spreadsheet formulas in free text (=, +, -, @).
@@ -62,6 +73,7 @@ func (store *Store) WriteEmployeesCSV(ctx context.Context, output io.Writer, sit
 				csvAmount(e.GrossCentimes), csvAmount(e.ExemptCentimes), csvAmount(e.AdvanceCentimes),
 				csvText(e.City), csvText(e.Nationality), e.IDDocType, e.IDDocNumber, e.IDDocExpiry,
 				csvText(e.Category), csvText(e.CostCenter), e.SiteID, e.ExitDate, e.ExitReason,
+				hourlyRateCSV(e),
 			}
 			if err := writer.Write(record); err != nil {
 				return count, err

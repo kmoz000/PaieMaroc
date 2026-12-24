@@ -4784,6 +4784,7 @@ td span small {
 .navette-grid .ng-save-saved { color: var(--success-fg); }
 .navette-grid .ng-save-error { color: var(--danger-fg); font-weight: var(--fw-semibold); }
 .navette-grid .ng-scroll { overflow: auto; overflow-anchor: none; max-width: calc(100% - 2 * var(--space-4)); max-height: 68vh; margin: 0 var(--space-4) var(--space-4); outline: none; border: 1px solid var(--border); border-radius: var(--radius-md); user-select: none; }
+.navette-grid .ng-gate-note { margin: 0 var(--space-4) var(--space-3); }
 .navette-grid .ng-scroll:focus-visible { box-shadow: 0 0 0 2px var(--green-300); }
 .navette-grid .ng-table { border-collapse: separate; border-spacing: 0; font-size: var(--fs-xs); width: max-content; min-width: 100%; }
 .navette-grid .ng-table th, .navette-grid .ng-table td { border-top: 0; border-inline-end: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 0; height: 26px; text-align: center; white-space: nowrap; }
@@ -4812,6 +4813,11 @@ td span small {
 .navette-grid .ng-code-ABS { background: #fee2e2; color: #991b1b; }
 .navette-grid .ng-code-MAT { background: #fce7f3; color: #9d174d; }
 .navette-grid .ng-code-CN { background: #e0e7ff; color: #3730a3; }
+/* Half days: top half présent, bottom half the second code. */
+.navette-grid .ng-code-P-ABS { background: linear-gradient(to bottom, #d1fae5 50%, #fee2e2 50%); color: #7f1d1d; }
+.navette-grid .ng-code-P-CGE { background: linear-gradient(to bottom, #d1fae5 50%, #e6f0d0 50%); color: #3f5a0b; }
+.navette-grid .ng-code-P-CGS { background: linear-gradient(to bottom, #d1fae5 50%, #ffedd5 50%); color: #9a3412; }
+.navette-grid .ng-code-P-MAL { background: linear-gradient(to bottom, #d1fae5 50%, #fef3c7 50%); color: #92400e; }
 @media screen {
   :root[data-theme="dark"] .navette-grid .ng-holiday { background: #221d38; }
   :root[data-theme="dark"] .navette-grid .ng-code-P { background: #0f3b2c; color: #7be3bd; }
@@ -4824,6 +4830,10 @@ td span small {
   :root[data-theme="dark"] .navette-grid .ng-code-ABS { background: #3f1717; color: #fca5a5; }
   :root[data-theme="dark"] .navette-grid .ng-code-MAT { background: #3d1530; color: #f9a8d4; }
   :root[data-theme="dark"] .navette-grid .ng-code-CN { background: #23265a; color: #b4bcfd; }
+  :root[data-theme="dark"] .navette-grid .ng-code-P-ABS { background: linear-gradient(to bottom, #0f3b2c 50%, #3f1717 50%); color: #fca5a5; }
+  :root[data-theme="dark"] .navette-grid .ng-code-P-CGE { background: linear-gradient(to bottom, #0f3b2c 50%, #26300f 50%); color: #c9e58f; }
+  :root[data-theme="dark"] .navette-grid .ng-code-P-CGS { background: linear-gradient(to bottom, #0f3b2c 50%, #3d2313 50%); color: #fdba8c; }
+  :root[data-theme="dark"] .navette-grid .ng-code-P-MAL { background: linear-gradient(to bottom, #0f3b2c 50%, #3a2c0c 50%); color: #fcd57a; }
 }
 .navette-grid .ng-selected { box-shadow: inset 0 0 0 999px rgba(13, 116, 64, 0.18); }
 .navette-grid .ng-active { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -4853,6 +4863,8 @@ td span small {
   font-weight: var(--fw-semibold);
   color: var(--text-strong);
 }
+/* Hourly pay blocked by older postes of the sync group (hourly-gate.ts). */
+.pay-mode-note, .ng-gate-note { margin: 0; }
 .pay-mode,
 .pay-items-head,
 .pay-overtime,
@@ -5036,10 +5048,6 @@ td span small {
   font-weight: var(--fw-bold);
   border-top: 1px solid var(--border-strong);
   background: var(--surface-muted);
-}
-.sp-rib {
-  font-family: var(--font-mono);
-  font-size: 9.5px; /* audit: allow (printed payslip scale) */
 }
 .sp-cumuls tbody th {
   text-align: start;

@@ -376,13 +376,13 @@ function hasMod(e: HotkeyEvent): boolean {
 
 /** Ctrl/Cmd+Z (without Shift). Matches on event.key so AZERTY works. */
 export function isUndoShortcut(e: HotkeyEvent): boolean {
-  return hasMod(e) && !e.shiftKey && e.key.toLowerCase() === "z";
+  return hasMod(e) && !e.shiftKey && (e.key ?? "").toLowerCase() === "z";
 }
 
 /** Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z. */
 export function isRedoShortcut(e: HotkeyEvent): boolean {
   if (!hasMod(e)) return false;
-  const key = e.key.toLowerCase();
+  const key = (e.key ?? "").toLowerCase();
   return key === "y" || (e.shiftKey && key === "z");
 }
 

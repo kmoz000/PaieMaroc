@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,7 +50,9 @@ func (app *App) saveCompanySettings(settings store.CompanySettings, edited []str
 	if _, err := app.requireAdmin(); err != nil {
 		return store.CompanySettings{}, err
 	}
-	if err := app.relayAllow(relaysync.KindSettingsSave, "ALL"); err != nil {
+	release, err := app.relayEdit(relaysync.KindSettingsSave, "ALL")
+	defer release()
+	if err != nil {
 		return store.CompanySettings{}, err
 	}
 	saved, err := app.store.SaveCompanySettings(app.ctx, settings)
@@ -157,6 +160,11 @@ func (app *App) LoadDemoData(employeeCount int) (store.DemoSeedResult, error) {
 
 // buildAnnualSummaryCSV renders the annual statement for Excel (BOM, ";"); free
 // text cells are neutralised against spreadsheet formulas.
+// daysFR prints days to the half day with a French decimal comma (25,5).
+func daysFR(days float64) string {
+	return strings.Replace(strconv.FormatFloat(days, 'f', -1, 64), ".", ",", 1)
+}
+
 func buildAnnualSummaryCSV(rows []store.AnnualRow) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
@@ -171,7 +179,7 @@ func buildAnnualSummaryCSV(rows []store.AnnualRow) ([]byte, error) {
 		_ = writer.Write([]string{safeAttendanceSpreadsheetCell(r.EmployeeID), safeAttendanceSpreadsheetCell(r.LastName),
 			safeAttendanceSpreadsheetCell(r.FirstName), safeAttendanceSpreadsheetCell(r.CIN),
 			safeAttendanceSpreadsheetCell(r.CNSS), safeAttendanceSpreadsheetCell(r.Address),
-			fmt.Sprint(r.Months), fmt.Sprint(r.DaysWorked), amount(r.Gross), amount(r.Exempt), amount(r.CNSSBase),
+			fmt.Sprint(r.Months), daysFR(r.DaysWorked), amount(r.Gross), amount(r.Exempt), amount(r.CNSSBase),
 			amount(r.EmployeeSocial), amount(r.ProfessionalExpense), amount(r.NetTaxable), amount(r.FamilyRelief),
 			amount(r.IncomeTax), amount(r.NetPay), amount(r.EmployerCharges)})
 	}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"log"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 )
 
 // Emission of month closes, reopenings and deletions, site deletions, leaves
@@ -78,4 +80,100 @@ func (app *App) employeeSiteOf(employeeID string) string {
 		return ""
 	}
 	return employee.SiteID
+}
+
+// relayLeaveAndPunchChanges builds the leaves and the linked punches held
+// here, for a group seed or a join (data recorded before the group must
+// reach the postes that join). keep filters by employee (nil: all). The
+// walkers hold their rows open on the store's only connection: everything
+// is collected first, then the sites are looked up.
+func (app *App) relayLeaveAndPunchChanges(ctx context.Context, keep func(employeeID string) bool) ([]relaysync.Change, error) {
+	var leaves []store.LeaveSync
+	if err := app.store.WalkLeavesForSync(ctx, func(leave store.LeaveSync) error {
+		if keep == nil || keep(leave.EmployeeID) {
+			leaves = append(leaves, leave)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var punches []store.PunchSync
+	if err := app.store.WalkPunchesForSync(ctx, "", func(punch store.PunchSync) error {
+		if keep == nil || keep(punch.EmployeeID) {
+			punches = append(punches, punch)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	siteOf := map[string]string{}
+	var changes []relaysync.Change
+	for _, leave := range leaves {
+		site, ok := siteOf[leave.EmployeeID]
+		if !ok {
+			site = app.employeeSiteOf(leave.EmployeeID)
+			siteOf[leave.EmployeeID] = site
+		}
+		change, err := relaysync.NewChange(relaysync.KindLeaveSave, relaySite(site), leave)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+	}
+	punchChanges, err := relaysync.PunchChanges(punches)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, punchChanges...), nil
+}
+
+// relayEmployeeDataChanges are an employee's dependent data, on its current
+// site: its pays of every open month, its navette of every month, its leaves
+// and punches. Sent after a site change, so that the new site's branch (which
+// could not read them on the old site's domain) holds them too.
+func (app *App) relayEmployeeDataChanges(ctx context.Context, id string) ([]relaysync.Change, error) {
+	only := func(employeeID string) bool { return employeeID == id }
+	var changes []relaysync.Change
+	periods, err := app.store.ListPeriods(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, period := range periods {
+		if period.Status == store.PeriodDraft {
+			if err := app.store.WalkPeriodEmployees(ctx, period.Period, func(employee payroll.Employee) error {
+				if !only(employee.ID) {
+					return nil
+				}
+				change, err := relaysync.NewChange(relaysync.KindPeriodEmployeeSave, relaySite(employee.SiteID),
+					relaysync.PeriodEmployee{Period: period.Period, Employee: employee})
+				changes = append(changes, change)
+				return err
+			}); err != nil {
+				return nil, err
+			}
+		}
+		rows, err := app.store.ListNavette(ctx, "", period.Period)
+		if err != nil {
+			return nil, err
+		}
+		var entries []store.NavetteEntry
+		for _, row := range rows {
+			if !only(row.EmployeeID) {
+				continue
+			}
+			for day, code := range row.Days {
+				entries = append(entries, store.NavetteEntry{SiteID: row.SiteID, Month: period.Period, EmployeeID: row.EmployeeID, Day: day, Code: code})
+			}
+		}
+		navette, err := app.navetteChanges(period.Period, entries)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, navette...)
+	}
+	leavesAndPunches, err := app.relayLeaveAndPunchChanges(ctx, only)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, leavesAndPunches...), nil
 }

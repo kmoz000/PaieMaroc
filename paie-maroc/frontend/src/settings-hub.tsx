@@ -111,7 +111,7 @@ export default function SettingsHub({ isAdmin, notify }: { isAdmin: boolean; not
         {tab === "sync" && (
           <>
             <p className="settings-help-line">
-              {t("settings.syncHelp")} <HelpTip topic="relayToken" />
+              {t("settings.syncHelp")} <HelpTip topic="relaySync" />
             </p>
             <RelaySyncPanel isAdmin={isAdmin} />
           </>

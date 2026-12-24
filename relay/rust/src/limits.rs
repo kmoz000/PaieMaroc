@@ -81,7 +81,7 @@ pub async fn update_global_settings(env: &Env, patch: &Map<String, Value>) -> R<
         }
         db.batch(stmts).await?;
     }
-    crate::app::invalidate();
+    crate::app::invalidate(false);
     global_settings(env).await
 }
 

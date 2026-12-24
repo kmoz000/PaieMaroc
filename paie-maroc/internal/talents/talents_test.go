@@ -158,3 +158,19 @@ func hasField(issues []payroll.ValidationIssue, field string) bool {
 	}
 	return false
 }
+
+// LF 2027 (loi n° 60.26, BO 7568 bis, art. 57-16° and application rule 8):
+// 8 000 MAD/month for conventions concluded from 2027-01-01, 6 000 before.
+func TestStageCeilingFollowsConventionDate(t *testing.T) {
+	cases := map[string]int64{
+		"2026-12-31": 600_000, "2027-01-01": 800_000, "2027-06-15": 800_000, "": 600_000, "bad": 600_000,
+	}
+	for start, want := range cases {
+		if got := StageTaxTreatmentForConvention(RegimeANAPEC, 2027, start).IRMonthlyCeilingCentimes; got != want {
+			t.Errorf("convention %q: ceiling %d, want %d", start, got, want)
+		}
+	}
+	if rule := StageTaxTreatmentForConvention(RegimeAcademic, 2027, "2027-02-01"); rule.IRMonthlyCeilingCentimes != 0 {
+		t.Fatalf("academic stage has no known ceiling: %+v", rule)
+	}
+}

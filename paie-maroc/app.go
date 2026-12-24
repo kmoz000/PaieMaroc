@@ -151,7 +151,9 @@ func (app *App) SaveCNSSSituation(period, cnssNumber, code string) error {
 		return err
 	}
 	site := app.cnssSituationSite(cnssNumber)
-	if err := app.relayAllow(relaysync.KindCNSSSituationSave, site); err != nil {
+	release, err := app.relayEdit(relaysync.KindCNSSSituationSave, site)
+	defer release()
+	if err != nil {
 		return err
 	}
 	if err := app.store.SaveCNSSSituation(app.ctx, period, cnssNumber, code); err != nil {
@@ -234,6 +236,7 @@ func (app *App) afterDatabaseOpened(ctx context.Context) {
 	}
 	app.startAttendanceAutoSync(ctx)
 	app.startRelay(ctx, appDir)
+	app.startPosteGate(ctx) // group versions for hourly pay (app_hourly_gate.go)
 	app.startMCP(ctx)
 }
 
@@ -426,8 +429,16 @@ func (app *App) saveEmployee(employee payroll.Employee, edited []string) (Employ
 	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
+	if err := app.refuseNewHourlyPay(app.ctx, clean); err != nil {
+		return EmployeeSaveResult{}, err
+	}
 	employee = clean // persist the sanitized record
-	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
+	if err := app.relayAllowStoredEmployee(relaysync.KindEmployeeSave, employee.ID); err != nil {
+		return EmployeeSaveResult{}, err
+	}
+	release, err := app.relayEdit(relaysync.KindEmployeeSave, employee.SiteID)
+	defer release()
+	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
 	// The person identity is server-owned: the store keeps the stored one.
@@ -455,7 +466,16 @@ func (app *App) saveEmployee(employee payroll.Employee, edited []string) (Employ
 	// Moved to another site: the old site's branch drops its copy (it cannot
 	// read the new site's domain, so it would otherwise keep a stale one).
 	if moved {
-		app.relayEmit(relaysync.KindEmployeeDelete, previousSite, relaysync.EmployeeDelete{ID: employee.ID})
+		app.relayEmit(relaysync.KindEmployeeDelete, previousSite, relaysync.EmployeeDelete{ID: employee.ID, To: employee.SiteID})
+		// The new site's branch has only the record: its pays, navette,
+		// leaves and punches follow (app_relay_entities.go).
+		app.relayEmitAfter("données du salarié "+employee.ID+" sur son nouveau site", func(ctx context.Context, engine *relaysync.Engine) error {
+			changes, err := app.relayEmployeeDataChanges(ctx, employee.ID)
+			if err != nil {
+				return err
+			}
+			return app.relayEmitMany(ctx, engine, changes)
+		})
 	}
 	return EmployeeSaveResult{Employee: employee, Warnings: warnings}, nil
 }
@@ -473,7 +493,9 @@ func (app *App) DeleteEmployee(id string) error {
 	if existing, err := app.store.GetEmployee(app.ctx, id); err == nil {
 		site = existing.SiteID
 	}
-	if err := app.relayAllow(relaysync.KindEmployeeDelete, site); err != nil {
+	release, err := app.relayEdit(relaysync.KindEmployeeDelete, site)
+	defer release()
+	if err != nil {
 		return err
 	}
 	if err := app.store.Delete(app.ctx, id); err != nil {
@@ -508,7 +530,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if err := app.snapshotBefore("import-salaries", "Avant import CSV des salariés"); err != nil {
 		return store.ImportStats{}, err
 	}
-	stats, err := app.store.ImportCSV(app.ctx, input)
+	stats, err := app.store.ImportCSV(store.WithHourlyRefusal(app.ctx, app.hourlyImportRefusal(app.ctx)), input)
 	if err == nil {
 		app.relayEmitAfter("import", app.relayEmitAllEmployees)
 	}
@@ -540,7 +562,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	if err := app.snapshotBefore("import-paie", "Avant import CSV dans la paie "+period); err != nil {
 		return store.ImportStats{}, err
 	}
-	stats, err := app.store.ImportCSVForPeriod(app.ctx, period, input)
+	stats, err := app.store.ImportCSVForPeriod(store.WithHourlyRefusal(app.ctx, app.hourlyImportRefusal(app.ctx)), period, input)
 	if err == nil {
 		app.relayEmitAfter("import", func(ctx context.Context, engine *relaysync.Engine) error {
 			return app.relayEmitPeriodEmployees(ctx, engine, period)
@@ -939,12 +961,23 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) (Em
 	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
+	if err := app.refuseNewHourlyPay(app.ctx, clean); err != nil {
+		return EmployeeSaveResult{}, err
+	}
+	if err := app.refuseNewHalfDay(app.ctx, period, clean); err != nil {
+		return EmployeeSaveResult{}, err
+	}
 	employee = clean // persist the sanitized record
 	// This version always stores « soumis ancienneté »: an item without it
 	// (MCP, scripts) takes the default of its type. Only data from older
 	// clients (relay) stays unflagged, out of the seniority base.
 	employee.Items = payroll.WithSeniorityFlags(employee.Items, true)
-	if err := app.relayAllow(relaysync.KindPeriodEmployeeSave, employee.SiteID); err != nil {
+	if err := app.relayAllowStoredEmployee(relaysync.KindPeriodEmployeeSave, employee.ID); err != nil {
+		return EmployeeSaveResult{}, err
+	}
+	release, err := app.relayEdit(relaysync.KindPeriodEmployeeSave, employee.SiteID)
+	defer release()
+	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
 	if err := app.store.SavePeriodEmployee(app.actorContext(user), period, employee); err != nil {
@@ -1548,7 +1581,9 @@ func (app *App) SaveEmployeeLeave(input store.LeaveInput) (store.LeaveRecord, er
 	if _, err := app.requireAdmin(); err != nil {
 		return store.LeaveRecord{}, err
 	}
-	if err := app.relayAllow(relaysync.KindLeaveSave, app.employeeSiteOf(input.EmployeeID)); err != nil {
+	release, err := app.relayEdit(relaysync.KindLeaveSave, app.employeeSiteOf(input.EmployeeID))
+	defer release()
+	if err != nil {
 		return store.LeaveRecord{}, err
 	}
 	var previousSite string
@@ -1581,7 +1616,9 @@ func (app *App) DeleteEmployeeLeave(id int64) error {
 	if app.relayEngine() != nil {
 		if found, err := app.store.LeaveForSync(app.ctx, id); err == nil {
 			leave, known = found, true
-			if err := app.relayAllow(relaysync.KindLeaveDelete, app.employeeSiteOf(leave.EmployeeID)); err != nil {
+			release, err := app.relayEdit(relaysync.KindLeaveDelete, app.employeeSiteOf(leave.EmployeeID))
+			defer release()
+			if err != nil {
 				return err
 			}
 		}
@@ -1713,10 +1750,15 @@ func (app *App) SaveNavetteEntry(entry store.NavetteEntry) error {
 	if err := app.requireEmployeeSite(user, entry.EmployeeID); err != nil {
 		return err
 	}
-	if err := app.relayAllow(relaysync.KindNavetteSave, entry.SiteID); err != nil {
+	if err := app.relayAllowStoredEmployee(relaysync.KindNavetteSave, entry.EmployeeID); err != nil {
 		return err
 	}
-	if err := app.store.SaveNavetteEntry(app.ctx, entry); err != nil {
+	release, err := app.relayEdit(relaysync.KindNavetteSave, entry.SiteID)
+	defer release()
+	if err != nil {
+		return err
+	}
+	if err := app.store.SaveNavetteEntry(app.halfDayGateContext([]store.NavetteEntry{entry}), entry); err != nil {
 		return err
 	}
 	app.relayEmitNavette(entry.Month, []store.NavetteEntry{entry})
@@ -1772,7 +1814,9 @@ func (app *App) saveSite(site store.Site, edited []string) (store.Site, error) {
 	if err := app.relayAllowSite(site.ID); err != nil {
 		return store.Site{}, err
 	}
-	if err := app.relayAllow(relaysync.KindSiteSave, site.ID); err != nil {
+	release, err := app.relayEdit(relaysync.KindSiteSave, site.ID)
+	defer release()
+	if err != nil {
 		return store.Site{}, err
 	}
 	saved, err := app.store.SaveSite(app.ctx, site)

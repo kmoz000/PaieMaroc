@@ -146,6 +146,17 @@ func (app *App) proposeInstallationCode(status relaysync.Status) (string, error)
 		}
 	}
 	candidate := base
+	if taken[candidate] {
+		// Derived from this poste's device ID: stable across a reinstall
+		// and distinct between clones of the same site.
+		if id := app.deviceID(); id != "" {
+			stem := base
+			if len(stem) > 4 {
+				stem = stem[:4]
+			}
+			candidate = stem + id[:2]
+		}
+	}
 	for n := 2; taken[candidate] && n < 100; n++ {
 		suffix := fmt.Sprint(n)
 		stem := base
@@ -218,8 +229,22 @@ func (app *App) relayPublishInstallationCode() {
 		return
 	}
 	scheme, err := app.store.GetMatriculeScheme(app.ctx)
-	if err != nil || scheme.InstallationCode == "" {
+	if err != nil {
 		return
+	}
+	if scheme.InstallationCode == "" {
+		// Nothing to type: the code is derived (site code, else the device
+		// ID) and can still be changed in Paramètres › Numérotation.
+		code, err := app.proposeInstallationCode(status)
+		if err != nil || code == "" {
+			return
+		}
+		scheme.InstallationCode = code
+		if _, err := app.store.SaveMatriculeScheme(app.ctx, scheme); err != nil {
+			log.Printf("relais: code d'installation %s non enregistré: %v", code, err)
+			return
+		}
+		log.Printf("relais: code d'installation %s attribué automatiquement", code)
 	}
 	change, err := relaysync.NewChange(relaysync.KindInstallationCode, firstSite(status.Sites), relaysync.InstallationCode{Code: scheme.InstallationCode})
 	if err == nil {

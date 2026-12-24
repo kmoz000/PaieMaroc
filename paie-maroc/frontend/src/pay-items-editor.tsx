@@ -6,8 +6,9 @@ import { Combobox } from "./combobox";
 import { t, translate, type MessageKey } from "./i18n";
 import { Select } from "./ds-select";
 import { ENGINE_RULES } from "./rules/engine-values.generated";
+import { OPEN_HOURLY_GATE, type HourlyGate } from "./hourly-gate";
 
-export type PayMode = "gross" | "base" | "net";
+export type PayMode = "gross" | "base" | "net" | "hourly";
 
 /**
  * Codes kept out of the seniority base although taxable (Code du travail
@@ -53,6 +54,7 @@ export const PAY_ITEM_PRESETS: PayItem[] = (
 });
 
 export function payModeOf(employee: Employee): PayMode {
+  if (employee.hourlyPaid) return "hourly";
   if ((employee.targetNetCentimes ?? 0) > 0) return "net";
   if ((employee.baseSalaryCentimes ?? 0) > 0) return "base";
   return "gross";
@@ -62,13 +64,24 @@ export function payModeOf(employee: Employee): PayMode {
 export function withPayMode(employee: Employee, mode: PayMode): Employee {
   const reference =
     employee.targetNetCentimes || employee.baseSalaryCentimes || employee.grossCentimes || 0;
+  // Leaving hourly pay clears the flag and its rate (payroll.Employee.HourlyPaid).
+  const notHourly = { hourlyPaid: undefined, hourlyRateCentimes: 0, hoursWorked: 0 };
   switch (mode) {
     case "gross":
-      return { ...employee, baseSalaryCentimes: 0, targetNetCentimes: 0, grossCentimes: employee.grossCentimes || reference };
+      return { ...employee, ...notHourly, baseSalaryCentimes: 0, targetNetCentimes: 0, grossCentimes: employee.grossCentimes || reference };
     case "base":
-      return { ...employee, baseSalaryCentimes: reference, targetNetCentimes: 0 };
+      return { ...employee, ...notHourly, baseSalaryCentimes: reference, targetNetCentimes: 0 };
     case "net":
-      return { ...employee, targetNetCentimes: reference, baseSalaryCentimes: 0 };
+      return { ...employee, ...notHourly, targetNetCentimes: reference, baseSalaryCentimes: 0 };
+    case "hourly":
+      // The monthly amount becomes a rate on the legal 191-hour month.
+      return {
+        ...employee,
+        hourlyPaid: true,
+        hourlyRateCentimes: employee.hourlyRateCentimes || Math.round(reference / ENGINE_RULES.workTime.standardMonthlyHours),
+        baseSalaryCentimes: 0,
+        targetNetCentimes: 0,
+      };
   }
 }
 
@@ -90,10 +103,13 @@ const ifReadable = (centimes: number, apply: (value: number) => void) => {
   if (!Number.isNaN(centimes)) apply(centimes);
 };
 
-export const toHours = (value: string) => {
+export const toHours = (value: string, max = 200) => {
   const parsed = Number(value.replace(",", "."));
-  return Number.isFinite(parsed) ? Math.min(200, Math.max(0, Math.round(parsed * 100) / 100)) : 0;
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(0, Math.round(parsed * 100) / 100)) : 0;
 };
+
+/** Normal hours of an hourly employee's month (payroll.MaxHoursWorked). */
+export const MAX_HOURS_WORKED = 300;
 
 const madInput = (centimes = 0) => (centimes ? String(centimes / 100) : "");
 
@@ -116,13 +132,16 @@ function Amount({ label, value, onChange, hint, tip }: { label: string; value?: 
   );
 }
 
-function Hours({ label, value, onChange }: { label: string; value?: number; onChange: (h: number) => void }) {
+function Hours({ label, value, onChange, max = 200, hint, compact = true }: { label: string; value?: number; onChange: (h: number) => void; max?: number; hint?: string; compact?: boolean }) {
   const id = useId();
   return (
-    <label className="field pm-control compact-control" htmlFor={id}>
-      <span className="control-label">{label}</span>
+    <label className={`field pm-control${compact ? " compact-control" : ""}`} htmlFor={id}>
+      <span className="control-label">
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
       <span className="control-shell">
-        <input id={id} type="number" min={0} max={200} step={0.25} inputMode="decimal" value={value ? String(value) : ""} onChange={(e) => onChange(toHours(e.target.value))} />
+        <input id={id} type="number" min={0} max={max} step={0.25} inputMode="decimal" value={value ? String(value) : ""} onChange={(e) => onChange(toHours(e.target.value, max))} />
       </span>
     </label>
   );
@@ -133,8 +152,9 @@ function Hours({ label, value, onChange }: { label: string; value?: number; onCh
  * (prorated on days worked + overtime + seniority bonus) or target net (net → brut),
  * plus variable rubrics (primes, indemnités, retenues) and mutuelle contributions.
  */
-export function PayItemsEditor({ employee, onChange, disabled = false }: { employee: Employee; onChange: (next: Employee) => void; disabled?: boolean }) {
+export function PayItemsEditor({ employee, onChange, disabled = false, monthly = false, hourlyGate = OPEN_HOURLY_GATE }: { employee: Employee; onChange: (next: Employee) => void; disabled?: boolean; /** A month's variables (not the fiche): the hours of the month are edited here. */ monthly?: boolean; /** Hourly pay blocked by older postes of the sync group (hourly-gate.ts). */ hourlyGate?: HourlyGate }) {
   const mode = payModeOf(employee);
+  const postes = hourlyGate.unread ? t("pie.hourlyPostesUnread") : hourlyGate.postes.join(", ");
   const items = employee.items ?? [];
   const setItems = (next: PayItem[]) => onChange({ ...employee, items: next });
   // Changing the type, code or « imposable » resets « soumis ancienneté » to
@@ -159,17 +179,29 @@ export function PayItemsEditor({ employee, onChange, disabled = false }: { emplo
           ["gross", t("pie.mode.gross")],
           ["base", t("pie.mode.base")],
           ["net", t("pie.mode.net")],
+          ["hourly", t("pie.mode.hourly")],
         ] as const).map(([value, label]) => (
-          <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} onClick={() => onChange(withPayMode(employee, value))}>
+          <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} disabled={value === "hourly" && hourlyGate.blocked && mode !== "hourly"} onClick={() => onChange(withPayMode(employee, value))}>
             {label}
           </button>
         ))}
       </div>
+      {hourlyGate.blocked && (
+        <p className="form-warning pay-mode-note" role="note">
+          {t(mode === "hourly" ? "pie.hourlyKept" : "pie.hourlyBlocked", { postes })}
+        </p>
+      )}
       {mode === "base" && (
         <Amount label={t("pie.salaireDeBaseMensuelMad")} tip={<LegalTips rules={["minimumWage", "seniority"]} />} hint={t("pie.proratiseSur26JoursAnciennete")} value={employee.baseSalaryCentimes} onChange={(c) => onChange({ ...employee, baseSalaryCentimes: c })} />
       )}
       {mode === "net" && (
         <Amount label={t("pie.netAPayerCibleMad")} tip={<LegalTip rule="netToGross" />} hint={t("pie.avantAvancesEtRetenuesLe")} value={employee.targetNetCentimes} onChange={(c) => onChange({ ...employee, targetNetCentimes: c })} />
+      )}
+      {mode === "hourly" && (
+        <Amount label={t("pie.tauxHoraireMad")} tip={<LegalTips rules={["minimumWage", "overtime"]} />} hint={t("pie.tauxHoraireHint")} value={employee.hourlyRateCentimes} onChange={(c) => onChange({ ...employee, hourlyRateCentimes: c })} />
+      )}
+      {mode === "hourly" && monthly && (
+        <Hours label={t("pie.heuresDuMois")} hint={t("pie.heuresDuMoisHint")} compact={false} max={MAX_HOURS_WORKED} value={employee.hoursWorked} onChange={(h) => onChange({ ...employee, hoursWorked: h })} />
       )}
       {mode !== "gross" && (
         <div className="pay-overtime">

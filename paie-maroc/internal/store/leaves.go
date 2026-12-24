@@ -56,7 +56,7 @@ func (store *Store) ListLeaves(ctx context.Context, employeeID string) ([]LeaveR
 	}
 	query += ` ORDER BY l.start_date DESC, l.id DESC LIMIT 500`
 
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des congés: %w", err)
 	}
@@ -121,7 +121,7 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	}
 	if input.Status != "rejected" {
 		var overlapping int
-		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employee_leaves
+		if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM employee_leaves
 			WHERE employee_id = ? AND id <> ? AND status <> 'rejected' AND start_date <= ? AND end_date >= ?`,
 			input.EmployeeID, input.ID, input.EndDate, input.StartDate).Scan(&overlapping); err != nil {
 			return LeaveRecord{}, fmt.Errorf("contrôle des chevauchements: %w", err)
@@ -132,7 +132,7 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	}
 
 	if input.ID == 0 {
-		err := store.db.QueryRowContext(ctx, `INSERT INTO employee_leaves (
+		err := store.q().QueryRowContext(ctx, `INSERT INTO employee_leaves (
 			employee_id, leave_type, start_date, end_date, days, status, note
 		) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			input.EmployeeID, input.LeaveType, input.StartDate, input.EndDate, input.Days, input.Status, input.Note).Scan(&input.ID)
@@ -140,7 +140,7 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 			return LeaveRecord{}, fmt.Errorf("enregistrement congé: %w", err)
 		}
 	} else {
-		res, err := store.db.ExecContext(ctx, `UPDATE employee_leaves
+		res, err := store.q().ExecContext(ctx, `UPDATE employee_leaves
 			SET leave_type=?, start_date=?, end_date=?, days=?, status=?, note=?
 			WHERE id=? AND employee_id=?`,
 			input.LeaveType, input.StartDate, input.EndDate, input.Days, input.Status, input.Note, input.ID, input.EmployeeID)
@@ -153,7 +153,7 @@ func (store *Store) SaveLeave(ctx context.Context, input LeaveInput) (LeaveRecor
 	}
 
 	var rec LeaveRecord
-	err = store.db.QueryRowContext(ctx, `SELECT l.id, l.employee_id, TRIM(e.first_name || ' ' || e.last_name),
+	err = store.q().QueryRowContext(ctx, `SELECT l.id, l.employee_id, TRIM(e.first_name || ' ' || e.last_name),
 		l.leave_type, l.start_date, l.end_date, l.days, l.status, l.note, l.created_at
 		FROM employee_leaves l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?`, input.ID).
 		Scan(&rec.ID, &rec.EmployeeID, &rec.EmployeeName, &rec.LeaveType, &rec.StartDate,
@@ -168,7 +168,7 @@ func (store *Store) DeleteLeave(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return errors.New("identifiant de congé invalide")
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM employee_leaves WHERE id = ?`, id); err != nil {
+	if _, err := store.q().ExecContext(ctx, `DELETE FROM employee_leaves WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("suppression congé: %w", err)
 	}
 	return nil
@@ -183,7 +183,7 @@ func (store *Store) GetLeaveBalance(ctx context.Context, employeeID, refDate str
 		refDate = time.Now().Format("2006-01-02")
 	}
 	var hireDate string
-	if err := store.db.QueryRowContext(ctx, `SELECT hire_date FROM employees WHERE id = ?`, employeeID).Scan(&hireDate); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT hire_date FROM employees WHERE id = ?`, employeeID).Scan(&hireDate); err != nil {
 		return LeaveBalance{}, fmt.Errorf("salarié introuvable: %w", err)
 	}
 	years := payroll.SeniorityYears(hireDate, refDate)
@@ -204,7 +204,7 @@ func (store *Store) GetLeaveBalance(ctx context.Context, employeeID, refDate str
 
 	yearPrefix := fmt.Sprintf("%04d-%%", ref.Year())
 	var taken float64
-	if err := store.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(days), 0)
+	if err := store.q().QueryRowContext(ctx, `SELECT COALESCE(SUM(days), 0)
 		FROM employee_leaves
 		WHERE employee_id = ? AND leave_type = 'conge_paye' AND status = 'approved' AND start_date LIKE ?`,
 		employeeID, yearPrefix).Scan(&taken); err != nil {

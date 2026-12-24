@@ -79,7 +79,7 @@ func (store *Store) SaveReminderMark(ctx context.Context, mark payroll.ReminderM
 	if err != nil {
 		return payroll.ReminderMark{}, err
 	}
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO annual_reminder_marks
+	if _, err := store.q().ExecContext(ctx, `INSERT INTO annual_reminder_marks
 		(employee_id, kind, year, due_date, done_on, snoozed_until)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (employee_id, kind, year) DO UPDATE SET
@@ -93,7 +93,7 @@ func (store *Store) SaveReminderMark(ctx context.Context, mark payroll.ReminderM
 
 // GetReminderMark returns one stored mark (sql.ErrNoRows when none).
 func (store *Store) GetReminderMark(ctx context.Context, employeeID, kind string, year int) (payroll.ReminderMark, error) {
-	mark, err := scanReminderMark(store.db.QueryRowContext(ctx, `SELECT `+reminderMarkColumns+`
+	mark, err := scanReminderMark(store.q().QueryRowContext(ctx, `SELECT `+reminderMarkColumns+`
 		FROM annual_reminder_marks WHERE employee_id = ? AND kind = ? AND year = ?`,
 		strings.TrimSpace(employeeID), strings.TrimSpace(kind), year).Scan)
 	if err != nil {
@@ -107,7 +107,7 @@ func (store *Store) GetReminderMark(ctx context.Context, employeeID, kind string
 
 // ListReminderMarks returns the marks of the years ≥ fromYear (0 = all).
 func (store *Store) ListReminderMarks(ctx context.Context, fromYear int) ([]payroll.ReminderMark, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT `+reminderMarkColumns+`
+	rows, err := store.q().QueryContext(ctx, `SELECT `+reminderMarkColumns+`
 		FROM annual_reminder_marks WHERE year >= ? ORDER BY employee_id, kind, year`, fromYear)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des rappels: %w", err)
@@ -135,7 +135,7 @@ func (store *Store) ApplyRemoteReminderMark(ctx context.Context, mark payroll.Re
 	if writer.At == "" {
 		return false, errors.New("rappel sans horodatage d'origine")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("rappel synchronisé: %w", err)
 	}
@@ -176,7 +176,7 @@ func (store *Store) ApplyRemoteReminderMark(ctx context.Context, mark payroll.Re
 // ReminderEmployees returns the employees with a hire date (id, names, site,
 // hire date, exit date, last medical visit), optionally limited to sites.
 func (store *Store) ReminderEmployees(ctx context.Context, allowed func(site string) bool) ([]payroll.Employee, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, first_name, last_name, hire_date, site_id, profile_json
+	rows, err := store.q().QueryContext(ctx, `SELECT id, first_name, last_name, hire_date, site_id, profile_json
 		FROM employees WHERE hire_date <> '' ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des rappels: %w", err)
@@ -212,7 +212,7 @@ func (store *Store) SetLastMedicalVisit(ctx context.Context, employeeID, day str
 	if _, err := time.Parse("2006-01-02", day); err != nil {
 		return errors.New("date de visite médicale invalide (AAAA-MM-JJ)")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("visite médicale: %w", err)
 	}

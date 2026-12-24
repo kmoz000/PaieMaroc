@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   ChooseBackupToRestore: vi.fn(),
   RestoreDatabase: vi.fn(),
   GetAuthState: vi.fn(),
-  RelayJoin: vi.fn(),
+  RelayDeviceInfo: vi.fn(),
+  RelayDeviceRequest: vi.fn(),
   RelayKeyBackupRestore: vi.fn(),
   SaveTelemetrySettings: vi.fn(),
   GetUpdateStatus: vi.fn(),
@@ -39,6 +40,7 @@ beforeEach(() => {
       if (name === "GetCompanySettings") return { name: "", sage: { journalCode: "PAIE" }, bankName: "BMCE" };
       if (name === "ListSites") return [mainSite];
       if (name === "GetUpdateStatus") return { currentVersion: "1.0.0" };
+      if (name === "RelayDeviceInfo") return { deviceId: "7K2M-Q9XA-4D1T", os: "Windows", label: "PC-COMPTA", fingerprint: "311 590 772" };
       return {};
     });
   }
@@ -251,15 +253,14 @@ describe("FirstRunWizard", () => {
     expect(await screen.findByText(/Propriétaire du groupe restauré/)).toBeInTheDocument();
   });
 
-  it("refuses an invalid join token before anything is created", async () => {
+  it("join path shows this poste's device ID, no token to type", async () => {
     render(<FirstRunWizard onSuccess={vi.fn()} />);
     await userEvent.click(screen.getByRole("radio", { name: /Rejoindre un groupe existant/ }));
     await next();
-    await userEvent.type(screen.getByLabelText("Jeton d’invitation"), "pas-un-jeton");
-    await next();
-    expect(current()).toHaveTextContent("Groupe");
-    expect(screen.getByText(/Jeton d'invitation invalide/)).toBeInTheDocument();
-    expect(userCalls()).toEqual([]);
+    expect(await screen.findByTestId("device-id")).toHaveTextContent("7K2M-Q9XA-4D1T");
+    expect(screen.getByTestId("device-fingerprint")).toHaveTextContent("311 590 772");
+    expect(screen.queryByLabelText(/Jeton/)).toBeNull();
+    expect(userCalls()).toEqual(["RelayDeviceInfo"]); // nothing created
   });
 });
 

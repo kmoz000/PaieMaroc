@@ -84,7 +84,7 @@ export function screenFigure(id, { prefix = "", eager = false, sizes } = {}) {
       </li>`,
     )
     .join("");
-  const legend = (s.hotspots ?? []).map((p) => `<li><strong>${h(p.title)}</strong> — ${h(p.text)}</li>`).join("");
+  const legend = (s.hotspots ?? []).map((p) => `<li><strong>${h(p.title)}</strong> : ${h(p.text)}</li>`).join("");
   return `<figure class="screen" data-screen="${id}" data-base="/assets/img/shots/${id}" data-v="${screenVersion(id)}" data-max="${largestWidth(s)}" data-themes="${screenThemes(s).join(",")}">
   <div class="screen__frame">
     <div class="screen__stage">
@@ -109,7 +109,8 @@ export function riad({ prefix = "r-", firstEager = false } = {}) {
     ${t.screens.map((sid, j) => screenFigure(sid, { prefix, eager: firstEager && i === 0 && j === 0 })).join("\n")}
   </div>`,
   ).join("\n  ");
-  return `<div class="riad" data-tabs>
+  return `<h2 class="visually-hidden">Visite guidée de l’application</h2>
+<div class="riad" data-tabs>
   <div class="riad__doors" role="tablist" aria-label="Explorer les fonctionnalités" aria-orientation="vertical">
     ${doors}
   </div>
@@ -125,37 +126,46 @@ export const lightbox = () => `<dialog class="lightbox" id="lightbox" aria-label
   <picture class="lightbox__pic"><source type="image/avif"><source type="image/webp"><img alt="" width="1920" height="1080"></picture>
 </dialog>`;
 
-/** Khatam (8-point star) seal. */
-export const seal = (k, v, s) =>
-  `<div class="seal"><span class="seal__k">${k}</span><span class="seal__v">${v}</span>${s ? `<span class="seal__s">${s}</span>` : ""}</div>`;
+// --- the A4 sheet --------------------------------------------------------------
+// Page 1 of a real PDF from the app's payslip engine (internal/hrdocs RenderPayslipsPDF,
+// two bulletins per A4 sheet, demo data), rasterised to /assets/img/sheet/.
+const SHEET_DIR = fileURLToPath(new URL("../static/assets/img/sheet/", import.meta.url));
+const SHEET_WIDTHS = [560, 840, 1120];
+let sheetV;
+const sheetVersion = () => {
+  if (!sheetV) {
+    const hash = createHash("sha256");
+    for (const f of existsSync(SHEET_DIR) ? readdirSync(SHEET_DIR).sort() : []) hash.update(f).update(readFileSync(SHEET_DIR + f));
+    sheetV = hash.digest("hex").slice(0, 10);
+  }
+  return sheetV;
+};
+export const SHEET_ALT =
+  "Feuille A4 imprimée par Radex Paie & RH avec deux bulletins de paie de novembre 2026 (données de démonstration) : salaire de base, prime d’ancienneté, cotisations CNSS et AMO, cumuls et net à payer, séparés par un pointillé de découpe.";
 
-/** Zellige mosaic: each tile is a disclosure (button) revealing its text on hover, focus or tap. */
-export function mosaic(tiles, { id = "m" } = {}) {
-  return `<ul class="mosaic" role="list">
-${tiles
-  .map(
-    ([title, text], i) => `  <li class="mosaic__tile mosaic__tile--${((i + Math.floor(i / 4) * 2) % 4) + 1}">
-    <button type="button" class="tile" aria-expanded="false" aria-controls="${id}-${i}"><span class="tile__title">${title}</span><span class="tile__hint" aria-hidden="true">+</span></button>
-    <div class="tile__body" id="${id}-${i}"><p>${text}</p></div>
-  </li>`,
-  )
-  .join("\n")}
-</ul>`;
+/** <picture> of the A4 sheet. alt = "" for the decorative duplicate. */
+export function sheetPicture({ alt = SHEET_ALT, eager = false, sizes = "(min-width: 1100px) 440px, (min-width: 860px) 38vw, min(92vw, 460px)" } = {}) {
+  const v = `?v=${sheetVersion()}`;
+  const set = (ext) => SHEET_WIDTHS.map((w) => `/assets/img/sheet/payslips-a4-${w}.${ext}${v} ${w}w`).join(", ");
+  const load = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  return `<picture class="sheet__pic">
+  <source type="image/avif" srcset="${set("avif")}" sizes="${sizes}">
+  <source type="image/webp" srcset="${set("webp")}" sizes="${sizes}">
+  <img src="/assets/img/sheet/payslips-a4-840.png${v}" width="840" height="1188" alt="${h(alt)}" ${load} decoding="async">
+</picture>`;
 }
 
-/** Souk path: horizontal, scroll-snapped timeline of steps. */
-export function soukPath(steps, label) {
-  return `<ol class="souk" tabindex="0" aria-label="${h(label)}">
-${steps
-  .map(
-    ([title, text, href], i) => `  <li class="souk__stall"><span class="souk__step" aria-hidden="true">${i + 1}</span><h3>${title}</h3><p>${text}</p>${href ? `<a href="${href}">En savoir plus<span class="visually-hidden"> : ${title}</span></a>` : ""}</li>`,
-  )
-  .join("\n")}
-</ol>`;
+/** The hero sheet: one picture cut in two halves along the printed cut line. */
+export function sheet({ caption }) {
+  return `<figure class="sheet hero__sheet">
+  <div class="sheet__paper">
+    <div class="sheet__half sheet__half--top">${sheetPicture({ eager: true })}</div>
+    <div class="sheet__cut" aria-hidden="true"><span class="sheet__cutter"></span></div>
+    <div class="sheet__half sheet__half--bottom" aria-hidden="true">${sheetPicture({ alt: "", eager: true })}</div>
+  </div>
+  <figcaption>${caption}</figcaption>
+</figure>`;
 }
-
-/** Decorative girih band divider. */
-export const band = (cls = "") => `<div class="band ${cls}" aria-hidden="true"></div>`;
 
 /** Visible breadcrumb + matching BreadcrumbList JSON-LD. items: [[href, label], …] (last = current). */
 export function breadcrumb(items) {
@@ -173,15 +183,10 @@ export function breadcrumb(items) {
 
 /** Inline SVG icons (stroke, currentColor) — used for functional UI only. */
 const ICONS = {
-  update: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>',
-  windows: '<path d="M3 5.5 10.5 4.5v7H3zM12 4.3 21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.3z"/>',
-  apple: '<path d="M16.5 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.9-3-.8c-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.7ZM14.2 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.8 1 .1 2.1-.5 2.7-1.2Z"/>',
-  linux: '<path d="M12 3c-2 0-3 1.8-3 4 0 1.5-.6 2.6-1.6 3.8C6.2 12.3 5 14.4 5 16.5 5 19 7 21 12 21s7-2 7-4.5c0-2.1-1.2-4.2-2.4-5.7C15.6 9.6 15 8.5 15 7c0-2.2-1-4-3-4Z"/><circle cx="10.5" cy="7.5" r=".6"/><circle cx="13.5" cy="7.5" r=".6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/>',
   zoom: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5M11 8v6M8 11h6"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
-  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
 };
 export const icon = (name, cls = "icon") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] ?? ""}</svg>`;

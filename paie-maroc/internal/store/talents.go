@@ -184,7 +184,7 @@ func (store *Store) SaveTalent(ctx context.Context, t talents.Talent) (talents.T
 		return talents.Talent{}, fmt.Errorf("%s: %s", blocking[0].Field, blocking[0].Message)
 	}
 	siteID := strings.TrimSpace(t.SiteID)
-	_, err := store.db.ExecContext(ctx, `INSERT INTO talents (
+	_, err := store.q().ExecContext(ctx, `INSERT INTO talents (
 		id, kind, status, first_name, last_name, search_last_name, cin, cnss, site_id,
 		converted_employee_id, profile_json
 	) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(NULLIF(?9, ''), 'SITE-01'), '', ?10)
@@ -215,7 +215,7 @@ func (store *Store) SaveTalent(ctx context.Context, t talents.Talent) (talents.T
 
 // GetTalent returns one talent by id.
 func (store *Store) GetTalent(ctx context.Context, id string) (talents.Talent, error) {
-	t, err := scanTalent(store.db.QueryRowContext(ctx,
+	t, err := scanTalent(store.q().QueryRowContext(ctx,
 		`SELECT `+talentColumns+` FROM talents WHERE id = ?`, strings.TrimSpace(id)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return talents.Talent{}, errors.New("talent introuvable")
@@ -268,7 +268,7 @@ func (store *Store) ListTalents(ctx context.Context, cursor string, limit int, f
 	query += ` ORDER BY id LIMIT ?`
 	args = append(args, limit+1)
 
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return TalentPage{}, fmt.Errorf("lecture talents: %w", err)
 	}
@@ -291,7 +291,7 @@ func (store *Store) ListTalents(ctx context.Context, cursor string, limit int, f
 	}
 	// Total counts every talent matching the filter (ignoring cursor and prefix).
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM talents WHERE TRUE`+filterWhere, filterArgs...).Scan(&total); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM talents WHERE TRUE`+filterWhere, filterArgs...).Scan(&total); err != nil {
 		return TalentPage{}, fmt.Errorf("comptage talents: %w", err)
 	}
 	return TalentPage{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -307,13 +307,13 @@ func (store *Store) DeleteTalent(ctx context.Context, id string) error {
 	// One statement avoids a check-then-delete race: a converted row is never
 	// deleted. Zero rows affected means either "not found" or "converted"; one
 	// follow-up read tells them apart for the message.
-	res, err := store.db.ExecContext(ctx, `DELETE FROM talents WHERE id = ? AND status <> 'converted'`, id)
+	res, err := store.q().ExecContext(ctx, `DELETE FROM talents WHERE id = ? AND status <> 'converted'`, id)
 	if err != nil {
 		return fmt.Errorf("suppression talent: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		var status string
-		if err := store.db.QueryRowContext(ctx, `SELECT status FROM talents WHERE id = ?`, id).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+		if err := store.q().QueryRowContext(ctx, `SELECT status FROM talents WHERE id = ?`, id).Scan(&status); errors.Is(err, sql.ErrNoRows) {
 			return errors.New("talent introuvable")
 		} else if err != nil {
 			return fmt.Errorf("suppression talent: %w", err)
@@ -333,7 +333,7 @@ func (store *Store) MarkTalentConverted(ctx context.Context, id, employeeMatricu
 	if id == "" || employeeMatricule == "" {
 		return talents.Talent{}, errors.New("identifiant de talent et matricule requis")
 	}
-	res, err := store.db.ExecContext(ctx, `UPDATE talents
+	res, err := store.q().ExecContext(ctx, `UPDATE talents
 		SET status='converted', converted_employee_id=?, updated_at=paie_now()
 		WHERE id = ? AND status <> 'converted'`, employeeMatricule, id)
 	if err != nil {

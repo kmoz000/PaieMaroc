@@ -471,6 +471,8 @@ export function ruleForIssue(field: string, message = ""): RuleId | null {
     overtimeHours100: "overtime",
     items: "checkItems",
     targetNetCentimes: "netToGross",
+    hourlyRateCentimes: "minimumWage",
+    hoursWorked: "overtime",
     firstName: "checkText",
     lastName: "checkText",
     jobTitle: "checkText",

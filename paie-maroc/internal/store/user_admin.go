@@ -146,7 +146,7 @@ func ValidateUserCommand(cmd UserCommand) (UserCommand, error) {
 func (store *Store) ApplyUserCommand(ctx context.Context, cmd UserCommand, authorKid, authorLabel string) (UserCommandResult, error) {
 	op, username := cmd.Op, auth.NormalizeUsername(cmd.Username)
 	validated, verr := ValidateUserCommand(cmd)
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return UserCommandResult{}, fmt.Errorf("commande utilisateur: %w", err)
 	}
@@ -198,7 +198,7 @@ func (store *Store) ApplyUserCommand(ctx context.Context, cmd UserCommand, autho
 
 // applyUserCommandTx performs the change. Business refusals are returned as
 // refusal before any write, so a refused command changes nothing.
-func applyUserCommandTx(ctx context.Context, tx *sql.Tx, cmd UserCommand, authorKid string) error {
+func applyUserCommandTx(ctx context.Context, tx *Tx, cmd UserCommand, authorKid string) error {
 	var id int64
 	var role string
 	var enabled int
@@ -316,7 +316,7 @@ func (store *Store) LocalUserDirectory(ctx context.Context) ([]DirectoryUser, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
 		paused, allowed_modules, site_ids, created_at, last_login_at, managed_by <> '', must_change_password = 1, language
 		FROM users ORDER BY lower(username)`)
 	if err != nil {
@@ -341,7 +341,7 @@ func (store *Store) LocalUserDirectory(ctx context.Context) ([]DirectoryUser, er
 
 // RecentUserCommandAcks returns the latest commands applied or refused here.
 func (store *Store) RecentUserCommandAcks(ctx context.Context, limit int) ([]UserCommandAck, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT command_id, status, detail FROM user_admin_audit
+	rows, err := store.q().QueryContext(ctx, `SELECT command_id, status, detail FROM user_admin_audit
 		WHERE origin = 'applied' AND status IN ('applied', 'refused') ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("journal des comptes: %w", err)
@@ -376,7 +376,7 @@ func (store *Store) SaveRemoteUserDirectory(ctx context.Context, memberKid, labe
 	if err != nil {
 		return err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("annuaire des comptes: %w", err)
 	}
@@ -405,7 +405,7 @@ func (store *Store) SaveRemoteUserDirectory(ctx context.Context, memberKid, labe
 
 // ListRemoteUserDirectories returns every instance's published accounts.
 func (store *Store) ListRemoteUserDirectories(ctx context.Context) ([]RemoteUserDirectory, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT member_kid, label, sites, users_json, published_at, received_at
+	rows, err := store.q().QueryContext(ctx, `SELECT member_kid, label, sites, users_json, published_at, received_at
 		FROM relay_user_directory ORDER BY label, member_kid`)
 	if err != nil {
 		return nil, fmt.Errorf("annuaire des comptes: %w", err)
@@ -428,7 +428,7 @@ func (store *Store) ListRemoteUserDirectories(ctx context.Context) ([]RemoteUser
 
 // RecordUserCommandIssued audits a command sent by the main administrator.
 func (store *Store) RecordUserCommandIssued(ctx context.Context, cmd UserCommand, targetLabel, authorKid, authorLabel string) error {
-	_, err := store.db.ExecContext(ctx, `INSERT INTO user_admin_audit
+	_, err := store.q().ExecContext(ctx, `INSERT INTO user_admin_audit
 		(command_id, origin, target_kid, target_label, author_kid, author_label, op, username, status)
 		VALUES (?, 'issued', ?, ?, ?, ?, ?, ?, 'sent')`,
 		cmd.CommandID, cmd.TargetKid, targetLabel, authorKid, authorLabel, cmd.Op, cmd.Username)
@@ -458,7 +458,7 @@ func (store *Store) ListUserAdminAudit(ctx context.Context, limit int) ([]UserAd
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT command_id, origin, target_kid, target_label, author_label, op, username,
+	rows, err := store.q().QueryContext(ctx, `SELECT command_id, origin, target_kid, target_label, author_label, op, username,
 		status, detail, created_at, updated_at FROM user_admin_audit ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("journal des comptes: %w", err)
@@ -495,7 +495,7 @@ func (store *Store) SetPublishedUserDirectory(ctx context.Context, fingerprint s
 
 // checkCommandUserLimit refuses (audited) an upsert that would create an
 // enabled account or enable a disabled one beyond the users limit.
-func (store *Store) checkCommandUserLimit(ctx context.Context, tx *sql.Tx, cmd UserCommand) error {
+func (store *Store) checkCommandUserLimit(ctx context.Context, tx *Tx, cmd UserCommand) error {
 	if cmd.Op != UserOpUpsert || !cmd.Enabled {
 		return nil
 	}

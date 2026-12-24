@@ -42,7 +42,9 @@ func (app *App) SetSiteLogo(siteID string, contentBase64 string) (store.Site, er
 		}
 		logo = base64.StdEncoding.EncodeToString(normalized)
 	}
-	if err := app.relayAllow(relaysync.KindSiteSave, siteID); err != nil {
+	release, err := app.relayEdit(relaysync.KindSiteSave, siteID)
+	defer release()
+	if err != nil {
 		return store.Site{}, err
 	}
 	saved, err := app.store.SetSiteLogo(app.ctx, siteID, logo)
@@ -81,7 +83,9 @@ func (app *App) SetEmployeePhoto(employeeID string, contentBase64 string) (strin
 		}
 		photo = base64.StdEncoding.EncodeToString(normalized)
 	}
-	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
+	release, err := app.relayEdit(relaysync.KindEmployeeSave, employee.SiteID)
+	defer release()
+	if err != nil {
 		return "", err
 	}
 	if err := app.store.SetEmployeePhoto(app.actorContext(user), employee.ID, photo); err != nil {

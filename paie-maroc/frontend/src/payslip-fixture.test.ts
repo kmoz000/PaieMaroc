@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../internal/hrdocs/testdata/payslip-lines.json";
-import { payslipLines } from "./payslip";
+import hourlyFixture from "../../internal/hrdocs/testdata/payslip-lines-hourly.json";
+import { payslipIdentity, payslipLines, payslipName } from "./payslip";
 import type { PayslipRow } from "./payslip";
 
 // Digit grouping depends on the runtime's ICU data (fr-MA), so it is ignored.
@@ -16,5 +17,14 @@ describe("payslip lines shared with the Go PDF", () => {
   it("matches internal/hrdocs/testdata/payslip-lines.json", () => {
     const lines = payslipLines(fixture.row as unknown as PayslipRow).map((line) => normalize(line));
     expect(lines).toEqual(fixture.lines.map((line) => normalize(line)));
+    expect(payslipName(fixture.row.employee as unknown as PayslipRow["employee"])).toBe(fixture.name);
+    expect(payslipIdentity(fixture.row.employee as unknown as PayslipRow["employee"])).toEqual(fixture.identity);
+  });
+
+  it("matches internal/hrdocs/testdata/payslip-lines-hourly.json (hours × rate)", () => {
+    const lines = payslipLines(hourlyFixture.row as unknown as PayslipRow).map((line) => normalize(line));
+    expect(lines).toEqual(hourlyFixture.lines.map((line) => normalize(line)));
+    expect(payslipName(hourlyFixture.row.employee as unknown as PayslipRow["employee"])).toBe(hourlyFixture.name);
+    expect(payslipIdentity(hourlyFixture.row.employee as unknown as PayslipRow["employee"])).toEqual(hourlyFixture.identity);
   });
 });

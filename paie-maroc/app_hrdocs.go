@@ -369,29 +369,97 @@ func (app *App) SaveDocumentTemplate(template hrdocs.Template) (hrdocs.Template,
 	if err != nil {
 		return hrdocs.Template{}, err
 	}
-	if err := app.relayAllow(relaysync.KindDocTemplatesSave, "ALL"); err != nil {
+	release, err := app.relayEdit(relaysync.KindDocTemplatesSave, "ALL")
+	defer release()
+	if err != nil {
 		return hrdocs.Template{}, err
 	}
 	saved, err := app.store.SaveDocumentTemplateVersioned(app.ctx, template, user.DisplayName)
 	if err != nil {
 		return hrdocs.Template{}, err
 	}
-	app.relayEmitDocTemplates()
+	app.relayEmitDocTemplate(saved.ID)
 	saved = hrdocs.UpgradeTemplate(saved)
 	saved.Body = hrdocs.SanitizeHTML(saved.Body)
 	return saved, nil
 }
 
-// relayEmitDocTemplates publishes the whole document templates set as one
-// company-wide shared change (the overrides and custom templates stored under
-// app_settings key "doc_templates").
-func (app *App) relayEmitDocTemplates() {
+// relayEmitDocTemplate publishes one document template (a custom template
+// or the override of a built-in, as stored), or its removal when none is
+// stored any more: merged per template on every poste, so two postes editing
+// two templates at the same moment keep both.
+func (app *App) relayEmitDocTemplate(id string) {
 	if app.relayEngine() == nil {
 		return
 	}
-	templates, err := app.store.SyncedDocumentTemplates(app.ctx)
+	template, stored, err := app.store.SyncedDocumentTemplate(app.ctx, id)
 	if err != nil {
-		log.Printf("relais: modèles de documents non synchronisés: %v", err)
+		log.Printf("relais: modèle de document %s non synchronisé: %v", id, err)
+		return
+	}
+	data := relaysync.DocTemplateData{ID: id, Deleted: true}
+	if stored {
+		data = relaysync.DocTemplateData{ID: id, Template: &template}
+	}
+	app.relayEmitChunked(relaysync.KindDocTemplateSave, "ALL", data)
+	app.relayEmitLegacyTemplates()
+}
+
+// legacyTemplatesDelay groups the template edits of a few seconds into one
+// whole-set copy.
+var legacyTemplatesDelay = 3 * time.Second
+
+// relayEmitLegacyTemplates also sends, debounced, the whole template set as
+// a 0.5.32 poste reads it (doc_templates.save; it ignores doc_template.save),
+// built from the current local state when sent, so an old poste stays
+// current and does not re-send a stale set. 0.5.33+ postes ignore it.
+func (app *App) relayEmitLegacyTemplates() {
+	if app.relay == nil || app.relayEngine() == nil {
+		return
+	}
+	runtime := app.relay
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.legacyTemplates != nil {
+		runtime.legacyTemplates.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(legacyTemplatesDelay, func() {
+		runtime.mu.Lock()
+		if runtime.legacyTemplates == timer {
+			runtime.legacyTemplates = nil
+		}
+		runtime.mu.Unlock()
+		app.sendLegacyTemplates()
+	})
+	runtime.legacyTemplates = timer
+}
+
+// flushLegacyTemplates sends now a pending whole-set copy (sync stopping or
+// the app quitting: it is queued in the outbox, not lost).
+func (app *App) flushLegacyTemplates() {
+	if app.relay == nil {
+		return
+	}
+	app.relay.mu.Lock()
+	timer := app.relay.legacyTemplates
+	app.relay.legacyTemplates = nil
+	app.relay.mu.Unlock()
+	if timer != nil && timer.Stop() {
+		app.sendLegacyTemplates()
+	}
+}
+
+func (app *App) sendLegacyTemplates() {
+	app.dbMu.RLock()
+	db := app.store
+	app.dbMu.RUnlock()
+	if db == nil {
+		return
+	}
+	templates, err := db.SyncedDocumentTemplates(app.ctx)
+	if err != nil {
+		log.Printf("relais: modèles de document (copie 0.5.32) non synchronisés: %v", err)
 		return
 	}
 	app.relayEmitChunked(relaysync.KindDocTemplatesSave, "ALL", templates)
@@ -410,13 +478,15 @@ func (app *App) DeleteDocumentTemplate(id string) error {
 	if _, err := app.requireAdmin(); err != nil {
 		return err
 	}
-	if err := app.relayAllow(relaysync.KindDocTemplatesSave, "ALL"); err != nil {
+	release, err := app.relayEdit(relaysync.KindDocTemplatesSave, "ALL")
+	defer release()
+	if err != nil {
 		return err
 	}
 	if err := app.store.DeleteDocumentTemplate(app.ctx, id); err != nil {
 		return err
 	}
-	app.relayEmitDocTemplates()
+	app.relayEmitDocTemplate(id)
 	return nil
 }
 
@@ -462,7 +532,9 @@ func (app *App) saveLetterhead(letterhead hrdocs.Letterhead, edited []string) (h
 	if _, err := app.requireAdmin(); err != nil {
 		return hrdocs.Letterhead{}, err
 	}
-	if err := app.relayAllow(relaysync.KindLetterheadSave, "ALL"); err != nil {
+	release, err := app.relayEdit(relaysync.KindLetterheadSave, "ALL")
+	defer release()
+	if err != nil {
 		return hrdocs.Letterhead{}, err
 	}
 	saved, err := app.store.SaveLetterhead(app.ctx, letterhead)
@@ -620,7 +692,7 @@ func payslipFile(company hrdocs.Company, letterhead hrdocs.Letterhead, slips []h
 	return PDFFile{Name: name, Title: pdf.Title, PDFBase64: base64.StdEncoding.EncodeToString(pdf.Data), Pages: pdf.Pages}, nil
 }
 
-// RenderPayslipsPDF returns the payslips of a month as one PDF (one page each).
+// RenderPayslipsPDF returns the payslips of a month as one PDF (two per A4 sheet).
 func (app *App) RenderPayslipsPDF(request PayslipExportRequest) (PDFFile, error) {
 	defer telemetrySince("pdf_generation", time.Now())
 	slips, company, letterhead, warnings, err := app.payslips(request)
@@ -723,11 +795,11 @@ func (app *App) livreFile(period string) (PDFFile, error) {
 	if err != nil {
 		return PDFFile{}, err
 	}
-	company, letterhead, err := app.documentIdentity()
+	company, _, err := app.documentIdentity()
 	if err != nil {
 		return PDFFile{}, err
 	}
-	pdf, err := hrdocs.RenderLivrePDF(company, letterhead, period, batch.RulesVersion, batch.Rows)
+	pdf, err := hrdocs.RenderLivrePDF(company, period, batch.RulesVersion, batch.Rows)
 	if err != nil {
 		return PDFFile{}, err
 	}

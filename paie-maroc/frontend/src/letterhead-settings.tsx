@@ -2,6 +2,7 @@
 // Paramètres société. Stored apart from the company settings (GetLetterhead /
 // SaveLetterhead), included in backups.
 import { Suspense, lazy, useState } from "react";
+import { IMAGE_ACCEPT_SVG, imageKind, readImageDataURL } from "./image-file";
 import type { ChangeEvent } from "react";
 import type { Frames } from "./template-editor/frames";
 import { Input, Select, Toggle } from "./form-controls";
@@ -115,15 +116,6 @@ async function svgToPNG(file: File): Promise<string> {
   }
 }
 
-function readDataURL(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function LetterheadSection({
   value,
   set,
@@ -150,10 +142,11 @@ export function LetterheadSection({
     event.target.value = "";
     if (!file) return;
     if (file.size > MAX_LOGO_BYTES) return notify(t("lh.logoTropVolumineux2Mo"));
-    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return notify(t("lh.formatAcceptePngJpegOu"));
+    const kind = await imageKind(file).catch(() => "" as const);
+    if (!kind) return notify(t("lh.formatAcceptePngJpegOu"));
     setLoadingLogo(true);
     try {
-      const dataURL = file.type === "image/svg+xml" ? await svgToPNG(file) : await readDataURL(file);
+      const dataURL = kind === "svg" ? await svgToPNG(file) : await readImageDataURL(file, kind);
       set({ ...value, logoPng: await normalizeLogo(dataURL) });
       notify(t("lh.logoPretPensezAEnregistrer"));
     } catch (error) {
@@ -187,7 +180,7 @@ export function LetterheadSection({
                   {value.logoPng ? t("lh.remplacer") : t("lh.choisirUnLogo")}
                 </span>
                 {loadingLogo && <span className="visually-hidden" role="status">{t("lh.traitement")}</span>}
-                <input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={pickLogo} hidden aria-label={t("lh.fichierDuLogo")} />
+                <input type="file" accept={IMAGE_ACCEPT_SVG} onChange={pickLogo} hidden aria-label={t("lh.fichierDuLogo")} />
               </label>
               {value.logoPng && (
                 <button type="button" className="button secondary" onClick={() => set({ ...value, logoPng: "" })}>
@@ -209,7 +202,6 @@ export function LetterheadSection({
           <Input label={t("lh.siteWeb")} value={value.website} set={field("website")} />
           <Input label={t("lh.piedDePagePersonnalise")} hint="vide = ligne légale automatique" value={value.footerLine} set={field("footerLine")} />
           <Toggle label={t("lh.afficherLePiedDePage")} checked={!value.hideFooter} set={(on) => set({ ...value, hideFooter: !on })} />
-          <Toggle label={t("lh.enTeteSurLesBulletins")} checked={value.onPayslips} set={field("onPayslips")} />
         </fieldset>
         <figure className="letterhead-preview" aria-label={t("lh.apercuDeLenTete")}>
           <div className={`letterhead-sheet ${value.logoPosition === "center" ? "is-center" : ""}`}>

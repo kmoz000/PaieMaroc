@@ -176,6 +176,8 @@ export function GetUpdateStatus():Promise<updater.Status>;
 
 export function GetUpgradeBackupNotice():Promise<main.UpgradeBackupNotice>;
 
+export function HourlyPayStatus(arg1:boolean):Promise<main.HourlyPayStatus>;
+
 export function ImportEmployeesCSV():Promise<store.ImportStats>;
 
 export function ImportEmployeesCSVToPeriod(arg1:string):Promise<store.ImportStats>;
@@ -276,6 +278,10 @@ export function PrintSignedDocument(arg1:printing.Request):Promise<void>;
 
 export function PrintTalentDocument(arg1:main.TalentDocumentInput,arg2:main.PrintOptions):Promise<void>;
 
+export function RelayAuthorizeDevice(arg1:main.RelayDeviceAuthorizeInput):Promise<main.RelayDeviceRecordView>;
+
+export function RelayAuthorizedDevices():Promise<Array<store.RelayDevice>>;
+
 export function RelayBackupDelete(arg1:string):Promise<void>;
 
 export function RelayBackupList():Promise<main.RelayBackupListView>;
@@ -285,6 +291,12 @@ export function RelayBackupRestore(arg1:string):Promise<main.RelayRestoreResult>
 export function RelayBackupUpload():Promise<main.RelayBackupItem>;
 
 export function RelayCreateGroup(arg1:main.RelayCreateInput):Promise<main.RelayStatusView>;
+
+export function RelayDeviceCheck(arg1:main.RelayJoinInput):Promise<main.RelayDeviceView>;
+
+export function RelayDeviceInfo():Promise<main.RelayDeviceView>;
+
+export function RelayDeviceRequest(arg1:main.RelayJoinInput):Promise<main.RelayDeviceView>;
 
 export function RelayIssueJoinToken(arg1:main.RelayInviteInput):Promise<main.RelayInvite>;
 
@@ -298,11 +310,19 @@ export function RelayKeyBackupRestore(arg1:main.RelayKeyRestoreInput):Promise<ma
 
 export function RelayKeyBackupUpload(arg1:string):Promise<main.RelayStatusView>;
 
+export function RelayLookupDevice(arg1:string):Promise<main.RelayDeviceRecordView>;
+
 export function RelayMembers():Promise<Array<main.RelayMemberView>>;
+
+export function RelayNearbyDevices():Promise<Array<main.RelayDeviceRecordView>>;
+
+export function RelayQuarantinedCount():Promise<number>;
 
 export function RelayRegrantMember(arg1:main.RelayRegrantInput):Promise<main.RelayMemberView>;
 
 export function RelayReset():Promise<main.RelayStatusView>;
+
+export function RelayRevokeDevice(arg1:string):Promise<void>;
 
 export function RelayRevokeMember(arg1:string):Promise<void>;
 

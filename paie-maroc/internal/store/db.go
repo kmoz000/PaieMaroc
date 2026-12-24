@@ -211,6 +211,11 @@ func dollarTag(s string) string {
 
 // withPgx runs fn on a dedicated pgx connection from the pool.
 func (store *Store) withPgx(ctx context.Context, fn func(*pgx.Conn) error) error {
+	if txFrom(ctx) != nil {
+		// The store has one connection, held by the transaction: waiting for
+		// another would never end.
+		return errors.New("opération impossible dans une transaction de synchronisation")
+	}
 	conn, err := store.db.Conn(ctx)
 	if err != nil {
 		return err

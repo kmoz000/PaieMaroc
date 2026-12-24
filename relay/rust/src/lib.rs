@@ -8,6 +8,7 @@
 mod app;
 mod binary;
 mod crypto;
+mod devices;
 mod limits;
 mod page;
 mod room;
@@ -24,7 +25,8 @@ use worker::*;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    Ok(handle(req, &env).await.unwrap_or_else(|_| silent()))
+    // Every answer carries an accurate Date (the silent 404 included): clients correct their clock from it.
+    Ok(with_date(handle(req, &env).await.unwrap_or_else(|_| silent())))
 }
 
 /// `Ok(response)` for anything answered (including JSON errors after verification); `Err` = silent 404.
@@ -46,6 +48,10 @@ async fn handle(req: Request, env: &Env) -> std::result::Result<Response, ()> {
         }
         let (room, rest) = (room.to_string(), rest.to_string());
         return room_request(req, env, &url, &room, &rest).await;
+    }
+    if let Some(rest) = path.strip_prefix("/v1/devices/") {
+        let rest = rest.to_string();
+        return devices::route(req, env, &url, &rest).await;
     }
     if let Some(room) = path.strip_prefix("/v1/keybackup/") {
         if method != Method::Get || room.contains('/') {
@@ -69,7 +75,7 @@ fn header(req: &Request, name: &str) -> String {
 }
 
 /// The signed-request headers are well formed (PROTOCOL.md §5); checked at the edge so garbage never wakes a room.
-fn auth_headers_ok(req: &Request) -> bool {
+pub(crate) fn auth_headers_ok(req: &Request) -> bool {
     is_kid(&header(req, "x-paie-kid"))
         && is_ts_header(&header(req, "x-paie-ts"))
         && is_nonce(&header(req, "x-paie-nonce"))
@@ -95,8 +101,10 @@ async fn room_request(mut req: Request, env: &Env, url: &Url, room: &str, rest: 
     if body.len() > cap {
         return Err(());
     }
-    if !app::check(&req, env, url, &body).await.map_err(|_| ())? {
-        return Err(());
+    match app::check(&req, env, url, &body).await {
+        Ok(true) => {}
+        Ok(false) => return Err(()),
+        Err(app::Unavailable) => return Ok(unavailable().to_response()),
     }
     if self_signed {
         // The member key is in the body: verify the self-signature here, before any limit is counted.
@@ -159,8 +167,10 @@ async fn key_backup(req: &Request, env: &Env, url: &Url, room: &str) -> std::res
     if kid_of(&pk) != header(req, "x-paie-kid") || (now() - ts).abs() > crate::rules::limits::CLOCK_SKEW_MS || !request_signature_ok(req, url, &[], &pk) {
         return Err(());
     }
-    if !app::check(req, env, url, &[]).await.map_err(|_| ())? {
-        return Err(());
+    match app::check(req, env, url, &[]).await {
+        Ok(true) => {}
+        Ok(false) => return Err(()),
+        Err(app::Unavailable) => return Ok(unavailable().to_response()),
     }
     // One use per nonce (the counter table doubles as the replay store of this edge-only route).
     let nonce = header(req, "x-paie-nonce");
@@ -339,7 +349,7 @@ async fn operator(req: &mut Request, env: &Env, path: &str) -> R<Response> {
             if inserted.meta()?.and_then(|m| m.changes).unwrap_or(0) == 0 {
                 return Err(HttpError::new(409, "release_exists", "version déjà enregistrée"));
             }
-            app::invalidate();
+            app::invalidate(false);
             return json_status(json!({ "release": { "kid": kid, "version": version, "pub": b64(&pk), "active": true, "addedAt": at } }), 201);
         }
     }
@@ -356,7 +366,7 @@ async fn operator(req: &mut Request, env: &Env, path: &str) -> R<Response> {
             if res.meta()?.and_then(|m| m.changes).unwrap_or(0) == 0 {
                 return Err(HttpError::new(404, "not_found", "version inconnue"));
             }
-            app::invalidate();
+            app::invalidate(!active);
             return json(json!({ "kid": kid, "active": active }));
         }
     }

@@ -102,15 +102,15 @@ func TestStoreApplierRespectsSitesAndIsIdempotent(t *testing.T) {
 	}{
 		{"settings by all-sites admin", all, mustChange(t, KindSettingsSave, "*", store.CompanySettings{Name: "Valori"}), true},
 		{"settings by site admin", site2, mustChange(t, KindSettingsSave, "*", store.CompanySettings{Name: "x"}), false},
-		{"employee of own site", site2, mustChange(t, KindEmployeeSave, "SITE-02", payroll.Employee{ID: "E2", SiteID: "SITE-02"}), true},
-		{"moving another site's employee", site2, mustChange(t, KindEmployeeSave, "SITE-02", payroll.Employee{ID: "E1", SiteID: "SITE-02"}), false},
-		{"header lies about the site", site2, mustChange(t, KindEmployeeSave, "SITE-02", payroll.Employee{ID: "E3", SiteID: "SITE-01"}), false},
+		{"employee of own site", site2, mustChange(t, KindEmployeeSave, "SITE-02", validEmployee("E2", "SITE-02")), true},
+		{"moving another site's employee", site2, mustChange(t, KindEmployeeSave, "SITE-02", validEmployee("E1", "SITE-02")), false},
+		{"header lies about the site", site2, mustChange(t, KindEmployeeSave, "SITE-02", validEmployee("E3", "SITE-01")), false},
 		{"delete another site's employee", site2, mustChange(t, KindEmployeeDelete, "SITE-02", EmployeeDelete{ID: "E1"}), false},
 		{"delete unknown employee", site2, mustChange(t, KindEmployeeDelete, "SITE-02", EmployeeDelete{ID: "nope"}), true},
 		{"period by site admin", site2, mustChange(t, KindPeriodCreate, "*", store.CreatePeriodInput{Period: "2026-12"}), false},
 		{"period create", all, mustChange(t, KindPeriodCreate, "*", store.CreatePeriodInput{Period: "2026-12"}), true},
 		{"period create again", all, mustChange(t, KindPeriodCreate, "*", store.CreatePeriodInput{Period: "2026-12"}), true},
-		{"period employee", all, mustChange(t, KindPeriodEmployeeSave, "SITE-01", PeriodEmployee{Period: "2026-12", Employee: payroll.Employee{ID: "E1", SiteID: "SITE-01"}}), true},
+		{"period employee", all, mustChange(t, KindPeriodEmployeeSave, "SITE-01", PeriodEmployee{Period: "2026-12", Employee: validEmployee("E1", "SITE-01")}), true},
 		{"navette for another site's employee", site2, mustChange(t, KindNavetteSave, "SITE-02", NavetteData{SiteID: "SITE-02", Month: "2026-12", Entries: []store.NavetteEntry{{EmployeeID: "E1", Day: 1, Code: "P"}}}), false},
 		{"navette", all, mustChange(t, KindNavetteSave, "SITE-01", NavetteData{SiteID: "SITE-01", Month: "2026-12", Entries: []store.NavetteEntry{{EmployeeID: "E1", Day: 1, Code: "P"}}}), true},
 		{"site update keeps local endpoint", all, mustChange(t, KindSiteSave, "SITE-02", SiteData{ID: "SITE-02", Name: "Tanger", Enabled: true}), true},
@@ -134,4 +134,11 @@ func TestStoreApplierRespectsSitesAndIsIdempotent(t *testing.T) {
 	if len(target.navette) != 1 || len(target.settings) != 1 {
 		t.Errorf("navette %d settings %d", len(target.navette), len(target.settings))
 	}
+}
+
+// validEmployee is an employee the data model accepts (names, pay, days).
+func validEmployee(id, site string) payroll.Employee {
+	employee := baseEmployee()
+	employee.ID, employee.SiteID = id, site
+	return employee
 }

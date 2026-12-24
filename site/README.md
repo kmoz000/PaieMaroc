@@ -40,7 +40,11 @@ store/                 Microsoft Store kit: listing.md, screenshots/, logos/
   `/articles/feed.xml` (RSS) and `/articles/atom.xml`.
 - New screenshots: drop captures, update `config/screens.mjs` (hotspot x/y in %), `npm run images`, `npm run build`.
 - OpenGraph images are rendered by the build only for new/changed pages (needs playwright-core's
-  headless Chromium locally); the cached JPEGs are committed so CI needs no browser.
+  headless Chromium locally, or `OG_CHROME=/path/to/Chromium`); the cached JPEGs are committed so CI needs no browser.
+- Design: see `DESIGN.md` (concept « Deux par page »). Font: Instrument Sans (OFL), self-hosted in
+  `src/static/assets/fonts/`. The hero A4 sheet (`src/static/assets/img/sheet/`) is page 1 of a real PDF
+  from the app's payslip engine (`internal/hrdocs.RenderPayslipsPDF`, demo company and employees),
+  rasterised with Ghostscript at 200 dpi, then resized to 560/840/1120 px (AVIF, WebP, PNG 840).
 - `/sitemap.xml` is an index of `sitemap-pages.xml`, `sitemap-articles.xml`, `sitemap-images.xml`;
   `/products.xml` is a Google-style product feed (one free item per platform); `/robots.txt` and
   `/bots.txt` come from `config/bots.mjs`; `/llms.txt` and `/llms-full.txt` are generated from the pages.
@@ -79,7 +83,7 @@ does not need ImageMagick.
 1. `npx wrangler login` (Radex account; the `radex.ma` zone must be on it).
 2. **Turnstile:** Dashboard › Turnstile › Add widget, hostname `paie.radex.ma`,
    mode *Managed*. Put the **site key** in `wrangler.jsonc` › `vars.TURNSTILE_SITE_KEY`
-   (currently Cloudflare's always-pass test key) and the secret with
+   (set: the production site key for `paie.radex.ma`; on `localhost`/`127.0.0.1` the widget reports error 110200, which is expected) and the secret with
    `npx wrangler secret put TURNSTILE_SECRET_KEY`.
 3. **Email:** Dashboard › radex.ma › Email › Email Routing › enable (adds MX/SPF
    records; skip if radex.ma already receives mail elsewhere — see note), then
@@ -139,8 +143,8 @@ Unset (`null`) — where each appears once filled:
 | `licenceScope` | périmètre de la licence | conditions §2 (two sentences) | omitted (licence for the organisation’s internal needs) |
 | `warrantyPeriod` | durée de la garantie | conditions §9 | « dans les conditions et limites de la garantie légale (DOC) » |
 
-Other things to configure: `wrangler.jsonc` `TURNSTILE_SITE_KEY` (test key)
-and the secret `TURNSTILE_SECRET_KEY`. There is no pricing page any more
+Other things to configure: the secret `TURNSTILE_SECRET_KEY` (`TURNSTILE_SITE_KEY` in
+`wrangler.jsonc` already holds the production site key). There is no pricing page any more
 (`/tarifs/` → 301 `/contact/`, handled in `src/worker/app.ts`), no
 testimonials section and no published support response times.
 

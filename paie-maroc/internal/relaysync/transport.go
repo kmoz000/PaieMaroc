@@ -1,7 +1,9 @@
 package relaysync
 
 import (
+	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -26,6 +28,13 @@ type Transport struct {
 	lastH3   bool
 }
 
+// quicDialError marks a QUIC connection that could not be established: no
+// request was sent on it.
+type quicDialError struct{ err error }
+
+func (e *quicDialError) Error() string { return "quic: connexion impossible: " + e.err.Error() }
+func (e *quicDialError) Unwrap() error { return e.err }
+
 // quicRetryAfter is how long a QUIC failure sends every request over TCP.
 const quicRetryAfter = 10 * time.Minute
 
@@ -35,6 +44,15 @@ func NewTransport() *Transport {
 	h3 := &http3.Transport{
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13},
 		QUICConfig:      &quic.Config{HandshakeIdleTimeout: 4 * time.Second, KeepAlivePeriod: 15 * time.Second},
+		// A failed dial (UDP blocked by a firewall, handshake refused) is
+		// marked: the request provably never left, so TCP may send it as is.
+		Dial: func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+			conn, err := quic.DialAddrEarly(ctx, addr, tlsCfg, cfg)
+			if err != nil {
+				return nil, &quicDialError{err: err}
+			}
+			return conn, nil
+		},
 	}
 	return &Transport{quic: h3, tcp: tcp, now: time.Now}
 }
@@ -63,10 +81,17 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.Context().Err() != nil {
 		return nil, err
 	}
-	// QUIC failed: TCP for the next minutes, starting with this request.
+	// QUIC failed: TCP for the next minutes.
 	t.mu.Lock()
 	t.tcpUntil, t.lastH3 = t.now().Add(quicRetryAfter), false
 	t.mu.Unlock()
+	var dialErr *quicDialError
+	if !errors.As(err, &dialErr) {
+		// The request may have reached the relay (its nonce is spent):
+		// sending the same signed headers again would be a replay. The
+		// caller builds and signs a new request (over TCP from now on).
+		return nil, err
+	}
 	if request.Body != nil && request.GetBody != nil {
 		body, bodyErr := request.GetBody()
 		if bodyErr != nil {

@@ -112,8 +112,8 @@ export function articlesIndex(all) {
     <p class="lead">IR 2026, CNSS et AMO, heures supplémentaires, ancienneté, solde de tout compte, e-BDS, virements et migration : des guides pratiques, avec des exemples chiffrés. <a href="/articles/feed.xml">Flux RSS</a> · <a href="/articles/atom.xml">Atom</a></p>
   </div>
 </header>
-<section class="section" aria-label="Liste des articles">
-  <div class="wrap"><ul class="article-list article-list--all" role="list">${all.map(card).join("")}</ul></div>
+<section class="section" aria-labelledby="liste-articles">
+  <div class="wrap"><h2 id="liste-articles" class="visually-hidden">Tous les articles</h2><ul class="article-list article-list--all" role="list">${all.map(card).join("")}</ul></div>
 </section>`;
   return {
     path: "/articles/",

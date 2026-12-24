@@ -5,6 +5,7 @@
 // « Aperçu PDF » renders the unsaved layout with the backend PDF writer used
 // by every document, so the preview is the generated PDF. Loaded lazily.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { IMAGE_ACCEPT_SVG, imageKind, type ImageKind } from "../image-file";
 import { createPortal } from "react-dom";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -91,8 +92,8 @@ const BAND_LABEL = {
   firstFooter: "tpl.hfPied1re",
 } as const satisfies Record<BandKey, string>;
 
-async function fileToDataURL(file: File): Promise<string> {
-  if (file.type === "image/svg+xml") {
+async function fileToDataURL(file: File, kind: ImageKind): Promise<string> {
+  if (kind === "svg") {
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
@@ -436,13 +437,14 @@ export default function HeaderFooterEditor({
   async function pickImage(file: File | undefined) {
     if (!file) return;
     if (file.size > 6 * 1024 * 1024) return setNotice({ kind: "error", text: tr("tpl.imageTropVolumineuse") });
-    if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) return setNotice({ kind: "error", text: tr("tpl.formatsAcceptes") });
+    const kind = await imageKind(file).catch(() => "" as const);
+    if (!kind) return setNotice({ kind: "error", text: tr("tpl.formatsAcceptes") });
     const target = replaceTarget.current;
     replaceTarget.current = null;
     if (!target && countImages(frames) >= MAX_IMAGES) return setNotice({ kind: "error", text: tr("tpl.maxImages", { max: MAX_IMAGES }) });
     setBusy(true);
     try {
-      const image = await NormalizeLetterheadImage(await fileToDataURL(file));
+      const image = await NormalizeLetterheadImage(await fileToDataURL(file, kind));
       const size = pngSize(image);
       const ratio = size ? size.width / size.height : 2;
       if (target) {
@@ -569,7 +571,7 @@ export default function HeaderFooterEditor({
         }
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+      if ((event.ctrlKey || event.metaKey) && (event.key ?? "").toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) {
           redo();
@@ -591,7 +593,7 @@ export default function HeaderFooterEditor({
       } else if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
         removeSelected();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+      } else if ((event.ctrlKey || event.metaKey) && (event.key ?? "").toLowerCase() === "d") {
         event.preventDefault();
         duplicateSelected();
       } else if (event.key === "Enter" && (selected.kind === "text" || selected.kind === "columns")) {
@@ -840,7 +842,7 @@ export default function HeaderFooterEditor({
                   )}
                 </Popover>
               </div>
-              <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={tr("tpl.fichierImage")} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
+              <input ref={imageInput} type="file" hidden accept={IMAGE_ACCEPT_SVG} aria-label={tr("tpl.fichierImage")} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
             </Group>
             <TextTools editor={editing ? editor : null} fields={fields} insertField={insertField} />
             <Group label={tr("tpl.bandes")}>

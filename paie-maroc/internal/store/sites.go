@@ -54,7 +54,7 @@ func decodeJSONString(raw string, target any) error {
 }
 
 func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
 		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
 		color, token_checked_at, token_check_status, logo
 		FROM sites ORDER BY is_local DESC, id`)
@@ -89,7 +89,7 @@ func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 	// them deterministically (id order) and persist, so every instance agrees.
 	if assignMissingSiteColors(sites) {
 		for _, s := range sites {
-			if _, err := store.db.ExecContext(ctx, `UPDATE sites SET color = ? WHERE id = ? AND color <> ?`, s.Color, s.ID, s.Color); err != nil {
+			if _, err := store.q().ExecContext(ctx, `UPDATE sites SET color = ? WHERE id = ? AND color <> ?`, s.Color, s.ID, s.Color); err != nil {
 				return nil, fmt.Errorf("couleur du site: %w", err)
 			}
 		}
@@ -100,7 +100,7 @@ func (store *Store) ListSites(ctx context.Context) ([]Site, error) {
 func (store *Store) SiteByID(ctx context.Context, id string) (Site, error) {
 	var s Site
 	var isLocal, useWG, enabled int
-	err := store.db.QueryRowContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
+	err := store.q().QueryRowContext(ctx, `SELECT id, name, address, cnss_affiliate, rib,
 		is_local, sync_endpoint, sync_token, use_wireguard, enabled, last_sync_at, last_sync_status,
 		color, token_checked_at, token_check_status, logo
 		FROM sites WHERE id = ?`, strings.TrimSpace(id)).Scan(
@@ -162,7 +162,7 @@ func (store *Store) SaveSite(ctx context.Context, site Site) (Site, error) {
 		enabled = 1
 	}
 
-	_, err = store.db.ExecContext(ctx, `INSERT INTO sites (
+	_, err = store.q().ExecContext(ctx, `INSERT INTO sites (
 		id, name, address, cnss_affiliate, rib, is_local, sync_endpoint, sync_token, use_wireguard, enabled, color
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
@@ -192,7 +192,7 @@ func (store *Store) DeleteSite(ctx context.Context, id string) error {
 	// There is no foreign key from employees to sites: the employee table is
 	// locked against writes (SHARE) for this short transaction, so no
 	// employee can be added to the site between the check and the delete.
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("suppression site: %w", err)
 	}
@@ -226,7 +226,7 @@ func (err *SiteHasEmployeesError) Error() string {
 
 // siteColors returns the colours of every site except exceptID.
 func (store *Store) siteColors(ctx context.Context, exceptID string) ([]string, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT color FROM sites WHERE id <> ? ORDER BY id`, exceptID)
+	rows, err := store.q().QueryContext(ctx, `SELECT color FROM sites WHERE id <> ? ORDER BY id`, exceptID)
 	if err != nil {
 		return nil, fmt.Errorf("couleur du site: %w", err)
 	}
@@ -244,13 +244,13 @@ func (store *Store) siteColors(ctx context.Context, exceptID string) ([]string, 
 
 // RecordSiteTokenCheck stores the result of the last sync-token verification.
 func (store *Store) RecordSiteTokenCheck(ctx context.Context, id, status string) error {
-	_, err := store.db.ExecContext(ctx, `UPDATE sites SET token_checked_at=paie_now(), token_check_status=? WHERE id=?`, status, id)
+	_, err := store.q().ExecContext(ctx, `UPDATE sites SET token_checked_at=paie_now(), token_check_status=? WHERE id=?`, status, id)
 	return err
 }
 
 // SetSiteSyncToken replaces a site's sync token (the token is never read back by the UI).
 func (store *Store) SetSiteSyncToken(ctx context.Context, id, token string) error {
-	result, err := store.db.ExecContext(ctx, `UPDATE sites SET sync_token=?, token_checked_at='', token_check_status='', updated_at=paie_now() WHERE id=?`,
+	result, err := store.q().ExecContext(ctx, `UPDATE sites SET sync_token=?, token_checked_at='', token_check_status='', updated_at=paie_now() WHERE id=?`,
 		token, strings.ToUpper(strings.TrimSpace(id)))
 	if err != nil {
 		return fmt.Errorf("jeton du site: %w", err)
@@ -262,7 +262,7 @@ func (store *Store) SetSiteSyncToken(ctx context.Context, id, token string) erro
 }
 
 func (store *Store) RecordSiteSyncStatus(ctx context.Context, id, status string) {
-	_, _ = store.db.ExecContext(ctx, `UPDATE sites SET last_sync_at=paie_now(), last_sync_status=? WHERE id=?`, status, id)
+	_, _ = store.q().ExecContext(ctx, `UPDATE sites SET last_sync_at=paie_now(), last_sync_status=? WHERE id=?`, status, id)
 }
 
 func (store *Store) ExportSyncSnapshot(ctx context.Context, originSiteID string) (SyncSnapshot, error) {
@@ -277,7 +277,7 @@ func (store *Store) ExportSyncSnapshot(ctx context.Context, originSiteID string)
 	}); err != nil {
 		return SyncSnapshot{}, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT site_id, month, employee_id, day, code FROM navette_entries`)
+	rows, err := store.q().QueryContext(ctx, `SELECT site_id, month, employee_id, day, code FROM navette_entries`)
 	if err != nil {
 		return SyncSnapshot{}, err
 	}
@@ -299,7 +299,7 @@ func (store *Store) ExportSyncSnapshot(ctx context.Context, originSiteID string)
 }
 
 func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (int, error) {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -384,4 +384,20 @@ func validateSiteIdentity(site *Site) error {
 		return fmt.Errorf("rib: %s", err.Error())
 	}
 	return nil
+}
+
+// ValidateSite applies SaveSite's checks of a site's values (id, name,
+// identity fields, colour) without writing anything (sync strict apply).
+func ValidateSite(site Site) error {
+	if strings.TrimSpace(site.ID) == "" {
+		return errors.New("id: identifiant du site requis (ex. SITE-01)")
+	}
+	if strings.TrimSpace(site.Name) == "" {
+		return errors.New("name: nom du site requis")
+	}
+	if err := validateSiteIdentity(&site); err != nil {
+		return err
+	}
+	_, err := NormalizeSiteColor(site.Color)
+	return err
 }

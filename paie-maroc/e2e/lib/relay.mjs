@@ -42,10 +42,16 @@ export async function startRelay({ name = "relay", port: fixedPort } = {}) {
     "--persist-to", persist, "--show-interactive-dev-session=false", "--var", "IP_HASH_SALT:e2e-local-salt",
   ], { cwd: RELAY_DIR, env: ENV, stdio: ["ignore", out, out], detached: true }));
   const url = `http://127.0.0.1:${port}`;
-  await waitFor(`relais local ${url}`, async () => {
-    const response = await fetch(url + "/").catch(() => null);
-    return response !== null;
-  }, { timeout: 90000, interval: 500 });
+  try {
+    await waitFor(`relais local ${url}`, async () => {
+      const response = await fetch(url + "/").catch(() => null);
+      return response !== null;
+    }, { timeout: 300000, interval: 500 }); // wrangler dev first runs the Rust worker build (relay/rust, cargo)
+  } catch (error) {
+    // The caller never gets the relay to stop: a live wrangler would keep the spec process alive.
+    try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    throw error;
+  }
   let stopped = false;
   const relay = {
     url, port, logFile,

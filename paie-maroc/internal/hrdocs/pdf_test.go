@@ -174,7 +174,8 @@ func TestRenderPDFRichFormatting(t *testing.T) {
 	dump(t, "rich.pdf", out.Data)
 }
 
-func TestPayslipsPDFOnePagePerEmployee(t *testing.T) {
+// Two bulletins per A4 sheet: three employees print on two sheets.
+func TestPayslipsPDFTwoPerSheet(t *testing.T) {
 	rows := []Payslip{}
 	for i, name := range []string{"Bennani", "Haddad", "El Idrissi"} {
 		e := testEmployee()
@@ -191,7 +192,7 @@ func TestPayslipsPDFOnePagePerEmployee(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkPDF(t, out.Data, 3)
+		checkPDF(t, out.Data, 2)
 		dump(t, "payslips-"+strconv.FormatBool(onPayslips)+".pdf", out.Data)
 	}
 	text := uncompressed(t, func() (PDF, error) { return RenderPayslipsPDF(testCompany(), Letterhead{}, rows[:1]) })
@@ -246,7 +247,7 @@ func TestPayslipsPDFPerSlipIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPDF(t, out.Data, 2)
+	checkPDF(t, out.Data, 1)
 	text := uncompressed(t, func() (PDF, error) {
 		return RenderPayslipsPDF(testCompany(), Letterhead{OnPayslips: true}, rows)
 	})

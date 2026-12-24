@@ -69,7 +69,7 @@ type JoinInventory struct {
 // GroupJoinInventory counts the local data a join would migrate or replace.
 func (store *Store) GroupJoinInventory(ctx context.Context) (JoinInventory, error) {
 	var inv JoinInventory
-	err := store.db.QueryRowContext(ctx, `SELECT
+	err := store.q().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM employees), (SELECT count(*) FROM payroll_periods),
 		(SELECT count(*) FROM payroll_entries), (SELECT count(*) FROM navette_entries),
 		(SELECT count(*) FROM employee_leaves), (SELECT count(*) FROM attendance_punches),
@@ -78,7 +78,7 @@ func (store *Store) GroupJoinInventory(ctx context.Context) (JoinInventory, erro
 	if err != nil {
 		return JoinInventory{}, fmt.Errorf("inventaire des données: %w", err)
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT s.id, s.name, (SELECT count(*) FROM employees e WHERE e.site_id = s.id)
+	rows, err := store.q().QueryContext(ctx, `SELECT s.id, s.name, (SELECT count(*) FROM employees e WHERE e.site_id = s.id)
 		FROM sites s ORDER BY s.id`)
 	if err != nil {
 		return JoinInventory{}, fmt.Errorf("inventaire des sites: %w", err)

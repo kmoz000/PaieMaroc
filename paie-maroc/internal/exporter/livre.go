@@ -22,7 +22,7 @@ type livreLine struct {
 
 func livreLines() []livreLine {
 	return []livreLine{
-		{"10", "Jours travaillés", func(r payroll.Result) int64 { return int64(r.Employee.DaysWorked) * 100 }, true, false},
+		{"10", "Jours travaillés", func(r payroll.Result) int64 { return int64(r.Employee.DaysWorkedHalves()) * 50 }, true, false},
 		{"30", "Salaire de base", func(r payroll.Result) int64 {
 			if r.BaseProrated > 0 {
 				return r.BaseProrated

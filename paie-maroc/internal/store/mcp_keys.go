@@ -184,7 +184,7 @@ func (store *Store) CreateMCPKey(ctx context.Context, input MCPKeyInput, created
 	}
 	secret := MCPKeyPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
 	key := MCPKey{Name: name, Prefix: secret[:len(MCPKeyPrefix)+6], Scopes: scopes, SiteIDs: sites, CreatedBy: createdBy, ExpiresAt: expires}
-	err = store.db.QueryRowContext(ctx, `INSERT INTO mcp_keys (name, key_prefix, key_hash, scopes, site_ids, created_by, expires_at)
+	err = store.q().QueryRowContext(ctx, `INSERT INTO mcp_keys (name, key_prefix, key_hash, scopes, site_ids, created_by, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at`,
 		key.Name, key.Prefix, hashMCPSecret(secret), strings.Join(scopes, ","), strings.Join(sites, ","), createdBy, expires).
 		Scan(&key.ID, &key.CreatedAt)
@@ -208,7 +208,7 @@ func scanMCPKey(row interface{ Scan(...any) error }) (MCPKey, error) {
 
 // ListMCPKeys returns every key, newest first (revoked ones included).
 func (store *Store) ListMCPKeys(ctx context.Context) ([]MCPKey, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT `+mcpKeyColumns+` FROM mcp_keys ORDER BY id DESC`)
+	rows, err := store.q().QueryContext(ctx, `SELECT `+mcpKeyColumns+` FROM mcp_keys ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -226,13 +226,13 @@ func (store *Store) ListMCPKeys(ctx context.Context) ([]MCPKey, error) {
 
 // RevokeMCPKey revokes a key (idempotent).
 func (store *Store) RevokeMCPKey(ctx context.Context, id int64) error {
-	result, err := store.db.ExecContext(ctx, `UPDATE mcp_keys SET revoked_at = paie_now() WHERE id = $1 AND revoked_at = ''`, id)
+	result, err := store.q().ExecContext(ctx, `UPDATE mcp_keys SET revoked_at = paie_now() WHERE id = $1 AND revoked_at = ''`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		var exists bool
-		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mcp_keys WHERE id = $1)`, id).Scan(&exists); err != nil {
+		if err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mcp_keys WHERE id = $1)`, id).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
@@ -264,7 +264,7 @@ func (store *Store) VerifyMCPKey(ctx context.Context, secret string, now time.Ti
 		return MCPKey{}, ErrMCPKeyInvalid
 	}
 	hash := hashMCPSecret(secret)
-	key, err := scanMCPKey(store.db.QueryRowContext(ctx, `SELECT `+mcpKeyColumns+` FROM mcp_keys WHERE key_hash = $1`, hash))
+	key, err := scanMCPKey(store.q().QueryRowContext(ctx, `SELECT `+mcpKeyColumns+` FROM mcp_keys WHERE key_hash = $1`, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return MCPKey{}, ErrMCPKeyInvalid
 	}
@@ -291,7 +291,7 @@ func (store *Store) VerifyMCPKey(ctx context.Context, secret string, now time.Ti
 // that may be lost in an OS crash: the MCP audit and the key's last use.
 // With fsync on, a flushed commit costs tens of milliseconds per MCP call.
 func (store *Store) execNoFlush(ctx context.Context, query string, args ...any) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -357,7 +357,7 @@ func (store *Store) ListMCPAudit(ctx context.Context, limit int, beforeID int64)
 		args = append(args, beforeID)
 	}
 	query += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, limit)
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

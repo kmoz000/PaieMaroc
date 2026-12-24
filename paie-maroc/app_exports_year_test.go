@@ -133,7 +133,7 @@ func TestYearExportsEveryFormatEveryMonth(t *testing.T) {
 		slips, err := app.RenderPayslipsPDF(PayslipExportRequest{Period: period})
 		if err != nil {
 			t.Errorf("%s bulletins PDF: %v", period, err)
-		} else if slips.Pages < facts.Headcount {
+		} else if slips.Pages < (facts.Headcount+1)/2 { // two payslips per A4 sheet
 			t.Errorf("%s bulletins: %d pages pour %d salariés", period, slips.Pages, facts.Headcount)
 		}
 	}

@@ -71,8 +71,8 @@ export const FAQ = [
     title: "Paie, CNSS et conformité",
     items: [
       {
-        q: "Les calculs sont-ils à jour pour 2026 ?",
-        a: `<p>Oui : barème annuel de l’IR applicable depuis la loi de finances 2025 (tranche exonérée jusqu’à 40 000 MAD, taux marginal 37 %), frais professionnels de 35 % (25 % au-delà de 78 000 MAD de brut annuel) plafonnés à 35 000 MAD, CNSS 4,48 % / 8,98 % plafonnée à 6 000 MAD, AMO 2,26 % / 4,11 %, allocations familiales 6,40 %, TFP 1,60 %. Les sources (CGI 2026, décret 2-01-2723, ACAPS, Code du travail) sont listées dans la documentation du projet.</p>`,
+        q: "Les calculs sont-ils à jour pour 2027 ?",
+        a: `<p>Oui : IR 2027 selon la loi de finances 2027 (loi n° 60.26, BO n° 7568 bis) : barème transitoire avec tranche exonérée jusqu’à 60 000 MAD et taux marginal 37 %, frais professionnels de 45 % plafonnés à 35 000 MAD, réduction de 700 MAD par personne à charge plafonnée à 4 200 MAD. Les paies de 2026 restent calculées avec le barème 2026. CNSS 4,48 % / 8,98 % plafonnée à 6 000 MAD, AMO 2,26 % / 4,11 %, allocations familiales 6,40 %, TFP 1,60 %. Les sources (CGI, LF 2027, décret 2-01-2723, ACAPS, Code du travail) sont listées dans la documentation du projet.</p>`,
       },
       {
         q: "Quels formats CNSS sont pris en charge ?",
@@ -102,7 +102,7 @@ export const FAQ = [
     items: [
       {
         q: "Comment fonctionne la synchronisation multi-sites ?",
-        a: `<p>Les postes d’un même groupe (siège, établissements, postes jumeaux) échangent leurs modifications par un relais. Chaque modification est signée (Ed25519) et chiffrée (AES-256-GCM, clés protégées par X25519 + ML-KEM-768) : le relais transmet sans pouvoir lire. L’admission d’un nouveau poste se fait par jeton d’invitation, validé par le propriétaire ou un administrateur. Tous les postes doivent utiliser la même version.</p>`,
+        a: `<p>Les postes d’un même groupe (siège, établissements, postes jumeaux) échangent leurs modifications par un relais. Chaque modification est signée (Ed25519) et chiffrée (AES-256-GCM, clés protégées par X25519 + ML-KEM-768) : le relais transmet sans pouvoir lire. Un nouveau poste est ajouté par son identifiant machine, autorisé par le propriétaire ou un administrateur, sans code d’invitation. Tous les postes doivent utiliser la même version.</p>`,
       },
       {
         q: "Comment sont installées les mises à jour ?",
@@ -120,7 +120,7 @@ export const FAQ = [
     items: [
       {
         q: "Combien coûte Radex Paie & RH ?",
-        a: `<p>Rien : Radex Paie &amp; RH est <strong>gratuit</strong>, sans limite de salariés ni de postes. Des services optionnels — hébergement du relais de synchronisation multi-sites, sauvegardes chiffrées, accompagnement (reprise de données, paramétrage, formation) — sont proposés sur demande : <a href="/contact/">contactez-nous</a>.</p>`,
+        a: `<p>Rien : Radex Paie &amp; RH est <strong>gratuit</strong>, sans limite de salariés ni de postes. Des services optionnels sont proposés sur demande : hébergement du relais de synchronisation multi-sites, sauvegardes chiffrées et accompagnement (reprise de données, paramétrage, formation). <a href="/contact/">Contactez-nous</a>.</p>`,
       },
       {
         q: "Le code est-il open source ?",
@@ -128,7 +128,7 @@ export const FAQ = [
       },
       {
         q: "Radex Paie & RH peut-il remplacer Sage 100 Paie & RH ?",
-        a: `<p>Pour la paie marocaine, oui : calcul 2026, bulletins, e-BDS, virements et documents RH. Et vous pouvez garder Sage 100 Comptabilité i7, alimentée par l’OD de paie exportée. Voir la <a href="/alternative-sage-100-paie/">comparaison et le plan de migration</a>. Sage et Sage 100 sont des marques de The Sage Group plc ; Radex n’est pas affilié à Sage.</p>`,
+        a: `<p>Pour la paie marocaine, oui : calcul 2027, bulletins, e-BDS, virements et documents RH. Et vous pouvez garder Sage 100 Comptabilité i7, alimentée par l’OD de paie exportée. Voir la <a href="/alternative-sage-100-paie/">comparaison et le plan de migration</a>. Sage et Sage 100 sont des marques de The Sage Group plc ; Radex n’est pas affilié à Sage.</p>`,
       },
       {
         q: "Qui contacter pour une démonstration ou une aide au démarrage ?",

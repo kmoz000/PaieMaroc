@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 )
 
 // Config is the instance's relay membership, stored in
@@ -39,6 +41,11 @@ type Config struct {
 	// Revoked is the sticky local record of revoked members (kid -> last
 	// seq they may author); a relay cannot un-revoke them.
 	Revoked map[string]int64 `json:"revoked,omitempty"`
+	// RevokedTS is the signed time (ms) of the newest revocation held per
+	// kid: a member re-authorised later (claim iat newer, V3.11) is accepted
+	// again; never on an older iat. Unknown (0, records of older versions):
+	// the revocation stays.
+	RevokedTS map[string]int64 `json:"revokedTs,omitempty"`
 	// Policies is the sticky record of the newest verified owner policy
 	// statements; a relay cannot roll them back to an older one.
 	Policies map[string]Policy `json:"policies,omitempty"`
@@ -150,7 +157,9 @@ func SaveConfig(path string, cfg *Config) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	// Retried: on Windows an antivirus or a reader holding the identity file
+	// makes the rename fail for a moment.
+	return atomicfile.Replace(tmp.Name(), path)
 }
 
 func (cfg *Config) identity() (*Identity, error) { return IdentityFromSeeds(cfg.Seeds) }
@@ -237,4 +246,25 @@ func (cfg *Config) setDomainKey(epoch int64, domain string, key []byte) bool {
 	}
 	cfg.Keys[name] = B64(key)
 	return true
+}
+
+// noteRevokedAt keeps the newest revocation time of kid.
+func (cfg *Config) noteRevokedAt(kid string, ts int64) {
+	if ts <= 0 {
+		return
+	}
+	if cfg.RevokedTS == nil {
+		cfg.RevokedTS = map[string]int64{}
+	}
+	cfg.RevokedTS[kid] = max(cfg.RevokedTS[kid], ts)
+}
+
+// revokedSince: kid is revoked and iat is not newer than the revocation
+// held (or its time is unknown).
+func (cfg *Config) revokedSince(kid string, iat int64) bool {
+	if _, revoked := cfg.Revoked[kid]; !revoked {
+		return false
+	}
+	ts := cfg.RevokedTS[kid]
+	return ts <= 0 || iat <= ts
 }

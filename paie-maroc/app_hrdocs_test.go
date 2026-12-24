@@ -54,7 +54,7 @@ func TestHRDocumentAndPayslipPDFBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.Pages != 2 || batch.Name != "Bulletins_de_paie_2026-10.pdf" {
+	if batch.Pages != 1 || batch.Name != "Bulletins_de_paie_2026-10.pdf" { // two bulletins per sheet
 		t.Fatalf("batch = %s, %d pages", batch.Name, batch.Pages)
 	}
 	single, err := app.RenderPayslipsPDF(PayslipExportRequest{Period: "2026-10", EmployeeIDs: []string{"EMP-0002"}})
@@ -104,5 +104,43 @@ func TestCalculableBatchLeavesOutUncalculableEmployees(t *testing.T) {
 	}
 	if _, warnings, err := calculableBatch([]payroll.Employee{zero}); err == nil || !strings.Contains(err.Error(), "aucun salarié calculable") || len(warnings) == 0 {
 		t.Fatalf("only uncalculable: %+v, %v", warnings, err)
+	}
+}
+
+// The app's Livre de paie (preview, save, print and the Sage kit all go
+// through livreFile) prints no letterhead even when one with a logo is set.
+func TestLivrePDFIgnoresLetterhead(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	if _, err := app.CreateInitialAdmin(auth.CreateInput{Username: "admin.paie", DisplayName: "Admin", Password: "phrase secrète robuste"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveCompanySettings(store.CompanySettings{Name: "ATLAS SARL", City: "Rabat"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveLetterhead(hrdocs.Letterhead{LogoPNG: testFramePNG(t), Tagline: "Conseil", OnPayslips: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.CreatePeriod(store.CreatePeriodInput{Period: "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
+	e := payroll.Employee{ID: "EMP-0001", FirstName: "Nadia", LastName: "Idrissi", CIN: "AB123456", CNSS: "123456784",
+		DaysWorked: 26, GrossCentimes: 800_000, HireDate: "2018-02-01", JobTitle: "Comptable"}
+	if _, err := app.SaveEmployee(e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SavePeriodEmployee("2026-10", e); err != nil {
+		t.Fatal(err)
+	}
+	livre, err := app.RenderLivrePDF("2026-10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := base64.StdEncoding.DecodeString(livre.PDFBase64)
+	if !bytes.HasPrefix(data, []byte("%PDF-")) || livre.Pages != 1 {
+		t.Fatalf("livre: %d pages, %d bytes", livre.Pages, len(data))
+	}
+	if bytes.Contains(data, []byte("/Subtype /Image")) {
+		t.Error("livre prints the letterhead logo")
 	}
 }

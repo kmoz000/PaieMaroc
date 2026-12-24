@@ -11,12 +11,14 @@ export const RUST = env.RELAY_IMPL === "rust";
 
 /**
  * V3.6 (Rust relay): anything that is not a verified protocol request gets the same answer: 404, empty body and
- * no headers at all. The TypeScript relay answers `tsStatus` with a JSON error instead.
+ * no header but Date. The TypeScript relay answers `tsStatus` with a JSON error instead.
  */
 export async function expectDenied(res: Response, tsStatus: number, tsError?: string): Promise<void> {
   if (RUST) {
     expect(res.status).toBe(404);
-    expect([...res.headers.keys()]).toEqual([]);
+    // V3.10: only an accurate Date (clients learn the relay's clock from it; the edge adds one anyway).
+    expect([...res.headers.keys()]).toEqual(["date"]);
+    expect(Math.abs(Date.parse(res.headers.get("date")!) - Date.now())).toBeLessThan(5000);
     expect(new Uint8Array(await res.arrayBuffer()).length).toBe(0);
     return;
   }

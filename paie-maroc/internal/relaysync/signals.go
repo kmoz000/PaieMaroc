@@ -30,6 +30,9 @@ type Signal struct {
 	Domain string `json:"domain"`
 	CT     string `json:"ct"`
 	Sig    string `json:"sig"`
+	// Seq is the relay's order of the signal (newer relays; 0 otherwise).
+	// Not signed: it only moves this poste's read cursor.
+	Seq int64 `json:"seq,omitempty"`
 }
 
 // ReceivedSignal is a verified, decrypted signal handed to a handler.
@@ -143,26 +146,57 @@ func (client *Client) PostSignal(ctx context.Context, signal Signal) error {
 	return client.do(ctx, http.MethodPost, client.roomPath("/signals"), nil, signal, nil)
 }
 
-// Signals returns the caller's pending signals newer than after (ms). The
-// relay may answer a bare array or {"signals": [...]}.
-func (client *Client) Signals(ctx context.Context, after int64) ([]Signal, error) {
+// Signals returns the caller's pending signals after the cursor (a relay
+// seq below 10^12, else a time in ms) and the relay's new cursor (0 from an
+// older relay). The relay may answer a bare array or {"signals": [...]}.
+func (client *Client) Signals(ctx context.Context, after int64) ([]Signal, int64, error) {
 	var raw json.RawMessage
 	query := url.Values{"after": {strconv.FormatInt(after, 10)}}
 	if err := client.do(ctx, http.MethodGet, client.roomPath("/signals"), query, nil, &raw); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	raw = bytes.TrimSpace(raw)
 	var list []Signal
 	if len(raw) > 0 && raw[0] == '[' {
 		err := json.Unmarshal(raw, &list)
-		return list, err
+		return list, 0, err
 	}
 	var envelope struct {
 		Signals []Signal `json:"signals"`
+		Cursor  int64    `json:"signalsCursor"`
 	}
 	err := json.Unmarshal(raw, &envelope)
-	return envelope.Signals, err
+	return envelope.Signals, envelope.Cursor, err
 }
+
+// signalCursor is the cursor sent to the relay: its seq when it gave one
+// (exact, whatever the senders' clocks), else the newest signal time seen,
+// floored at the relay's retention.
+func (engine *Engine) signalCursor() int64 {
+	engine.sigMu.Lock()
+	defer engine.sigMu.Unlock()
+	if engine.sigSeq > 0 {
+		return engine.sigSeq
+	}
+	after := engine.sigAfter
+	if floor := engine.now().Add(-SignalTTL - signalSkew).UnixMilli(); after < floor {
+		after = floor
+	}
+	return after
+}
+
+// advanceSignalSeq moves the seq cursor (a relay seq only, never a time).
+func (engine *Engine) advanceSignalSeq(seq int64) {
+	if seq <= 0 || seq >= seqCursorLimit {
+		return
+	}
+	engine.sigMu.Lock()
+	defer engine.sigMu.Unlock()
+	engine.sigSeq = max(engine.sigSeq, seq)
+}
+
+// seqCursorLimit: a cursor below it is a relay seq, above it a time (ms).
+const seqCursorLimit = 1_000_000_000_000
 
 // ---------------------------------------------------------------- engine
 
@@ -333,13 +367,7 @@ func (engine *Engine) markSignalSeen(id string, ts int64) {
 // catchUpSignals reads the signals pushed while this instance was offline.
 // Signals are additive: a relay without /signals does not stop the sync.
 func (engine *Engine) catchUpSignals(ctx context.Context) {
-	engine.sigMu.Lock()
-	after := engine.sigAfter
-	engine.sigMu.Unlock()
-	if floor := engine.now().Add(-SignalTTL - signalSkew).UnixMilli(); after < floor {
-		after = floor
-	}
-	signals, err := engine.client.Signals(ctx, after)
+	signals, cursor, err := engine.client.Signals(ctx, engine.signalCursor())
 	if err != nil {
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
@@ -349,5 +377,7 @@ func (engine *Engine) catchUpSignals(ctx context.Context) {
 	}
 	for _, signal := range signals {
 		engine.receiveSignal(ctx, signal)
+		engine.advanceSignalSeq(signal.Seq)
 	}
+	engine.advanceSignalSeq(cursor)
 }

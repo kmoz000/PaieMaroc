@@ -9,7 +9,8 @@ Worker run locally, and a fake update server. Nothing touches
 
 ```sh
 cd paie-maroc
-make e2e                      # everything (about 2.5 minutes, build included)
+make e2e                      # everything (about 45 minutes with the sync matrix 33–36, build included)
+make e2e SPEC=sync-matrix     # only the sync matrix (specs 33–36, about 30 minutes)
 make e2e SPEC=core            # only specs/*core*.test.mjs
 make e2e-clean                # leftovers of runs killed with SIGKILL (live runs are skipped)
 make shot PAGE=hrdocs ARGS="--sidebar=closed --lang=fr,ar --click=.some-button"
@@ -96,6 +97,10 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/20-backup-migration.test.mjs` | SQLite → PostgreSQL import at first start, `.paiebak` backup and restore (UI), legacy `.db` restore |
 | `specs/30-sync.test.mjs` | relay group, 3-use join token, two-way sync (employees, settings, navette, monthly variables), revocation |
 | `specs/32-sync-challenge.test.mjs` | three postes through the local relay (`make e2e SPEC=challenge`, about 6 minutes): document models and site identities set before the group, live refresh of an open list, five rounds of simultaneous edits of the same employees / settings / navette cell, months and leaves (deletes included), a letterhead logo far above one event, templates, site logo and site identity, deletes racing edits, a poste switched off and restarted, a relay restart on the same state, 250 employees and a full month of navette, a poste joining with its own data while the group is busy, a site created then removed, a member revoked. Each step waits for the postes to agree and, on failure, prints the diverging values and each poste's sync state |
+| `specs/33-sync-matrix-clones.test.mjs` | sync matrix 1/4 (about 11 minutes): three clones of one site (one with its clock in Pacific/Kiritimati, UTC+14) through the local relay behind `lib/proxy.mjs`. Every synced kind created, edited and deleted from every poste: employees, photos, navette (half-day codes P/ABS, P/CGE, P/CGS, P/MAL included, same counts and prorated pay everywhere), months (create, pay variables, close, read-only, reopen, delete) and payroll totals, sites, site logo and identity, letterhead logo / stamp / signatures, templates, settings, numbering scheme, leaves, talents and onboarding, annual reminders, punches, accounts by owner order; seeded history (leaves and punches from before the group); last writer wins on the UTC origin time in both directions; the same fields on three postes at once; field-level merge; delete against edit; a 330-edit burst; hourly pay (`HourlyPayStatus` open once every poste said `verify.poste_hello`, an hourly employee's gross equal everywhere, blocked while a poste whose hellos the proxy swallows is in the group) |
+| `specs/34-sync-matrix-sites.test.mjs` | sync matrix 2/4 (about 7 minutes): a Siège and two branch sites (AGADIR, MARRAKECH), then a clone of the Agadir branch. Each branch holds exactly the Siège's data projected on its site plus the common domain (no record of another branch); Siège edits reach one branch only; branch writes reach the Siège; writes outside the branch's site refused; an employee moved between branches (old branch keeps its closed payslips, same gross, preview and PDF), no quarantined change; letterhead, templates (edited by branch admins, also at the same moment), settings, site identities, months closed with each site's pays; last writer wins across ranks; field merge between Siège, branch and clone; a 300-edit burst |
+| `specs/35-sync-matrix-resilience.test.mjs` | sync matrix 3/4 (about 5 minutes): a poste switched off with queued edits while another makes 150 edits; the relay restarted in the middle of a 300-edit stream; a poste killed (kill -9) while it receives; edits queued on two postes with sync off (merge, newer same-field edit wins, compaction); restore of a backup or snapshot refused in a group; join with « Migrer »; leave, restore outside the group, rejoin with « Repartir »; a late joiner receiving closed, reopened and re-closed months |
+| `specs/36-sync-matrix-faults.test.mjs` | sync matrix 4/4 (about 6 minutes), through `lib/proxy.mjs`: the answer to POST …/events lost after the relay took it (month close / reopen applied once); a poste closed (SIGTERM) and killed (kill -9) while receiving a large letterhead cut into blob.chunk slices (complete after a restart); a poste whose clock is 5 minutes behind then ahead (`lib/clock-skew.c`, a `DYLD_INSERT_LIBRARIES` interposer built with clang at run time; skipped without clang) syncs or names the clock |
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
 | `specs/55-exports-letterhead.test.mjs` | seeder `year` (3 sites, 12 closed months) + an open month: « Contrôler et exporter » in every format for all sites and one site (scope, files saved, status message, cancel); « En-tête et pied de page » editor (image, text box with a field, save) used by a generated PDF. `RADEX_SHOTS=<dir>` copies the screenshots and the PDF there |
@@ -105,6 +110,15 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/66-pointeuse-discover.test.mjs` | a fake ZKTeco terminal (TCP framing in Node) behind `PAIEMAROC_E2E_DISCOVER_HOSTS`: `DiscoverAttendanceDevices` returns its serial number and model; « Rechercher sur le réseau » keeps its width, lists it, fills « Nouvelle pointeuse » without saving, then shows « Déjà ajoutée » after « Enregistrer » |
 | `specs/70-perf.test.mjs` | performance (only `make e2e-perf`, see below) |
 | `specs/80-resilience.test.mjs` | crashes, outages, soak (only `make e2e-resilience`, see below) |
+
+Sync matrix (33–36): every step ends with `settle` (`lib/sync-matrix.mjs`):
+every poste online, sync on, nothing pending, at the relay head, then a full
+dump of each poste (every synced kind, images hashed, poste-local fields left
+out; a branch compared with the Siège's dump projected on its sites) equal and
+unchanged for 8–10 s. A failure prints the diverging lines, each poste's sync
+state and the end of its log. They run in `make e2e`; `lib/proxy.mjs` can also
+swallow one kind of signal (`dropSignals`) or the answer to an event post
+(`dropEventAnswers`).
 
 ## Performance & résilience
 
@@ -170,3 +184,93 @@ the data dir it is given).
 
 Known noise ignored by the console check: the Wails dev overlay error
 `Cannot read properties of null (reading 'nodes')`.
+
+## Mac ↔ Windows (real cross-machine sync)
+
+`e2e/cross/run.sh` syncs a COPY of a real backup from this Mac into a clean dev
+install on the Windows test PC, through a local relay on the LAN, and drives
+both apps with developer tools.
+
+```sh
+cd paie-maroc
+e2e/cross/run.sh dry                                   # Mac side only + PC preflight (no PC change)
+WIN_HOST=10.255.255.55 WIN_USER=argon WIN_PASSWORD=… e2e/cross/run.sh full
+e2e/cross/run.sh clean                                 # screenshots/report, dead run dirs, the PC's dev profile
+```
+
+Options: `WIN_HOST` (10.255.255.55), `WIN_USER` (argon), `WIN_PASSWORD` (optional, key auth
+otherwise; given to ssh/scp through `SSH_ASKPASS` only), `CROSS_BACKUP` (default
+`~/Downloads/RadexPaieRH-sauvegarde-2026-12-19.paiebak`), `CROSS_LAN_IP` (default: the Mac's
+address on the route to `WIN_HOST`), `CROSS_RELAY_PORT` (8790), `CROSS_SETTLE_MIN` (15),
+`CROSS_KEEP=1` (keep logs, never data), `CROSS_KEEP_WIN=1` (keep the PC's dev profile),
+`WINCTL_TOKEN_FILE` (`~/.radexpaierh-winctl-token`). It re-runs itself under `e2e/heavy.sh`.
+
+What it does:
+
+1. **Run dir** `$TMPDIR/radex-cross.XXXXXX` (0700): the backup is copied there first and only the
+   copy is restored. Everything with data (copy, restored cluster, relay state, safety backups,
+   join token) is deleted on exit. The scenario prints counts, states and timings only, never a
+   record. Screenshots and `report.txt` go to `$TMPDIR/cross` (screenshots show data;
+   `run.sh clean` deletes them).
+2. **Builds** from an rsync snapshot of the tree (own `GOCACHE`, deleted after): frontend with
+   Vite, Mac binary `go build -tags dev,e2e`, Windows binary
+   `wails build -platform windows/amd64 -tags e2e -devtools -s -skipbindings` (embedded assets,
+   real WebView2 window; `dev` is not used for Windows, it conflicts with Wails' `production`
+   tag), `winctl.exe`, and the pinned `postgres-windows-x86_64.txz`
+   (`scripts/fetchpostgres`, cached in `$TMPDIR/radex-cross-pgwin`).
+3. **App release proof**: a throwaway Ed25519 release key is generated per run and injected into
+   both builds (`-X internal/relaysync.releaseKid/releaseSeed`); its public key goes into the local
+   D1 `app_releases` and `app_proof_required` is set to 1, so the local relay checks the proof as
+   production would.
+4. **Relay** (`cross/relay-lan.mjs`): `wrangler dev --local --ip <LAN IP> --port 8790
+   --local-upstream <LAN IP>:8790 --persist-to <run>/relay/state`. Never `--remote`, no Cloudflare
+   credentials. The relay URL needs no new override: the group is created with
+   `RelayCreateGroup({ relayUrl })` (the « Relais » field of the UI) and the join token carries it
+   to the PC (`checkSyncTransport` accepts `http://` on private addresses).
+   **Firewall**: the macOS application firewall is on; `workerd` must accept incoming connections
+   (allow it in the prompt, or System Settings › Network › Firewall › Options). The PC preflight
+   (`cross.ps1 -Action probe`) checks that the PC reaches the relay.
+5. **Mac instance** (the usual harness: real Go backend, its own PostgreSQL in the run dir, UI in
+   Chromium; WKWebView cannot be driven over CDP): `RestoreDatabase` of the copy, then
+   `cross/sandboxadmin` (refuses any data dir outside `$TMPDIR/…radex-cross…`) adds the
+   `cross.mac` admin with a per-run random password, because the backup's own passwords are not
+   known, and disables time clocks in the copy. MCP is switched off in the copy, telemetry goes
+   to a closed local port (`RADEXPAIERH_TELEMETRY_URL`), the updater is off (`e2e` tag).
+6. **PC dev profile** (`windows/cross.ps1`, copied each run), never a real install:
+   `%LOCALAPPDATA%\RadexPaieRH-dev\` with `app\RadexPaieRH-dev.exe` (+ `app\postgres\` archive),
+   `data\` (`RADEXPAIERH_DATA_DIR`: the cluster stays inside), `webview\`
+   (`WEBVIEW2_USER_DATA_FOLDER`), `inbox\` (images for the file dialog), `winctl\`. PostgreSQL on
+   port 55491. « Clean » = stop the processes whose path is under that folder, then delete it
+   (plus `%APPDATA%\RadexPaieRH-dev.exe`). The app is started by a scheduled task with `/IT`
+   (`launch.cmd`) so it runs on the signed-in user's desktop. A process started from SSH would not
+   be visible to the screen or to winctl. Its env includes
+   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` and
+   `PAIEMAROC_E2E_SHOW_WINDOW=1`.
+7. **Driving the PC** (`lib/windows.mjs`): SSH tunnel `127.0.0.1:19222 → PC:9222`,
+   `chromium.connectOverCDP`, and a view with the harness API (`call`, `nav`, `reload`, `shot`),
+   so `lib/sync-matrix.mjs` `dump()` runs on both sides. winctl (`windows/winctl.sh`) handles the
+   native dialogs. If no winctl server answers, the rig copies `winctl.exe` and the token into the
+   dev profile and starts it on the desktop through a scheduled task.
+
+Scenario (`cross/mac-windows.mjs`), every step PASS/FAIL in `report.txt`:
+
+- the relay checks the app proof; the Mac restores the copy, signs in as `cross.mac`, creates the PC's
+  account `cross.win`, checks the cachet/signature UI flow (`setInputFiles`), then creates the group on
+  the LAN relay and issues a join token. The device-ID join (`/v1/devices/claim`, `relaysync.ClaimDevice`)
+  has no App binding yet, so the rig joins with the token;
+- `full` only: wipes and installs the PC profile; launches the app; first-run admin `cross.winlocal`;
+  `RelayJoin` (mode `replace` « Repartir » when `RelayJoinPreview.needsChoice`); both postes quiet at
+  the same head and full dumps equal for 6 s (differences are reported as section names and counts);
+- employee created and edited on each side, checked on the other;
+- on the PC, « Paramètres société › Cachet et signatures »: a cachet PNG and a new signatory's
+  signature JPG picked through the **real Windows file dialog** (CDP click on the label, winctl types the
+  path and Enter, desktop screenshot of the dialog); the same image digests must reach the Mac;
+- 30 employees created on the Mac, the PC app stopped after the 10th and relaunched; all 30 present
+  and dumps equal;
+- final full-dump convergence; the PC's dev profile is wiped (unless `CROSS_KEEP_WIN=1`).
+- clock skew PC − Mac is measured over SSH at the start and the end. The relay drops signed requests
+  more than ±120 s off (silent 404), and sync ordering is last-writer-wins on UTC timestamps, so the
+  report explains the impact (fix with `w32tm /resync` on the PC). Preflight fails above 60 s.
+
+Requirements on the PC: OpenSSH server reachable from the Mac, a user signed in on the desktop,
+WebView2 runtime, and the Mac's LAN IP reachable on the relay port. The preflight reports each one.

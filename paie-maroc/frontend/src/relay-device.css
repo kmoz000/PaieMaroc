@@ -1,0 +1,110 @@
+/* Joining a sync group by device ID (relay-device.tsx): the joining poste's
+   ID and key code, and the owner's « Autoriser un poste ». Codes are Latin
+   and read left to right in Arabic too (isolated); every state line is a
+   block of its own, so nothing beside it moves. */
+.relay-device-id {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+}
+.relay-device-id > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.relay-device-id dt,
+.relay-device-record dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+.relay-device-id dd,
+.relay-device-record dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.relay-device-id code,
+.relay-device-fingerprint,
+.relay-device-list code,
+.relay-device-nearby code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.relay-device-id code,
+.relay-device-fingerprint {
+  color: var(--text-strong);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+}
+.relay-device-hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+/* Owner side: the looked-up poste, label column then value. */
+.relay-device-record {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.relay-device-record dt {
+  font-size: var(--fs-sm);
+}
+.rx-alert.relay-device-check {
+  border-color: var(--info-border);
+  color: var(--info-fg);
+  background: var(--info-bg);
+}
+
+.relay-device-nearby {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.relay-device-nearby li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.relay-device-nearby .button {
+  flex: none;
+  max-width: 100%;
+}
+
+/* Authorised postes (.table-scroll: the table scrolls inside its block). */
+.relay-device-list table {
+  width: 100%;
+}
+.relay-device-list {
+  min-width: 0;
+  max-width: 100%;
+}
+.relay-device-list h4 {
+  margin: 0 0 var(--space-2);
+}
+/* Name, role and date wrap so the row fits beside its action. */
+.relay-device-list td:not(:has(> .row-actions)) {
+  white-space: normal;
+}
+/* Browser preview only: switch between the two sides. */
+.relay-device-preview-tabs {
+  margin-top: var(--space-3);
+}

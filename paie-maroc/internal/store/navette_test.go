@@ -23,7 +23,7 @@ func TestSummarizeNavetteDaysPaidDayRule(t *testing.T) {
 		full[day] = "P"
 	}
 	if got := store.SummarizeNavetteDays(full).PaidDays; got != 26 {
-		t.Fatalf("PaidDays cap = %d, want 26", got)
+		t.Fatalf("PaidDays cap = %v, want 26", got)
 	}
 }
 

@@ -1,6 +1,9 @@
 package talents
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // Moroccan regulation of the indemnité de stage and the ANAPEC contrat
 // d'insertion. These values describe how a stage indemnité is (or is not)
@@ -73,8 +76,41 @@ type StageTaxRule struct {
 func (r StageTaxRule) ConfirmBeforeApplying() bool { return !r.Confirmed }
 
 // StageIndemniteIRCeilingCentimes is the monthly IR-exemption ceiling: 6 000
-// MAD/month (CGI art. 57-16°, secondary sources). À confirmer.
+// MAD/month (CGI art. 57-16°, secondary sources). À confirmer. It applies to
+// conventions concluded before 1 January 2027.
 const StageIndemniteIRCeilingCentimes = int64(600_000)
+
+// StageIndemniteIRCeiling2027Centimes is the ceiling of art. 57-16° as
+// amended by the loi de finances n° 60.26 for 2027 (BO n° 7568 bis du
+// 11/12/2026, p. 9543): « التعويض الشهري الإجمالي في حدود ثمانية آلاف (8.000)
+// درهم ». Application rule n° 8 of the same law: contracts concluded from
+// 1 January 2027 (a convention signed earlier keeps the former ceiling).
+const StageIndemniteIRCeiling2027Centimes = int64(800_000)
+
+// StageIndemniteIRCeilingFor returns the monthly ceiling of a convention
+// from its start date (AAAA-MM-JJ; empty or invalid = the former ceiling,
+// the conservative choice).
+func StageIndemniteIRCeilingFor(conventionStart string) int64 {
+	start := strings.TrimSpace(conventionStart)
+	if len(start) == len("2006-01-02") && start >= "2027-01-01" {
+		return StageIndemniteIRCeiling2027Centimes
+	}
+	return StageIndemniteIRCeilingCentimes
+}
+
+// StageTaxTreatmentForConvention is StageTaxTreatment with the ceiling of the
+// convention's date (LF 2027: 8 000 MAD for conventions from 2027-01-01).
+func StageTaxTreatmentForConvention(regime StageRegime, year int, conventionStart string) StageTaxRule {
+	rule := StageTaxTreatment(regime, year)
+	if rule.IRExempt && rule.IRMonthlyCeilingCentimes > 0 {
+		rule.IRMonthlyCeilingCentimes = StageIndemniteIRCeilingFor(conventionStart)
+		if rule.IRMonthlyCeilingCentimes == StageIndemniteIRCeiling2027Centimes {
+			rule.Source += " ; plafond 8 000 MAD : LF n° 60.26 (BO n° 7568 bis du 11/12/2026), contrats conclus à partir du 1er janvier 2027"
+			rule.Note = strings.Replace(rule.Note, "plafond 6 000 MAD/mois", "plafond 8 000 MAD/mois (LF 2027, texte officiel)", 1)
+		}
+	}
+	return rule
+}
 
 // stageExemptionMaxMonths is the IR-exemption duration for a payroll year. The
 // loi de finances 2025 reduced it from 24 to 12 months; both are à confirmer

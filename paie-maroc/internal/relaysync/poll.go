@@ -22,6 +22,8 @@ type PollResult struct {
 	More    bool     `json:"more"`
 	Signals []Signal `json:"signals"`
 	Epoch   int64    `json:"epoch"`
+	// SignalsCursor is the relay's signal seq to send back (newer relays).
+	SignalsCursor int64 `json:"signalsCursor,omitempty"`
 }
 
 // pollWait is the relay-side wait of a long-poll, in seconds.
@@ -52,9 +54,7 @@ func (engine *Engine) pollMessages(ctx context.Context) <-chan Message {
 	engine.mu.Lock()
 	after, epoch := engine.cursor.Seq, engine.epoch
 	engine.mu.Unlock()
-	engine.sigMu.Lock()
-	signalsAfter := engine.sigAfter
-	engine.sigMu.Unlock()
+	var timeAfter int64
 	go func() {
 		defer close(messages)
 		send := func(message Message) bool {
@@ -66,11 +66,12 @@ func (engine *Engine) pollMessages(ctx context.Context) <-chan Message {
 			}
 		}
 		for ctx.Err() == nil {
-			if floor := engine.now().Add(-SignalTTL - signalSkew).UnixMilli(); signalsAfter < floor {
-				signalsAfter = floor
-			}
 			started := time.Now()
-			result, err := engine.client.Poll(ctx, after, signalsAfter, pollWait)
+			cursor := engine.signalCursor()
+			if cursor >= seqCursorLimit {
+				cursor = max(cursor, timeAfter) // older relay: past what this loop passed on
+			}
+			result, err := engine.client.Poll(ctx, after, cursor, pollWait)
 			if err != nil {
 				var apiErr *APIError
 				if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusMethodNotAllowed) {
@@ -96,10 +97,13 @@ func (engine *Engine) pollMessages(ctx context.Context) <-chan Message {
 				if !send(Message{T: "signal", Signal: &signal}) {
 					return
 				}
-				if signal.TS > signalsAfter {
-					signalsAfter = signal.TS
-				}
+				// A newer relay gives a seq; with an older one the loop moves
+				// past the signal's time (a dropped signal is not served again
+				// at every poll).
+				engine.advanceSignalSeq(signal.Seq)
+				timeAfter = max(timeAfter, signal.TS)
 			}
+			engine.advanceSignalSeq(result.SignalsCursor)
 			if result.Epoch > epoch {
 				epoch = result.Epoch
 				if !send(Message{T: "rekey", Epoch: epoch}) {

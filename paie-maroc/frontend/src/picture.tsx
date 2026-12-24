@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ChangeEvent } from "react";
+import { IMAGE_ACCEPT, imageKind, readImageDataURL } from "./image-file";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
@@ -12,15 +13,6 @@ export function pictureFileError(file: { type: string; size: number }): string {
   if (!/^image\/(png|jpeg)$/.test(file.type)) return t("pic.formatError");
   if (file.size > MAX_PICTURE_BYTES) return t("pic.sizeError");
   return "";
-}
-
-export function readPictureFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error(t("pic.formatError")));
-    reader.readAsDataURL(file);
-  });
 }
 
 /** Image source of a stored employee photo or thumbnail (base64 JPEG). */
@@ -148,12 +140,16 @@ export function PictureField({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    const problem = pictureFileError(file);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    void run(async () => onPick(await readPictureFile(file)));
+    // The format comes from the bytes: Windows may report an empty File.type.
+    void imageKind(file)
+      .catch(() => "" as const)
+      .then((kind) => {
+        const problem = pictureFileError({ type: kind === "png" || kind === "jpeg" ? `image/${kind}` : file.type, size: file.size });
+        if (problem) return setError(problem);
+        // Unknown bytes with a PNG/JPEG type still go to the server, which decides.
+        const format = kind === "png" || kind === "jpeg" ? kind : file.type === "image/jpeg" ? "jpeg" : "png";
+        void run(async () => onPick(await readImageDataURL(file, format)));
+      });
   };
 
   return (
@@ -164,7 +160,7 @@ export function PictureField({
       <div className="picture-field-row">
         <span className={`picture-preview ${shape}${src ? "" : " empty"}`}>{src && <img src={src} alt="" />}</span>
         <div className="picture-field-actions">
-          <input ref={input} type="file" accept="image/png,image/jpeg" hidden onChange={pick} aria-label={label} />
+          <input ref={input} type="file" accept={IMAGE_ACCEPT} hidden onChange={pick} aria-label={label} />
           <button type="button" className="button secondary small" disabled={disabled} onClick={() => input.current?.click()}>
             {src ? t("pic.replace") : t("pic.choose")}
           </button>

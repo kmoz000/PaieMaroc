@@ -19,7 +19,7 @@ var (
 
 func (store *Store) HasUsers(ctx context.Context) (bool, error) {
 	var exists bool
-	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
 		return false, fmt.Errorf("vérification des comptes: %w", err)
 	}
 	return exists, nil
@@ -37,7 +37,7 @@ func (store *Store) CreateInitialAdmin(ctx context.Context, input auth.CreateInp
 	if err != nil {
 		return auth.User{}, err
 	}
-	result, err := store.db.ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash)
+	result, err := store.q().ExecContext(ctx, `INSERT INTO users (username, display_name, role, password_hash)
 		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`,
 		validated.Username, validated.DisplayName, auth.RoleAdmin, hash)
 	if err != nil {
@@ -75,13 +75,13 @@ func (store *Store) Authenticate(ctx context.Context, username, password string)
 		return auth.User{}, err // database error: never counted as a failure
 	}
 	// Correct password (even on a paused account): forget this username's failures.
-	if clearErr := store.clearLoginFailures(ctx, store.db, normalized); clearErr != nil {
+	if clearErr := store.clearLoginFailures(ctx, store.q(), normalized); clearErr != nil {
 		return auth.User{}, clearErr
 	}
 	if err != nil {
 		return auth.User{}, err
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET last_login_at = paie_now() WHERE id = ?`, user.ID); err != nil {
+	if _, err := store.q().ExecContext(ctx, `UPDATE users SET last_login_at = paie_now() WHERE id = ?`, user.ID); err != nil {
 		return auth.User{}, fmt.Errorf("mise à jour de la connexion: %w", err)
 	}
 	return user, nil
@@ -98,7 +98,7 @@ func (store *Store) verifyCredentials(ctx context.Context, normalized, password 
 	var allowedModulesJSON, siteIDsJSON string
 	var lastLogin sql.NullString
 	var managed, mustChange bool
-	err := store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, password_hash, enabled,
+	err := store.q().QueryRowContext(ctx, `SELECT id, username, display_name, role, password_hash, enabled,
 		paused, allowed_modules, site_ids, created_at, last_login_at, managed_by <> '', must_change_password = 1, language FROM users WHERE lower(username) = lower(?)`, normalized).Scan(
 		&user.ID, &user.Username, &user.DisplayName, &user.Role, &hash, &enabled,
 		&paused, &allowedModulesJSON, &siteIDsJSON, &user.CreatedAt, &lastLogin, &managed, &mustChange, &user.Language,
@@ -133,7 +133,7 @@ func (store *Store) SetUserLanguage(ctx context.Context, id int64, language stri
 	if !auth.ValidLanguage(language) {
 		return errors.New("langue inconnue : fr, en ou ar")
 	}
-	result, err := store.db.ExecContext(ctx, `UPDATE users SET language = ?, updated_at = paie_now() WHERE id = ?`, language, id)
+	result, err := store.q().ExecContext(ctx, `UPDATE users SET language = ?, updated_at = paie_now() WHERE id = ?`, language, id)
 	if err != nil {
 		return fmt.Errorf("enregistrement de la langue: %w", err)
 	}
@@ -144,14 +144,14 @@ func (store *Store) SetUserLanguage(ctx context.Context, id int64, language stri
 }
 
 func (store *Store) GetUser(ctx context.Context, id int64) (auth.User, error) {
-	return store.userByID(ctx, store.db, id)
+	return store.userByID(ctx, store.q(), id)
 }
 
 func (store *Store) ListUsers(ctx context.Context, actorID int64) ([]auth.User, error) {
-	if err := store.requireAdmin(ctx, store.db, actorID); err != nil {
+	if err := store.requireAdmin(ctx, store.q(), actorID); err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, username, display_name, role, enabled,
 		paused, allowed_modules, site_ids, created_at, last_login_at, managed_by <> '', must_change_password = 1, language FROM users ORDER BY display_name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des utilisateurs: %w", err)
@@ -180,7 +180,7 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 	if err != nil {
 		return auth.User{}, err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return auth.User{}, fmt.Errorf("début création utilisateur: %w", err)
 	}
@@ -221,7 +221,7 @@ func (store *Store) CreateUser(ctx context.Context, actorID int64, input auth.Cr
 }
 
 func (store *Store) SetUserEnabled(ctx context.Context, actorID, targetID int64, enabled bool) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début modification utilisateur: %w", err)
 	}
@@ -270,7 +270,7 @@ func (store *Store) ResetUserPassword(ctx context.Context, actorID, targetID int
 	if err != nil {
 		return err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début réinitialisation: %w", err)
 	}
@@ -314,7 +314,7 @@ func (store *Store) SetUserPaused(ctx context.Context, actorID, targetID int64, 
 	if actorID == targetID && paused {
 		return errors.New("vous ne pouvez pas mettre votre propre compte en pause")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début mise en pause: %w", err)
 	}
@@ -340,7 +340,7 @@ func (store *Store) SetUserPaused(ctx context.Context, actorID, targetID int64, 
 }
 
 func (store *Store) SetUserPermissions(ctx context.Context, actorID, targetID int64, allowedModules, siteIDs []string) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début mise à jour permissions: %w", err)
 	}
@@ -384,7 +384,7 @@ func (store *Store) requireAdmin(ctx context.Context, query databaseQuerier, id 
 }
 
 func (store *Store) userByUsername(ctx context.Context, username string) (auth.User, error) {
-	return scanUser(store.db.QueryRowContext(ctx, `SELECT id, username, display_name, role, enabled,
+	return scanUser(store.q().QueryRowContext(ctx, `SELECT id, username, display_name, role, enabled,
 		paused, allowed_modules, site_ids, created_at, last_login_at, managed_by <> '', must_change_password = 1, language FROM users WHERE lower(username) = lower(?)`, username))
 }
 
@@ -452,7 +452,7 @@ func (store *Store) ChangeOwnPassword(ctx context.Context, userID int64, current
 		return err
 	}
 	var stored string
-	if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ? AND enabled = 1`, userID).Scan(&stored); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ? AND enabled = 1`, userID).Scan(&stored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUserNotFound
 		}
@@ -462,7 +462,7 @@ func (store *Store) ChangeOwnPassword(ctx context.Context, userID int64, current
 		return auth.ErrInvalidCredentials
 	}
 	// The WHERE re-checks the hash just verified: a concurrent reset wins.
-	result, err := store.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = paie_now()
+	result, err := store.q().ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = paie_now()
 		WHERE id = ? AND password_hash = ?`, hash, userID, stored)
 	if err != nil {
 		return fmt.Errorf("changement du mot de passe: %w", err)

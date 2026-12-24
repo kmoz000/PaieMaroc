@@ -185,7 +185,7 @@ export function Select({ children, className = "", style, disabled, title, ...na
       if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
         event.preventDefault();
         show();
-      } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      } else if (event.key?.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
         typeAhead(event.key);
       }
       return;
@@ -214,7 +214,7 @@ export function Select({ children, className = "", style, disabled, title, ...na
         setOpen(false);
         return;
       default:
-        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) typeAhead(event.key);
+        if (event.key?.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) typeAhead(event.key);
         return;
     }
     event.preventDefault();

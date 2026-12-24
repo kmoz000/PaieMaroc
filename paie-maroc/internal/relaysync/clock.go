@@ -76,7 +76,32 @@ func ClockKeys(change Change) []string {
 	case KindLetterheadSave:
 		return []string{"letterhead"}
 	case KindDocTemplatesSave:
-		return []string{"templates"}
+		// A 0.5.x whole set: merged per template (lww keeps the newer ones).
+		var templates []struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(change.Data, &templates) != nil {
+			return nil
+		}
+		keys := make([]string, 0, len(templates))
+		for _, template := range templates {
+			if template.ID != "" {
+				keys = append(keys, templateKey(template.ID))
+			}
+		}
+		return keys
+	case KindDocTemplateSave:
+		var data DocTemplateData
+		if json.Unmarshal(change.Data, &data) != nil || data.ID == "" {
+			return nil
+		}
+		return []string{templateKey(data.ID)}
+	case KindDeviceAuthorize:
+		var grant DeviceGrant
+		if json.Unmarshal(change.Data, &grant) != nil {
+			return nil
+		}
+		return oneKey("device:", grant.DeviceID)
 	case KindNavetteSave:
 		var data NavetteData
 		if json.Unmarshal(change.Data, &data) != nil {
@@ -410,9 +435,19 @@ func (applier StoreApplier) lww(ctx context.Context, author Member, change Chang
 	advance := func(keys []string) func(context.Context) error {
 		return func(ctx context.Context) error { return clocks.AdvanceEntityClocks(ctx, keys, incoming) }
 	}
+	if change.Kind == KindDocTemplatesSave {
+		return applier.lwwTemplateSet(ctx, change, stored, incoming, advance)
+	}
 	if change.Kind != KindNavetteSave {
 		for _, key := range keys {
 			if current, found := stored[key]; found && !incoming.Beats(current) {
+				if change.Kind == KindDocTemplateSave {
+					// Superseded on arrival: still a version known here, so
+					// a 0.5.32 poste re-sending it later is not a new edit.
+					if err := noteTemplateVersion(ctx, applier.Target, change); err != nil {
+						return change, nil, false, err
+					}
+				}
 				return change, nil, false, nil // a newer write is already here
 			}
 		}
@@ -463,16 +498,29 @@ func (applier StoreApplier) mergeFields(ctx context.Context, author Member, chan
 		return change, nil, false, err
 	}
 	times := change.Fields
-	if times == nil { // older client: the whole record at the change's time
+	if times == nil { // older client: the fields of its record at the change's time
 		times = make(map[string]int64, len(incomingFields))
 		for field := range incomingFields {
 			times[field] = at
 		}
-		// A field held here but absent from its data (omitempty) was emptied.
-		for field := range local {
-			if _, present := incomingFields[field]; !present && !keptWhenAbsent[change.Kind][field] {
-				times[field] = at
+		// A field absent from its data is NOT taken as emptied: an older
+		// version does not know the fields added since (a 0.5.29 save would
+		// wipe them on every newer poste). An older poste emptying an
+		// omitempty field is the lesser loss (the value stays here).
+	}
+	// Nor does a change of an older model clear a field added after it: that
+	// poste lists as emptied the fields it received but cannot hold (half
+	// days, hourly pay), which would wipe them here.
+	for field := range times {
+		if _, present := incomingFields[field]; !present && AddedSince(change.Kind, field, change.SV) {
+			kept := make(map[string]int64, len(times))
+			for name, t := range times {
+				if _, present := incomingFields[name]; present || !AddedSince(change.Kind, name, change.SV) {
+					kept[name] = t
+				}
 			}
+			times = kept
+			break
 		}
 	}
 	keys := []string{record}
@@ -638,6 +686,15 @@ func stampLocal(ctx context.Context, state StateStore, self Member, now int64, c
 		}
 		var fields map[string]int64
 		switch {
+		case change.Kind == KindDocTemplatesSave:
+			// The legacy whole set sent for 0.5.32 postes only (0.5.33 ones
+			// apply the per-template changes): newer than every template it
+			// carries, but it advances no clock here, so it never hides a
+			// concurrent per-template edit still on its way.
+			for _, key := range keys {
+				current, found := stored[key]
+				change.At = past(change.At, current, found)
+			}
 		case hasFields && FieldMerged(change.Kind) && len(keys) == 1:
 			record := keys[0]
 			values, err := recordFields(change.Kind, change.Data)
@@ -756,4 +813,86 @@ func stampLocal(ctx context.Context, state StateStore, self Member, now int64, c
 		return fieldClocks.RecordFieldClocks(ctx, written)
 	}
 	return nil
+}
+
+// templateKey is the clock record of one document template (a custom one or
+// the override of a built-in, keyed by its id).
+func templateKey(id string) string { return "tpl:" + id }
+
+// noteTemplateVersion records the template a doc_template.save carries as a
+// version known here (no-op for a removal).
+func noteTemplateVersion(ctx context.Context, target Target, change Change) error {
+	docs, ok := target.(TemplateStateTarget)
+	if !ok {
+		return nil
+	}
+	var data DocTemplateData
+	if json.Unmarshal(change.Data, &data) != nil || data.Template == nil {
+		return nil
+	}
+	return docs.NoteTemplateVersion(ctx, data.ID, hrdocs.TemplateHash(*data.Template))
+}
+
+// lwwTemplateSet keeps, of a whole template set, the templates this poste
+// should take. A set from a 0.5.33+ poste (sv >= 2) is the legacy copy sent
+// for 0.5.32 postes: its templates arrive one by one, the set is ignored. A
+// 0.5.32 poste re-sends its whole set with a fresh clock on each save, so a
+// template of it is a new edit only when its content is a version this poste
+// has never held nor been sent (current, older, deleted, or superseded on
+// arrival): the same rule on every poste, whatever the delivery order. It
+// then wins on its clock as usual. A template deleted here before its
+// versions were kept stays deleted. Merged, a set never removes a template.
+func (applier StoreApplier) lwwTemplateSet(ctx context.Context, change Change, stored map[string]store.EntityClock,
+	incoming store.EntityClock, advance func([]string) func(context.Context) error) (Change, func(context.Context) error, bool, error) {
+	if change.SV >= 2 {
+		return change, nil, false, nil
+	}
+	var templates []json.RawMessage
+	if err := json.Unmarshal(change.Data, &templates); err != nil {
+		return change, nil, false, err
+	}
+	docs, _ := applier.Target.(TemplateStateTarget)
+	kept := templates[:0:0]
+	var keptKeys []string
+	for _, raw := range templates {
+		var template hrdocs.Template
+		if json.Unmarshal(raw, &template) != nil || template.ID == "" {
+			continue
+		}
+		key := templateKey(template.ID)
+		current, found := stored[key]
+		if found && !incoming.Beats(current) {
+			continue
+		}
+		if docs != nil {
+			mine, held, err := docs.SyncedDocumentTemplate(ctx, template.ID)
+			if err != nil {
+				return change, nil, false, err
+			}
+			if held && hrdocs.TemplateHash(mine) == hrdocs.TemplateHash(template) {
+				continue // the same here already
+			}
+			known, err := docs.TemplateVersions(ctx, template.ID)
+			if err != nil {
+				return change, nil, false, err
+			}
+			if slices.Contains(known, hrdocs.TemplateHash(template)) {
+				continue // a version already held or sent here: not a new edit
+			}
+			if !held && found && len(known) == 0 {
+				continue // deleted here, its versions unknown: kept deleted
+			}
+		}
+		kept = append(kept, raw)
+		keptKeys = append(keptKeys, key)
+	}
+	if len(kept) == 0 {
+		return change, nil, false, nil
+	}
+	raw, err := json.Marshal(kept)
+	if err != nil {
+		return change, nil, false, err
+	}
+	change.Data = raw
+	return change, advance(keptKeys), true, nil
 }

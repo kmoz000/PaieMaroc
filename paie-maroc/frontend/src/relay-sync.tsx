@@ -6,8 +6,6 @@ import {
   RelayBackupUpload,
   RelayCreateGroup,
   RelayIssueJoinToken,
-  RelayJoin,
-  RelayJoinPreview,
   RelayKeyBackupDelete,
   RelayKeyBackupRestore,
   RelayKeyBackupUpload,
@@ -26,20 +24,14 @@ import {
   ListSites,
 } from "../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
-import { copyText, mailtoHref, openExternal, validateJoinToken, validEmail } from "./sync-tokens";
+import { copyText, mailtoHref, openExternal, validEmail } from "./sync-tokens";
 import { intlLocale, t, type MessageKey } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
 import { SortableTh, useSort, useSortedRows } from "./sortable-table";
 import { Select } from "./ds-select";
 import { BusyButton } from "./form-controls";
-import {
-  RelayJoinChoice,
-  RelayJoinProgress,
-  emptyJoinChoice,
-  type RelayJoinChoiceValue,
-  type RelayJoinInfo,
-  type RelayJoinPreviewInfo,
-} from "./relay-join-choice";
+import { RelayAuthorizeDeviceSection, RelayDeviceJoinSection, RelayDevicePreview } from "./relay-device";
+import { RelayJoinProgress, type RelayJoinInfo } from "./relay-join-choice";
 
 export type RelayStatusInfo = {
   configured: boolean;
@@ -60,6 +52,7 @@ export type RelayStatusInfo = {
   pending: number;
   skipped: number;
   lastError: string;
+  clockWarning?: string;
   lastSyncAt: string;
   tokenMaxUses: number;
   backupEnabled?: boolean;
@@ -170,31 +163,36 @@ export function passphraseStrength(passphrase: string): { score: number; key: Me
   return { score: 1, key: "relay.v2.kb.strength.fair" };
 }
 
-export const relayRoleLabel: Record<string, string> = {
-  owner: "Principal (propriétaire)",
-  admin: "Administrateur",
-  paie: "Gestionnaire de paie",
-  lecteur: "Lecture seule",
+const relayRoleKeys: Record<string, MessageKey> = {
+  owner: "relay.role.owner",
+  admin: "relay.role.admin",
+  paie: "relay.role.paie",
+  lecteur: "relay.role.lecteur",
 };
 
-const stateLabel: Record<string, [string, string]> = {
-  off: ["Désactivée", "neutral"],
-  connecting: ["Connexion…", "warning"],
-  online: ["Connectée en temps réel", "success"],
-  pending: ["En attente d'admission", "warning"],
-  revoked: ["Révoquée", "danger"],
-  error: ["Erreur — nouvel essai automatique", "danger"],
+/** Group role → its label in the interface language (undefined when unknown). */
+export const relayRoleLabel = new Proxy({} as Record<string, string>, {
+  get: (_target, role) => (typeof role === "string" && Object.hasOwn(relayRoleKeys, role) ? t(relayRoleKeys[role]) : undefined),
+});
+
+const stateLabel: Record<string, [MessageKey, string]> = {
+  off: ["relay.state.off", "neutral"],
+  connecting: ["relay.state.connecting", "warning"],
+  online: ["relay.state.online", "success"],
+  pending: ["relay.state.pending", "warning"],
+  revoked: ["relay.state.revoked", "danger"],
+  error: ["relay.state.error", "danger"],
 };
 
 /** Badge text and tone for an engine state. */
 export function describeRelayState(status: Pick<RelayStatusInfo, "configured" | "enabled" | "state">): [string, string] {
-  if (!status.configured) return ["Non configurée", "neutral"];
-  if (!status.enabled) return stateLabel.off;
-  return stateLabel[status.state] ?? [status.state, "neutral"];
+  if (!status.configured) return [t("relay.state.notConfigured"), "neutral"];
+  const known = stateLabel[status.enabled ? status.state : "off"];
+  return known ? [t(known[0]), known[1]] : [status.state, "neutral"];
 }
 
 export function sitesLabel(sites: string): string {
-  return !sites || sites === "*" ? "Tous les sites" : sites.split(",").join(", ");
+  return !sites || sites === "*" ? t("relay.device.allSites") : sites.split(",").join(", ");
 }
 
 /** Parses "SITE-01, site-02" into ids ("" → all sites). */
@@ -206,7 +204,7 @@ export function parseSites(text: string): string[] {
 }
 
 export function contactURL(email: string): string {
-  const subject = encodeURIComponent("Déployer notre propre relais Radex Paie & RH");
+  const subject = encodeURIComponent(t("relay.mail.deployOwnSubject"));
   return `mailto:${email}?subject=${subject}`;
 }
 
@@ -298,13 +296,7 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
       </section>
     );
   }
-  if (!isNative()) {
-    return (
-      <section className="panel settings-section">
-        <p className="muted">{t("relay.disponibleDansLApplicationDe")}</p>
-      </section>
-    );
-  }
+  if (!isNative()) return <RelayDevicePreview />;
   if (!status) return <section className="panel settings-section"><p className="muted">{t("common.loading")}</p></section>;
 
   return (
@@ -319,7 +311,9 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
       )}
       {status.configured && <RelayKeyAlerts alerts={status.keyAlerts ?? []} />}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
-        <RelayInviteSection status={status} siteIds={siteIds} />
+        status.protocol === 2
+          ? <RelayAuthorizeDeviceSection status={status} siteIds={siteIds} />
+          : <RelayInviteSection status={status} siteIds={siteIds} />
       )}
       {status.configured && status.state !== "pending" && status.state !== "revoked" && (status.role === "owner" || status.role === "admin") && (
         <RelayAdmissionSection
@@ -387,7 +381,7 @@ export function RelaySyncPanel({ isAdmin }: { isAdmin: boolean }) {
           onReset={() => run("reset", async () => {
             await RelayReset();
             setMembers([]);
-            return "Synchronisation réinitialisée sur ce poste. Vous pouvez rejoindre un groupe avec un nouveau jeton.";
+            return t("relay.resetDone");
           })}
         />
       )}
@@ -458,7 +452,7 @@ export function RelayBackupSectionView({
           <span className="badge neutral">{t("relay.nonActive")}</span>
         </header>
         <div className="settings-actions">
-          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent("Activer les sauvegardes chiffrées Radex Paie & RH")}`)}>
+          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent(t("relay.mail.backupSubject"))}`)}>
             {t("relay.demanderLActivation")}
           </button>
         </div>
@@ -739,9 +733,9 @@ export function RelayResetSection({ status, busy, onReset }: { status: RelayStat
       {confirm && (
         <div className="settings-confirm" role="alertdialog" aria-label={t("relay.confirmerLaReinitialisation")}>
           <p>
-            Réinitialiser la synchronisation sur ce poste ? Les {status.pending} modification(s) pas encore envoyée(s) seront perdues pour le groupe.
-            {status.isOwner && " Ce poste est le propriétaire du groupe : sans lui, plus personne ne pourra nommer d'administrateur ni changer les règles du groupe."}
-            {status.state !== "revoked" && " L'ancienne identité reste listée dans le groupe tant qu'un administrateur ne l'a pas révoquée."}
+            {t("relay.resetConfirm", { count: status.pending })}
+            {status.isOwner && ` ${t("relay.resetOwnerWarning")}`}
+            {status.state !== "revoked" && ` ${t("relay.resetIdentityNote")}`}
           </p>
           <div className="settings-actions">
             <button type="button" className="button secondary" onClick={() => setConfirm(false)}>{t("common.cancel")}</button>
@@ -771,18 +765,19 @@ function RelayStatusSection({ status, busy, onToggle }: { status: RelayStatusInf
         <dt>{t("relay.v2.protocol")}</dt><dd>{t("relay.v2.protocolValue", { n: status.protocol || 1 })}</dd>
         {status.protocol === 2 && status.kind && <><dt>{t("relay.v2.thisKind")}</dt><dd><span className="badge neutral">{kindLabel(status.kind)}</span></dd></>}
         <dt>{t("relay.chaine")}</dt><dd>événement {status.lastSeq} / {status.headSeq} · clé n° {status.epoch || 1}</dd>
-        <dt>{t("relay.enAttenteDEnvoi")}</dt><dd>{status.pending} modification(s)</dd>
-        {status.skipped > 0 && <><dt>{t("relay.ignores")}</dt><dd>{status.skipped} événement(s) refusé(s) à la vérification</dd></>}
+        <dt>{t("relay.enAttenteDEnvoi")}</dt><dd>{t("relay.changesCount", { count: status.pending })}</dd>
+        {status.skipped > 0 && <><dt>{t("relay.ignores")}</dt><dd>{t("relay.skippedCount", { count: status.skipped })}</dd></>}
         <dt>{t("relay.derniereSynchronisation")}</dt><dd>{status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleString(intlLocale()) : "—"}</dd>
       </dl>
       {status.state === "pending" && (
         <p className="settings-alert" role="status">
-          Demande envoyée. Un administrateur du groupe doit être en ligne pour admettre ce poste ; l'admission est automatique dès qu'il se connecte.
+          {t("relay.pendingAdmission")}
         </p>
       )}
       {status.backfilling && <p className="rx-alert unavailable" role="status">{t("relay.v2.backfilling")}</p>}
       {status.join && <RelayJoinProgress join={status.join} lastSeq={status.lastSeq} headSeq={status.headSeq} />}
       {status.lastError && <p className="form-error" role="alert">{relayErrorText(status.lastError)}</p>}
+      {status.clockWarning && <p className="form-error" role="status">{status.clockWarning}</p>}
       <div className="settings-actions">
         {/* Sync off: edits are queued and sent when it is turned back on. The
             slot is always there (hidden while on), so pausing moves nothing. */}
@@ -810,31 +805,7 @@ export function RelaySetupSection({ status, busy, run }: {
 }) {
   const [relayUrl, setRelayUrl] = useState(status.defaultRelayUrl);
   const [groupLabel, setGroupLabel] = useState("");
-  const [instanceLabel, setInstanceLabel] = useState("Siège");
-  const [token, setToken] = useState("");
-  const [tokenError, setTokenError] = useState("");
-  const [joinLabel, setJoinLabel] = useState("");
-  // Joining with local data: the preview, the user's choice and its error (inline).
-  const [joinPreview, setJoinPreview] = useState<RelayJoinPreviewInfo | null>(null);
-  const [joinChoice, setJoinChoice] = useState<RelayJoinChoiceValue>(emptyJoinChoice);
-  const [joinError, setJoinError] = useState("");
-  const resetJoin = () => {
-    setJoinPreview(null);
-    setJoinChoice(emptyJoinChoice);
-    setJoinError("");
-  };
-  const sendJoin = (choice: RelayJoinChoiceValue) =>
-    run("join", async () => {
-      try {
-        await RelayJoin({ token, instanceLabel: joinLabel, ...choice });
-      } catch (reason) {
-        setJoinError(errorText(reason));
-        return;
-      }
-      setToken("");
-      resetJoin();
-      return "Demande envoyée au groupe.";
-    });
+  const [instanceLabel, setInstanceLabel] = useState(() => t("relay.defaultInstanceLabel"));
   const [recovery, setRecovery] = useState({ relayUrl: status.defaultRelayUrl, room: "", passphrase: "" });
   const [recoveryError, setRecoveryError] = useState("");
   return (
@@ -864,79 +835,14 @@ export function RelaySetupSection({ status, busy, run }: {
           <BusyButton busy={busy === "create"} busyText={t("wizard.creating")} type="button" className="button primary" disabled={busy !== ""}
             onClick={() => run("create", async () => {
               await RelayCreateGroup({ relayUrl, groupLabel, instanceLabel });
-              return "Groupe créé. Les données actuelles sont en cours de publication.";
+              return t("relay.groupCreated");
             })}>
             {t("relay.creerLeGroupe")}
           </BusyButton>
           <DeployOwnRelayButton email={status.contactEmail} />
         </div>
       </section>
-      <section className="panel settings-section" aria-labelledby="relay-join-title">
-        <header className="settings-section-head">
-          <div>
-            <h3 id="relay-join-title">{t("wizard.path.join")}</h3>
-            <p>{t("relay.collezLeJetonDInvitation")}</p>
-          </div>
-        </header>
-        <label className="field pm-control">
-          <span className="control-label">{t("relay.jetonDInvitation")}</span>
-          <span className="control-shell"><textarea rows={3} value={token} spellCheck={false} aria-invalid={tokenError ? true : undefined}
-            onChange={(e) => { setToken(e.target.value); setTokenError(""); resetJoin(); }} /></span>
-        </label>
-        {tokenError && <p className="form-error" role="alert">{tokenError}</p>}
-        <div className="settings-actions settings-inline">
-          <label className="field pm-control">
-            <span className="control-label">{t("wizard.instanceName")}</span>
-            <span className="control-shell"><input value={joinLabel} maxLength={80} onChange={(e) => setJoinLabel(e.target.value)} /></span>
-          </label>
-          <BusyButton busy={busy === "join" && !joinPreview} busyText={t("auth.signingIn")} type="button" className="button primary"
-            disabled={busy !== "" || !token.trim() || joinPreview !== null}
-            onClick={() => {
-              const issue = validateJoinToken(token);
-              if (issue) {
-                setTokenError(issue);
-                return;
-              }
-              setJoinError("");
-              void run("join", async () => {
-                let preview: RelayJoinPreviewInfo;
-                try {
-                  preview = (await RelayJoinPreview(token)) as unknown as RelayJoinPreviewInfo;
-                } catch (reason) {
-                  setJoinError(errorText(reason));
-                  return;
-                }
-                if (preview.needsChoice) {
-                  setJoinPreview(preview); // the user chooses below
-                  return;
-                }
-                try {
-                  await RelayJoin({ token, instanceLabel: joinLabel, ...emptyJoinChoice });
-                } catch (reason) {
-                  setJoinError(errorText(reason));
-                  return;
-                }
-                setToken("");
-                return "Demande envoyée au groupe.";
-              });
-            }}>
-            {t("relay.rejoindre")}
-          </BusyButton>
-        </div>
-        {joinPreview && (
-          <>
-            <RelayJoinChoice preview={joinPreview} value={joinChoice} onChange={setJoinChoice} disabled={busy !== ""} />
-            <div className="settings-actions">
-              <button type="button" className="button secondary" disabled={busy !== ""} onClick={resetJoin}>{t("common.cancel")}</button>
-              <BusyButton busy={busy === "join"} busyText={t("auth.signingIn")} type="button" className="button primary"
-                disabled={busy !== "" || joinChoice.mode === ""} onClick={() => void sendJoin(joinChoice)}>
-                {t("relay.join.confirm")}
-              </BusyButton>
-            </div>
-          </>
-        )}
-        {joinError && <p className="form-error" role="alert">{joinError}</p>}
-      </section>
+      <RelayDeviceJoinSection busy={busy} run={run} />
       <section className="panel settings-section" aria-labelledby="relay-recover-title">
         <header className="settings-section-head">
           <div>
@@ -1159,14 +1065,14 @@ export function joinTokenEmail(group: string, invite: { token: string; expiresAt
   return {
     subject: t("relay.invitationAuGroupeDeSynchronisation", { label }),
     body: [
-      "Bonjour,",
+      t("relay.invite.emailHello"),
       "",
       t("relay.voiciLeJetonDInvitation", { label }),
       "",
-      `Jeton : ${invite.token}`,
+      t("relay.invite.emailToken", { token: invite.token }),
       "",
       t("relay.ilFonctionnePourUtilisationS", { maxUses: invite.maxUses, expiresAt: formatTime(invite.expiresAt) }),
-      "Important : supprimez cet e-mail (et la corbeille) dès que le poste a rejoint le groupe. Quiconque possède ce jeton peut rejoindre le groupe tant qu'il est valide.",
+      t("relay.invite.emailWarning"),
     ].join("\n"),
   };
 }
@@ -1248,7 +1154,7 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
                 </td>
                 {showKind && <td>{member.kind ? <span className="badge neutral">{kindLabel(member.kind)}</span> : "—"}</td>}
                 <td><span>{relayRoleLabel[member.role] ?? member.role}<small>{sitesLabel(member.sites)}</small></span></td>
-                <td><span><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ?? member.status}</span><small>{t("relay.vu")} {formatShortTime(member.lastSeenAt)}</small></span></td>
+                <td><span><span className={`badge ${member.status === "active" ? "success" : member.status === "pending" ? "warning" : "danger"}`}>{memberStatus[member.status] ? t(memberStatus[member.status]) : member.status}</span><small>{t("relay.vu")} {formatShortTime(member.lastSeenAt)}</small></span></td>
                 <td className="col-actions">
                   <div className="row-actions">
                   {onSafetyNumber && !member.isSelf && member.status === "active" && (
@@ -1343,11 +1249,11 @@ export function RelayMembersSection({ members, canRevoke, busy, onRevoke, canReg
   );
 }
 
-const memberStatus: Record<string, string> = {
-  active: "Actif",
-  pending: "En attente",
-  revoked: "Révoqué",
-  unverified: "Non vérifiable",
+const memberStatus: Record<string, MessageKey> = {
+  active: "relay.member.active",
+  pending: "relay.member.pending",
+  revoked: "relay.member.revoked",
+  unverified: "relay.member.unverified",
 };
 
 /** Key alerts (V3.2): new device under a known label, verified mark lost. */

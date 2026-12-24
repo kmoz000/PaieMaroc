@@ -265,7 +265,10 @@ describe("core: one instance, demo company", () => {
     const [result] = (await ui.call("CalculatePayroll", [employee])).rows;
     const text = normalizeSpaces(await sheet.innerText());
     assert.match(text, madPattern(result.netPay), "net à payer du bulletin");
-    assert.match(text, /BK123456/);
+    // Privacy trim: no CIN, birth date or full RIB on the payslip; the account is masked to its last 4 digits.
+    assert.doesNotMatch(text, /BK123456/, "le CIN ne doit pas figurer sur le bulletin");
+    assert.doesNotMatch(text.replace(/\s/g, ""), /0117800000123456789012/, "le RIB complet ne doit pas figurer sur le bulletin");
+    assert.match(text, /•••• \d{4}/, "compte masqué « •••• 1234 »");
     // window.print() does nothing in WKWebView: the payslip is saved as a backend-generated PDF.
     const payslipPDF = join(app.dialogs, "bulletin-e2e.pdf");
     app.answerSave(payslipPDF);

@@ -30,28 +30,49 @@ type NavetteRow struct {
 	NavetteCounts
 }
 
-// NavetteCounts is the "ETAT SYNTHESE" block of the navette sheet.
+// NavetteCounts is the "ETAT SYNTHESE" block of the navette sheet. Counts
+// are days to the half day (a half-day code counts 0,5 in each of its two
+// columns); they are summed in integer half-days and only exposed as
+// decimals. PaidHalves is the exact paid-day count in half-days.
 type NavetteCounts struct {
-	Present  int `json:"present"`
-	RCP      int `json:"rcp"`
-	CGE      int `json:"cge"`
-	JF       int `json:"jf"`
-	Repos    int `json:"repos"`
-	CGS      int `json:"cgs"`
-	MAL      int `json:"mal"`
-	ABS      int `json:"abs"`
-	MAT      int `json:"mat"`
-	CN       int `json:"cn"`
-	PaidDays int `json:"paidDays"`
-	Total    int `json:"total"`
+	Present    float64 `json:"present"`
+	RCP        float64 `json:"rcp"`
+	CGE        float64 `json:"cge"`
+	JF         float64 `json:"jf"`
+	Repos      float64 `json:"repos"`
+	CGS        float64 `json:"cgs"`
+	MAL        float64 `json:"mal"`
+	ABS        float64 `json:"abs"`
+	MAT        float64 `json:"mat"`
+	CN         float64 `json:"cn"`
+	PaidDays   float64 `json:"paidDays"`
+	PaidHalves int     `json:"paidHalves"`
+	Total      int     `json:"total"`
 }
 
 // NavetteCodes lists the accepted daily codes in display order.
-var NavetteCodes = []string{"P", "REPO", "RCP", "CGE", "JF", "CGS", "MAL", "ABS", "MAT", "CN"}
+var NavetteCodes = []string{"P", "REPO", "RCP", "CGE", "JF", "CGS", "MAL", "ABS", "MAT", "CN",
+	"P/ABS", "P/CGE", "P/CGS", "P/MAL"}
+
+// NavetteHalfDayCodes maps each half-day code to its two halves: half a day
+// present (P) and half a day of absence, paid leave, unpaid leave or sickness.
+var NavetteHalfDayCodes = map[string][2]string{
+	"P/ABS": {"P", "ABS"},
+	"P/CGE": {"P", "CGE"},
+	"P/CGS": {"P", "CGS"},
+	"P/MAL": {"P", "MAL"},
+}
 
 var validNavetteCodes = map[string]bool{
 	"": true, "P": true, "REPO": true, "RCP": true, "CGE": true, "JF": true,
 	"CGS": true, "MAL": true, "ABS": true, "MAT": true, "CN": true,
+	"P/ABS": true, "P/CGE": true, "P/CGS": true, "P/MAL": true,
+}
+
+// IsHalfDayNavetteCode reports a half-day code (P/ABS, P/CGE, P/CGS, P/MAL).
+func IsHalfDayNavetteCode(code string) bool {
+	_, ok := NavetteHalfDayCodes[code]
+	return ok
 }
 
 // MaxNavettePaidDays caps paid days at the standard Moroccan monthly basis.
@@ -69,37 +90,29 @@ const MaxNavettePaidDays = 26
 //	  - REPO (weekly rest) is not a worked day; the 26-day basis already excludes it.
 //	  - MAT (maternité) and MAL (maladie, beyond the 3-day carence) are indemnified
 //	    by the CNSS, not the employer; CGS (congé sans solde) and ABS are unpaid.
+//	  - A half-day code (P/ABS, P/CGE, P/CGS, P/MAL) counts half a day in
+//	    each of its two codes: P/ABS pays 0,5 day, P/CGE pays 1 day.
 func SummarizeNavetteDays(days map[int]string) NavetteCounts {
-	counts := NavetteCounts{}
+	halves := map[string]int{}
+	total := 0
 	for _, code := range days {
-		switch code {
-		case "P":
-			counts.Present++
-		case "RCP":
-			counts.RCP++
-		case "CGE":
-			counts.CGE++
-		case "JF":
-			counts.JF++
-		case "REPO":
-			counts.Repos++
-		case "CGS":
-			counts.CGS++
-		case "MAL":
-			counts.MAL++
-		case "ABS":
-			counts.ABS++
-		case "MAT":
-			counts.MAT++
-		case "CN":
-			counts.CN++
-		default:
+		if pair, ok := NavetteHalfDayCodes[code]; ok {
+			halves[pair[0]]++
+			halves[pair[1]]++
+		} else if code != "" && validNavetteCodes[code] {
+			halves[code] += 2
+		} else {
 			continue
 		}
-		counts.Total++
+		total++
 	}
-	counts.PaidDays = min(counts.Present+counts.CGE+counts.JF+counts.RCP+counts.CN, MaxNavettePaidDays)
-	return counts
+	paid := min(halves["P"]+halves["CGE"]+halves["JF"]+halves["RCP"]+halves["CN"], 2*MaxNavettePaidDays)
+	day := func(code string) float64 { return float64(halves[code]) / 2 }
+	return NavetteCounts{
+		Present: day("P"), RCP: day("RCP"), CGE: day("CGE"), JF: day("JF"), Repos: day("REPO"),
+		CGS: day("CGS"), MAL: day("MAL"), ABS: day("ABS"), MAT: day("MAT"), CN: day("CN"),
+		PaidDays: float64(paid) / 2, PaidHalves: paid, Total: total,
+	}
 }
 
 // NormalizeNavetteCode maps spreadsheet spellings (case-insensitive, accents
@@ -131,6 +144,14 @@ func NormalizeNavetteCode(value string) (string, bool) {
 		return "MAT", true
 	case "CN", "CONGE NAISSANCE", "CONGE DE NAISSANCE", "NAISSANCE":
 		return "CN", true
+	case "P/ABS", "P/A", "1/2 ABS", "½ABS", "½ ABS":
+		return "P/ABS", true
+	case "P/CGE", "P/C", "P/CP", "1/2 CGE", "½CGE", "½ CGE":
+		return "P/CGE", true
+	case "P/CGS", "P/S", "1/2 CGS", "½CGS", "½ CGS":
+		return "P/CGS", true
+	case "P/MAL", "P/M", "1/2 MAL", "½MAL", "½ MAL":
+		return "P/MAL", true
 	}
 	return "", false
 }
@@ -175,10 +196,10 @@ func (store *Store) ListNavette(ctx context.Context, siteID, month string) ([]Na
 	if err != nil {
 		return nil, err
 	}
-	return listNavette(ctx, store.db, siteID, month)
+	return listNavette(ctx, store.q(), siteID, month)
 }
 
-// navetteQuerier is satisfied by *sql.DB and *sql.Tx.
+// navetteQuerier is satisfied by *sql.DB and *Tx.
 type navetteQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
@@ -270,7 +291,7 @@ func (store *Store) SaveNavetteBulk(ctx context.Context, siteID, month string, e
 	if err != nil {
 		return 0, err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -289,7 +310,7 @@ func (store *Store) SaveNavetteBulk(ctx context.Context, siteID, month string, e
 // per row stays far below PostgreSQL's 65535 bind parameters).
 const navetteBatchRows = 1000
 
-func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay int, entries []NavetteEntry) (int, error) {
+func saveNavetteEntries(ctx context.Context, tx *Tx, month string, lastDay int, entries []NavetteEntry) (int, error) {
 	ids := []string{}
 	seen := map[string]bool{}
 	for _, entry := range entries {
@@ -333,6 +354,46 @@ func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay i
 		cells[key] = code
 		saved++
 	}
+	if message := halfDayRefusal(ctx); message != "" {
+		var halves []cellKey
+		for _, key := range order {
+			if IsHalfDayNavetteCode(cells[key]) {
+				halves = append(halves, key)
+			}
+		}
+		if len(halves) > 0 {
+			stored := map[cellKey]string{}
+			rows, err := tx.QueryContext(ctx, `SELECT employee_id, day, code FROM navette_entries
+				WHERE month = ? AND code IN ('P/ABS', 'P/CGE', 'P/CGS', 'P/MAL')`, month)
+			if err != nil {
+				return 0, fmt.Errorf("enregistrement navette: %w", err)
+			}
+			for rows.Next() {
+				var key cellKey
+				var code string
+				if err := rows.Scan(&key.employeeID, &key.day, &code); err != nil {
+					_ = rows.Close()
+					return 0, fmt.Errorf("enregistrement navette: %w", err)
+				}
+				stored[key] = code
+			}
+			if err := rows.Close(); err != nil {
+				return 0, fmt.Errorf("enregistrement navette: %w", err)
+			}
+			var refused []string
+			for _, key := range halves {
+				if stored[key] != cells[key] {
+					refused = append(refused, fmt.Sprintf("%s jour %d", key.employeeID, key.day))
+				}
+			}
+			if len(refused) > 0 {
+				if len(refused) > 5 {
+					refused = append(refused[:5], fmt.Sprintf("et %d autres", len(refused)-5))
+				}
+				return 0, fmt.Errorf("%s (%s)", message, strings.Join(refused, ", "))
+			}
+		}
+	}
 	var upserts, deletes [][]any
 	for _, key := range order {
 		if code := cells[key]; code == "" {
@@ -364,7 +425,7 @@ func saveNavetteEntries(ctx context.Context, tx *sql.Tx, month string, lastDay i
 
 // employeeSites maps each employee id to its site ("SITE-01" when blank),
 // failing in French on an unknown id.
-func employeeSites(ctx context.Context, tx *sql.Tx, ids []string) (map[string]string, error) {
+func employeeSites(ctx context.Context, tx *Tx, ids []string) (map[string]string, error) {
 	sites := make(map[string]string, len(ids))
 	for chunk := range slices.Chunk(ids, navetteBatchRows) {
 		args := make([]any, len(chunk))
@@ -404,7 +465,7 @@ func employeeSites(ctx context.Context, tx *sql.Tx, ids []string) (map[string]st
 
 // insertNavetteRows inserts (site_id, month, employee_id, day, code) rows in
 // multi-row statements ending with onConflict.
-func insertNavetteRows(ctx context.Context, tx *sql.Tx, rows [][]any, onConflict string) error {
+func insertNavetteRows(ctx context.Context, tx *Tx, rows [][]any, onConflict string) error {
 	for chunk := range slices.Chunk(rows, navetteBatchRows) {
 		args := make([]any, 0, len(chunk)*5)
 		var tuples strings.Builder
@@ -432,7 +493,7 @@ func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, empl
 		return 0, err
 	}
 	employeeID = strings.TrimSpace(employeeID)
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -480,7 +541,7 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 	if err != nil {
 		return 0, err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -495,22 +556,29 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 	updates := [][]any{}
 	for _, row := range rows {
 		if row.Total != 0 {
-			updates = append(updates, []any{row.EmployeeID, row.PaidDays})
+			updates = append(updates, []any{row.EmployeeID, row.PaidHalves / 2, row.PaidHalves%2 == 1})
 		}
 	}
 	updated := 0
 	for chunk := range slices.Chunk(updates, navetteBatchRows) {
-		args := make([]any, 0, len(chunk)*2+1)
+		args := make([]any, 0, len(chunk)*3+1)
 		var tuples strings.Builder
 		for i, row := range chunk {
 			if i > 0 {
 				tuples.WriteString(", ")
 			}
-			tuples.WriteString("(?, ?::bigint)")
+			tuples.WriteString("(?, ?::bigint, ?::boolean)")
 			args = append(args, row...)
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET days_worked = v.days, snapshot_json = '', updated_at = paie_now()
-			FROM (VALUES `+tuples.String()+`) AS v(employee_id, days)
+		// The half day goes to variables_json.halfDay (days_worked stays the
+		// whole days); a row without one is left as written.
+		result, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET days_worked = v.days,
+			variables_json = CASE
+				WHEN v.half THEN (COALESCE(NULLIF(pe.variables_json, ''), '{}')::jsonb || '{"halfDay": true}'::jsonb)::text
+				WHEN pe.variables_json LIKE '%"halfDay"%' THEN (pe.variables_json::jsonb - 'halfDay')::text
+				ELSE pe.variables_json END,
+			snapshot_json = '', updated_at = paie_now()
+			FROM (VALUES `+tuples.String()+`) AS v(employee_id, days, half)
 			WHERE pe.period = ? AND pe.employee_id = v.employee_id`, append(args, month)...)
 		if err != nil {
 			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)
@@ -528,4 +596,28 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 		return 0, err
 	}
 	return updated, nil
+}
+
+// ValidateNavetteEntries checks navette cells (SaveNavetteBulk's rules on
+// month, day and code) without writing anything.
+func ValidateNavetteEntries(month string, entries []NavetteEntry) error {
+	month, lastDay, err := navetteMonth(month)
+	if err != nil {
+		return fmt.Errorf("month: %w", err)
+	}
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.EmployeeID) == "" {
+			return errors.New("employeeId: salarié requis")
+		}
+		if entry.Month != "" && strings.TrimSpace(entry.Month) != month {
+			return fmt.Errorf("month: %q différent de %s", entry.Month, month)
+		}
+		if entry.Day < 1 || entry.Day > lastDay {
+			return fmt.Errorf("day: jour entre 1 et %d requis", lastDay)
+		}
+		if code, ok := NormalizeNavetteCode(entry.Code); !ok || !validNavetteCodes[code] {
+			return fmt.Errorf("code: code navette invalide: %q", entry.Code)
+		}
+	}
+	return nil
 }

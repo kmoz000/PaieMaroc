@@ -103,7 +103,7 @@ func (store *Store) SaveTalentOnboarding(ctx context.Context, o talents.Onboardi
 	if o.TalentID == "" {
 		return talents.Onboarding{}, errors.New("identifiant de talent requis pour l'onboarding")
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO talent_onboarding (talent_id, data_json)
+	_, err := store.q().ExecContext(ctx, `INSERT INTO talent_onboarding (talent_id, data_json)
 		VALUES (?1, ?2)
 		ON CONFLICT(talent_id) DO UPDATE SET
 			data_json=excluded.data_json,
@@ -118,7 +118,7 @@ func (store *Store) SaveTalentOnboarding(ctx context.Context, o talents.Onboardi
 // GetTalentOnboarding returns the onboarding of a talent. A talent with no
 // onboarding row yet is reported as not found (the app seeds a default).
 func (store *Store) GetTalentOnboarding(ctx context.Context, talentID string) (talents.Onboarding, error) {
-	o, err := scanOnboarding(store.db.QueryRowContext(ctx,
+	o, err := scanOnboarding(store.q().QueryRowContext(ctx,
 		`SELECT talent_id, data_json, updated_at FROM talent_onboarding WHERE talent_id = ?`,
 		strings.TrimSpace(talentID)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -138,7 +138,7 @@ func (store *Store) ListTalentOnboarding(ctx context.Context, cursor string, lim
 	if limit <= 0 || limit > maxPageSize {
 		limit = 50
 	}
-	rows, err := store.db.QueryContext(ctx,
+	rows, err := store.q().QueryContext(ctx,
 		`SELECT talent_id, data_json, updated_at FROM talent_onboarding WHERE talent_id > ? ORDER BY talent_id LIMIT ?`,
 		strings.TrimSpace(cursor), limit+1)
 	if err != nil {
@@ -162,7 +162,7 @@ func (store *Store) ListTalentOnboarding(ctx context.Context, cursor string, lim
 		items = items[:limit]
 	}
 	var total int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM talent_onboarding`).Scan(&total); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM talent_onboarding`).Scan(&total); err != nil {
 		return OnboardingPage{}, fmt.Errorf("comptage onboardings: %w", err)
 	}
 	return OnboardingPage{Items: items, NextCursor: nextCursor, Total: total}, nil
@@ -176,7 +176,7 @@ func (store *Store) DeleteTalentOnboarding(ctx context.Context, talentID string)
 	if talentID == "" {
 		return errors.New("identifiant de talent vide")
 	}
-	res, err := store.db.ExecContext(ctx, `DELETE FROM talent_onboarding WHERE talent_id = ?`, talentID)
+	res, err := store.q().ExecContext(ctx, `DELETE FROM talent_onboarding WHERE talent_id = ?`, talentID)
 	if err != nil {
 		return fmt.Errorf("suppression onboarding: %w", err)
 	}

@@ -168,12 +168,12 @@ func (store *Store) GetCompanySettings(ctx context.Context) (CompanySettings, er
 		return settings, fmt.Errorf("paramètres société: %w", err)
 	}
 	var raw string
-	err := store.db.QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = 'company'`).Scan(&raw)
+	err := store.q().QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = 'company'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Never saved: an install upgraded with payroll data keeps the
 		// v0.5.29 AMO default (4445) it has been exporting with.
 		var legacy bool
-		if err := store.db.QueryRowContext(ctx, legacyDataQuery).Scan(&legacy); err != nil {
+		if err := store.q().QueryRowContext(ctx, legacyDataQuery).Scan(&legacy); err != nil {
 			return settings, fmt.Errorf("lecture paramètres société: %w", err)
 		}
 		if legacy {
@@ -210,7 +210,7 @@ func (store *Store) SaveCompanySettings(ctx context.Context, settings CompanySet
 	if err != nil {
 		return CompanySettings{}, err
 	}
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES ('company', ?)
+	if _, err := store.q().ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES ('company', ?)
 		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = paie_now()`, string(raw)); err != nil {
 		return CompanySettings{}, fmt.Errorf("enregistrement paramètres société: %w", err)
 	}

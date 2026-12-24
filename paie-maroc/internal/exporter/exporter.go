@@ -495,7 +495,7 @@ func generateCNSSControl(request Request) (File, error) {
 			safeSpreadsheetCell(row.Employee.LastName),
 			safeSpreadsheetCell(row.Employee.FirstName),
 			safeSpreadsheetCell(row.Employee.CIN),
-			strconv.Itoa(min(max(row.Employee.DaysWorked, 0), 26)), // CNSS declares at most 26 days (same as the BDS)
+			strconv.Itoa(payroll.CNSSDeclaredDays(row.Employee)), // whole days, at most 26 (same as the BDS)
 			formatMAD(row.TaxableGross),
 			"ACTIF",
 		}

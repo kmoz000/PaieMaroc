@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -176,7 +177,7 @@ func (app *App) saveJoinPlan(plan *relayJoinPlan) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temp, path); err != nil {
+	if err := atomicfile.Replace(temp, path); err != nil {
 		return err
 	}
 	emitRelayUI("relay:join", app.joinView(plan))
@@ -326,11 +327,24 @@ func (app *App) relayJoin(input RelayJoinInput) (RelayStatusView, error) {
 	if err := app.refuseIfConfigured(); err != nil {
 		return RelayStatusView{}, err
 	}
-	token, err := relaysync.ParseJoinToken(input.Token)
-	if err != nil {
-		return RelayStatusView{}, err
+	var room, relayURL string
+	var join func(ctx context.Context, label string) (*relaysync.Engine, error)
+	if device := input.device; device != nil {
+		room, relayURL = device.Invite.Room, device.RelayURL
+		join = func(ctx context.Context, label string) (*relaysync.Engine, error) {
+			return relaysync.JoinGroupByDevice(ctx, app.relayOptions(), device.Identity, device.ID, device.Invite, label)
+		}
+	} else {
+		token, err := relaysync.ParseJoinToken(input.Token)
+		if err != nil {
+			return RelayStatusView{}, err
+		}
+		room, relayURL = token.Room, token.RelayURL
+		join = func(ctx context.Context, label string) (*relaysync.Engine, error) {
+			return relaysync.JoinGroup(ctx, app.relayOptions(), input.Token, label)
+		}
 	}
-	if _, err := checkRelayURL(token.RelayURL); err != nil {
+	if _, err := checkRelayURL(relayURL); err != nil {
 		return RelayStatusView{}, err
 	}
 	label, err := checkRelayLabel(input.InstanceLabel, "Site")
@@ -369,7 +383,7 @@ func (app *App) relayJoin(input RelayJoinInput) (RelayStatusView, error) {
 		if err != nil {
 			return RelayStatusView{}, fmt.Errorf("adhésion annulée, rien n'a été modifié : le snapshot de sécurité a échoué (%w)", err)
 		}
-		plan = &relayJoinPlan{Mode: mode, Room: token.Room, TargetSiteID: targetID, TargetSiteName: targetName, PrimarySite: primary,
+		plan = &relayJoinPlan{Mode: mode, Room: room, TargetSiteID: targetID, TargetSiteName: targetName, PrimarySite: primary,
 			SafetySnapshot: snapshot.Name, Phase: joinWaiting, StartedAt: time.Now().UTC().Format(time.RFC3339)}
 	}
 	state := app.joinState()
@@ -383,7 +397,7 @@ func (app *App) relayJoin(input RelayJoinInput) (RelayStatusView, error) {
 	}
 	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
 	defer cancel()
-	engine, err := relaysync.JoinGroup(ctx, app.relayOptions(), input.Token, label)
+	engine, err := join(ctx, label)
 	if err != nil {
 		if plan != nil {
 			_ = os.Remove(joinPlanPath(app.relay.dataDir))
@@ -392,7 +406,7 @@ func (app *App) relayJoin(input RelayJoinInput) (RelayStatusView, error) {
 	}
 	if plan != nil {
 		log.Printf("ADHÉSION au groupe %s demandée (%s) ; snapshot de sécurité %s ; %d salarié(s) locaux",
-			token.Room, plan.Mode, plan.SafetySnapshot, inventory.Employees)
+			room, plan.Mode, plan.SafetySnapshot, inventory.Employees)
 	}
 	state.mu.Lock()
 	state.plan, state.activated = plan, false
@@ -706,6 +720,12 @@ func (app *App) publishMigrated(ctx context.Context, engine *relaysync.Engine, s
 		}
 		changes = append(changes, navette...)
 	}
+	// Leaves and attendance punches of the employees brought by this poste.
+	leavesAndPunches, err := app.relayLeaveAndPunchChanges(ctx, func(id string) bool { return employees[id] })
+	if err != nil {
+		return 0, err
+	}
+	changes = append(changes, leavesAndPunches...)
 	unpublished := 0
 	for _, change := range changes {
 		if relaysync.CheckWrite(status.Role, status.Sites, change) != nil {
@@ -756,5 +776,5 @@ func copyFileSynced(from, to string) error {
 	if err := target.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp, to)
+	return atomicfile.Replace(temp, to)
 }

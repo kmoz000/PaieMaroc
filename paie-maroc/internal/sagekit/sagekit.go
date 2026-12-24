@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,13 +99,9 @@ func Build(ctx context.Context, db *store.Store, period, dir string) (Kit, error
 	if err := write(livreCSV.Name, livreCSV.Content); err != nil {
 		return kit, err
 	}
-	letterhead, err := db.GetLetterhead(ctx)
-	if err != nil {
-		return kit, err
-	}
 	pdf, err := hrdocs.RenderLivrePDF(hrdocs.Company{Name: settings.Name, Address: settings.Address, City: settings.City,
 		ICE: settings.ICE, IF: settings.IF, RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS},
-		letterhead, period, batch.RulesVersion, batch.Rows)
+		period, batch.RulesVersion, batch.Rows)
 	if err != nil {
 		return kit, err
 	}
@@ -213,7 +210,7 @@ func annualCSV(rows []store.AnnualRow) []byte {
 	_ = w.Write([]string{"Matricule", "Nom", "Prénom", "CIN", "CNSS", "Mois payés", "Jours", "Brut", "Exonéré",
 		"Frais professionnels", "Cotisations salariales", "Net imposable", "IR", "Net payé", "Charges patronales"})
 	for _, r := range rows {
-		_ = w.Write([]string{r.EmployeeID, r.LastName, r.FirstName, r.CIN, r.CNSS, fmt.Sprint(r.Months), fmt.Sprint(r.DaysWorked),
+		_ = w.Write([]string{r.EmployeeID, r.LastName, r.FirstName, r.CIN, r.CNSS, fmt.Sprint(r.Months), strings.Replace(strconv.FormatFloat(r.DaysWorked, 'f', -1, 64), ".", ",", 1),
 			MAD(r.Gross), MAD(r.Exempt), MAD(r.ProfessionalExpense), MAD(r.EmployeeSocial), MAD(r.NetTaxable),
 			MAD(r.IncomeTax), MAD(r.NetPay), MAD(r.EmployerCharges)})
 	}

@@ -126,7 +126,7 @@
     document.querySelectorAll("[data-zoom]").forEach(function (b) { b.hidden = true; });
   }
 
-  // Download page: highlight the visitor's platform.
+  // Download page: mark the visitor's platform (no reordering: no layout shift).
   var cards = document.querySelectorAll("[data-os]");
   if (cards.length) {
     var ua = navigator.userAgent || "";
@@ -138,7 +138,6 @@
       cards.forEach(function (card) {
         if (card.getAttribute("data-os") === os) {
           card.classList.add("is-detected");
-          card.parentNode.insertBefore(card, card.parentNode.firstElementChild);
         }
       });
       var hint = document.querySelector("[data-os-hint]");

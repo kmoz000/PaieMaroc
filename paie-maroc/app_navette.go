@@ -25,11 +25,16 @@ func (app *App) SaveNavetteBulk(siteID, month string, entries []store.NavetteEnt
 		if err := app.requireEmployeeSite(user, entry.EmployeeID); err != nil {
 			return 0, err
 		}
+		if err := app.relayAllowStoredEmployee(relaysync.KindNavetteSave, entry.EmployeeID); err != nil {
+			return 0, err
+		}
 	}
-	if err := app.relayAllow(relaysync.KindNavetteSave, siteID); err != nil {
+	release, err := app.relayEdit(relaysync.KindNavetteSave, siteID)
+	defer release()
+	if err != nil {
 		return 0, err
 	}
-	saved, err := app.store.SaveNavetteBulk(app.ctx, siteID, month, entries)
+	saved, err := app.store.SaveNavetteBulk(app.halfDayGateContext(entries), siteID, month, entries)
 	if err == nil {
 		app.relayEmitNavette(month, entries)
 	}
@@ -45,7 +50,9 @@ func (app *App) FillNavetteDefaults(siteID, month, employeeID string) (int, erro
 	if err := requireSiteScope(user, siteID); err != nil {
 		return 0, err
 	}
-	if err := app.relayAllow(relaysync.KindNavetteSave, siteID); err != nil {
+	release, err := app.relayEdit(relaysync.KindNavetteSave, siteID)
+	defer release()
+	if err != nil {
 		return 0, err
 	}
 	filled, err := app.store.FillNavetteDefaults(app.ctx, siteID, month, employeeID)
@@ -103,7 +110,7 @@ func (app *App) ImportNavetteCSV(siteID, month, content string) (store.NavetteIm
 	if err := app.snapshotBefore("import-navette", "Avant import de l'état navette "+month); err != nil {
 		return store.NavetteImportResult{}, err
 	}
-	return app.store.ImportNavetteCSV(app.ctx, siteID, month, content)
+	return app.store.ImportNavetteCSV(store.WithHalfDayRefusal(app.ctx, app.halfDayRefusal(app.ctx)), siteID, month, content)
 }
 
 // SaveNavetteCSVFile asks for a destination and writes the navette CSV there.
@@ -159,7 +166,7 @@ func (app *App) OpenNavetteCSVFile(siteID, month string) (store.NavetteImportRes
 	if err := app.snapshotBefore("import-navette", "Avant import de l'état navette "+month); err != nil {
 		return store.NavetteImportResult{}, err
 	}
-	return app.store.ImportNavetteCSV(app.ctx, siteID, month, string(content))
+	return app.store.ImportNavetteCSV(store.WithHalfDayRefusal(app.ctx, app.halfDayRefusal(app.ctx)), siteID, month, string(content))
 }
 
 // readImportFile reads a chosen import file (CSV), refusing folders and

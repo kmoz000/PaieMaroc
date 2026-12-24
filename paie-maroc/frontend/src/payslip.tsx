@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Employee } from "./employee-validation";
+import { exactDaysWorked, type Employee } from "./employee-validation";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
 import { t } from "./i18n";
@@ -28,6 +28,8 @@ export type PayslipRow = {
   seniorityBonus?: number;
   /** Base of the seniority bonus (base, overtime, items « soumis ancienneté »). */
   seniorityBase?: number;
+  /** Hours paid × 100 (hourly employees). */
+  hoursHundredths?: number;
   taxableGains?: number;
   exemptGains?: number;
   otherDeductions?: number;
@@ -112,6 +114,67 @@ const shortDate = (iso?: string) => {
   return `${d}/${m}/${y.slice(-2)}`;
 };
 
+export type PayslipField = { label: string; value: string };
+
+/** Twin of PaidByTransfer (internal/payroll): empty, « Vir… » or "transfer". */
+const paidByTransfer = (method?: string) => {
+  const m = (method ?? "").trim().toLowerCase();
+  return m === "" || m.startsWith("vir") || m === "transfer";
+};
+
+/** Bank name and last 4 RIB digits for a transfer; nothing for cash or cheque. */
+export function maskedAccount(e: Employee): string {
+  if (!paidByTransfer(e.paymentMethod)) return "";
+  const digits = (e.rib ?? "").replace(/\D/g, "");
+  const parts: string[] = [];
+  if ((e.bankName ?? "").trim()) parts.push((e.bankName ?? "").trim());
+  if (digits.length >= 4) parts.push(`•••• ${digits.slice(-4)}`);
+  return parts.join(" ");
+}
+
+/** A membership number, empty when unset or "0". */
+const setNumber = (v?: string) => {
+  const t = (v ?? "").trim();
+  return t.replace(/0/g, "") === "" ? "" : t;
+};
+
+/**
+ * Employee identity grid of the built-in payslip. Twin of PayslipIdentity
+ * (internal/hrdocs/payslip.go), pinned by testdata/payslip-lines*.json: the
+ * mentions of arrêté 346-05 (art. 370 Code du travail) plus what the employee
+ * needs to check the pay. No birth date, CIN, sex, marital status, children
+ * count or full RIB (loi 09-08 art. 3).
+ */
+export function payslipIdentity(e: Employee): PayslipField[] {
+  const fields: PayslipField[] = [{ label: "N° CNSS", value: (e.cnss ?? "").trim() || "Entrant" }];
+  const hire = shortDate(e.hireDate);
+  if (hire) fields.push({ label: "Date d'embauche", value: hire });
+  fields.push({ label: "Contrat", value: (e.contractType ?? "").trim() || "CDI" });
+  fields.push({ label: "Règlement", value: (e.paymentMethod ?? "").trim() || "Virement" });
+  const account = maskedAccount(e);
+  if (account) fields.push({ label: "Compte", value: account });
+  const mutuelle = setNumber(e.mutuelleNumber);
+  if (mutuelle) fields.push({ label: "N° Mutuelle", value: mutuelle });
+  const cimr = setNumber(e.cimrNumber);
+  if (cimr) fields.push({ label: "N° CIMR", value: cimr });
+  fields.push({ label: "Nb déductions", value: String(e.dependants ?? 0) });
+  return fields;
+}
+
+/** Employee name of the band: a civility only when the sex is set. */
+export function payslipName(e: Employee): string {
+  const name = `${(e.lastName ?? "").toUpperCase()} ${e.firstName ?? ""}`.trim();
+  return e.gender === "F" ? `Mme ${name}` : e.gender === "M" ? `M. ${name}` : name;
+}
+
+/** Employer identifiers; an empty one is left out, never printed as a dash. */
+export function companyIds(c: PayslipCompany): string {
+  return ([["N° CNSS", c.affiliateCnss], ["ICE", c.ice]] as const)
+    .filter(([, v]) => (v ?? "").trim())
+    .map(([k, v]) => `${k} : ${(v ?? "").trim()}`)
+    .join(" · ");
+}
+
 /**
  * "Salaire de base" of a calculated row: the prorated base for itemized pay,
  * otherwise gross minus exempt amounts (which already include the non-taxable
@@ -131,7 +194,10 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   const cnssBase = Math.min(taxable, CNSS_CAP);
   const lines: PayslipLine[] = [];
   const base = baseSalaryCentimes(row);
-  lines.push({ code: "30", label: "Salaire de Base", number: fixed2(e.daysWorked), gain: base });
+  // Payé à l'heure: hours × hourly rate (hrdocs.PayslipLines); otherwise the days to the half day.
+  if (e.hourlyPaid)
+    lines.push({ code: "30", label: "Salaire horaire", number: fixed2((row.hoursHundredths ?? 0) / 100), rate: amount(e.hourlyRateCentimes ?? 0), gain: base });
+  else lines.push({ code: "30", label: "Salaire de Base", number: fixed2(exactDaysWorked(e)), gain: base });
   const hours = [
     ["110", "Heures sup. 25 %", e.overtimeHours25],
     ["120", "Heures sup. 50 %", e.overtimeHours50],
@@ -167,7 +233,7 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   lines.push({
     code: "8010",
     label: "Prélèvement IGR",
-    number: e.dependants > 0 ? `${e.dependants} pers. à charge` : undefined,
+    number: e.dependants > 0 ? `${e.dependants} pers.` : undefined,
     base: row.netTaxable,
     deduction: row.incomeTax,
   });
@@ -198,7 +264,7 @@ export function periodCumuls(row: PayslipRow): PayslipCumuls {
     cnssBase: Math.min(taxable, CNSS_CAP),
     incomeTax: row.incomeTax,
     familyRelief: row.familyRelief ?? 0,
-    daysWorked: e.daysWorked,
+    daysWorked: exactDaysWorked(e),
     netPay: row.netPay,
   };
 }
@@ -230,10 +296,11 @@ export function PayslipSheet({
   const cumulRows = view
     ? view.cumuls.map((r) => ({ label: r.label, c: r.cumuls, days: r.days }))
     : [
-        { label: "Période", c: month, days: month.daysWorked },
+        { label: "Période", c: month, days: exactDaysWorked(row.employee) },
         { label: "Année", c: year, days: year.daysWorked },
       ];
   const net = view ? view.netPay : row.netPay;
+  const identity = payslipIdentity(e);
   const cell = (value?: number) => <td className="n">{amount(value)}</td>;
   return (
     // Legal document: French and left-to-right whatever the interface language.
@@ -242,7 +309,7 @@ export function PayslipSheet({
         <div className="sp-company">
           <strong>{company.name || "Raison sociale à renseigner"}</strong>
           {company.address && <span>{company.address}{company.city ? ` — ${company.city}` : ""}</span>}
-          <span>N° CNSS : {company.affiliateCnss || "—"}{company.ice ? ` · ICE : ${company.ice}` : ""}</span>
+          {companyIds(company) && <span>{companyIds(company)}</span>}
         </div>
         <div className="sp-title">
           <h3>BULLETIN DE PAIE</h3>
@@ -252,26 +319,17 @@ export function PayslipSheet({
       </header>
       <section className="sp-employee">
         <div>
-          <strong>{e.gender === "F" ? "Mme" : "M."} {e.lastName.toUpperCase()} {e.firstName}</strong>
+          <strong>{payslipName(e)}</strong>
           <span>{e.jobTitle || ""}{e.department ? ` · ${e.department}` : ""}</span>
         </div>
         <b className="sp-matricule">{e.id}</b>
       </section>
       <table className="sp-grid">
         <thead>
-          <tr>
-            <th>C.N.SS</th><th>Dt.Naissance</th><th>Dt.Embauche</th><th>CIN</th><th>M.Rég</th><th>N° Compte</th><th>Banque</th>
-            <th>Contrat</th><th>N° Mutuelle</th><th>N° CIMR</th><th>Sexe</th><th>S.F</th><th>Nb Enf</th><th>Nb Ded</th>
-          </tr>
+          <tr>{identity.map((f) => <th key={f.label}>{f.label}</th>)}</tr>
         </thead>
         <tbody>
-          <tr>
-            <td>{e.cnss || "Entrant"}</td><td>{shortDate(e.birthDate)}</td><td>{shortDate(e.hireDate)}</td><td>{e.cin}</td>
-            <td>{e.paymentMethod || "Virement"}</td><td className="sp-rib">{e.rib}</td><td>{e.bankName || ""}</td>
-            <td>{e.contractType || "CDI"}</td><td>{e.mutuelleNumber || "0"}</td><td>{e.cimrNumber || "0"}</td>
-            <td>{e.gender === "F" ? "Féminin" : e.gender === "M" ? "Masculin" : ""}</td><td>{e.maritalStatus || ""}</td>
-            <td>{e.childrenCount ?? 0}</td><td>{e.dependants}</td>
-          </tr>
+          <tr>{identity.map((f) => <td key={f.label}>{f.value}</td>)}</tr>
         </tbody>
       </table>
       <table className="sp-lines payslip-table">

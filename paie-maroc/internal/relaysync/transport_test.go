@@ -15,8 +15,10 @@ import (
 // or forwards over TCP while counting.
 type fakeQUIC struct {
 	calls atomic.Int64
-	fail  atomic.Bool
-	tcp   http.RoundTripper
+	fail  atomic.Bool // the dial fails (UDP blocked): nothing sent
+	// failAfterSend: the request reaches the relay, then the answer is lost.
+	failAfterSend atomic.Bool
+	tcp           http.RoundTripper
 }
 
 func (q *fakeQUIC) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -25,7 +27,13 @@ func (q *fakeQUIC) RoundTrip(request *http.Request) (*http.Response, error) {
 		if request.Body != nil {
 			_, _ = io.Copy(io.Discard, request.Body) // a failed attempt consumes the body
 		}
-		return nil, errors.New("quic: no recent network activity")
+		return nil, &quicDialError{err: errors.New("timeout: no recent network activity")}
+	}
+	if q.failAfterSend.Load() {
+		if response, err := q.tcp.RoundTrip(request); err == nil {
+			_ = response.Body.Close()
+		}
+		return nil, errors.New("quic: stream reset after the request was sent")
 	}
 	return q.tcp.RoundTrip(request)
 }
@@ -206,5 +214,74 @@ func TestLongPollIsThrottled(t *testing.T) {
 	relay.mu.Unlock()
 	if polls > 3 {
 		t.Fatalf("%d attentes longues en 1,5 s", polls)
+	}
+}
+
+// QUIC sent the request (the relay spent its nonce) and then failed: the
+// transport must not replay the same signed headers over TCP; the caller
+// signs a new request, which goes over TCP.
+func TestQUICFailureAfterSendIsNotReplayedOverTCP(t *testing.T) {
+	relay := newFakeRelay(t)
+	clock := &fakeClock{now: time.Now()}
+	transport, quic := testTransport(clock.Now, false)
+	options, state, rec, dir := nodeOptions(t)
+	options.HTTP = &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	engine, err := CreateGroup(context.Background(), options, relay.server.URL, "Société", "Siège")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &node{engine, state, rec, dir}
+	relay.mu.Lock()
+	replays := relay.replays
+	relay.mu.Unlock()
+	quic.failAfterSend.Store(true)
+	calls := quic.calls.Load()
+	if _, err := owner.engine.client.State(context.Background()); err == nil {
+		t.Fatal("a request lost after sending reported as a success")
+	}
+	if quic.calls.Load() != calls+1 {
+		t.Fatalf("QUIC attempts %d", quic.calls.Load()-calls)
+	}
+	relay.mu.Lock()
+	replayed := relay.replays - replays
+	relay.mu.Unlock()
+	if replayed != 0 {
+		t.Fatalf("the same nonce was sent again over TCP (%d replay(s))", replayed)
+	}
+	// The caller's next request is signed afresh and goes over TCP.
+	if _, err := owner.engine.client.State(context.Background()); err != nil {
+		t.Fatalf("next request: %v", err)
+	}
+	if quic.calls.Load() != calls+1 || transport.HTTP3() {
+		t.Fatalf("QUIC retried at once (%d) or still preferred", quic.calls.Load()-calls)
+	}
+}
+
+// A QUIC dial failure (UDP blocked by a Windows firewall) still falls back
+// to TCP at once with the same request: it never left.
+func TestQUICDialFailureFallsBackImmediately(t *testing.T) {
+	relay := newFakeRelay(t)
+	transport, quic := testTransport(time.Now, false)
+	options, _, _, _ := nodeOptions(t)
+	options.HTTP = &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	engine, err := CreateGroup(context.Background(), options, relay.server.URL, "Société", "Siège")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quic.fail.Store(true)
+	transport.mu.Lock()
+	transport.tcpUntil = time.Time{}
+	transport.mu.Unlock()
+	calls := quic.calls.Load()
+	if _, err := engine.client.State(context.Background()); err != nil {
+		t.Fatalf("dial failure not followed by TCP in the same call: %v", err)
+	}
+	if quic.calls.Load() != calls+1 {
+		t.Fatalf("QUIC attempts %d, want 1", quic.calls.Load()-calls)
+	}
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	if relay.replays != 0 {
+		t.Fatalf("%d replay(s)", relay.replays)
 	}
 }

@@ -99,7 +99,7 @@ type uncachedEntry struct {
 // (the full calculation only when needCalc; the masse brute needs the gross).
 func (store *Store) walkUncachedResults(ctx context.Context, filter string, args []any, needCalc bool, yield func(uncachedEntry)) error {
 	type ref struct{ period, id, digest string }
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, e.id, `+liveDigestSQL+`, length(pe.snapshot_json) > 0
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, e.id, `+liveDigestSQL+`, length(pe.snapshot_json) > 0
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
 		WHERE `+uncachedPredicate+filter, uncachedArgs(args)...)
 	if err != nil {
@@ -167,7 +167,7 @@ func (store *Store) walkUncachedResults(ctx context.Context, filter string, args
 // same row, so a result is always memoised under its own inputs).
 func (store *Store) walkUncachedDigested(ctx context.Context, filter string, args []any,
 	yield func(period string, employee payroll.Employee, snapshotJSON, digest string, frozen bool)) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
 		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
 		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json, `+liveDigestSQL+`
 		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id

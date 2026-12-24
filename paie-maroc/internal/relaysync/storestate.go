@@ -29,7 +29,7 @@ func (s StoreState) RelayOutbox(ctx context.Context, room string, limit int) ([]
 	items, err := s.Store.RelayOutbox(ctx, room, limit)
 	out := make([]OutboxItem, len(items))
 	for i, item := range items {
-		out[i] = OutboxItem{ID: item.ID, Scope: item.Scope, Change: item.Change}
+		out[i] = OutboxItem{ID: item.ID, Scope: item.Scope, Change: item.Change, Batch: item.Batch}
 	}
 	return out, err
 }
@@ -78,4 +78,12 @@ func (s StoreState) RelayOutboxByMergeKeys(ctx context.Context, room string, key
 
 func (s StoreState) ReplaceRelayOutboxChange(ctx context.Context, room string, id int64, old, change []byte) (bool, error) {
 	return s.Store.ReplaceRelayOutboxChange(ctx, room, id, old, change)
+}
+
+func (s StoreState) AssignRelayBatch(ctx context.Context, room string, ids []int64, batch string) error {
+	return s.Store.AssignRelayBatch(ctx, room, ids, batch)
+}
+
+func (s StoreState) DeleteRelayBatch(ctx context.Context, room, batch string) (int, error) {
+	return s.Store.DeleteRelayBatch(ctx, room, batch)
 }

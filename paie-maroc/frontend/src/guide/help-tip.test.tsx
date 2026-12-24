@@ -24,11 +24,11 @@ describe("help tip", () => {
     const user = userEvent.setup();
     render(
       <div>
-        <HelpTip topic="relayToken" />
+        <HelpTip topic="relaySync" />
         <p>Ailleurs</p>
       </div>,
     );
-    await user.click(screen.getByRole("button", { name: /Jetons de synchronisation/ }));
+    await user.click(screen.getByRole("button", { name: /Rejoindre par identifiant de poste/ }));
     expect(screen.getByRole("note")).toBeInTheDocument();
     await user.click(screen.getByText("Ailleurs"));
     expect(screen.queryByRole("note")).toBeNull();

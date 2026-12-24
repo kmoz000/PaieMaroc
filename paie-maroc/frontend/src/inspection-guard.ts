@@ -4,7 +4,7 @@ export type InspectionKey = Pick<
 >;
 
 export function isInspectionShortcut(event: InspectionKey): boolean {
-  const key = event.key.toUpperCase();
+  const key = (event.key ?? "").toUpperCase();
   return (
     key === "F12" ||
     ((event.ctrlKey || event.metaKey) &&

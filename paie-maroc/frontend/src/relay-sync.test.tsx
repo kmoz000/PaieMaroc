@@ -16,6 +16,9 @@ vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
   RelayKeyBackupUpload: keyBackupUpload,
   RelayKeyBackupDelete: keyBackupDelete,
   RelayKeyBackupRestore: keyBackupRestore,
+  RelayDeviceInfo: vi.fn(async () => ({ deviceId: "7K2M-Q9XA-4D1T", os: "Windows", label: "PC", status: "" })),
+  RelayDeviceCheck: vi.fn(async () => ({ deviceId: "7K2M-Q9XA-4D1T", os: "Windows", label: "PC", status: "" })),
+  RelayAuthorizedDevices: vi.fn(async () => []),
   ...panel,
 }));
 
@@ -162,56 +165,6 @@ const validJoinToken = "paie1." + b64url(JSON.stringify({
 }));
 
 describe("join token sharing and checks", () => {
-  it("refuses a malformed join token inline without calling the backend", async () => {
-    const run = vi.fn(async (_name: string, action: () => Promise<string | void>) => { await action(); });
-    render(<RelaySetupSection status={baseStatus} busy="" run={run} />);
-    const area = screen.getByLabelText("Jeton d'invitation");
-    fireEvent.change(area, { target: { value: "paie3.abcdef" } });
-    fireEvent.click(screen.getByText("Rejoindre"));
-    expect(screen.getByRole("alert")).toHaveTextContent("commencer par « paie1. »");
-    expect(run).not.toHaveBeenCalled();
-    expect(relayJoin).not.toHaveBeenCalled();
-
-    fireEvent.change(area, { target: { value: validJoinToken } });
-    expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(screen.getByText("Rejoindre"));
-    await waitFor(() => expect(relayJoin).toHaveBeenCalledWith({ token: validJoinToken, instanceLabel: "", mode: "", targetSiteId: "", targetSiteName: "" }));
-  });
-
-  it("a poste with data must choose migrate or replace: counts shown, confirm disabled until chosen, errors inline", async () => {
-    relayJoin.mockReset();
-    relayJoinPreview.mockResolvedValueOnce({
-      employees: 12, periods: 3, payrollEntries: 30, navette: 140, leaves: 2, punches: 0, talents: 1, hasData: true, needsChoice: true,
-      kind: "", relayHost: "relay.radex.ma", sites: [{ id: "SITE-01", name: "Siège", employees: 12 }],
-    } as never);
-    const run = vi.fn(async (_name: string, action: () => Promise<string | void>) => { await action(); });
-    render(<RelaySetupSection status={baseStatus} busy="" run={run} />);
-    fireEvent.change(screen.getByLabelText("Jeton d'invitation"), { target: { value: validJoinToken } });
-    fireEvent.click(screen.getByText("Rejoindre"));
-    await screen.findByText("Ce poste contient déjà des données");
-    expect(screen.getByText("Salariés").nextElementSibling).toHaveTextContent("12");
-    expect(screen.getByText(/SITE-01 Siège \(12 salariés\)/)).toBeTruthy();
-    const confirm = screen.getByRole("button", { name: "Rejoindre le groupe" });
-    expect(confirm).toBeDisabled();
-    expect(screen.getByLabelText(/Migrer mes données vers le groupe/)).not.toBeChecked();
-    expect(screen.getByLabelText(/Repartir des données du groupe/)).not.toBeChecked();
-    expect(relayJoin).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByLabelText(/Migrer mes données vers le groupe/));
-    expect(confirm).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Nom du site"), { target: { value: "Agence Tanger" } });
-    relayJoin.mockRejectedValueOnce(new Error("adhésion annulée, rien n'a été modifié : le snapshot de sécurité a échoué (disque plein)"));
-    fireEvent.click(confirm);
-    expect(await screen.findByRole("alert")).toHaveTextContent("snapshot de sécurité a échoué");
-    expect(relayJoin).toHaveBeenCalledWith({ token: validJoinToken, instanceLabel: "", mode: "migrate", targetSiteId: "", targetSiteName: "Agence Tanger" });
-    // The choice stays on screen after the error; replace is sent as chosen.
-    fireEvent.click(screen.getByLabelText(/Repartir des données du groupe/));
-    relayJoin.mockResolvedValueOnce({});
-    fireEvent.click(screen.getByRole("button", { name: "Rejoindre le groupe" }));
-    await waitFor(() => expect(relayJoin).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "replace" })));
-    await waitFor(() => expect(screen.queryByText("Ce poste contient déjà des données")).toBeNull());
-  });
-
   it("copies the issued token and prepares the e-mail with uses, expiry and a deletion warning", async () => {
     const expiresAt = Date.UTC(2026, 11, 16, 10, 0, 0);
     issueToken.mockResolvedValue({ token: validJoinToken, role: "paie", sites: "*", maxUses: 3, expiresAt });

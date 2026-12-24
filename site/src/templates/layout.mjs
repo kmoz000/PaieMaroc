@@ -69,6 +69,7 @@ ${page.article ? `<meta property="article:published_time" content="${page.articl
 <link rel="manifest" href="/site.webmanifest">
 <link rel="alternate" type="application/rss+xml" title="Articles — ${h(SITE.name)}" href="/articles/feed.xml">
 <link rel="alternate" type="application/atom+xml" title="Articles (Atom) — ${h(SITE.name)}" href="/articles/atom.xml">
+<link rel="preload" href="/assets/fonts/instrument-sans-400_700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${assets.css}">
 <script src="${assets.theme}"></script>
 ${scripts}
@@ -83,7 +84,7 @@ ${jsonLd}
       <span class="brand__name">Radex <strong>Paie&nbsp;&amp;&nbsp;RH</strong></span>
     </a>
     <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
-      <span class="visually-hidden">${h(t.menu)}</span><span class="nav-toggle__bars" aria-hidden="true"></span>
+      ${h(t.menu)}
     </button>
     <nav id="site-nav" class="site-nav" aria-label="${h(t.navLabel)}">
       <ul>${navLinks}</ul>
@@ -101,7 +102,6 @@ ${page.body}
 </main>
 ${page.lightbox ? lightbox() : ""}
 <footer class="site-footer">
-  <div class="band band--footer" aria-hidden="true"></div>
   <div class="wrap site-footer__grid">
     <div class="site-footer__about">
       <a class="brand brand--footer" href="/"><img src="/assets/brand/icon.svg" width="32" height="32" alt=""><span class="brand__name">Radex <strong>Paie&nbsp;&amp;&nbsp;RH</strong></span></a>

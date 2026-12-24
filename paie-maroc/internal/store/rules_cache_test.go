@@ -94,7 +94,7 @@ func TestSeniorityUpgradeKeepsOpenMonthsAndPostesAgree(t *testing.T) {
 		}
 	}
 	// A navette refresh or a master edit re-encodes the old month without adding the prime.
-	tx, err := posteA.db.BeginTx(ctx, nil)
+	tx, err := posteA.q().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

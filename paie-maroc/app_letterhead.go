@@ -52,7 +52,7 @@ func (app *App) NormalizeLetterheadImage(contentBase64 string) (string, error) {
 // show the first-page and the following-page header and footer.
 func letterheadSample() *hrdocs.Template {
 	paragraph := "<p>Texte d'exemple du corps du document : l'en-tête et le pied de page ci-dessus et ci-dessous sont ceux " +
-		"qui seront imprimés sur les attestations, certificats, bulletins et le Livre de paie.</p>"
+		"qui seront imprimés sur les documents issus des modèles (attestations, certificats, reçu du solde de tout compte…).</p>"
 	return &hrdocs.Template{ID: "apercu_entete", Title: "Aperçu de l'en-tête", Format: hrdocs.FormatHTML,
 		Body: "<h1>APERÇU DE L'EN-TÊTE ET DU PIED DE PAGE</h1>" + strings.Repeat(paragraph, 34)}
 }

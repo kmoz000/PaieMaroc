@@ -4,7 +4,7 @@ import { breadcrumb, h } from "../../../templates/helpers.mjs";
 // Rows: [topic, what Radex Paie & RH does (facts from the app), what to check in your current tool].
 const ROWS = [
   ["Prix de la licence", "Gratuit, sans limite de salariés ni de postes.", "Le coût de votre licence et de sa maintenance annuelle."],
-  ["Paie marocaine 2026", "CNSS 4,48 % / 8,98 % (plafond 6 000 MAD), AMO 2,26 % / 4,11 %, AF 6,40 %, TFP 1,60 %, IR au barème 2026, paramètres MA-2026.2 versionnés.", "La version des barèmes installée et la date de sa dernière mise à jour."],
+  ["Paie marocaine 2027", "CNSS 4,48 % / 8,98 % (plafond 6 000 MAD), AMO 2,26 % / 4,11 %, AF 6,40 %, TFP 1,60 %, IR au barème 2027 (LF 2027), règles versionnées par date d’effet.", "La version des barèmes installée et la date de sa dernière mise à jour."],
   ["Calcul net → brut", "Oui : saisie d’un net cible, brut recalculé.", "Disponibilité du calcul inverse."],
   ["Ancienneté, heures supplémentaires", "Prime art. 350 automatique (5 à 25 %), heures 25 / 50 / 100 % sur 191 h.", "Le paramétrage des rubriques correspondantes."],
   ["Déclaration CNSS", "e-BDS B00–B06 générée depuis le seul préétabli Damancom, entrants B04 et contrôles intégrés.", "Le nombre de fichiers à préparer et les contrôles faits avant dépôt."],
@@ -34,7 +34,7 @@ export default function sage() {
     ${crumb.html}
     <p class="eyebrow">Alternative gratuite</p>
     <h1>Radex Paie &amp; RH, l’alternative gratuite à Sage 100 Paie &amp; RH</h1>
-    <p class="lead">Pour les entreprises marocaines qui veulent une paie conforme 2026, la déclaration e-BDS et les virements de masse — sans coût de licence, et sans renoncer à Sage 100 Comptabilité.</p>
+    <p class="lead">Pour les entreprises marocaines qui veulent une paie conforme 2027, la déclaration e-BDS et les virements de masse, sans coût de licence et sans renoncer à Sage 100 Comptabilité.</p>
   </div>
 </header>
 
@@ -79,9 +79,9 @@ export default function sage() {
 <section class="section" aria-labelledby="qr">
   <div class="narrow">
     <h2 id="qr">Questions fréquentes</h2>
-    <details class="faq"><summary>Radex Paie &amp; RH est-il vraiment gratuit ?</summary><div class="faq__body"><p>Oui. Le logiciel est gratuit, sans limite de salariés ni de postes. Des services optionnels (hébergement du relais de synchronisation, sauvegardes chiffrées, accompagnement) sont proposés sur demande : <a href="/contact/">contactez-nous</a>.</p></div></details>
-    <details class="faq"><summary>Peut-on garder Sage 100 Comptabilité ?</summary><div class="faq__body"><p>Oui. Radex Paie &amp; RH exporte l’OD de paie au format d’import de Sage 100 Comptabilité i7, selon votre plan de comptes.</p></div></details>
-    <details class="faq"><summary>Comment reprendre les salariés depuis Sage Paie ?</summary><div class="faq__body"><p>Exportez la liste du personnel en CSV depuis votre outil actuel, puis importez-la : lots de 5 000 lignes, clés CNSS contrôlées.</p></div></details>
+    <details class="faq"><summary>Radex Paie &amp; RH est-il vraiment gratuit&nbsp;?</summary><div class="faq__body"><p>Oui. Le logiciel est gratuit, sans limite de salariés ni de postes. Des services optionnels (hébergement du relais de synchronisation, sauvegardes chiffrées, accompagnement) sont proposés sur demande : <a href="/contact/">contactez-nous</a>.</p></div></details>
+    <details class="faq"><summary>Peut-on garder Sage 100 Comptabilité&nbsp;?</summary><div class="faq__body"><p>Oui. Radex Paie &amp; RH exporte l’OD de paie au format d’import de Sage 100 Comptabilité i7, selon votre plan de comptes.</p></div></details>
+    <details class="faq"><summary>Comment reprendre les salariés depuis Sage Paie&nbsp;?</summary><div class="faq__body"><p>Exportez la liste du personnel en CSV depuis votre outil actuel, puis importez-la : lots de 5 000 lignes, clés CNSS contrôlées.</p></div></details>
     <p class="mt-2"><a class="btn btn--primary" href="/telecharger/">Télécharger gratuitement</a> <a class="btn btn--ghost" href="/contact/">Être accompagné</a></p>
   </div>
 </section>`;
@@ -89,7 +89,7 @@ export default function sage() {
     path: "/alternative-sage-100-paie/",
     title: "Alternative gratuite à Sage 100 Paie & RH au Maroc",
     description:
-      "Alternative gratuite à Sage 100 Paie & RH : paie 2026, e-BDS CNSS, virements SIMT / ISO 20022, export OD Sage 100 Comptabilité i7 et plan de migration.",
+      "Alternative gratuite à Sage 100 Paie & RH : paie 2027, e-BDS CNSS, virements SIMT / ISO 20022, export OD Sage 100 Comptabilité i7 et plan de migration.",
     ogTitle: "L’alternative gratuite à Sage 100 Paie & RH",
     body,
     jsonLd: [crumb.ld, faqLd],

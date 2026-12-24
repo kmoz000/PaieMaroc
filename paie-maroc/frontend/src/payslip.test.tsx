@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { PayslipSheet, employerAmoShare, payslipLines, periodBounds, type PayslipRow } from "./payslip";
+import { PayslipSheet, employerAmoShare, payslipLines, payslipName, periodBounds, type PayslipRow } from "./payslip";
 
 const row: PayslipRow = {
   employee: {
@@ -33,6 +33,28 @@ describe("payslip", () => {
     expect(screen.getByText(/MRHAIMIMI Majda/)).toBeInTheDocument();
     expect(screen.getByText(/1[\s.\u202f]?525,56 MAD/)).toBeInTheDocument();
     expect(screen.getAllByText("Année")).toHaveLength(1);
+  });
+
+  it("leaves out CIN, birth date, sex, marital status and the full RIB", () => {
+    const e = { ...row.employee, birthDate: "1988-07-23", maritalStatus: "Marié(e)", childrenCount: 2, bankName: "CIH Bank", paymentMethod: "Virement", mutuelleNumber: "0" };
+    const { container } = render(<PayslipSheet row={{ ...row, employee: e }} period="2026-11" company={{ name: "RSC_MAROC" }} />);
+    const text = container.textContent ?? "";
+    for (const banned of ["JM53498", "23/07/88", "1988", "123456789012345678901234", "12345678901234567890", "Marié", "Féminin", "Sexe", "CIN", "Nb Enf", "N° Mutuelle", "N° CIMR", "—"]) {
+      expect(text).not.toContain(banned);
+    }
+    expect(text).toContain("CIH Bank •••• 1234");
+    expect(text).toContain("Mme MRHAIMIMI Majda");
+    expect(text).not.toContain("N° CNSS :");
+  });
+
+  it("prints no civility when the sex is not set, and no account for cash", () => {
+    const e = { ...row.employee, lastName: "Faraj", firstName: "Latifa", gender: "", paymentMethod: "Espèces", bankName: "CIH Bank" };
+    expect(payslipName(e)).toBe("FARAJ Latifa");
+    const { container } = render(<PayslipSheet row={{ ...row, employee: e }} period="2026-11" company={{ name: "RSC_MAROC", affiliateCnss: "6389401" }} />);
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/M\. FARAJ|Mme FARAJ/);
+    expect(text).not.toContain("CIH");
+    expect(text).toContain("N° CNSS : 6389401");
   });
 
   it("renders a part-month bulletin from the backend view, without a year row", () => {

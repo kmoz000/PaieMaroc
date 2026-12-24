@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -35,6 +36,9 @@ type APIError struct {
 	Message    string
 	Head       *Head
 	RetryAfter time.Duration
+	// Epoch / Domain: the key slot named by 409 wrap_exists (V2.10).
+	Epoch  int64
+	Domain string
 }
 
 func (err *APIError) Error() string {
@@ -153,7 +157,7 @@ func (client *Client) now() time.Time {
 	if client.Now != nil {
 		return client.Now()
 	}
-	return time.Now()
+	return CorrectedNow()
 }
 
 func (client *Client) httpClient() *http.Client {
@@ -230,7 +234,20 @@ func (client *Client) doRaw(ctx context.Context, method, path string, query url.
 		return err
 	}
 	if response.StatusCode >= 300 {
-		return decodeAPIError(response, data)
+		apiErr := decodeAPIError(response, data)
+		// A refusal for the request's time (clock_skew, or the silent 404 of
+		// an app proof out of its window) right when the relay's clock shows
+		// this poste is off: signed again once with the corrected time.
+		if client.Now == nil && learnClock(response, time.Now()) && !retried(ctx) && skewRefusal(apiErr) {
+			return client.doRaw(context.WithValue(ctx, retriedKey{}, true), method, path, query, body, contentType, out)
+		}
+		if warning := ClockWarning(); warning != "" && skewRefusal(apiErr) {
+			return fmt.Errorf("%s (%w)", warning, apiErr)
+		}
+		return apiErr
+	}
+	if client.Now == nil {
+		learnClock(response, time.Now())
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -238,6 +255,16 @@ func (client *Client) doRaw(ctx context.Context, method, path string, query url.
 		}
 	}
 	return nil
+}
+
+type retriedKey struct{}
+
+func retried(ctx context.Context) bool { done, _ := ctx.Value(retriedKey{}).(bool); return done }
+
+// skewRefusal: a refusal that a wrong clock explains.
+func skewRefusal(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.Code == "clock_skew" || apiErr.Code == "refused")
 }
 
 // ErrRelayRefused is the silent relay's answer (V3.6): an empty 404 to any
@@ -254,9 +281,12 @@ func decodeAPIError(response *http.Response, data []byte) error {
 		Error   string `json:"error"`
 		Message string `json:"message"`
 		Head    *Head  `json:"head"`
+		Epoch   int64  `json:"epoch"`
+		Domain  string `json:"domain"`
 	}
 	if json.Unmarshal(data, &decoded) == nil {
 		apiErr.Code, apiErr.Message, apiErr.Head = decoded.Error, decoded.Message, decoded.Head
+		apiErr.Epoch, apiErr.Domain = decoded.Epoch, decoded.Domain
 	}
 	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
 		apiErr.RetryAfter = time.Duration(seconds) * time.Second
@@ -478,8 +508,7 @@ func (client *Client) Admit(ctx context.Context, kid string, request AdmitReques
 }
 
 // Revoke removes a member with a signed statement: kid may author nothing after afterSeq.
-func (client *Client) Revoke(ctx context.Context, kid string, afterSeq int64) error {
-	ts := client.now().UnixMilli()
+func (client *Client) Revoke(ctx context.Context, kid string, afterSeq, ts int64) error {
 	body := map[string]any{"afterSeq": afterSeq, "ts": ts, "sig": SignRevocation(client.Identity, client.Room, kid, afterSeq, ts)}
 	return client.do(ctx, http.MethodPost, client.roomPath("/members/"+kid+"/revoke"), nil, body, nil)
 }
@@ -515,16 +544,26 @@ type Message struct {
 	Signal *Signal `json:"signal,omitempty"`
 }
 
+// WebSocket liveness: a ping every wsPingEvery; a socket silent for
+// wsSilenceLimit (two pongs missed) is closed.
+var (
+	wsPingEvery    = 30 * time.Second
+	wsSilenceLimit = 75 * time.Second
+)
+
 // Subscribe opens the push channel. Messages are delivered until ctx ends or
 // the connection drops; the returned channel is then closed.
 func (client *Client) Subscribe(ctx context.Context) (<-chan Message, error) {
 	path := client.roomPath("/ws")
 	target := strings.TrimRight(client.BaseURL, "/") + path
 	target = strings.Replace(strings.Replace(target, "https://", "wss://", 1), "http://", "ws://", 1)
-	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+	conn, response, err := websocket.Dial(ctx, target, &websocket.DialOptions{
 		HTTPClient: tcpClient(client.httpClient()),
 		HTTPHeader: client.signedHeaders(http.MethodGet, path, "", nil),
 	})
+	if client.Now == nil {
+		learnClock(response, time.Now())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connexion temps réel: %w", err)
 	}
@@ -535,14 +574,24 @@ func (client *Client) Subscribe(ctx context.Context) (<-chan Message, error) {
 		defer conn.CloseNow()
 		pingCtx, stop := context.WithCancel(ctx)
 		defer stop()
+		// The relay answers every "ping" (auto-response). Nothing read for
+		// wsSilenceLimit: the socket is half-open (sleep/resume, a NAT or
+		// proxy dropped it) and would never deliver again; close it so the
+		// session reconnects.
+		var lastRead atomic.Int64
+		lastRead.Store(time.Now().UnixNano())
 		go func() {
-			ticker := time.NewTicker(30 * time.Second)
+			ticker := time.NewTicker(wsPingEvery)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-pingCtx.Done():
 					return
 				case <-ticker.C:
+					if time.Since(time.Unix(0, lastRead.Load())) > wsSilenceLimit {
+						conn.CloseNow()
+						return
+					}
 					writeCtx, cancel := context.WithTimeout(pingCtx, 10*time.Second)
 					_ = conn.Write(writeCtx, websocket.MessageText, []byte("ping"))
 					cancel()
@@ -554,6 +603,7 @@ func (client *Client) Subscribe(ctx context.Context) (<-chan Message, error) {
 			if err != nil {
 				return
 			}
+			lastRead.Store(time.Now().UnixNano())
 			if kind != websocket.MessageText || string(data) == "pong" {
 				continue
 			}

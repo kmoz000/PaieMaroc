@@ -46,6 +46,13 @@ export type Employee = {
   period?: string;
   baseSalaryCentimes?: number;
   targetNetCentimes?: number;
+  /** Adds half a day to daysWorked (navette half-day codes). */
+  halfDay?: boolean;
+  /** « Payé à l'heure »: base pay = hours × hourly rate. */
+  hourlyPaid?: boolean;
+  hourlyRateCentimes?: number;
+  /** Normal hours of the month (hourly employees); 0 = from the days (191 h for 26 days). */
+  hoursWorked?: number;
   overtimeHours25?: number;
   overtimeHours50?: number;
   overtimeHours100?: number;
@@ -105,7 +112,21 @@ export type PayItem = {
 
 /** Itemized employees have gross pay built from base salary / target net and rubrics. */
 export const isItemized = (employee: Employee) =>
-  (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0;
+  (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0 || Boolean(employee.hourlyPaid);
+
+/** Days worked with the half day (payroll.Employee.DaysWorkedHalves / 2). */
+export const exactDaysWorked = (employee: Pick<Employee, "daysWorked" | "halfDay">) =>
+  Math.max(employee.daysWorked, 0) + (employee.halfDay ? 0.5 : 0);
+
+/** Splits a day count typed to the half day into daysWorked + halfDay. */
+export function withExactDays<T extends Pick<Employee, "daysWorked" | "halfDay">>(employee: T, days: number): T {
+  const halves = Math.max(0, Math.round(days * 2));
+  return { ...employee, daysWorked: Math.floor(halves / 2), halfDay: halves % 2 === 1 || undefined };
+}
+
+/** Hourly SMIG of the payroll year (monthly SMIG on 191 h); 0 when unknown. */
+export const smigHourlyFor = (period?: string) =>
+  Math.floor(smigFor(period) / ENGINE_RULES.workTime.standardMonthlyHours);
 
 /**
  * Severity mirrors payroll.ValidationIssue: "error" blocks the save (the
@@ -199,12 +220,12 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error, "warning");
   else if (digits(employee.rib).length === 0)
     add("rib", "RIB manquant : paiement en espèces ou par chèque (pas d'export virement).", "warning");
-  if (employee.daysWorked < 0 || employee.daysWorked > 30)
+  if (employee.daysWorked < 0 || employee.daysWorked > 30 || (employee.halfDay && employee.daysWorked >= 30))
     add(
       "daysWorked",
       "Les jours travaillés doivent être compris entre 0 et 30.",
     );
-  else if (employee.daysWorked > ENGINE_RULES.workTime.standardMonthlyDays)
+  else if (exactDaysWorked(employee) > ENGINE_RULES.workTime.standardMonthlyDays)
     add("daysWorked", "Plus de 26 jours travaillés : à vérifier.", "warning");
   if (employee.dependants < 0 || employee.dependants > 20)
     add(
@@ -233,6 +254,18 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
     (employee.baseSalaryCentimes ?? 0) < smigFor(employee.period)
   )
     add("baseSalaryCentimes", "Salaire de base mensuel inférieur au SMIG : à vérifier.", "warning");
+  // Payé à l'heure (payroll.Validate / smigWarnings): a rate is required to
+  // compute; under the hourly SMIG is surfaced, never blocked.
+  if (employee.hourlyPaid) {
+    const rate = employee.hourlyRateCentimes ?? 0;
+    if (!(rate > 0)) add("hourlyRateCentimes", "Le taux horaire doit être supérieur à zéro.");
+    else if (rate < smigHourlyFor(employee.period))
+      add("hourlyRateCentimes", "Taux horaire inférieur au SMIG horaire : à vérifier.", "warning");
+    if ((employee.targetNetCentimes ?? 0) > 0)
+      add("hourlyRateCentimes", "Le paiement à l'heure ne se combine pas avec un net cible.");
+  }
+  if ((employee.hoursWorked ?? 0) < 0 || (employee.hoursWorked ?? 0) > 300)
+    add("hoursWorked", "Les heures du mois doivent être comprises entre 0 et 300.");
   for (const item of employee.items ?? []) {
     if (!item.label.trim() || !(item.amountCentimes > 0)) {
       add("items", "Chaque rubrique doit avoir un libellé et un montant positif.");

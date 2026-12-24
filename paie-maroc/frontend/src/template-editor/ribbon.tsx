@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { IMAGE_ACCEPT, imageKind } from "../image-file";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { FONTS, MAX_IMAGE_BYTES, marginMM, type PageSetup } from "./helpers";
 import { Select } from "../ds-select";
@@ -32,7 +33,7 @@ export type RibbonProps = {
   showExamples: boolean;
   setShowExamples: (v: boolean) => void;
   openFields: () => void;
-  onImage: (file: File) => void;
+  onImage: (file: File, kind: "png" | "jpeg") => void;
   onError: (text: string) => void;
   /** Letterhead stamp and signatories (Insertion › Cachet / Signature). */
   assets?: AssetSource;
@@ -457,15 +458,16 @@ export default function Ribbon(p: RibbonProps) {
           <input
             ref={imageInput}
             type="file"
-            accept="image/png,image/jpeg"
+            accept={IMAGE_ACCEPT}
             hidden
-            onChange={(e) => {
+            onChange={async (e) => {
               const file = e.target.files?.[0];
               e.target.value = "";
               if (!file) return;
-              if (!/^image\/(png|jpeg)$/.test(file.type)) return p.onError(tr("tpl.seulesLesImagesPngJpeg"));
+              const kind = await imageKind(file).catch(() => "" as const);
+              if (kind !== "png" && kind !== "jpeg") return p.onError(tr("tpl.seulesLesImagesPngJpeg"));
               if (file.size > MAX_IMAGE_BYTES) return p.onError(tr("tpl.imageTropLourde"));
-              p.onImage(file);
+              p.onImage(file, kind);
             }}
           />
           <Popover label={tr("tpl.champs")} disabled={dis} className="wd-tb" icon={Icon.field}>

@@ -78,19 +78,19 @@ describe("letterhead logo upload", () => {
       throw new Error("Logo refusé : image illisible ou tronquée : le fichier est peut-être endommagé");
     });
     const { set, notify, input } = renderSection(normalizeLogo);
-    fireEvent.change(input, { target: { files: [new File(["\x89PNG"], "logo.png", { type: "image/png" })] } });
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "logo.png", { type: "image/png" })] } });
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Logo refusé : image illisible ou tronquée : le fichier est peut-être endommagé"));
     expect(set).not.toHaveBeenCalled();
   });
 
-  it("refuses other formats and oversized files before any upload", () => {
+  it("refuses other formats and oversized files before any upload", async () => {
     const normalizeLogo = vi.fn(async () => "x");
     const { notify, input } = renderSection(normalizeLogo);
     fireEvent.change(input, { target: { files: [new File(["x"], "photo.heic", { type: "image/heic" })] } });
     fireEvent.change(input, {
       target: { files: [new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" })] },
     });
-    expect(notify).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
     for (const [message] of notify.mock.calls) expect(String(message).trim()).not.toBe("");
     expect(normalizeLogo).not.toHaveBeenCalled();
   });

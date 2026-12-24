@@ -13,7 +13,7 @@ import (
 var deviceUserIDPattern = regexp.MustCompile(`^[0-9]{1,9}$`)
 
 func (store *Store) ListAttendanceDevices(ctx context.Context) ([]attendance.Device, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
+	rows, err := store.q().QueryContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
 		d.serial_number, d.host, d.port,
 		d.enabled, d.last_status, d.last_checked_at, COUNT(l.employee_id)
 		FROM attendance_devices d LEFT JOIN attendance_employee_links l ON l.device_id = d.id
@@ -45,7 +45,7 @@ func (store *Store) SaveAttendanceDevice(ctx context.Context, device attendance.
 		return attendance.Device{}, err
 	}
 	if validated.ID == 0 {
-		err := store.db.QueryRowContext(ctx, `INSERT INTO attendance_devices
+		err := store.q().QueryRowContext(ctx, `INSERT INTO attendance_devices
 			(name, model, protocol, transport, serial_number, host, port, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			validated.Name, validated.Model, validated.Protocol, validated.Transport, validated.SerialNumber,
 			validated.Host, validated.Port, validated.Enabled).Scan(&validated.ID)
@@ -53,7 +53,7 @@ func (store *Store) SaveAttendanceDevice(ctx context.Context, device attendance.
 			return attendance.Device{}, fmt.Errorf("ajout de la pointeuse: %w", err)
 		}
 	} else {
-		result, err := store.db.ExecContext(ctx, `UPDATE attendance_devices SET name = ?, model = ?,
+		result, err := store.q().ExecContext(ctx, `UPDATE attendance_devices SET name = ?, model = ?,
 			protocol = ?, transport = ?, serial_number = ?, host = ?, port = ?, enabled = ?,
 			updated_at = paie_now() WHERE id = ?`, validated.Name, validated.Model, validated.Protocol,
 			validated.Transport, validated.SerialNumber, validated.Host, validated.Port, validated.Enabled, validated.ID)
@@ -72,7 +72,7 @@ func (store *Store) RecordDeviceProbe(ctx context.Context, id int64, result atte
 	if result.Reachable {
 		status = "online"
 	}
-	changed, err := store.db.ExecContext(ctx, `UPDATE attendance_devices SET last_status = ?,
+	changed, err := store.q().ExecContext(ctx, `UPDATE attendance_devices SET last_status = ?,
 		last_checked_at = paie_now(), updated_at = paie_now() WHERE id = ?`, status, id)
 	if err != nil {
 		return fmt.Errorf("état de la pointeuse: %w", err)
@@ -87,7 +87,7 @@ func (store *Store) LinkAttendanceEmployee(ctx context.Context, deviceID int64, 
 	if !deviceUserIDPattern.MatchString(deviceUserID) {
 		return errors.New("l’identifiant ZKTeco doit contenir 1 à 9 chiffres")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("liaison salarié-pointeuse: %w", err)
 	}
@@ -113,7 +113,7 @@ func (store *Store) attendanceDeviceByID(ctx context.Context, id int64) (attenda
 	var device attendance.Device
 	var enabled int
 	var lastChecked sql.NullString
-	err := store.db.QueryRowContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
+	err := store.q().QueryRowContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
 		d.serial_number, d.host, d.port,
 		d.enabled, d.last_status, d.last_checked_at, COUNT(l.employee_id)
 		FROM attendance_devices d LEFT JOIN attendance_employee_links l ON l.device_id = d.id
@@ -137,7 +137,7 @@ func (store *Store) AttendanceDeviceBySerial(ctx context.Context, serial string)
 	var device attendance.Device
 	var enabled int
 	var lastChecked sql.NullString
-	err := store.db.QueryRowContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
+	err := store.q().QueryRowContext(ctx, `SELECT d.id, d.name, d.model, d.protocol, d.transport,
 		d.serial_number, d.host, d.port, d.enabled, d.last_status, d.last_checked_at,
 		COUNT(l.employee_id) FROM attendance_devices d
 		LEFT JOIN attendance_employee_links l ON l.device_id = d.id

@@ -47,7 +47,7 @@ func (store *Store) LoadYearSimulation(ctx context.Context, year int) (YearSimul
 		return result, fmt.Errorf("année invalide: %d", year)
 	}
 	var existing int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&existing); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&existing); err != nil {
 		return result, err
 	}
 	if existing > 0 {
@@ -143,7 +143,7 @@ func (store *Store) LoadYearSimulation(ctx context.Context, year int) (YearSimul
 		if err := store.ClosePeriod(ctx, period); err != nil {
 			return result, fmt.Errorf("clôture %s: %w", period, err)
 		}
-		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE snapshot_json <> '')
+		if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE snapshot_json <> '')
 			FROM payroll_entries WHERE period = ?`, period).Scan(&facts.Headcount, &facts.Snapshots); err != nil {
 			return result, err
 		}
@@ -175,7 +175,7 @@ func (store *Store) dropLeaversFromDraft(ctx context.Context, period string, ids
 	if len(ids) == 0 {
 		return nil
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

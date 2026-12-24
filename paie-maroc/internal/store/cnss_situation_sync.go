@@ -17,7 +17,7 @@ type CNSSSituationRow struct {
 
 // AllCNSSSituations lists every situation chosen (group seed).
 func (store *Store) AllCNSSSituations(ctx context.Context) ([]CNSSSituationRow, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT period, cnss, code FROM cnss_situations ORDER BY period, cnss`)
+	rows, err := store.q().QueryContext(ctx, `SELECT period, cnss, code FROM cnss_situations ORDER BY period, cnss`)
 	if err != nil {
 		return nil, fmt.Errorf("situations CNSS: %w", err)
 	}
@@ -37,7 +37,7 @@ func (store *Store) AllCNSSSituations(ctx context.Context) ([]CNSSSituationRow, 
 // ("" when none here).
 func (store *Store) EmployeeSiteByCNSS(ctx context.Context, number string) (string, error) {
 	var site string
-	err := store.db.QueryRowContext(ctx, `SELECT site_id FROM employees WHERE cnss = ? ORDER BY id LIMIT 1`, strings.TrimSpace(number)).Scan(&site)
+	err := store.q().QueryRowContext(ctx, `SELECT site_id FROM employees WHERE cnss = ? ORDER BY id LIMIT 1`, strings.TrimSpace(number)).Scan(&site)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

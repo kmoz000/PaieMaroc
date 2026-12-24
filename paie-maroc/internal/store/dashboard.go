@@ -55,7 +55,7 @@ type Dashboard struct {
 }
 
 func (store *Store) walkMasterEmployees(ctx context.Context, yield func(payroll.Employee) error) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
+	rows, err := store.q().QueryContext(ctx, `SELECT id, first_name, last_name, cin, cnss, rib, days_worked, dependants,
 		gross_centimes, exempt_centimes, advance_centimes, hire_date, job_title, site_id, profile_json
 		FROM employees ORDER BY id`)
 	if err != nil {
@@ -237,7 +237,7 @@ func (store *Store) Dashboard(ctx context.Context, months int) (Dashboard, error
 	result.Trend = trend
 
 	year := now.Format("2006")
-	_ = store.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(days), 0) FROM employee_leaves WHERE substr(start_date, 1, 4) = ?`, year).
+	_ = store.q().QueryRowContext(ctx, `SELECT COALESCE(SUM(days), 0) FROM employee_leaves WHERE substr(start_date, 1, 4) = ?`, year).
 		Scan(&result.LeaveDaysYear)
 	return result, nil
 }
@@ -246,7 +246,7 @@ func (store *Store) Dashboard(ctx context.Context, months int) (Dashboard, error
 // Frozen entries (closed months) are summed from their calc_* cache in SQL;
 // the others are decoded and calculated as WalkPeriodEmployees would.
 func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT period, status FROM payroll_periods ORDER BY period DESC LIMIT ?`, months)
+	rows, err := store.q().QueryContext(ctx, `SELECT period, status FROM payroll_periods ORDER BY period DESC LIMIT ?`, months)
 	if err != nil {
 		return nil, fmt.Errorf("lecture des périodes: %w", err)
 	}
@@ -271,7 +271,7 @@ func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend
 		index[trends[i].Period] = &trends[i]
 	}
 	first := trends[0].Period
-	cached, err := store.db.QueryContext(ctx, `SELECT pe.period,
+	cached, err := store.q().QueryContext(ctx, `SELECT pe.period,
 		COUNT(*) FILTER (WHERE pe.calc_ok = 1), COUNT(*) FILTER (WHERE pe.calc_ok <> 1),
 		COALESCE(SUM(pe.calc_gross) FILTER (WHERE pe.calc_ok = 1), 0),
 		COALESCE(SUM(pe.calc_net) FILTER (WHERE pe.calc_ok = 1), 0),
@@ -280,8 +280,8 @@ func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend
 		COALESCE(SUM(pe.calc_employer_cost) FILTER (WHERE pe.calc_ok = 1), 0),
 		COALESCE(SUM(pe.calc_overtime) FILTER (WHERE pe.calc_ok = 1), 0),
 		COALESCE(SUM(pe.calc_advance) FILTER (WHERE pe.calc_ok = 1), 0)
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
-		WHERE pe.calc_rev = ? AND pe.period >= ? GROUP BY pe.period`, calcRev, first)
+		FROM `+periodEmployeeFrom+`
+		WHERE `+periodEmployeeHeld+` AND pe.calc_rev = ? AND pe.period >= ? GROUP BY pe.period`, calcRev, first)
 	if err != nil {
 		return nil, fmt.Errorf("tendances de paie: %w", err)
 	}
@@ -346,17 +346,18 @@ func (store *Store) periodTrends(ctx context.Context, months int) ([]PeriodTrend
 
 // Cumuls are the year-to-date totals printed on the payslip ("Année").
 type Cumuls struct {
-	Year            string `json:"year"`
-	Months          int    `json:"months"`
-	Gross           int64  `json:"gross"`
-	NetTaxable      int64  `json:"netTaxable"`
-	EmployeeSocial  int64  `json:"employeeSocial"`
-	CNSSBase        int64  `json:"cnssBase"`
-	IncomeTax       int64  `json:"incomeTax"`
-	FamilyRelief    int64  `json:"familyRelief"`
-	DaysWorked      int    `json:"daysWorked"`
-	NetPay          int64  `json:"netPay"`
-	EmployerCharges int64  `json:"employerCharges"`
+	Year           string `json:"year"`
+	Months         int    `json:"months"`
+	Gross          int64  `json:"gross"`
+	NetTaxable     int64  `json:"netTaxable"`
+	EmployeeSocial int64  `json:"employeeSocial"`
+	CNSSBase       int64  `json:"cnssBase"`
+	IncomeTax      int64  `json:"incomeTax"`
+	FamilyRelief   int64  `json:"familyRelief"`
+	// DaysWorked: days to the half day (summed in half-days: exact).
+	DaysWorked      float64 `json:"daysWorked"`
+	NetPay          int64   `json:"netPay"`
+	EmployerCharges int64   `json:"employerCharges"`
 }
 
 // EmployeeCumuls sums every payroll month of the same calendar year up to and including period.
@@ -365,11 +366,10 @@ func (store *Store) EmployeeCumuls(ctx context.Context, period, employeeID strin
 		return Cumuls{}, fmt.Errorf("période invalide: %q", period)
 	}
 	cumuls := Cumuls{Year: period[:4]}
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
-		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
-		WHERE pe.employee_id = ? AND pe.period >= ? AND pe.period <= ? ORDER BY pe.period`,
+	halves := 0
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, `+periodEmployeeColumns+`
+		FROM `+periodEmployeeFrom+`
+		WHERE `+periodEmployeeHeld+` AND pe.employee_id = ? AND pe.period >= ? AND pe.period <= ? ORDER BY pe.period`,
 		employeeID, cumuls.Year+"-01", period)
 	if err != nil {
 		return Cumuls{}, fmt.Errorf("lecture cumuls: %w", err)
@@ -392,10 +392,11 @@ func (store *Store) EmployeeCumuls(ctx context.Context, period, employeeID strin
 		cumuls.Gross += row.Employee.GrossCentimes
 		cumuls.NetTaxable += row.NetTaxable
 		cumuls.EmployeeSocial += row.EmployeeCNSS + row.EmployeeAMO + row.EmployeeCIMR + row.MutuelleEmployee
-		cumuls.CNSSBase += min(row.TaxableGross, int64(600_000))
+		cumuls.CNSSBase += min(row.TaxableGross, cnssCeiling(entryPeriod))
 		cumuls.IncomeTax += row.IncomeTax
 		cumuls.FamilyRelief += row.FamilyRelief
-		cumuls.DaysWorked += row.Employee.DaysWorked
+		halves += row.Employee.DaysWorkedHalves()
+		cumuls.DaysWorked = float64(halves) / 2
 		cumuls.NetPay += row.NetPay
 		cumuls.EmployerCharges += row.EmployerCost - row.Employee.GrossCentimes
 	}
@@ -421,18 +422,17 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 	if len(year) != 4 {
 		return nil, fmt.Errorf("année invalide: %q", year)
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT pe.period, e.id, e.first_name, e.last_name, e.cin, e.cnss, e.rib,
-		pe.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, pe.advance_centimes,
-		e.hire_date, e.job_title, e.site_id, e.profile_json, pe.variables_json, pe.snapshot_json
-		FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, `+periodEmployeeColumns+`
+		FROM `+periodEmployeeFrom+`
 		JOIN payroll_periods pp ON pp.period = pe.period AND pp.status = 'closed'
-		WHERE pe.period >= ? AND pe.period <= ? ORDER BY e.id, pe.period`, year+"-01", year+"-12")
+		WHERE `+periodEmployeeHeld+` AND pe.period >= ? AND pe.period <= ? ORDER BY pe.employee_id, pe.period`, year+"-01", year+"-12")
 	if err != nil {
 		return nil, fmt.Errorf("lecture état annuel: %w", err)
 	}
 	defer rows.Close()
 	out := []AnnualRow{}
 	index := map[string]int{}
+	halves := map[string]int{}
 	for rows.Next() {
 		var e payroll.Employee
 		var entryPeriod, profileJSON, variablesJSON, snapshotJSON string
@@ -459,13 +459,24 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 		row.Exempt += result.Employee.ExemptCentimes
 		row.NetTaxable += result.NetTaxable
 		row.EmployeeSocial += result.EmployeeCNSS + result.EmployeeAMO + result.EmployeeCIMR + result.MutuelleEmployee
-		row.CNSSBase += min(result.TaxableGross, int64(600_000))
+		row.CNSSBase += min(result.TaxableGross, cnssCeiling(entryPeriod))
 		row.ProfessionalExpense += result.ProfessionalExpense
 		row.IncomeTax += result.IncomeTax
 		row.FamilyRelief += result.FamilyRelief
-		row.DaysWorked += result.Employee.DaysWorked
+		halves[e.ID] += result.Employee.DaysWorkedHalves()
+		row.DaysWorked = float64(halves[e.ID]) / 2
 		row.NetPay += result.NetPay
 		row.EmployerCharges += result.EmployerCost - result.Employee.GrossCentimes
 	}
 	return out, rows.Err()
+}
+
+// cnssCeiling is the CNSS monthly ceiling of the rules in force for period
+// (from the versioned rules files, never hard-coded).
+func cnssCeiling(period string) int64 {
+	rules, _ := payroll.RulesFor(period)
+	if rules.CNSS.MonthlyCeilingCentimes <= 0 {
+		return 600_000 // 6 000 MAD, the ceiling since 2002
+	}
+	return rules.CNSS.MonthlyCeilingCentimes
 }

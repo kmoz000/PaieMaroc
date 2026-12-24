@@ -33,7 +33,20 @@ func (store *Store) ImportSQLite(ctx context.Context, sqlitePath string) (Import
 	err := store.replaceAll(ctx, true, func(tx pgx.Tx) (map[string]int64, error) {
 		var err error
 		counts, err = loadSQLite(ctx, tx, sqlitePath)
-		return counts, err
+		if err != nil {
+			return counts, err
+		}
+		// The old base did not enforce it: a pay line of an unknown employee
+		// (payroll_entries is no longer linked to employees, employee_scope.go).
+		var orphans int64
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM payroll_entries pe LEFT JOIN employees e ON e.id = pe.employee_id
+			WHERE e.id IS NULL`).Scan(&orphans); err != nil {
+			return counts, err
+		}
+		if orphans > 0 {
+			return counts, fmt.Errorf("import refusé : %d ligne(s) de paie sans salarié dans l'ancienne base", orphans)
+		}
+		return counts, nil
 	})
 	if err != nil {
 		return ImportReport{}, err

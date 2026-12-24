@@ -88,7 +88,7 @@ func (store *Store) RecordChangeLogBatch(ctx context.Context, entries []ChangeLo
 	if len(entries) == 0 {
 		return nil
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("journal des modifications: %w", err)
 	}
@@ -148,7 +148,7 @@ func (store *Store) ListChangeLogEntries(ctx context.Context, filter ChangeLogFi
 	}
 	query += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("lecture du journal des modifications: %w", err)
 	}

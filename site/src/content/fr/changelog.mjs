@@ -1,13 +1,19 @@
-// Release history (from the git tags v0.1.0 … v0.4.1 and the project README),
+// Release history (from the git tags v0.1.0 … v0.4.1, then v0.5.33, and the project README),
 // rewritten for users. Newest first. Add an entry for each release.
 
 export const CHANGELOG = [
   {
-    version: "next",
-    upcoming: true,
+    version: "0.5.33",
+    date: "2026-12-24",
     notes: [
-      "PaieMaroc devient <strong>Radex Paie &amp; RH</strong> : nouveau nom, nouvelle icône, fichiers <code>RadexPaieRH-*</code>.",
-      "Migration automatique et sans perte des données, de la base et du service au premier démarrage validé.",
+      "Bulletins intégrés imprimés deux par feuille A4, séparés par un pointillé de découpe.",
+      "Livre de paie mensuel.",
+      "Synchronisation multi-postes par identifiant machine, sans code d’invitation.",
+      "Demi-journées dans l’état navette.",
+      "Paie à l’heure.",
+      "Images de cachet et de signature sur les documents.",
+      "Calcul de l’IR 2027 selon la loi de finances 2027 (loi n° 60.26, BO n° 7568 bis) : barème transitoire, frais professionnels 45 % plafonnés à 35 000 MAD, 700 MAD par personne à charge (plafond 4 200 MAD).",
+      "PaieMaroc est devenu <strong>Radex Paie &amp; RH</strong> : nouveau nom, nouvelle icône, fichiers <code>RadexPaieRH-*</code>, avec migration automatique et sans perte des données, de la base et du service.",
     ],
   },
   {

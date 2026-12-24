@@ -113,9 +113,9 @@ var mcpMethodScopes = map[string]string{
 	"ListCrashReports": mcpRead, "ListDocumentPrinters": mcpRead, "ListDocumentTemplateHistory": mcpRead,
 	"ListDocumentTemplates": mcpRead, "ListEmployeeLeaves": mcpRead, "ListEmployees": mcpRead, "ListNavette": mcpRead,
 	"ListPeriodEmployees": mcpRead, "ListPeriods": mcpRead, "ListSignatureTemplates": mcpRead, "ListSites": mcpRead,
-	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
+	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "RelayQuarantinedCount": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
-	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead,
+	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead, "HourlyPayStatus": mcpRead,
 	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead, "PreviewPayslip": mcpRead,
 	"RenderTalentDocumentPDF": mcpRead, "PreviewTalentDocumentPDF": mcpRead, "ListTalents": mcpRead, "GetTalent": mcpRead,
 	"TalentReport": mcpRead, "GetTalentOnboarding": mcpRead, "ListChangeLog": mcpRead,
@@ -144,6 +144,11 @@ var mcpMethodScopes = map[string]string{
 	"PrintTalentDocument": mcpManage, "SaveTalentDocumentPDF": mcpManage,
 	"RelayBackupDelete": mcpManage, "RelayBackupRestore": mcpManage, "RelayBackupUpload": mcpManage,
 	"RelayCreateGroup": mcpManage, "RelayIssueJoinToken": mcpManage, "RelayJoin": mcpManage, "RelayJoinPreview": mcpExcluded, "RelayReset": mcpManage,
+	// Join by device ID: the window only (the poste's own device keys; an
+	// owner checks the poste before authorising it).
+	"RelayDeviceInfo": mcpExcluded, "RelayDeviceRequest": mcpExcluded, "RelayDeviceCheck": mcpExcluded,
+	"RelayLookupDevice": mcpExcluded, "RelayNearbyDevices": mcpExcluded, "RelayAuthorizeDevice": mcpExcluded,
+	"RelayRevokeDevice": mcpExcluded, "RelayAuthorizedDevices": mcpExcluded,
 	"RelayRegrantMember": mcpManage, "RelayRevokeMember": mcpManage, "RelaySetDailyBackup": mcpManage, "RelaySetEnabled": mcpManage,
 	"RelaySetOwnerOnlyAdmit": mcpManage, "ReopenPeriod": mcpManage,
 	"ResetTelemetryID": mcpManage, "ResolveSyncConflict": mcpManage,

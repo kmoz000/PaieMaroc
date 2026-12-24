@@ -52,7 +52,7 @@ func SnapshotDigest(snapshots map[string]string) string {
 func (store *Store) PeriodCloseSnapshots(ctx context.Context, period string) (PeriodCloseData, error) {
 	var status string
 	var closedAt sql.NullString
-	if err := store.db.QueryRowContext(ctx, `SELECT status, closed_at FROM payroll_periods WHERE period = ?`, period).Scan(&status, &closedAt); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT status, closed_at FROM payroll_periods WHERE period = ?`, period).Scan(&status, &closedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PeriodCloseData{}, errors.New("période introuvable")
 		}
@@ -61,7 +61,7 @@ func (store *Store) PeriodCloseSnapshots(ctx context.Context, period string) (Pe
 	if status != PeriodClosed {
 		return PeriodCloseData{}, errors.New("la période n'est pas clôturée")
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT employee_id, snapshot_json FROM payroll_entries WHERE period = ? ORDER BY employee_id`, period)
+	rows, err := store.q().QueryContext(ctx, `SELECT employee_id, snapshot_json FROM payroll_entries WHERE period = ? ORDER BY employee_id`, period)
 	if err != nil {
 		return PeriodCloseData{}, err
 	}
@@ -83,7 +83,7 @@ func (store *Store) StagePeriodSnapshots(ctx context.Context, closeID, period st
 	if strings.TrimSpace(closeID) == "" || !periodPattern.MatchString(period) {
 		return errors.New("instantané de clôture invalide")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (store *Store) ApplyPeriodClose(ctx context.Context, closeID, period, close
 	if !periodPattern.MatchString(period) {
 		return errors.New("la période doit respecter AAAA-MM")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (store *Store) ApplyPeriodClose(ctx context.Context, closeID, period, close
 
 // writeClosedMonth writes the frozen entries of a closed month, marks it
 // closed and drops the staged snapshots of closeID (inside tx).
-func writeClosedMonth(ctx context.Context, tx *sql.Tx, closeID, period, closedAt string, snapshots map[string]string) error {
+func writeClosedMonth(ctx context.Context, tx *Tx, closeID, period, closedAt string, snapshots map[string]string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_periods (period) VALUES (?) ON CONFLICT (period) DO NOTHING`, period); err != nil {
 		return fmt.Errorf("clôture %s: %w", period, err)
 	}
@@ -158,6 +158,13 @@ func writeClosedMonth(ctx context.Context, tx *sql.Tx, closeID, period, closedAt
 		var employee payroll.Employee
 		if err := json.Unmarshal([]byte(snapshot), &employee); err != nil {
 			return fmt.Errorf("instantané de clôture illisible pour %s", id)
+		}
+		if olderCloser(ctx) {
+			kept, err := keepNewerLineFields(ctx, tx, period, id, snapshot, &employee)
+			if err != nil {
+				return fmt.Errorf("clôture %s (%s): %w", period, id, err)
+			}
+			snapshot = kept
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (period, employee_id, days_worked, dependants,
 			gross_centimes, exempt_centimes, advance_centimes, variables_json, snapshot_json)
@@ -178,6 +185,87 @@ func writeClosedMonth(ctx context.Context, tx *sql.Tx, closeID, period, closedAt
 		return err
 	}
 	return nil
+}
+
+type closerModelKey struct{}
+
+// WithCloserModel tells writeClosedMonth the sync model version (sv) of the
+// poste that closed the month (relay applies only).
+func WithCloserModel(ctx context.Context, sv int) context.Context {
+	return context.WithValue(ctx, closerModelKey{}, sv)
+}
+
+// olderCloser: the month was closed by a poste whose model predates the
+// half-day and hourly fields (sv < 2).
+func olderCloser(ctx context.Context) bool {
+	sv, ok := ctx.Value(closerModelKey{}).(int)
+	return ok && sv < 2
+}
+
+// keepNewerLineFields keeps, in a snapshot frozen by an older poste (which
+// does not know them), the half-day and hourly fields this poste's line of
+// the month holds: halfDay, hoursWorked, hourlyPaid, hourlyRateCentimes. A
+// field the snapshot already sets is left alone. Returns the snapshot to
+// store (employee updated to match).
+func keepNewerLineFields(ctx context.Context, tx *Tx, period, id, snapshot string, employee *payroll.Employee) (string, error) {
+	var variablesJSON, localSnapshot string
+	err := tx.QueryRowContext(ctx, `SELECT variables_json, snapshot_json FROM payroll_entries WHERE period = ? AND employee_id = ?`,
+		period, id).Scan(&variablesJSON, &localSnapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return snapshot, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var local payroll.Employee
+	if strings.TrimSpace(localSnapshot) != "" {
+		_ = json.Unmarshal([]byte(localSnapshot), &local)
+	}
+	var vars periodVariables
+	if strings.TrimSpace(variablesJSON) != "" {
+		_ = json.Unmarshal([]byte(variablesJSON), &vars)
+	}
+	halfDay := local.HalfDay || vars.HalfDay
+	hoursWorked := local.HoursWorked
+	if vars.HoursWorked != 0 {
+		hoursWorked = vars.HoursWorked
+	}
+	hourlyPaid, hourlyRate := local.HourlyPaid, local.HourlyRateCentimes
+	if vars.Pay != nil && (vars.Pay.HourlyPaid || vars.Pay.HourlyRateCentimes != 0) {
+		hourlyPaid, hourlyRate = vars.Pay.HourlyPaid, vars.Pay.HourlyRateCentimes
+	}
+	patch := map[string]any{}
+	if halfDay && !employee.HalfDay {
+		employee.HalfDay, patch["halfDay"] = true, true
+	}
+	if hoursWorked != 0 && employee.HoursWorked == 0 {
+		employee.HoursWorked, patch["hoursWorked"] = hoursWorked, hoursWorked
+	}
+	if hourlyPaid && !employee.HourlyPaid {
+		employee.HourlyPaid, patch["hourlyPaid"] = true, true
+	}
+	if hourlyRate != 0 && employee.HourlyRateCentimes == 0 {
+		employee.HourlyRateCentimes, patch["hourlyRateCentimes"] = hourlyRate, hourlyRate
+	}
+	if len(patch) == 0 {
+		return snapshot, nil
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal([]byte(snapshot), &fields); err != nil {
+		return "", err
+	}
+	for field, value := range patch {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		fields[field] = raw
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
 }
 
 // ApplyPeriodReopen reopens a month (no-op when already in preparation).
@@ -218,7 +306,7 @@ type LeaveSync struct {
 // LeaveForSync reads a leave by its local id.
 func (store *Store) LeaveForSync(ctx context.Context, id int64) (LeaveSync, error) {
 	var leave LeaveSync
-	err := store.db.QueryRowContext(ctx, `SELECT sync_id, employee_id, leave_type, start_date, end_date, days, status, note
+	err := store.q().QueryRowContext(ctx, `SELECT sync_id, employee_id, leave_type, start_date, end_date, days, status, note
 		FROM employee_leaves WHERE id = ?`, id).Scan(&leave.SyncID, &leave.EmployeeID, &leave.LeaveType,
 		&leave.StartDate, &leave.EndDate, &leave.Days, &leave.Status, &leave.Note)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -230,7 +318,7 @@ func (store *Store) LeaveForSync(ctx context.Context, id int64) (LeaveSync, erro
 // LeaveBySyncID reads a leave by its group-wide id.
 func (store *Store) LeaveBySyncID(ctx context.Context, syncID string) (LeaveSync, error) {
 	var id int64
-	if err := store.db.QueryRowContext(ctx, `SELECT id FROM employee_leaves WHERE sync_id = ?`, syncID).Scan(&id); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT id FROM employee_leaves WHERE sync_id = ?`, syncID).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return LeaveSync{}, errors.New("congé introuvable")
 		}
@@ -241,7 +329,7 @@ func (store *Store) LeaveBySyncID(ctx context.Context, syncID string) (LeaveSync
 
 // WalkLeavesForSync yields every leave (group snapshot).
 func (store *Store) WalkLeavesForSync(ctx context.Context, yield func(LeaveSync) error) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT sync_id, employee_id, leave_type, start_date, end_date, days, status, note
+	rows, err := store.q().QueryContext(ctx, `SELECT sync_id, employee_id, leave_type, start_date, end_date, days, status, note
 		FROM employee_leaves ORDER BY id`)
 	if err != nil {
 		return err
@@ -263,23 +351,10 @@ func (store *Store) WalkLeavesForSync(ctx context.Context, yield func(LeaveSync)
 // ApplyRemoteLeave upserts a leave received from the group. The overlap check
 // of SaveLeave is not applied: chain order decides, identically everywhere.
 func (store *Store) ApplyRemoteLeave(ctx context.Context, leave LeaveSync) error {
-	if strings.TrimSpace(leave.SyncID) == "" || strings.TrimSpace(leave.EmployeeID) == "" {
-		return errors.New("congé synchronisé invalide")
+	if err := ValidateLeaveSync(leave); err != nil {
+		return err
 	}
-	switch leave.LeaveType {
-	case "conge_paye", "maladie", "maternite", "exceptionnel", "sans_solde":
-	default:
-		return errors.New("type de congé invalide")
-	}
-	switch leave.Status {
-	case "pending", "approved", "rejected":
-	default:
-		return errors.New("statut de congé invalide")
-	}
-	if leave.Days <= 0 || leave.Days > 366 {
-		return errors.New("durée de congé invalide")
-	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO employee_leaves (sync_id, employee_id, leave_type, start_date, end_date, days, status, note)
+	_, err := store.q().ExecContext(ctx, `INSERT INTO employee_leaves (sync_id, employee_id, leave_type, start_date, end_date, days, status, note)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sync_id) DO UPDATE SET employee_id = excluded.employee_id,
 		leave_type = excluded.leave_type, start_date = excluded.start_date, end_date = excluded.end_date,
 		days = excluded.days, status = excluded.status, note = excluded.note`,
@@ -292,7 +367,7 @@ func (store *Store) ApplyRemoteLeave(ctx context.Context, leave LeaveSync) error
 
 // DeleteLeaveBySyncID deletes a leave by its group-wide id (idempotent).
 func (store *Store) DeleteLeaveBySyncID(ctx context.Context, syncID string) error {
-	_, err := store.db.ExecContext(ctx, `DELETE FROM employee_leaves WHERE sync_id = ?`, syncID)
+	_, err := store.q().ExecContext(ctx, `DELETE FROM employee_leaves WHERE sync_id = ?`, syncID)
 	return err
 }
 
@@ -348,7 +423,7 @@ func (store *Store) PunchesForSync(ctx context.Context, syncIDs []string) ([]Pun
 		for i, id := range chunk {
 			args[i] = id
 		}
-		rows, err := store.db.QueryContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
+		rows, err := store.q().QueryContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
 			LEFT JOIN employees e ON e.id = p.employee_id WHERE p.sync_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`) ORDER BY p.id`, args...)
 		if err != nil {
 			return nil, err
@@ -370,7 +445,7 @@ func (store *Store) PunchesForSync(ctx context.Context, syncIDs []string) ([]Pun
 
 // PunchSyncIDsForDeviceUser lists the punches of a device user (after a link).
 func (store *Store) PunchSyncIDsForDeviceUser(ctx context.Context, deviceID int64, deviceUserID string) ([]string, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT sync_id FROM attendance_punches WHERE device_id = ? AND device_user_id = ? ORDER BY id`, deviceID, deviceUserID)
+	rows, err := store.q().QueryContext(ctx, `SELECT sync_id FROM attendance_punches WHERE device_id = ? AND device_user_id = ? ORDER BY id`, deviceID, deviceUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +463,7 @@ func (store *Store) PunchSyncIDsForDeviceUser(ctx context.Context, deviceID int6
 
 // WalkPunchesForSync yields linked punches occurring at or after since (group snapshot).
 func (store *Store) WalkPunchesForSync(ctx context.Context, since string, yield func(PunchSync) error) error {
-	rows, err := store.db.QueryContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
+	rows, err := store.q().QueryContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
 		JOIN employees e ON e.id = p.employee_id WHERE p.occurred_at >= ? ORDER BY p.id`, since)
 	if err != nil {
 		return err
@@ -408,13 +483,13 @@ func (store *Store) WalkPunchesForSync(ctx context.Context, since string, yield 
 
 // PunchCorrectionForSync reads a punch and its latest correction record.
 func (store *Store) PunchCorrectionForSync(ctx context.Context, id int64) (PunchSync, PunchChangeSync, error) {
-	punch, err := scanPunchSync(store.db.QueryRowContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
+	punch, err := scanPunchSync(store.q().QueryRowContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
 		LEFT JOIN employees e ON e.id = p.employee_id WHERE p.id = ?`, id).Scan)
 	if err != nil {
 		return PunchSync{}, PunchChangeSync{}, fmt.Errorf("pointage introuvable: %w", err)
 	}
 	var change PunchChangeSync
-	err = store.db.QueryRowContext(ctx, `SELECT c.sync_id, c.action, c.reason,
+	err = store.q().QueryRowContext(ctx, `SELECT c.sync_id, c.action, c.reason,
 		COALESCE(u.display_name, c.changed_by_label), c.before_json, c.after_json, c.changed_at
 		FROM attendance_punch_changes c LEFT JOIN users u ON u.id = c.changed_by
 		WHERE c.punch_id = ? ORDER BY c.id DESC LIMIT 1`, id).Scan(&change.SyncID, &change.Action, &change.Reason,
@@ -448,7 +523,7 @@ func validRemotePunch(punch PunchSync) error {
 // ApplyRemotePunches upserts punches received from the group (keyed by
 // sync_id; the local device link of a punch read here is kept).
 func (store *Store) ApplyRemotePunches(ctx context.Context, punches []PunchSync) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -459,7 +534,7 @@ func (store *Store) ApplyRemotePunches(ctx context.Context, punches []PunchSync)
 	return tx.Commit()
 }
 
-func applyRemotePunches(ctx context.Context, tx *sql.Tx, punches []PunchSync) error {
+func applyRemotePunches(ctx context.Context, tx *Tx, punches []PunchSync) error {
 	for _, punch := range punches {
 		if err := validRemotePunch(punch); err != nil {
 			return err
@@ -493,7 +568,7 @@ func attendanceVerification(value string) string {
 // ApplyRemotePunchCorrection upserts a punch and records its correction
 // (idempotent by the correction's sync_id). author labels the instance.
 func (store *Store) ApplyRemotePunchCorrection(ctx context.Context, punch PunchSync, change PunchChangeSync, author string) error {
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -527,4 +602,26 @@ func DevicePunchSyncID(serial, deviceUserID, externalID, occurredAt string) stri
 	sum := sha256.Sum256([]byte("PAIE-PUNCH-v1\n" + strings.ToUpper(strings.TrimSpace(serial)) + "\n" +
 		deviceUserID + "\n" + externalID + "\n" + occurredAt))
 	return "d-" + hex.EncodeToString(sum[:16])
+}
+
+// ValidateLeaveSync checks a synchronised leave's values (ApplyRemoteLeave's
+// rules) without writing anything.
+func ValidateLeaveSync(leave LeaveSync) error {
+	if strings.TrimSpace(leave.SyncID) == "" || strings.TrimSpace(leave.EmployeeID) == "" {
+		return errors.New("congé synchronisé invalide")
+	}
+	switch leave.LeaveType {
+	case "conge_paye", "maladie", "maternite", "exceptionnel", "sans_solde":
+	default:
+		return errors.New("leaveType: type de congé invalide")
+	}
+	switch leave.Status {
+	case "pending", "approved", "rejected":
+	default:
+		return errors.New("status: statut de congé invalide")
+	}
+	if leave.Days <= 0 || leave.Days > 366 {
+		return errors.New("days: durée de congé invalide")
+	}
+	return nil
 }

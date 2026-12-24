@@ -33,7 +33,7 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 		LEFT JOIN attendance_devices d ON d.id = p.device_id` + where +
 		` ORDER BY p.id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return attendance.PunchPage{}, fmt.Errorf("lecture du journal de pointage: %w", err)
 	}
@@ -72,7 +72,7 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 		}
 		countQuery := `SELECT COUNT(*), COALESCE(SUM(CASE WHEN p.employee_id IS NULL THEN 1 ELSE 0 END), 0)
 			FROM attendance_punches p LEFT JOIN employees e ON e.id = p.employee_id` + countWhere
-		if err := store.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&page.Total, &page.Unlinked); err != nil {
+		if err := store.q().QueryRowContext(ctx, countQuery, countArgs...).Scan(&page.Total, &page.Unlinked); err != nil {
 			return attendance.PunchPage{}, fmt.Errorf("comptage du journal: %w", err)
 		}
 	}
@@ -95,7 +95,7 @@ func (store *Store) WalkAttendancePunches(ctx context.Context, filter attendance
 		LEFT JOIN employees e ON e.id = p.employee_id
 		LEFT JOIN attendance_devices d ON d.id = p.device_id` + where +
 		` ORDER BY p.occurred_at, p.id`
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	rows, err := store.q().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("export du journal: %w", err)
 	}
@@ -162,7 +162,7 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 	if err != nil {
 		return attendance.Punch{}, err
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return attendance.Punch{}, err
 	}
@@ -215,7 +215,7 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 }
 
 func (store *Store) AttendancePunchByID(ctx context.Context, id int64) (attendance.Punch, error) {
-	return attendancePunchByID(ctx, store.db, id)
+	return attendancePunchByID(ctx, store.q(), id)
 }
 
 type rowQuerier interface {
@@ -245,7 +245,7 @@ func attendancePunchByID(ctx context.Context, query rowQuerier, id int64) (atten
 }
 
 func (store *Store) ListAttendancePunchChanges(ctx context.Context, punchID int64) ([]attendance.PunchChange, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT c.id, c.punch_id, c.action, c.reason,
+	rows, err := store.q().QueryContext(ctx, `SELECT c.id, c.punch_id, c.action, c.reason,
 		COALESCE(u.display_name, c.changed_by_label), c.before_json, c.after_json, c.changed_at
 		FROM attendance_punch_changes c LEFT JOIN users u ON u.id = c.changed_by
 		WHERE c.punch_id = ? ORDER BY c.id DESC`, punchID)
@@ -267,7 +267,7 @@ func (store *Store) ListAttendancePunchChanges(ctx context.Context, punchID int6
 
 func (store *Store) LastAttendanceSync(ctx context.Context, deviceID int64) (time.Time, error) {
 	var value sql.NullString
-	if err := store.db.QueryRowContext(ctx, `SELECT last_synced_at FROM attendance_sync_state WHERE device_id = ?`, deviceID).Scan(&value); errors.Is(err, sql.ErrNoRows) {
+	if err := store.q().QueryRowContext(ctx, `SELECT last_synced_at FROM attendance_sync_state WHERE device_id = ?`, deviceID).Scan(&value); errors.Is(err, sql.ErrNoRows) {
 		return time.Date(2000, 1, 1, 0, 0, 0, 0, time.Local), nil
 	} else if err != nil {
 		return time.Time{}, err
@@ -300,7 +300,7 @@ func (session *AttendanceImportSession) TakeImported() []string {
 
 func (store *Store) BeginAttendanceImport(ctx context.Context, deviceID int64) (*AttendanceImportSession, error) {
 	links := make(map[string]string)
-	rows, err := store.db.QueryContext(ctx, `SELECT device_user_id, employee_id FROM attendance_employee_links WHERE device_id = ?`, deviceID)
+	rows, err := store.q().QueryContext(ctx, `SELECT device_user_id, employee_id FROM attendance_employee_links WHERE device_id = ?`, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (store *Store) BeginAttendanceImport(ctx context.Context, deviceID int64) (
 		return nil, err
 	}
 	var serial string
-	if err := store.db.QueryRowContext(ctx, `SELECT serial_number FROM attendance_devices WHERE id = ?`, deviceID).Scan(&serial); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := store.q().QueryRowContext(ctx, `SELECT serial_number FROM attendance_devices WHERE id = ?`, deviceID).Scan(&serial); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	return &AttendanceImportSession{store: store, deviceID: deviceID, serial: strings.TrimSpace(serial), links: links}, nil
@@ -327,7 +327,7 @@ func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []a
 	if len(raw) == 0 {
 		return result, nil
 	}
-	tx, err := session.store.db.BeginTx(ctx, nil)
+	tx, err := session.store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
 	}
@@ -381,7 +381,7 @@ func (store *Store) CompleteAttendanceSync(ctx context.Context, deviceID int64, 
 	if !latest.IsZero() {
 		latestValue = latest.Format(time.RFC3339)
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -428,10 +428,10 @@ func (store *Store) ImportAttendancePunches(ctx context.Context, deviceID int64,
 }
 
 func (store *Store) RecordAttendanceSyncError(ctx context.Context, deviceID int64, syncErr error) {
-	_, _ = store.db.ExecContext(ctx, `INSERT INTO attendance_sync_state(device_id, last_error)
+	_, _ = store.q().ExecContext(ctx, `INSERT INTO attendance_sync_state(device_id, last_error)
 		VALUES (?, ?) ON CONFLICT(device_id) DO UPDATE SET last_error = excluded.last_error,
 		updated_at = paie_now()`, deviceID, syncErr.Error())
-	_, _ = store.db.ExecContext(ctx, `UPDATE attendance_devices SET last_status = 'offline',
+	_, _ = store.q().ExecContext(ctx, `UPDATE attendance_devices SET last_status = 'offline',
 		last_checked_at = paie_now(), updated_at = paie_now() WHERE id = ?`, deviceID)
 }
 
@@ -448,7 +448,7 @@ func (store *Store) ListAttendanceHolidays(ctx context.Context, month string) ([
 		return nil, err
 	}
 	next := parsed.AddDate(0, 1, 0).Format("2006-01")
-	rows, err := store.db.QueryContext(ctx, `SELECT date, name, kind, paid, premium_basis_points, status, source
+	rows, err := store.q().QueryContext(ctx, `SELECT date, name, kind, paid, premium_basis_points, status, source
 		FROM attendance_holidays WHERE date >= ? AND date < ? ORDER BY date`, month+"-01", next+"-01")
 	if err != nil {
 		return nil, err
@@ -485,7 +485,7 @@ func (store *Store) SaveAttendanceHoliday(ctx context.Context, holiday attendanc
 	if holiday.PremiumBasisPoints < 0 || holiday.PremiumBasisPoints > 50000 {
 		return errors.New("premiumBasisPoints: majoration invalide")
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO attendance_holidays
+	_, err := store.q().ExecContext(ctx, `INSERT INTO attendance_holidays
 		(date, name, kind, paid, premium_basis_points, status, source) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(date) DO UPDATE SET name=excluded.name, kind=excluded.kind, paid=excluded.paid,
 		premium_basis_points=excluded.premium_basis_points, status=excluded.status,
@@ -498,7 +498,7 @@ func (store *Store) DeleteAttendanceHoliday(ctx context.Context, date string) er
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		return errors.New("date invalide")
 	}
-	_, err := store.db.ExecContext(ctx, `DELETE FROM attendance_holidays WHERE date = ?`, date)
+	_, err := store.q().ExecContext(ctx, `DELETE FROM attendance_holidays WHERE date = ?`, date)
 	return err
 }
 
@@ -507,7 +507,7 @@ func (store *Store) ensureFixedHolidays(ctx context.Context, year int) error {
 	// guessed because their official observance is announced separately.
 	// Correct only the former built-in value; administrator overrides have a
 	// different source and remain untouched.
-	if _, err := store.db.ExecContext(ctx, `UPDATE attendance_holidays
+	if _, err := store.q().ExecContext(ctx, `UPDATE attendance_holidays
 		SET premium_basis_points = 10000,
 			source = 'Calendrier légal intégré; contrôle annuel requis',
 			updated_at = paie_now()
@@ -522,7 +522,7 @@ func (store *Store) ensureFixedHolidays(ctx context.Context, year int) error {
 		{"11-06", "Marche Verte"}, {"11-18", "Fête de l’Indépendance"},
 	}
 	for _, item := range fixed {
-		_, err := store.db.ExecContext(ctx, `INSERT INTO attendance_holidays
+		_, err := store.q().ExecContext(ctx, `INSERT INTO attendance_holidays
 			(date, name, kind, paid, premium_basis_points, status, source)
 			VALUES (?, ?, 'national', 1, 10000, 'confirmed', 'Calendrier légal intégré; contrôle annuel requis')
 			ON CONFLICT(date) DO NOTHING`, strconv.Itoa(year)+"-"+item.date, item.name)
@@ -535,7 +535,7 @@ func (store *Store) ensureFixedHolidays(ctx context.Context, year int) error {
 
 func (store *Store) GetAttendanceWorkPolicy(ctx context.Context) (attendance.WorkPolicy, error) {
 	policy := attendance.DefaultWorkPolicy()
-	err := store.db.QueryRowContext(ctx, `SELECT sector, weekly_minutes, day_start, day_end,
+	err := store.q().QueryRowContext(ctx, `SELECT sector, weekly_minutes, day_start, day_end,
 		break_minutes, grace_minutes, day_premium_basis_points, night_premium_basis_points,
 		rest_day_premium_basis_points, rest_night_premium_basis_points, rules_version
 		FROM attendance_work_policy WHERE id = 1`).Scan(&policy.Sector, &policy.WeeklyMinutes,
@@ -563,7 +563,7 @@ func (store *Store) SaveAttendanceWorkPolicy(ctx context.Context, policy attenda
 	if policy.BreakMinutes < 0 || policy.BreakMinutes > 720 || policy.GraceMinutes < 0 || policy.GraceMinutes > 180 {
 		return errors.New("durée de pause ou tolérance invalide")
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO attendance_work_policy
+	_, err := store.q().ExecContext(ctx, `INSERT INTO attendance_work_policy
 		(id, sector, weekly_minutes, day_start, day_end, break_minutes, grace_minutes,
 		day_premium_basis_points, night_premium_basis_points, rest_day_premium_basis_points,
 		rest_night_premium_basis_points, rules_version) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -129,6 +129,28 @@ func (store *Store) SaveSiteIdentity(ctx context.Context, siteID string, identit
 	return clean, nil
 }
 
+// ApplyRemoteSiteIdentity stores a site identity received from the group:
+// same rules as SaveSiteIdentity, except the site record need not exist
+// here (a branch holds only its own sites; the identity is printed for
+// documents of any site and is kept until the site arrives, if ever).
+func (store *Store) ApplyRemoteSiteIdentity(ctx context.Context, siteID string, identity SiteIdentity) error {
+	key := normalizeSiteKey(siteID)
+	clean, err := identity.normalized()
+	if err != nil {
+		return err
+	}
+	identities, err := store.GetSiteIdentities(ctx)
+	if err != nil {
+		return err
+	}
+	if clean.Empty() {
+		delete(identities, key)
+	} else {
+		identities[key] = clean
+	}
+	return store.setSetting(ctx, siteIdentitiesKey, identities)
+}
+
 func normalizeSiteKey(siteID string) string {
 	siteID = strings.ToUpper(strings.TrimSpace(siteID))
 	if siteID == "" {
@@ -139,7 +161,7 @@ func normalizeSiteKey(siteID string) string {
 
 func (store *Store) siteExists(ctx context.Context, siteID string) (bool, error) {
 	var exists bool
-	err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sites WHERE upper(id) = $1)`, siteID).Scan(&exists)
+	err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sites WHERE upper(id) = $1)`, siteID).Scan(&exists)
 	return exists, err
 }
 
@@ -224,7 +246,7 @@ func (store *Store) DocumentIdentities(ctx context.Context) (*SiteDocumentIdenti
 		return nil, err
 	}
 	affiliates := map[string]string{}
-	rows, err := store.db.QueryContext(ctx, `SELECT upper(id), cnss_affiliate FROM sites`)
+	rows, err := store.q().QueryContext(ctx, `SELECT upper(id), cnss_affiliate FROM sites`)
 	if err != nil {
 		return nil, err
 	}
@@ -244,4 +266,11 @@ func (store *Store) DocumentIdentities(ctx context.Context) (*SiteDocumentIdenti
 			RC: settings.RC, Patente: settings.Patente, AffiliateCNSS: settings.AffiliateCNSS},
 		letterhead: letterhead, identities: identities, affiliates: affiliates, resolved: map[string]resolvedIdentity{},
 	}, nil
+}
+
+// ValidateSiteIdentity applies SaveSiteIdentity's checks of the values
+// without writing anything (sync strict apply).
+func ValidateSiteIdentity(identity SiteIdentity) error {
+	_, err := identity.normalized()
+	return err
 }

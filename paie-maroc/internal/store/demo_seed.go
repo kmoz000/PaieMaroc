@@ -24,7 +24,7 @@ type DemoSeedResult struct {
 // with overtime, absences and advances) and leave records.
 func (store *Store) LoadDemoData(ctx context.Context, employeeCount int, months []string) (DemoSeedResult, error) {
 	var existing int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&existing); err != nil {
+	if err := store.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM employees`).Scan(&existing); err != nil {
 		return DemoSeedResult{}, err
 	}
 	if existing > 0 {

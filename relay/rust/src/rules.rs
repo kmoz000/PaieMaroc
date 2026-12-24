@@ -15,6 +15,8 @@ pub mod limits {
     pub const NONCE_TTL_MS: i64 = 600_000;
     pub const LABEL: usize = 80;
     pub const SEALED: usize = 1024;
+    /// V3.11 sealed device invite (decoded bytes).
+    pub const SEALED_INVITE: usize = 8 * 1024;
     pub const WRAP_BYTES: usize = 1181;
     pub const KEM_PUB_BYTES: usize = 1184;
     pub const PENDING_MEMBERS: i64 = 20;
@@ -47,8 +49,13 @@ pub mod limits {
             2 * JSON_BODY
         }
     }
-    // V3.8 app release proof
-    pub const APP_PROOF_SKEW_MS: i64 = 120_000;
+    // V3.8 app release proof. Same window as the member signature (CLOCK_SKEW_MS): every route that accepts a
+    // proof also verifies a member (or throwaway) signature within 5 minutes and stores its nonce for
+    // NONCE_TTL_MS = 2 × 5 minutes, so the wider window opens no replay. A poste further off learns the relay's
+    // clock from the Date header of any answer, the silent 404 included.
+    pub const APP_PROOF_SKEW_MS: i64 = CLOCK_SKEW_MS;
+    /// Retry-After (seconds) of a 503 while D1 cannot be read.
+    pub const UNAVAILABLE_RETRY_S: i64 = 5;
 }
 
 pub const DEFAULT_RATE_LIMIT_BPS: i64 = 100 * 1024;
@@ -307,9 +314,33 @@ pub fn json_status(data: Value, status: u16) -> R<Response> {
     Ok(json_with(&data, status, &[]))
 }
 
-/// V3.6: the one answer to anything that is not a verified protocol request: 404, empty body, no headers.
+/// V3.6: the one answer to anything that is not a verified protocol request: 404, empty body, no header but
+/// `date` (which the Cloudflare edge adds to every answer anyway; clients learn the relay's clock from it).
 pub fn silent() -> Response {
-    ResponseBuilder::new().with_status(404).empty()
+    let headers = Headers::new();
+    let _ = headers.set("date", &http_date());
+    ResponseBuilder::new().with_status(404).with_headers(headers).empty()
+}
+
+/// The current time as an HTTP-date (IMF-fixdate, e.g. "Tue, 22 Dec 2026 10:00:00 GMT").
+pub fn http_date() -> String {
+    js_sys::Date::new_0().to_utc_string().into()
+}
+
+/// Sets `date` on a response we build (fetched responses have immutable headers: the error is ignored; the
+/// Durable Object already dated them). A WebSocket upgrade is left alone.
+pub fn with_date(mut res: Response) -> Response {
+    if res.status_code() != 101 {
+        let _ = res.headers_mut().set("date", &http_date());
+    }
+    res
+}
+
+/// 503 while the relay cannot read D1 (retryable; never the silent 404, which clients read as « relais injoignable »).
+pub fn unavailable() -> HttpError {
+    HttpError::new(503, "unavailable", "relais momentanément indisponible, réessayez")
+        .extra("retryAfter", Value::from(limits::UNAVAILABLE_RETRY_S))
+        .header("retry-after", limits::UNAVAILABLE_RETRY_S.to_string())
 }
 
 /// JSON.parse of a UTF-8 body (a leading BOM is dropped, as TextDecoder does).

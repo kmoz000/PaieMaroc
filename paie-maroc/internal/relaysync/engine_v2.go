@@ -199,6 +199,13 @@ func (engine *Engine) admitOneV2(ctx context.Context, member Member, token Token
 		}
 		return fmt.Errorf("demande d'adhésion %s refusée : preuve d'invitation invalide", member.Kid)
 	}
+	return engine.admitWithClaim(ctx, member, keys)
+}
+
+// admitWithClaim signs the member's claim2 and sends the wraps of every
+// epoch and domain it covers (POST /admit).
+func (engine *Engine) admitWithClaim(ctx context.Context, member Member, keys PublicKeys) error {
+	room := engine.cfg.Room
 	if member.Sites != "*" {
 		for _, site := range strings.Split(member.Sites, ",") {
 			if _, err := engine.ensureDomainKey(ctx, site); err != nil {
@@ -206,7 +213,7 @@ func (engine *Engine) admitOneV2(ctx context.Context, member Member, token Token
 			}
 		}
 	}
-	iat := max(engine.now().UnixMilli(), engine.latestPolicyTS()+1)
+	iat := max(engine.now().UnixMilli(), engine.latestPolicyTS()+1, engine.cfg.RevokedTS[member.Kid]+1)
 	request := AdmitRequest{
 		Role: member.Role, Sites: member.Sites, Kind: member.Kind, IAT: iat,
 		ClaimSig: B64(SignClaimV2(engine.identity, room, member.Kid, member.Role, member.Sites, keys, iat, member.Kind)),
@@ -241,11 +248,11 @@ func (engine *Engine) admitOneV2(ctx context.Context, member Member, token Token
 			request.Wraps = append(request.Wraps, wrap)
 		}
 	}
-	if err := engine.client.Admit(ctx, member.Kid, request); err != nil && !IsAPIError(err, "not_pending") {
+	if err := engine.admitMissingWraps(ctx, member.Kid, &request); err != nil && !IsAPIError(err, "not_pending") {
 		return err
 	}
 	if !inline {
-		if err := engine.addWraps(ctx, siteWraps); err != nil {
+		if err := engine.addMissingWraps(ctx, siteWraps); err != nil {
 			return fmt.Errorf("membre %s admis, envoi des clés de sites à reprendre : %w", member.Kid, err)
 		}
 	}
@@ -446,4 +453,63 @@ func (engine *Engine) Regrant(ctx context.Context, kid string, sites []string) (
 	}
 	engine.logf("relaysync: sites de %s (%s) : %s", member.Label, kid, newSites)
 	return member, nil
+}
+
+// maxWrapRetries bounds the « send only what is missing » loop below.
+const maxWrapRetries = 256
+
+// dropWrap removes the (epoch, domain) slot named by 409 wrap_exists.
+func dropWrap(wraps []KeyWrap, apiErr *APIError) ([]KeyWrap, bool) {
+	if apiErr == nil || apiErr.Code != "wrap_exists" || apiErr.Epoch <= 0 || apiErr.Domain == "" {
+		return wraps, false
+	}
+	kept := wraps[:0:0]
+	for _, wrap := range wraps {
+		if wrap.Epoch != apiErr.Epoch || wrap.Domain != apiErr.Domain {
+			kept = append(kept, wrap)
+		}
+	}
+	return kept, len(kept) < len(wraps)
+}
+
+// admitMissingWraps admits with only the wraps the member is missing: a
+// member re-joining after a revocation keeps the wraps it already had
+// (first wrap wins, V2.10), so a slot the relay reports as taken
+// (409 wrap_exists) is dropped and the rest sent again.
+func (engine *Engine) admitMissingWraps(ctx context.Context, kid string, request *AdmitRequest) error {
+	for range maxWrapRetries {
+		err := engine.client.Admit(ctx, kid, *request)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			return err
+		}
+		wraps, dropped := dropWrap(request.Wraps, apiErr)
+		if !dropped {
+			return err
+		}
+		request.Wraps = wraps
+	}
+	return errors.New("relaysync: trop de clés déjà présentes, admission abandonnée")
+}
+
+// addMissingWraps is addWraps that skips the slots already held.
+func (engine *Engine) addMissingWraps(ctx context.Context, wraps []KeyWrap) error {
+	for range maxWrapRetries {
+		err := engine.addWraps(ctx, wraps)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			return err
+		}
+		kept := wraps[:0:0]
+		for _, wrap := range wraps {
+			if wrap.Epoch != apiErr.Epoch || wrap.Domain != apiErr.Domain || apiErr.Code != "wrap_exists" {
+				kept = append(kept, wrap)
+			}
+		}
+		if len(kept) == len(wraps) {
+			return err
+		}
+		wraps = kept
+	}
+	return errors.New("relaysync: trop de clés déjà présentes, envoi abandonné")
 }

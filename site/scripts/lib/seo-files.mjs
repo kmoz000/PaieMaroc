@@ -135,7 +135,7 @@ ${items
     ([id, label, key, desc]) => `  <item>
     <g:id>radex-paie-rh-${id}</g:id>
     <g:title>${x(`${SITE.name} ${version} — ${label}`)}</g:title>
-    <g:description>${x(`Logiciel de paie marocain gratuit : CNSS, AMO, IR 2026, bulletins, e-BDS Damancom, virements SIMT 500 et ISO 20022, export Sage 100 Comptabilité i7. ${desc}`)}</g:description>
+    <g:description>${x(`Logiciel de paie marocain gratuit : CNSS, AMO, IR 2027, bulletins, e-BDS Damancom, virements SIMT 500 et ISO 20022, export Sage 100 Comptabilité i7. ${desc}`)}</g:description>
     <g:link>${abs("/telecharger/")}</g:link>
     <g:image_link>${abs("/assets/og/telecharger.jpg")}</g:image_link>
     <g:additional_image_link>${abs("/assets/img/shots/overview-light-1920.png")}</g:additional_image_link>
@@ -230,7 +230,7 @@ export function llmsTxt({ pages, articles, version }) {
   ].map(([p, n]) => link(find(p), n));
   return `# ${SITE.name}
 
-> ${SITE.name}, édité par ${SITE.publisher}, est un logiciel de bureau gratuit de paie et de ressources humaines pour les entreprises marocaines : calcul de la paie (CNSS 4,48 % / 8,98 % plafonnée à 6 000 MAD, AMO 2,26 % / 4,11 %, allocations familiales 6,40 %, TFP 1,60 %, IR au barème 2026), bulletins, livre de paie, déclaration CNSS e-BDS depuis le préétabli Damancom, virements SIMT 500 et ISO 20022, export de l’OD de paie vers Sage 100 Comptabilité i7, état navette et pointeuses ZKTeco, documents RH, synchronisation multi-sites chiffrée de bout en bout. Données stockées localement (PostgreSQL 17) ; rapports de plantage (sans texte libre : types d’erreur techniques et emplacements dans le code uniquement) et statistiques anonymes facultatifs, désactivés par défaut. Windows, macOS et Linux. Version ${version}.
+> ${SITE.name}, édité par ${SITE.publisher}, est un logiciel de bureau gratuit de paie et de ressources humaines pour les entreprises marocaines : calcul de la paie (CNSS 4,48 % / 8,98 % plafonnée à 6 000 MAD, AMO 2,26 % / 4,11 %, allocations familiales 6,40 %, TFP 1,60 %, IR au barème 2027, LF 2027), bulletins, livre de paie, déclaration CNSS e-BDS depuis le préétabli Damancom, virements SIMT 500 et ISO 20022, export de l’OD de paie vers Sage 100 Comptabilité i7, état navette et pointeuses ZKTeco, documents RH, synchronisation multi-sites chiffrée de bout en bout. Données stockées localement (PostgreSQL 17) ; rapports de plantage (sans texte libre : types d’erreur techniques et emplacements dans le code uniquement) et statistiques anonymes facultatifs, désactivés par défaut. Windows, macOS et Linux. Version ${version}.
 
 Interface en français. Contact : ${SITE.contactEmail}. Sage et Sage 100 sont des marques de The Sage Group plc ; Radex n’est pas affilié à Sage.
 

@@ -7,6 +7,10 @@
 //   proxy.setMode("down")         drop every connection (and open WebSockets)
 //   proxy.setLatency(ms)          delay each request / upgrade
 //   proxy.setRateLimit(seconds)   answer POST …/events with the relay's own 429 body + Retry-After
+//   proxy.dropSignals(kind, kid)  swallow POST …/signals of that kind (of kid, or anyone; "" kind: stop),
+//                                 answered 200 as if the relay took them: a poste that never says it
+//   proxy.dropEventAnswers(n, kid) forward the next n POST …/events (of kid, or anyone), let the
+//                                 relay accept them, then cut the connection before the answer
 //
 // Counts, per instance (X-Paie-Kid header): request body bytes uploaded and
 // the timeline of POST …/events attempts (to check the 100 KB/s limit and the
@@ -21,6 +25,11 @@ export async function startProxy(target) {
   let mode = "pass";
   let latency = 0;
   let retryAfter = 0;
+  let dropAnswers = 0;
+  let dropSignalKind = "";
+  let dropSignalKid = "";
+  let droppedSignals = 0;
+  let dropKid = "";
   const sockets = new Set();
   const stats = new Map(); // kid → { uploaded, posts: [{ t, status, bytes }] }
   const statFor = (kid) => {
@@ -39,6 +48,16 @@ export async function startProxy(target) {
     }
     if (latency) await sleep(latency);
     const isEventPost = req.method === "POST" && /\/events$/.test(req.url.split("?")[0]);
+    if (dropSignalKind && req.method === "POST" && /\/signals$/.test(req.url.split("?")[0]) && (!dropSignalKid || dropSignalKid === kid)) {
+      let signalKind = "";
+      try { signalKind = JSON.parse(body.toString("utf8")).kind || ""; } catch {}
+      if (signalKind === dropSignalKind) {
+        droppedSignals++;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+    }
     const stat = statFor(kid);
     if (isEventPost && retryAfter > 0) {
       stat.posts.push({ t: Date.now(), status: 429, bytes: body.length, retryAfter, injected: true });
@@ -51,6 +70,13 @@ export async function startProxy(target) {
       host: upstream.hostname, port: upstream.port, method: req.method, path: req.url,
       headers: { ...req.headers, host: upstream.host, "content-length": String(body.length) },
     }, (upstreamRes) => {
+      if (isEventPost && dropAnswers > 0 && (!dropKid || dropKid === kid)) {
+        dropAnswers--;
+        stat.posts.push({ t: Date.now(), status: upstreamRes.statusCode, bytes: body.length, answerDropped: true });
+        upstreamRes.resume();
+        upstreamRes.on("end", () => req.socket.destroy());
+        return;
+      }
       if (isEventPost) stat.posts.push({ t: Date.now(), status: upstreamRes.statusCode, bytes: body.length, retryAfter: Number(upstreamRes.headers["retry-after"] || 0) });
       res.writeHead(upstreamRes.statusCode, upstreamRes.headers);
       upstreamRes.pipe(res);
@@ -99,6 +125,10 @@ export async function startProxy(target) {
     setMode(next) { mode = next; if (next === "down") dropAll(); },
     setLatency(ms) { latency = ms; },
     setRateLimit(seconds) { retryAfter = seconds; },
+    dropEventAnswers(count, kid = "") { dropAnswers = count; dropKid = kid; },
+    dropSignals(kind, kid = "") { dropSignalKind = kind; dropSignalKid = kid; },
+    get droppedSignals() { return droppedSignals; },
+    get pendingDrops() { return dropAnswers; },
     stats,
     resetStats() { stats.clear(); },
     async stop() {

@@ -43,7 +43,7 @@ func (store *Store) TelemetryCounts(ctx context.Context) (employees, sites, user
 		{`SELECT COUNT(*) FROM sites`, &sites},
 		{`SELECT COUNT(*) FROM users WHERE enabled = 1`, &users},
 	} {
-		if err = store.db.QueryRowContext(ctx, count.query).Scan(count.target); err != nil {
+		if err = store.q().QueryRowContext(ctx, count.query).Scan(count.target); err != nil {
 			return 0, 0, 0, fmt.Errorf("comptage télémétrie: %w", err)
 		}
 	}

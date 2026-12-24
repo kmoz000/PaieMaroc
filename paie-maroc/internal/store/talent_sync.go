@@ -131,7 +131,7 @@ func (store *Store) ApplyRemoteTalent(ctx context.Context, incoming talents.Tale
 	}
 	profile := withWriter(encodeTalentProfile(incoming), writer)
 
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("talent synchronisé: %w", err)
 	}
@@ -204,7 +204,7 @@ func (store *Store) ApplyRemoteTalentDelete(ctx context.Context, id string, writ
 	if writer.At == "" {
 		return false, errors.New("suppression de talent sans horodatage d'origine")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("suppression talent synchronisée: %w", err)
 	}
@@ -246,7 +246,7 @@ func (store *Store) ApplyRemoteTalentOnboarding(ctx context.Context, incoming ta
 		return false, errors.New("onboarding sans horodatage d'origine")
 	}
 	data := withWriter(encodeOnboarding(incoming), writer)
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("onboarding synchronisé: %w", err)
 	}
@@ -285,7 +285,7 @@ func (store *Store) ApplyRemoteTalentOnboardingDelete(ctx context.Context, talen
 	if writer.At == "" {
 		return false, errors.New("suppression d'onboarding sans horodatage d'origine")
 	}
-	tx, err := store.db.BeginTx(ctx, nil)
+	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("suppression onboarding synchronisée: %w", err)
 	}

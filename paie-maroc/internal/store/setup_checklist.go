@@ -142,7 +142,7 @@ func (store *Store) SetupFacts(ctx context.Context) (SetupFacts, error) {
 	facts.HasLogo = strings.TrimSpace(letterhead.LogoPNG) != ""
 
 	perSite := map[string]int{}
-	rows, err := store.db.QueryContext(ctx, `SELECT site_id, COUNT(*) FROM employees GROUP BY site_id`)
+	rows, err := store.q().QueryContext(ctx, `SELECT site_id, COUNT(*) FROM employees GROUP BY site_id`)
 	if err != nil {
 		return facts, fmt.Errorf("comptage des salariés: %w", err)
 	}
@@ -184,7 +184,7 @@ func (store *Store) SetupFacts(ctx context.Context) (SetupFacts, error) {
 		{`SELECT COUNT(*) FROM payroll_periods`, &facts.Periods},
 		{`SELECT COUNT(*) FROM attendance_devices`, &facts.Devices},
 	} {
-		if err := store.db.QueryRowContext(ctx, count.query).Scan(count.target); err != nil {
+		if err := store.q().QueryRowContext(ctx, count.query).Scan(count.target); err != nil {
 			return facts, fmt.Errorf("comptage configuration: %w", err)
 		}
 	}

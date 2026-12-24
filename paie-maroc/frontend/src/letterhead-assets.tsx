@@ -5,6 +5,7 @@ import { Suspense, lazy, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { Letterhead, Signatory } from "./letterhead-settings";
 import { t } from "./i18n";
+import { IMAGE_ACCEPT, imageKind, readImageDataURL } from "./image-file";
 
 const DrawPad = lazy(() =>
   import("./signature-page").then((m) => ({ default: m.DrawPad })),
@@ -19,21 +20,12 @@ export type NormalizeAsset = (
   dataURL: string,
 ) => Promise<string>;
 
-function readDataURL(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error(t("tpl.lectureDuFichierImpossible")));
-    reader.readAsDataURL(file);
-  });
-}
-
-/** Client-side check before the backend normalises the upload. */
-export function assetFileError(file: File): string {
-  if (!/^image\/(png|jpeg)$/.test(file.type))
-    return t("lha.formatAccepte");
-  if (file.size > MAX_ASSET_UPLOAD_BYTES)
-    return t("lha.imageTropVolumineuse");
+/** Client-side check before the backend normalises the upload: the format is
+ * read from the bytes (Windows often reports an empty or odd File.type). */
+export async function assetFileError(file: File): Promise<string> {
+  const kind = await imageKind(file);
+  if (kind !== "png" && kind !== "jpeg") return t("lha.formatAccepte");
+  if (file.size > MAX_ASSET_UPLOAD_BYTES) return t("lha.imageTropVolumineuse");
   return "";
 }
 
@@ -112,10 +104,11 @@ export function DocumentAssets({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    const error = assetFileError(file);
-    if (error) return notify(error);
     try {
-      await store(kind, target, await readDataURL(file));
+      const error = await assetFileError(file);
+      if (error) return notify(error);
+      const format = (await imageKind(file)) as "png" | "jpeg";
+      await store(kind, target, await readImageDataURL(file, format));
     } catch (e) {
       notify(String(e).replace(/^Error:\s*/, ""));
     }
@@ -134,7 +127,7 @@ export function DocumentAssets({
       {label}
       <input
         type="file"
-        accept="image/png,image/jpeg"
+        accept={IMAGE_ACCEPT}
         hidden
         aria-label={aria}
         disabled={readOnly}

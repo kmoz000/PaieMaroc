@@ -62,7 +62,8 @@ describe("room registration", () => {
     const replay = await call(owner, "POST", `/v1/rooms/${id}/register`, { body: reg, nonce });
     expect(replay.status).toBe(401);
     expect((await body(replay)).error).toBe("replay");
-    expect((await call(owner, "POST", `/v1/rooms/${id}/register`, { body: reg })).status).toBe(409);
+    // V3.10 (Rust): an identical re-signed retry gets the original 201; a different claim is still 409 (v310.test.ts).
+    expect((await call(owner, "POST", `/v1/rooms/${id}/register`, { body: reg })).status).toBe(RUST ? 201 : 409);
 
     const other = await TestMember.create();
     const otherRoom = "f".repeat(32);

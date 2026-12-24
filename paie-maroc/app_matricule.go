@@ -50,7 +50,12 @@ func (app *App) CreateEmployee(employee payroll.Employee) (EmployeeSaveResult, e
 	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
-	if err := app.relayAllow(relaysync.KindEmployeeSave, employee.SiteID); err != nil {
+	if err := app.refuseNewHourlyPay(app.ctx, clean); err != nil {
+		return EmployeeSaveResult{}, err
+	}
+	release, err := app.relayEdit(relaysync.KindEmployeeSave, employee.SiteID)
+	defer release()
+	if err != nil {
 		return EmployeeSaveResult{}, err
 	}
 	clean.ID = employee.ID // restore the original (possibly empty) matricule to persist

@@ -130,6 +130,15 @@ func (set RuleSet) SMIGMonthlyOn(day time.Time) (int64, bool) {
 	return wage.SMIGMonthlyCentimes(), true
 }
 
+// SMIGHourlyOn is SMIGMonthlyOn for the hourly SMIG (hourly employees).
+func (set RuleSet) SMIGHourlyOn(day time.Time) (int64, bool) {
+	monthly, ok := set.SMIGMonthlyOn(day)
+	if !ok {
+		return 0, false
+	}
+	return monthly / StandardMonthlyHours, true
+}
+
 func (set RuleSet) clone() RuleSet {
 	set.IncomeTaxBrackets = append([]TaxBracket(nil), set.IncomeTaxBrackets...)
 	set.Seniority = append([]SeniorityTier(nil), set.Seniority...)

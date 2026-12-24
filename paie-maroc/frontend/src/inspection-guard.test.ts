@@ -41,3 +41,11 @@ describe("inspection guard", () => {
     cleanup();
   });
 });
+
+describe("keydown without a key (Windows autofill / IME)", () => {
+  it("does not throw", () => {
+    const event = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false } as unknown as InspectionKey;
+    expect(isInspectionShortcut(event)).toBe(false);
+    expect(() => document.dispatchEvent(new Event("keydown"))).not.toThrow();
+  });
+});

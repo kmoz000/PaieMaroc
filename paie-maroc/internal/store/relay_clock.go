@@ -61,7 +61,7 @@ func (store *Store) EntityClocks(ctx context.Context, keys []string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT entity_key, at_ms, writer_rank, writer_kid, value_hash FROM relay_entity_clock
+	rows, err := store.q().QueryContext(ctx, `SELECT entity_key, at_ms, writer_rank, writer_kid, value_hash FROM relay_entity_clock
 		WHERE entity_key IN (SELECT jsonb_array_elements_text(?::jsonb))`, string(list))
 	if err != nil {
 		return nil, fmt.Errorf("horloge de synchronisation: %w", err)
@@ -88,7 +88,7 @@ func (store *Store) AdvanceEntityClocks(ctx context.Context, keys []string, cloc
 	if err != nil {
 		return err
 	}
-	_, err = store.db.ExecContext(ctx, `INSERT INTO relay_entity_clock (entity_key, at_ms, writer_rank, writer_kid)
+	_, err = store.q().ExecContext(ctx, `INSERT INTO relay_entity_clock (entity_key, at_ms, writer_rank, writer_kid)
 		SELECT DISTINCT k, ?::bigint, ?::integer, ?::text FROM jsonb_array_elements_text(?::jsonb) AS k
 		ON CONFLICT (entity_key) DO UPDATE SET at_ms = excluded.at_ms, writer_rank = excluded.writer_rank, writer_kid = excluded.writer_kid
 		WHERE relay_entity_clock.at_ms < excluded.at_ms
@@ -142,7 +142,7 @@ func (store *Store) RecordFieldClocks(ctx context.Context, fields []FieldClock) 
 	if err != nil {
 		return err
 	}
-	_, err = store.db.ExecContext(ctx, `INSERT INTO relay_entity_clock (entity_key, at_ms, writer_rank, writer_kid, value_hash)
+	_, err = store.q().ExecContext(ctx, `INSERT INTO relay_entity_clock (entity_key, at_ms, writer_rank, writer_kid, value_hash)
 		SELECT r.k, r.at, r.rank, r.kid, r.hash FROM jsonb_to_recordset(?::jsonb) AS r(k text, at bigint, rank integer, kid text, hash text)
 		ON CONFLICT (entity_key) DO UPDATE SET value_hash = excluded.value_hash,
 			at_ms = CASE WHEN `+clockBeatsSQL+` THEN excluded.at_ms ELSE relay_entity_clock.at_ms END,
@@ -166,7 +166,7 @@ const clockBeatsSQL = `(excluded.at_ms > relay_entity_clock.at_ms
 func (store *Store) NewestRecordClock(ctx context.Context, record string) (EntityClock, bool, error) {
 	var clock EntityClock
 	prefix := record + "#"
-	err := store.db.QueryRowContext(ctx, `SELECT at_ms, writer_rank, writer_kid FROM relay_entity_clock
+	err := store.q().QueryRowContext(ctx, `SELECT at_ms, writer_rank, writer_kid FROM relay_entity_clock
 		WHERE split_part(entity_key, '#', 1) = split_part(?, '#', 1) AND (entity_key = ? OR left(entity_key, ?) = ?)
 		ORDER BY at_ms DESC, writer_rank ASC, writer_kid COLLATE "C" ASC LIMIT 1`, record, record, len([]rune(prefix)), prefix).
 		Scan(&clock.At, &clock.Rank, &clock.Kid)
@@ -183,7 +183,7 @@ func (store *Store) NewestRecordClock(ctx context.Context, record string) (Entit
 // "<record>#<field>").
 func (store *Store) RecordFieldClockList(ctx context.Context, record string) (map[string]EntityClock, error) {
 	prefix := record + "#"
-	rows, err := store.db.QueryContext(ctx, `SELECT entity_key, at_ms, writer_rank, writer_kid, value_hash FROM relay_entity_clock
+	rows, err := store.q().QueryContext(ctx, `SELECT entity_key, at_ms, writer_rank, writer_kid, value_hash FROM relay_entity_clock
 		WHERE split_part(entity_key, '#', 1) = split_part(?, '#', 1) AND left(entity_key, ?) = ?`, record, len([]rune(prefix)), prefix)
 	if err != nil {
 		return nil, fmt.Errorf("horloge de synchronisation: %w", err)

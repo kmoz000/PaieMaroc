@@ -86,7 +86,7 @@ func (store *Store) SuggestValues(ctx context.Context, kind, query string, limit
 		ORDER BY MAX(CASE WHEN lower(v) LIKE ? THEN 1 ELSE 0 END) DESC, COUNT(*) DESC, lower(v)
 		LIMIT ?`
 	args := append(append([]any{}, siteArgs...), "%"+needle+"%", needle+"%", limit)
-	rows, err := store.db.QueryContext(ctx, sqlText, args...)
+	rows, err := store.q().QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, fmt.Errorf("suggestions: %w", err)
 	}

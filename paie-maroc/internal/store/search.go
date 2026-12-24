@@ -157,7 +157,7 @@ func (store *Store) SearchEmployees(ctx context.Context, query string, options S
 	if !ok {
 		return page, nil
 	}
-	rows, err := store.db.QueryContext(ctx, sql, args...)
+	rows, err := store.q().QueryContext(ctx, sql, args...)
 	if err != nil {
 		return page, fmt.Errorf("recherche salariés: %w", err)
 	}

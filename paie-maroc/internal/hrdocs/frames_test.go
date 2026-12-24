@@ -75,20 +75,23 @@ func TestDesignedFramesInEveryPDF(t *testing.T) {
 
 	slips, err := RenderPayslipsPDF(testCompany(), Letterhead{OnPayslips: true, Layout: l.Layout, LogoPNG: l.LogoPNG},
 		[]Payslip{{Period: "2026-11", Row: mustCalc(t)}, {Period: "2026-11", Row: mustCalc(t)}})
-	if err != nil || slips.Pages != 2 {
+	if err != nil || slips.Pages != 1 {
 		t.Fatalf("payslips: %d pages, %v", slips.Pages, err)
 	}
 	dump(t, "frames-payslips.pdf", slips.Data)
-	livre, err := RenderLivrePDF(testCompany(), l, "2026-11", "2026", []payroll.Result{mustCalc(t)})
-	if err != nil {
-		t.Fatal(err)
+	// The Livre de paie prints no letterhead: neither the designed header and
+	// footer nor the logo, only its own company identity line.
+	livre, err := RenderLivrePDF(testCompany(), "2026-11", "2026", []payroll.Result{mustCalc(t)})
+	if err != nil || livre.Pages != 1 {
+		t.Fatalf("livre: %d pages, %v", livre.Pages, err)
 	}
-	dump(t, "frames-livre.pdf", livre.Data)
 	livreText := uncompressed(t, func() (PDF, error) {
-		return RenderLivrePDF(testCompany(), l, "2026-11", "2026", []payroll.Result{mustCalc(t)})
+		return RenderLivrePDF(testCompany(), "2026-11", "2026", []payroll.Result{mustCalc(t)})
 	})
-	if !strings.Contains(livreText, "Page 1 /") || livre.Pages != 1 {
-		t.Errorf("livre: footer page number missing (%d pages)", livre.Pages)
+	for _, banned := range []string{"PREMI", "ICE 002345678000091", "RC 123456", "Le 12/12/2026", "restauration", "Page 1 /", "/Subtype /Image"} {
+		if strings.Contains(livreText, banned) {
+			t.Errorf("livre prints letterhead %q", banned)
+		}
 	}
 
 	plain := request
@@ -188,9 +191,9 @@ func TestEmptyFieldLinesAreDropped(t *testing.T) {
 	}
 }
 
-// Payslips of two companies with a designed header: each page's header fields
-// (ICE…) are those of its own company, not the first slip's.
-func TestDesignedHeaderFollowsSlipCompany(t *testing.T) {
+// Payslips of two companies sharing a sheet: each half prints its own
+// employer (company settings), never the designed header.
+func TestPayslipHalvesPrintTheirOwnEmployer(t *testing.T) {
 	l := designedLetterhead(t)
 	l.OnPayslips = true
 	l.Layout.FirstPageDifferent = false
@@ -201,9 +204,14 @@ func TestDesignedHeaderFollowsSlipCompany(t *testing.T) {
 		{Period: "2026-11", Row: mustCalc(t), Company: &other, Letterhead: &l},
 	}
 	text := uncompressed(t, func() (PDF, error) { return RenderPayslipsPDF(testCompany(), l, slips) })
-	for _, want := range []string{"ICE " + testCompany().ICE, "ICE 003359195000033"} {
+	for _, want := range []string{testCompany().Name, "ICE : " + testCompany().ICE, "SEVEN WAVES SARL", "ICE : 003359195000033"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("payslip headers miss %q", want)
+			t.Errorf("payslip halves miss %q", want)
+		}
+	}
+	for _, banned := range []string{"ICE " + testCompany().ICE, "ICE 003359195000033", "restauration", "/Subtype /Image"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("letterhead %q printed on a built-in payslip", banned)
 		}
 	}
 }

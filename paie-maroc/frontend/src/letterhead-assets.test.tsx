@@ -41,8 +41,17 @@ function Harness({
   );
 }
 
-const file = (type: string, size = 10) =>
-  new File([new Uint8Array(size)], "img", { type });
+// Real magic bytes: the picker reads the format from the content.
+const MAGIC: Record<string, number[]> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff, 0xe0],
+  "image/gif": [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+};
+const file = (type: string, size = 10) => {
+  const bytes = new Uint8Array(Math.max(size, 8));
+  bytes.set(MAGIC[type] ?? []);
+  return new File([bytes.slice(0, size)], "img", { type });
+};
 
 describe("DocumentAssets (Cachet et signatures)", () => {
   it("uploads a stamp through the backend normaliser", async () => {
@@ -72,7 +81,7 @@ describe("DocumentAssets (Cachet et signatures)", () => {
     expect(onChange.mock.calls.at(-1)![0].stampPng).toBe("");
   });
 
-  it("rejects other formats and oversized files before upload", () => {
+  it("rejects other formats and oversized files before upload", async () => {
     const normalizeAsset = vi.fn();
     const notify = vi.fn();
     render(
@@ -88,11 +97,11 @@ describe("DocumentAssets (Cachet et signatures)", () => {
     fireEvent.change(screen.getByLabelText("Fichier du cachet"), {
       target: { files: [file("image/png", 2 * 1024 * 1024 + 1)] },
     });
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
     expect(normalizeAsset).not.toHaveBeenCalled();
-    expect(notify.mock.calls.map((c) => c[0])).toEqual([
-      expect.stringMatching(/PNG/),
-      expect.stringMatching(/2 Mo/),
-    ]);
+    expect(notify.mock.calls.map((c) => c[0])).toEqual(
+      expect.arrayContaining([expect.stringMatching(/PNG/), expect.stringMatching(/2 Mo/)]),
+    );
   });
 
   it("reports a backend rejection (invalid image)", async () => {

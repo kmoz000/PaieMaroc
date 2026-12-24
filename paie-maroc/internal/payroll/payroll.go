@@ -95,6 +95,19 @@ type Employee struct {
 	// TargetNetCentimes (net → brut): when set, the base salary is solved so that net pay
 	// before advances and other deductions equals this contractual net amount.
 	TargetNetCentimes int64 `json:"targetNetCentimes,omitempty"`
+
+	// HalfDay adds half a day to DaysWorked: 25,5 days is DaysWorked 25 and
+	// HalfDay true (navette half-day codes). DaysWorked stays the whole days
+	// so every reader of an int keeps working (and rounds down).
+	HalfDay bool `json:"halfDay,omitempty"`
+	// HourlyPaid (« payé à l'heure »): the base pay is HoursWorked ×
+	// HourlyRateCentimes instead of a monthly base salary, and overtime is
+	// paid on the hourly rate. Exclusive with the net → brut mode.
+	HourlyPaid         bool  `json:"hourlyPaid,omitempty"`
+	HourlyRateCentimes int64 `json:"hourlyRateCentimes,omitempty"`
+	// HoursWorked: normal hours of the month for an hourly employee; 0 means
+	// derived from the days worked (191 h for 26 days).
+	HoursWorked float64 `json:"hoursWorked,omitempty"`
 }
 
 // Result exposes every intermediate amount used to obtain net pay.
@@ -126,7 +139,10 @@ type Result struct {
 	SeniorityBonus int64 `json:"seniorityBonus"`
 	// SeniorityBase: base salary, overtime and the items « soumis ancienneté »
 	// (set when a seniority bonus is computed).
-	SeniorityBase    int64 `json:"seniorityBase,omitempty"`
+	SeniorityBase int64 `json:"seniorityBase,omitempty"`
+	// HoursHundredths: hours paid × 100 for an hourly employee (typed or
+	// derived from the days worked).
+	HoursHundredths  int64 `json:"hoursHundredths,omitempty"`
 	TaxableGains     int64 `json:"taxableGains"`
 	ExemptGains      int64 `json:"exemptGains"`
 	OtherDeductions  int64 `json:"otherDeductions"`
@@ -293,8 +309,22 @@ func Validate(employee Employee) []ValidationIssue {
 	if rib != "" && (len(rib) != 24 || !digitsOnly.MatchString(rib)) {
 		add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.")
 	}
-	if employee.DaysWorked < 0 || employee.DaysWorked > MaxDaysWorked {
+	if employee.DaysWorked < 0 || employee.DaysWorked > MaxDaysWorked || (employee.HalfDay && employee.DaysWorked >= MaxDaysWorked) {
 		add("daysWorked", "Le nombre de jours doit être compris entre 0 et 30.")
+	}
+	if employee.HourlyPaid {
+		if employee.HourlyRateCentimes <= 0 {
+			add("hourlyRateCentimes", "Le taux horaire doit être supérieur à zéro.")
+		}
+		if employee.TargetNetCentimes > 0 {
+			add("hourlyRateCentimes", "Le paiement à l'heure ne se combine pas avec un net cible.")
+		}
+	}
+	if employee.HourlyRateCentimes < 0 {
+		add("hourlyRateCentimes", "Le taux horaire ne peut pas être négatif.")
+	}
+	if employee.HoursWorked < 0 || employee.HoursWorked > MaxHoursWorked {
+		add("hoursWorked", fmt.Sprintf("Les heures du mois doivent être comprises entre 0 et %d.", MaxHoursWorked))
 	}
 	// The IR relief is capped at 6 dependants (CGI art. 74) but a household may have more.
 	if employee.Dependants < 0 || employee.Dependants > MaxDependants {
@@ -374,7 +404,7 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	}
 	// The CNSS e-BDS counts 26 days for a full month; more is plausible (extra
 	// days, a correction) but worth confirming.
-	if employee.DaysWorked > 26 && employee.DaysWorked <= MaxDaysWorked {
+	if employee.DaysWorkedHalves() > 2*StandardMonthlyDays && employee.DaysWorked <= MaxDaysWorked {
 		add("daysWorked", "Plus de 26 jours travaillés : à vérifier.")
 	}
 	if visit := strings.TrimSpace(employee.LastMedicalVisit); visit != "" {
@@ -457,6 +487,10 @@ func smigWarnings(employee Employee, add func(field, message string)) {
 	smig, smigKnown := rules.SMIGMonthlyOn(periodStart(employee.Period))
 	const underSMIG = "Salaire mensuel inférieur au SMIG : à vérifier."
 	switch {
+	case employee.HourlyPaid:
+		if hourly, known := rules.SMIGHourlyOn(periodStart(employee.Period)); known && employee.HourlyRateCentimes > 0 && employee.HourlyRateCentimes < hourly {
+			add("hourlyRateCentimes", "Taux horaire inférieur au SMIG horaire : à vérifier.")
+		}
 	case employee.TargetNetCentimes > 0:
 		if smigKnown && len(Validate(employee)) == 0 {
 			if result, err := Calculate(employee); err == nil && result.Employee.BaseSalaryCentimes < smig {
@@ -587,6 +621,7 @@ func calculate(employee Employee) (Result, error) {
 		OvertimePay:         comp.OvertimePay,
 		SeniorityBonus:      comp.SeniorityBonus,
 		SeniorityBase:       seniorityBaseOf(comp),
+		HoursHundredths:     comp.HoursHundredths,
 		TaxableGains:        comp.TaxableGains,
 		ExemptGains:         comp.ExemptGains,
 		OtherDeductions:     comp.OtherDeductions,

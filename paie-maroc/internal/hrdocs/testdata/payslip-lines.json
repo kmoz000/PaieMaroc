@@ -41,7 +41,12 @@
         }
       ],
       "mutuelleEmployeeCentimes": 15000,
-      "mutuelleEmployerCentimes": 15000
+      "mutuelleEmployerCentimes": 15000,
+      "gender": "M",
+      "paymentMethod": "Virement",
+      "bankName": "Attijariwafa bank",
+      "mutuelleNumber": "MU-20481",
+      "cimrNumber": "0"
     },
     "taxableGross": 1514188,
     "employeeCnss": 26880,
@@ -151,7 +156,7 @@
     {
       "code": "8010",
       "label": "Prélèvement IGR",
-      "number": "3 pers. à charge",
+      "number": "3 pers.",
       "base": 1055569,
       "deduction": 160560
     },
@@ -164,6 +169,37 @@
       "code": "9100",
       "label": "Prêt logement",
       "deduction": 40000
+    }
+  ],
+  "name": "M. HADDAD Omar",
+  "identity": [
+    {
+      "label": "N° CNSS",
+      "value": "123456789"
+    },
+    {
+      "label": "Date d'embauche",
+      "value": "01/03/12"
+    },
+    {
+      "label": "Contrat",
+      "value": "CDI"
+    },
+    {
+      "label": "Règlement",
+      "value": "Virement"
+    },
+    {
+      "label": "Compte",
+      "value": "Attijariwafa bank •••• 1234"
+    },
+    {
+      "label": "N° Mutuelle",
+      "value": "MU-20481"
+    },
+    {
+      "label": "Nb déductions",
+      "value": "3"
     }
   ]
 }

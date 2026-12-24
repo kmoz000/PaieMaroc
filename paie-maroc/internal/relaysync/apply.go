@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -64,13 +65,39 @@ type RosterTarget interface {
 // A Target without it records those changes as not applicable.
 type DocumentModelTarget interface {
 	SaveLetterhead(ctx context.Context, letterhead hrdocs.Letterhead) (hrdocs.Letterhead, error)
-	ApplyDocumentTemplatesSet(ctx context.Context, templates []hrdocs.Template) error
+	// ApplyDocumentTemplate stores one template (nil: removes the custom
+	// template, or the override of a built-in).
+	ApplyDocumentTemplate(ctx context.Context, id string, template *hrdocs.Template) error
+}
+
+// TemplateStateTarget reads what a whole template set is merged against: the
+// stored template and the versions of it known here (implemented by
+// *store.Store).
+type TemplateStateTarget interface {
+	SyncedDocumentTemplate(ctx context.Context, id string) (hrdocs.Template, bool, error)
+	TemplateVersions(ctx context.Context, id string) ([]string, error)
+	NoteTemplateVersion(ctx context.Context, id, hash string) error
+}
+
+// DocTemplateData is the data of doc_template.save: one template by id (a
+// custom one or the override of a built-in), or its removal.
+type DocTemplateData struct {
+	ID       string           `json:"id"`
+	Template *hrdocs.Template `json:"template,omitempty"`
+	Deleted  bool             `json:"deleted,omitempty"`
 }
 
 // SiteIdentityTarget handles site_identity.save. A Target without it records
 // the change as not applicable.
 type SiteIdentityTarget interface {
 	SaveSiteIdentity(ctx context.Context, siteID string, identity store.SiteIdentity) (store.SiteIdentity, error)
+}
+
+// RemoteSiteIdentityTarget stores a relayed site identity without requiring
+// the site record (implemented by *store.Store): site identities travel on
+// the common domain, while a branch only holds the site records it covers.
+type RemoteSiteIdentityTarget interface {
+	ApplyRemoteSiteIdentity(ctx context.Context, siteID string, identity store.SiteIdentity) error
 }
 
 // CNSSSituation is the data of cnss_situation.save.
@@ -256,6 +283,16 @@ type PictureTarget interface {
 // EmployeeDelete is the data of employee.delete.
 type EmployeeDelete struct {
 	ID string `json:"id"`
+	// To: set when the employee moved to that site (not a user delete). A
+	// poste that does not cover To drops the employee and all its local
+	// data; the payslip guard of a user delete does not apply.
+	To string `json:"to,omitempty"`
+}
+
+// EmployeeScopeTarget removes an employee that left this poste's sites
+// (implemented by *store.Store).
+type EmployeeScopeTarget interface {
+	DropEmployeeOutOfScope(ctx context.Context, id, newSite string) error
 }
 
 // PeriodEmployee is the data of period_employee.save.
@@ -362,12 +399,29 @@ func (b *BlobReassembler) add(c BlobChunk) (Change, bool, error) {
 	if a.filled < a.total {
 		return Change{}, false, nil
 	}
-	delete(b.acc, c.BlobID)
+	// Kept until drop: an apply interrupted by a transient failure replays
+	// only the last slice's event, which must find the others still here.
 	raw, err := UnB64(strings.Join(a.parts, ""))
 	if err != nil {
+		delete(b.acc, c.BlobID)
 		return Change{}, false, err
 	}
 	return Change{Kind: c.Inner, Site: normalizeSite(c.Site), Data: raw}, true, nil
+}
+
+// drop forgets a reassembled blob once its inner change was applied (or
+// refused for good).
+func (b *BlobReassembler) drop(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.acc, id)
+}
+
+// BlobPartTarget keeps blob.chunk slices in the database until the blob is
+// complete (implemented by *store.Store).
+type BlobPartTarget interface {
+	SaveRelayBlobPart(ctx context.Context, blobID string, seq, total int, data string) ([]string, error)
+	DeleteRelayBlob(ctx context.Context, blobID string) error
 }
 
 // UserAdminTarget is the part of *store.Store used by user.* changes.
@@ -435,31 +489,177 @@ func (applier StoreApplier) notifyUserCommand() {
 
 var errOutsideSites = errors.New("site hors du périmètre de l'auteur")
 
-// Apply implements Applier. A successfully applied change is recorded in the
-// change log (metadata only).
+// Apply implements Applier: ApplyStrict.
 func (applier StoreApplier) Apply(ctx context.Context, author Member, change Change) error {
-	change, commit, newer, err := applier.lww(ctx, author, change)
-	if err != nil {
-		return err
+	return applier.ApplyStrict(ctx, author, change)
+}
+
+// QuarantineTarget lists the changes refused by the data model (implemented
+// by *store.Store).
+type QuarantineTarget interface {
+	QuarantineChange(ctx context.Context, row store.QuarantinedChange) error
+}
+
+// TxTarget runs a unit of work in one database transaction (implemented by
+// *store.Store).
+type TxTarget interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// outsideTx lists the kinds applied without the per-change transaction:
+// their apply hooks take snapshots or act on this poste's session on other
+// connections (a transaction left open meanwhile could block them).
+var outsideTx = map[string]bool{KindPeriodArchive: true, KindPeriodArchiveClose: true, KindSessionClaim: true}
+
+// ApplyStrict applies one change received from the group (or repaired):
+//  1. it is decoded strictly with its kind's data model and checked with the
+//     save rules (schema.go); a change that does not conform is quarantined
+//     with its fault code (identifiers only) and the *Fault is returned:
+//     nothing of it is written, and the caller moves on;
+//  2. last writer wins (record and field clocks, rank then kid);
+//  3. the writes of the change, its clocks and its change-log row are made
+//     in one transaction: a failure leaves nothing of it behind.
+//
+// A change of a kind newer than this build is not passed here (the engine
+// ignores it). The RemoteApplied hook runs after the commit.
+func (applier StoreApplier) ApplyStrict(ctx context.Context, author Member, change Change) error {
+	// One apply at a time (the engine and a repair round may both apply):
+	// the clock read and the writes of two applies must not interleave.
+	// A blob slice applies its inner change while holding it.
+	// The quarantine row and the clean-up of a refused blob are written by
+	// the outermost apply only, after its transaction ended: written inside
+	// it (a blob slice applying its inner change), a rollback would lose
+	// them while the cursor moves on.
+	top := !strictApplyHeld(ctx)
+	if top {
+		strictApplyMu.Lock()
+		defer strictApplyMu.Unlock()
+		ctx = context.WithValue(ctx, strictApplyKey{}, true)
 	}
-	if !newer {
-		return nil // older than the record's last write here (last writer wins)
-	}
-	if err := applier.apply(ctx, author, change); err != nil {
-		return err
-	}
-	if commit != nil {
-		if err := commit(ctx); err != nil {
-			return err
+	if fault := CheckChange(change); fault != nil {
+		if top {
+			applier.quarantine(ctx, author, fault)
+			applier.dropRefusedBlob(ctx, change)
 		}
+		return fault
 	}
-	applier.recordApplied(ctx, author, change)
+	applied := false
+	var refused error
+	run := func(ctx context.Context) error {
+		var err error
+		applied, err = applier.applyChecked(ctx, author, change)
+		if recordedRefusal(err) {
+			// Refused, and the refusal recorded for the user (conflict,
+			// audit row): the record is kept (committed), the change itself
+			// wrote nothing.
+			refused, applied = err, false
+			return nil
+		}
+		return err
+	}
+	var err error
+	if tx, ok := applier.Target.(TxTarget); ok && !outsideTx[change.Kind] {
+		err = tx.InTx(ctx, run)
+	} else {
+		err = run(ctx)
+	}
+	if err == nil {
+		err = refused
+	}
+	if err != nil && refused == nil && !transientApplyError(ctx, err) {
+		var fault *Fault
+		if !errors.As(err, &fault) {
+			// Refused by this poste's data: listed in quarantine with its
+			// code (visible, counted) rather than a silent skip behind a
+			// cursor that reads as caught up. Nothing of it was written.
+			fault = &Fault{Code: FaultApplyRefused, Kind: change.Kind, Entity: EntityOf(change), Detail: err.Error(), Err: err}
+		}
+		if top {
+			applier.quarantine(ctx, author, fault)
+			applier.dropRefusedBlob(ctx, change)
+		}
+		return fault
+	}
+	if err != nil || !applied {
+		return err
+	}
 	if applier.RemoteApplied != nil && change.Kind != KindBlobChunk && change.Kind != KindUserDirectory &&
 		change.Kind != KindSessionClaim && change.Kind != KindPeriodArchive &&
 		(applier.Self == nil || author.Kid == "" || author.Kid != applier.Self()) {
 		applier.RemoteApplied(change)
 	}
 	return nil
+}
+
+// recordedRefusal: a refusal whose apply path wrote, on purpose, the trace
+// the user needs (sync conflict, refused-command audit) before failing.
+func recordedRefusal(err error) bool {
+	return errors.Is(err, store.ErrIdentityConflict) || errors.Is(err, store.ErrInstallationCodeTaken) || errors.Is(err, errNotOwner)
+}
+
+var strictApplyMu sync.Mutex
+
+type strictApplyKey struct{}
+
+func strictApplyHeld(ctx context.Context) bool {
+	held, _ := ctx.Value(strictApplyKey{}).(bool)
+	return held
+}
+
+// quarantine lists a refused change (outside any transaction: see
+// ApplyStrict). A failed insert is logged, never silent.
+func (applier StoreApplier) quarantine(ctx context.Context, author Member, fault *Fault) {
+	target, ok := applier.Target.(QuarantineTarget)
+	if !ok {
+		return
+	}
+	meta, _ := ctx.Value(eventMetaKey{}).(eventMeta)
+	if err := target.QuarantineChange(ctx, store.QuarantinedChange{EventSeq: meta.seq, FaultCode: fault.Code, Kind: fault.Kind,
+		EntityID: fault.Entity, Field: fault.Field, AuthorKid: author.Kid, Detail: fault.Detail}); err != nil {
+		log.Printf("relaysync: événement %d refusé (%s %s) NON mis en quarantaine : %v", meta.seq, fault.Code, fault.Kind, err)
+	}
+}
+
+// dropRefusedBlob removes the slices kept of a refused chunked change (its
+// earlier slices are useless: the change will never apply).
+func (applier StoreApplier) dropRefusedBlob(ctx context.Context, change Change) {
+	if change.Kind != KindBlobChunk {
+		return
+	}
+	var chunk BlobChunk
+	if json.Unmarshal(change.Data, &chunk) != nil || chunk.BlobID == "" {
+		return
+	}
+	if parts, ok := applier.Target.(BlobPartTarget); ok {
+		if err := parts.DeleteRelayBlob(ctx, chunk.BlobID); err != nil {
+			log.Printf("relaysync: tranches du bloc refusé %s non supprimées : %v", chunk.BlobID, err)
+		}
+	}
+	if applier.Blobs != nil {
+		applier.Blobs.drop(chunk.BlobID)
+	}
+}
+
+// applyChecked applies a conforming change (last writer wins); false when
+// an newer write is already here.
+func (applier StoreApplier) applyChecked(ctx context.Context, author Member, change Change) (bool, error) {
+	change, commit, newer, err := applier.lww(ctx, author, change)
+	if err != nil {
+		return false, err
+	}
+	if !newer {
+		return false, nil // older than the record's last write here (last writer wins)
+	}
+	if err := applier.apply(ctx, author, change); err != nil {
+		return false, err
+	}
+	if commit != nil {
+		if err := commit(ctx); err != nil {
+			return false, err
+		}
+	}
+	applier.recordApplied(ctx, author, change)
+	return true, nil
 }
 
 func (applier StoreApplier) apply(ctx context.Context, author Member, change Change) error {
@@ -510,11 +710,37 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 	case KindBlobChunk:
 		// A slice of an over-size global-config change; apply the inner change
 		// once every slice has arrived (write authorisation was checked on emit).
-		if applier.Blobs == nil {
+		if _, persisted := target.(BlobPartTarget); !persisted && applier.Blobs == nil {
 			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
 		}
 		var chunk BlobChunk
 		if err := json.Unmarshal(change.Data, &chunk); err != nil {
+			return err
+		}
+		if parts, persisted := target.(BlobPartTarget); persisted {
+			// Slices kept in the database: a restart between two slices
+			// (their events are passed) loses nothing.
+			if chunk.Total <= 0 || chunk.Seq < 0 || chunk.Seq >= chunk.Total {
+				return fmt.Errorf("blob.chunk %q invalide (seq %d/%d)", chunk.BlobID, chunk.Seq, chunk.Total)
+			}
+			all, err := parts.SaveRelayBlobPart(ctx, chunk.BlobID, chunk.Seq, chunk.Total, chunk.Data)
+			if err != nil || all == nil {
+				return err
+			}
+			raw, err := UnB64(strings.Join(all, ""))
+			if err != nil {
+				_ = parts.DeleteRelayBlob(ctx, chunk.BlobID)
+				return err
+			}
+			inner := Change{Kind: chunk.Inner, Site: normalizeSite(chunk.Site), Data: raw}
+			inner.At, inner.Fields = change.At, change.Fields
+			inner.SV, inner.Ext = change.SV, change.Ext
+			err = applier.Apply(ctx, author, inner)
+			if !transientApplyError(ctx, err) {
+				if dropErr := parts.DeleteRelayBlob(ctx, chunk.BlobID); dropErr != nil && err == nil {
+					err = dropErr
+				}
+			}
 			return err
 		}
 		inner, ok, err := applier.Blobs.add(chunk)
@@ -522,8 +748,13 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			return err
 		}
 		inner.At, inner.Fields = change.At, change.Fields // the slices share the time and fields of the whole
-		return applier.Apply(ctx, author, inner)
-	case KindLetterheadSave, KindDocTemplatesSave:
+		inner.SV, inner.Ext = change.SV, change.Ext
+		err = applier.Apply(ctx, author, inner)
+		if !transientApplyError(ctx, err) {
+			applier.Blobs.drop(chunk.BlobID)
+		}
+		return err
+	case KindLetterheadSave, KindDocTemplatesSave, KindDocTemplateSave:
 		// Company-wide document models: one shared global set any owner/admin may
 		// set (site-scoped admins included), whole set overwritten, last applied
 		// on the chain wins. Write authorisation is enforced on emit (CheckWrite).
@@ -539,11 +770,28 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			_, err := docTarget.SaveLetterhead(ctx, letterhead)
 			return err
 		}
+		if change.Kind == KindDocTemplateSave {
+			var data DocTemplateData
+			if err := json.Unmarshal(change.Data, &data); err != nil {
+				return err
+			}
+			if data.Deleted {
+				return docTarget.ApplyDocumentTemplate(ctx, data.ID, nil)
+			}
+			return docTarget.ApplyDocumentTemplate(ctx, data.ID, data.Template)
+		}
+		// A 0.5.x whole set: merged template by template (the ones kept by
+		// last writer wins); a template absent from it is not removed.
 		var templates []hrdocs.Template
 		if err := json.Unmarshal(change.Data, &templates); err != nil {
 			return err
 		}
-		return docTarget.ApplyDocumentTemplatesSet(ctx, templates)
+		for i := range templates {
+			if err := docTarget.ApplyDocumentTemplate(ctx, templates[i].ID, &templates[i]); err != nil {
+				return err
+			}
+		}
+		return nil
 	case KindSiteIdentitySave:
 		identityTarget, ok := target.(SiteIdentityTarget)
 		if !ok {
@@ -557,6 +805,9 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		// per-change site check.
 		if err := covers(data.SiteID); err != nil {
 			return err
+		}
+		if remote, ok := target.(RemoteSiteIdentityTarget); ok {
+			return remote.ApplyRemoteSiteIdentity(ctx, data.SiteID, data.Identity)
 		}
 		_, err := identityTarget.SaveSiteIdentity(ctx, data.SiteID, data.Identity)
 		return err
@@ -595,6 +846,17 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if err := existing(employee.ID); err != nil {
 			return err
 		}
+		if mine := applier.mySites(); mine != "" && !SitesCover(mine, normalizeSite(employee.SiteID)) {
+			// Now on a site this poste does not hold (moved elsewhere): it
+			// keeps no copy, so nothing stale is left to edit here.
+			if _, err := target.GetEmployee(ctx, employee.ID); err != nil {
+				return nil // not held here
+			}
+			if scope, ok := target.(EmployeeScopeTarget); ok {
+				return scope.DropEmployeeOutOfScope(ctx, employee.ID, employee.SiteID)
+			}
+			return nil
+		}
 		var picture struct {
 			Photo *string `json:"photo"`
 		}
@@ -619,6 +881,11 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if err := json.Unmarshal(change.Data, &data); err != nil {
 			return err
 		}
+		if strings.TrimSpace(data.To) != "" && !SitesCover(author.Sites, normalizeSite(data.To)) {
+			// A move signed by an author who may not place an employee on
+			// that site: refused (quarantined) on every poste, nothing removed.
+			return fmt.Errorf("%w (déplacement vers %s)", errOutsideSites, normalizeSite(data.To))
+		}
 		employee, err := target.GetEmployee(ctx, data.ID)
 		if err != nil {
 			return nil // already gone: idempotent
@@ -631,6 +898,16 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		// an instance that already has the employee on the new site keeps it.
 		if change.Site != "" && normalizeSite(employee.SiteID) != normalizeSite(change.Site) {
 			return nil
+		}
+		if to := normalizeSite(data.To); strings.TrimSpace(data.To) != "" && to != normalizeSite(employee.SiteID) {
+			if mine := applier.mySites(); mine == "" || SitesCover(mine, to) {
+				return nil // the employee.save on the new site moves it here
+			}
+			scope, ok := target.(EmployeeScopeTarget)
+			if !ok {
+				return fmt.Errorf("type de modification non pris en charge: %s (changement de site)", change.Kind)
+			}
+			return scope.DropEmployeeOutOfScope(ctx, data.ID, to)
 		}
 		return target.Delete(ctx, data.ID)
 	case KindPeriodCreate:
@@ -656,6 +933,9 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		}
 		if err := existing(data.Employee.ID); err != nil {
 			return err
+		}
+		if !applier.mayHold(data.Employee.SiteID) {
+			return nil // no current data of an employee this poste does not cover
 		}
 		if identity, ok := target.(IdentityTarget); ok {
 			if err := identity.CheckRemoteIdentity(ctx, data.Employee, author.Label); err != nil {
@@ -687,6 +967,9 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 	if change.Kind == KindReminderMarkSave {
 		return applier.applyReminderMark(ctx, author, change)
 	}
+	if change.Kind == KindDeviceAuthorize {
+		return applier.applyDeviceGrant(ctx, author, change)
+	}
 	if change.Kind == KindUserDirectory || change.Kind == KindUserCommand {
 		return applier.applyUser(ctx, author, change)
 	}
@@ -698,12 +981,12 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		if !ok {
 			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
 		}
-		return applyExtended(ctx, extended, target, author, change, applier.Sites)
+		return applyExtended(ctx, applier, extended, target, author, change, applier.Sites)
 	}
 	return fmt.Errorf("type de modification inconnu: %s", change.Kind)
 }
 
-func applyExtended(ctx context.Context, target ExtendedTarget, base Target, author Member, change Change, self func() string) error {
+func applyExtended(ctx context.Context, applier StoreApplier, target ExtendedTarget, base Target, author Member, change Change, self func() string) error {
 	covers := func(site string) error {
 		if !SitesCover(author.Sites, normalizeSite(site)) {
 			return fmt.Errorf("%w (%s)", errOutsideSites, site)
@@ -761,6 +1044,9 @@ func applyExtended(ctx context.Context, target ExtendedTarget, base Target, auth
 		if err := json.Unmarshal(change.Data, &data); err != nil {
 			return err
 		}
+		// An older poste's snapshots lack the half-day and hourly fields:
+		// the line kept here supplies them (store.keepNewerLineFields).
+		ctx = store.WithCloserModel(ctx, change.SV)
 		if data.Sites != nil {
 			siteTarget, ok := target.(SiteCloseTarget)
 			if !ok {
@@ -853,4 +1139,19 @@ func applyExtended(ctx context.Context, target ExtendedTarget, base Target, auth
 		return target.ApplyRemotePunchCorrection(ctx, correction.Punch, correction.Change, author.Label)
 	}
 	return fmt.Errorf("type de modification inconnu: %s", change.Kind)
+}
+
+// mySites is this poste's sites in the group, "" when unknown (no hook, or
+// not settled yet): then nothing is removed for being out of scope.
+func (applier StoreApplier) mySites() string {
+	if applier.Sites == nil {
+		return ""
+	}
+	return strings.TrimSpace(applier.Sites())
+}
+
+// mayHold: this poste covers site (true while its sites are unknown).
+func (applier StoreApplier) mayHold(site string) bool {
+	mine := applier.mySites()
+	return mine == "" || SitesCover(mine, normalizeSite(site))
 }

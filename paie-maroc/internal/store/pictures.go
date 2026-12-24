@@ -24,7 +24,7 @@ func (store *Store) SetSiteLogo(ctx context.Context, siteID, logo string) (Site,
 	if err := imgasset.ValidateLogo(logo); err != nil {
 		return Site{}, err
 	}
-	result, err := store.db.ExecContext(ctx, `UPDATE sites SET logo = ?, updated_at = paie_now() WHERE id = ?`, logo, siteID)
+	result, err := store.q().ExecContext(ctx, `UPDATE sites SET logo = ?, updated_at = paie_now() WHERE id = ?`, logo, siteID)
 	if err != nil {
 		return Site{}, fmt.Errorf("logo du site: %w", err)
 	}
@@ -53,7 +53,7 @@ func (store *Store) SetEmployeePhoto(ctx context.Context, employeeID, photo stri
 		}
 		thumb = base64.StdEncoding.EncodeToString(small)
 	}
-	result, err := store.db.ExecContext(ctx, `UPDATE employees SET photo = ?, photo_thumb = ? WHERE id = ?`, photo, thumb, employeeID)
+	result, err := store.q().ExecContext(ctx, `UPDATE employees SET photo = ?, photo_thumb = ? WHERE id = ?`, photo, thumb, employeeID)
 	if err != nil {
 		return fmt.Errorf("photo du salarié: %w", err)
 	}
@@ -66,7 +66,7 @@ func (store *Store) SetEmployeePhoto(ctx context.Context, employeeID, photo stri
 // GetEmployeePhoto returns the stored photo ("" when none).
 func (store *Store) GetEmployeePhoto(ctx context.Context, employeeID string) (string, error) {
 	var photo string
-	err := store.db.QueryRowContext(ctx, `SELECT photo FROM employees WHERE id = ?`, strings.TrimSpace(employeeID)).Scan(&photo)
+	err := store.q().QueryRowContext(ctx, `SELECT photo FROM employees WHERE id = ?`, strings.TrimSpace(employeeID)).Scan(&photo)
 	if err != nil {
 		return "", errors.New("salarié introuvable")
 	}
@@ -85,7 +85,7 @@ func (store *Store) EmployeePhotoThumbs(ctx context.Context, ids []string, siteA
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT id, site_id, photo_thumb FROM employees
+	rows, err := store.q().QueryContext(ctx, `SELECT id, site_id, photo_thumb FROM employees
 		WHERE photo_thumb <> '' AND id IN (SELECT jsonb_array_elements_text(?::jsonb))`, string(list))
 	if err != nil {
 		return nil, fmt.Errorf("photos des salariés: %w", err)
@@ -106,7 +106,7 @@ func (store *Store) EmployeePhotoThumbs(ctx context.Context, ids []string, siteA
 // EmployeePhotos returns every stored photo (id → base64 JPEG), for the
 // group seed.
 func (store *Store) EmployeePhotos(ctx context.Context) (map[string]string, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id, photo FROM employees WHERE photo <> ''`)
+	rows, err := store.q().QueryContext(ctx, `SELECT id, photo FROM employees WHERE photo <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("photos des salariés: %w", err)
 	}

@@ -1,6 +1,7 @@
 // Word-like WYSIWYG editor of the HR document templates (Paramètres › Modèles).
 // Loaded lazily by ../template-editor.tsx.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readImageDataURL } from "../image-file";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import {
   CheckDocumentTemplate,
@@ -38,6 +39,7 @@ import { buildExtensions, paintChip, selectField, type FieldContext } from "./ex
 import { refreshAssetViews, type AssetSignatory, type AssetSource } from "./doc-assets";
 import Ribbon from "./ribbon";
 import PdfPreview from "./pdf-preview";
+import BuiltinPayslipModel from "./builtin-payslip";
 import { importDocx } from "./docx-import";
 import { FrameBandView } from "./frame-view";
 import { fieldValues, normalizeFrames, type Frames } from "./frames";
@@ -225,6 +227,8 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [employeeId, setEmployeeId] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
+  // The built-in payslip entry (read-only preview); the editor stays mounted.
+  const [payslipModel, setPayslipModel] = useState(false);
   const [preview, setPreview] = useState<{ pdf: string; pages: number } | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -711,10 +715,10 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  function onImage(file: File) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const src = String(reader.result ?? "");
+  function onImage(file: File, kind: "png" | "jpeg") {
+    // The data URL's MIME comes from the bytes: Windows may report an empty
+    // File.type, and the server keeps only data:image/png|jpeg images.
+    void readImageDataURL(file, kind).then((src) => {
       const contentWidth = ((page.landscape ? 297 : 210) - marginMM(page.marginLeft) - marginMM(page.marginRight)) * MM;
       const probe = new window.Image();
       probe.onload = () => {
@@ -723,9 +727,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       };
       probe.onerror = () => setNotice({ kind: "error", text: "Image illisible." });
       probe.src = src;
-    };
-    reader.onerror = () => setNotice({ kind: "error", text: "Lecture du fichier impossible." });
-    reader.readAsDataURL(file);
+    }, (e: unknown) => setNotice({ kind: "error", text: e instanceof Error ? e.message : String(e) }));
   }
 
   function jumpToIssue(issue: TemplateIssue) {
@@ -827,7 +829,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
       className="wd-root"
       aria-label={tr("tpl.editeurDeModelesDeDocuments")}
       onKeyDown={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        if ((e.metaKey || e.ctrlKey) && (e.key ?? "").toLowerCase() === "s") {
           e.preventDefault();
           if (isAdmin && (dirty || isUnsaved)) void save();
         }
@@ -846,8 +848,22 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
           return (
             <div key={kind} className="wd-list-group">
               <div className="wd-list-cat">{kind === "builtin" ? tr("tpl.modelesStandard") : tr("tpl.mesModeles")}</div>
+              {kind === "builtin" && (
+                <button type="button" className={`wd-list-item${payslipModel ? " active" : ""}`} aria-pressed={payslipModel} onClick={() => setPayslipModel(true)}>
+                  <span className="wd-list-title">{tr("tpl.bulletinIntegre")}</span>
+                </button>
+              )}
               {list.map((t) => (
-                <button key={t.id} type="button" className={`wd-list-item${t.id === current?.id ? " active" : ""}`} onClick={() => choose(t.id)}>
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`wd-list-item${t.id === current?.id && !payslipModel ? " active" : ""}`}
+                  onClick={() => {
+                    const back = payslipModel && t.id === current?.id;
+                    setPayslipModel(false);
+                    if (!back) void choose(t.id);
+                  }}
+                >
                   <span className="wd-list-title">{t.id === current?.id ? current.title : t.title}</span>
                   {t.builtin && t.modified && <span className="wd-badge">{tr("tpl.modifie")}</span>}
                   {unsaved.includes(t.id) && <span className="wd-badge new">{tr("tpl.nouveau")}</span>}
@@ -857,7 +873,7 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
             </div>
           );
         })}
-        {current && (
+        {current && !payslipModel && (
           <div className="wd-list-actions">
             <button type="button" className="wd-mini" onClick={duplicateTemplate} disabled={readOnly}>
               {tr("tpl.dupliquer")}
@@ -879,7 +895,8 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
         )}
       </aside>
 
-      <div className="wd-main">
+      {payslipModel && <BuiltinPayslipModel employees={employees} />}
+      <div className="wd-main" style={payslipModel ? { display: "none" } : undefined}>
         <div className="wd-titlebar">
           <input
             className="wd-title-input"

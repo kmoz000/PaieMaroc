@@ -1382,3 +1382,18 @@
   outline: 2px solid var(--accent, #0d7440);
   outline-offset: 2px;
 }
+
+/* Built-in payslip model (read-only preview). */
+.wd-builtin-title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text-strong);
+}
+.wd-builtin-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.wd-builtin-payslip .wd-preview {
+  border-inline-start: 0;
+}
