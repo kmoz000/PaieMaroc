@@ -4929,6 +4929,130 @@ export namespace store {
 	        this.groupAccount = source["groupAccount"];
 	    }
 	}
+	export class EmployeeDocument {
+	    id: string;
+	    employeeId: string;
+	    fileName: string;
+	    mime: string;
+	    size: number;
+	    sha256: string;
+	    label?: string;
+	    uploadedAt: string;
+	    uploadedBy?: string;
+	    updatedAt?: string;
+	    deleted?: boolean;
+	    content?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EmployeeDocument(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.employeeId = source["employeeId"];
+	        this.fileName = source["fileName"];
+	        this.mime = source["mime"];
+	        this.size = source["size"];
+	        this.sha256 = source["sha256"];
+	        this.label = source["label"];
+	        this.uploadedAt = source["uploadedAt"];
+	        this.uploadedBy = source["uploadedBy"];
+	        this.updatedAt = source["updatedAt"];
+	        this.deleted = source["deleted"];
+	        this.content = source["content"];
+	    }
+	}
+	export class NavetteRow {
+	    employeeId: string;
+	    employeeName: string;
+	    siteId: string;
+	    restDay: string;
+	    days: Record<number, string>;
+	    present: number;
+	    rcp: number;
+	    cge: number;
+	    jf: number;
+	    repos: number;
+	    cgs: number;
+	    mal: number;
+	    abs: number;
+	    mat: number;
+	    cn: number;
+	    paidDays: number;
+	    paidHalves: number;
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new NavetteRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.employeeId = source["employeeId"];
+	        this.employeeName = source["employeeName"];
+	        this.siteId = source["siteId"];
+	        this.restDay = source["restDay"];
+	        this.days = source["days"];
+	        this.present = source["present"];
+	        this.rcp = source["rcp"];
+	        this.cge = source["cge"];
+	        this.jf = source["jf"];
+	        this.repos = source["repos"];
+	        this.cgs = source["cgs"];
+	        this.mal = source["mal"];
+	        this.abs = source["abs"];
+	        this.mat = source["mat"];
+	        this.cn = source["cn"];
+	        this.paidDays = source["paidDays"];
+	        this.paidHalves = source["paidHalves"];
+	        this.total = source["total"];
+	    }
+	}
+	export class EmployeeNavette {
+	    row: NavetteRow;
+	    periodStatus: string;
+	    payrollRead: boolean;
+	    inPeriod: boolean;
+	    payrollHalves: number;
+	    hourlyPaid: boolean;
+	    hoursHundredths: number;
+	    hoursTyped: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new EmployeeNavette(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.row = this.convertValues(source["row"], NavetteRow);
+	        this.periodStatus = source["periodStatus"];
+	        this.payrollRead = source["payrollRead"];
+	        this.inPeriod = source["inPeriod"];
+	        this.payrollHalves = source["payrollHalves"];
+	        this.hourlyPaid = source["hourlyPaid"];
+	        this.hoursHundredths = source["hoursHundredths"];
+	        this.hoursTyped = source["hoursTyped"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ImportStats {
 	    imported: number;
 	    rejected: number;
@@ -5300,52 +5424,7 @@ export namespace store {
 	        this.unmatched = source["unmatched"];
 	    }
 	}
-	export class NavetteRow {
-	    employeeId: string;
-	    employeeName: string;
-	    siteId: string;
-	    restDay: string;
-	    days: Record<number, string>;
-	    present: number;
-	    rcp: number;
-	    cge: number;
-	    jf: number;
-	    repos: number;
-	    cgs: number;
-	    mal: number;
-	    abs: number;
-	    mat: number;
-	    cn: number;
-	    paidDays: number;
-	    paidHalves: number;
-	    total: number;
 	
-	    static createFrom(source: any = {}) {
-	        return new NavetteRow(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.employeeId = source["employeeId"];
-	        this.employeeName = source["employeeName"];
-	        this.siteId = source["siteId"];
-	        this.restDay = source["restDay"];
-	        this.days = source["days"];
-	        this.present = source["present"];
-	        this.rcp = source["rcp"];
-	        this.cge = source["cge"];
-	        this.jf = source["jf"];
-	        this.repos = source["repos"];
-	        this.cgs = source["cgs"];
-	        this.mal = source["mal"];
-	        this.abs = source["abs"];
-	        this.mat = source["mat"];
-	        this.cn = source["cn"];
-	        this.paidDays = source["paidDays"];
-	        this.paidHalves = source["paidHalves"];
-	        this.total = source["total"];
-	    }
-	}
 	export class Page {
 	    items: payroll.Employee[];
 	    nextCursor: string;

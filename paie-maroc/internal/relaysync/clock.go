@@ -134,6 +134,8 @@ func ClockKeys(change Change) []string {
 		return oneKey("pemp:"+ids.Period+":", ids.Employee.ID)
 	case KindLeaveSave, KindLeaveDelete:
 		return oneKey("leave:", ids.SyncID)
+	case KindEmployeeDocumentSave:
+		return oneKey(aeEmployeeDoc+":", ids.ID)
 	case KindCNSSSituationSave:
 		var data CNSSSituation
 		if json.Unmarshal(change.Data, &data) != nil || data.Period == "" {
@@ -619,7 +621,7 @@ func stampLocal(ctx context.Context, state StateStore, self Member, now int64, c
 	blobs := map[string]*item{}
 	parts := map[string][]string{}
 	for i, change := range changes {
-		if change.Kind != KindBlobChunk {
+		if !IsChunkKind(change.Kind) {
 			work = append(work, item{change: change, slices: []int{i}})
 			continue
 		}

@@ -32,10 +32,14 @@ func ChunkedChanges(kind, site string, data any) ([]Change, error) {
 	enc := B64(change.Data)
 	blobID := B64(randomBytes(12))
 	total := (len(enc) + blobChunkPayload - 1) / blobChunkPayload
+	chunkKind := KindBlobChunk
+	if !IsCommonKind(kind) {
+		chunkKind = KindSiteBlobChunk // site data stays on its site's domain
+	}
 	chunks := make([]Change, 0, total)
 	for seq := 0; seq < total; seq++ {
 		start := seq * blobChunkPayload
-		chunk, err := NewChange(KindBlobChunk, site, BlobChunk{
+		chunk, err := NewChange(chunkKind, site, BlobChunk{
 			BlobID: blobID, Inner: kind, Site: normalizeSite(site),
 			Seq: seq, Total: total, Data: enc[start:min(start+blobChunkPayload, len(enc))],
 		})

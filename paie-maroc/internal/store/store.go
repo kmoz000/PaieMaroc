@@ -960,6 +960,7 @@ func (store *Store) prepare() error {
 	statements = append(statements, talentOnboardingSchemaStatements...) // talent onboarding (talent_onboarding.go)
 	statements = append(statements, changeLogSchemaStatements...)        // decoded cross-clone change log (change_log.go)
 	statements = append(statements, reminderMarkSchemaStatements...)     // annual reminders done/snooze (reminder_marks.go)
+	statements = append(statements, employeeDocumentSchemaStatements...) // employee documents (employee_documents.go)
 	statements = append(statements, loginThrottleSchemaStatements...)    // failed-login lockout (login_throttle.go)
 	statements = append(statements, relayClockSchemaStatements...)       // last-writer-wins clocks (relay_clock.go)
 	statements = append(statements, relayQuarantineSchemaStatements...)  // refused sync changes (relay_quarantine.go)

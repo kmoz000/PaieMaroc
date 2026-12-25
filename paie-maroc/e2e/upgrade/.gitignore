@@ -1,0 +1,2 @@
+# Upgrade-audit fixtures hold throwaway test credentials: local only (make upgrade-fixtures rebuilds them)
+/fixtures/

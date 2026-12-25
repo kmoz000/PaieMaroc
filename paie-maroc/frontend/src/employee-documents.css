@@ -1,0 +1,176 @@
+/* Fiche collaborateur › Documents (employee-documents.tsx). Logical
+   properties only (Arabic RTL); no layout shift: the status line keeps its
+   height, the drop zone only changes colour. */
+.edocs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.edocs-drop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  transition: background-color 50ms, border-color 50ms;
+}
+.edocs-drop[data-dragging] {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.edocs-hint {
+  margin: 0;
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-size: max(12px, var(--fs-sm));
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 13 px buttons that never wrap. */
+.edocs-button {
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.edocs-status {
+  margin: 0;
+  min-height: 1.5em;
+  font-size: max(12px, var(--fs-sm));
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.edocs-status-error {
+  color: var(--danger-fg);
+}
+
+.edocs-note {
+  margin: 0;
+  font-size: max(12px, var(--fs-xs));
+  color: var(--text-muted);
+}
+
+.edocs-table-wrap {
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.edocs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: max(12px, var(--fs-sm));
+}
+.edocs-table th,
+.edocs-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: start;
+  vertical-align: middle;
+  border-block-end: 1px solid var(--border);
+}
+.edocs-table th {
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.edocs-name,
+.edocs-label,
+.edocs-author {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edocs-name {
+  color: var(--text-strong);
+}
+.edocs .edocs-num {
+  text-align: end;
+  white-space: nowrap;
+}
+.edocs-actions-head {
+  text-align: end;
+}
+.edocs-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1, 4px);
+  white-space: nowrap;
+}
+.edocs-actions .edocs-delete {
+  color: var(--danger-fg);
+}
+.edocs-empty {
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.edocs-dialog {
+  max-width: min(92vw, 56rem);
+}
+.edocs-dialog-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edocs-preview-body {
+  height: min(70vh, 48rem);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+}
+.edocs-preview-image {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+.edocs-preview-wait {
+  margin: auto;
+  font-size: max(12px, var(--fs-sm));
+  color: var(--text-muted);
+  text-align: center;
+}
+.edocs-preview-body .wd-preview-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.edocs-rename {
+  width: min(92vw, 28rem);
+}
+.edocs-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.edocs-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  font-size: max(12px, var(--fs-sm));
+  min-width: 0;
+}
+.edocs-field > span {
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+.edocs-field input {
+  min-width: 0;
+}

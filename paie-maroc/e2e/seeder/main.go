@@ -288,6 +288,7 @@ func inspect(ctx context.Context, conn *pgx.Conn) error {
 		"punches":          `SELECT count(*) FROM attendance_punches`,
 		"navette":          `SELECT count(*) FROM navette_entries`,
 		"outbox":           `SELECT count(*) FROM relay_outbox`,
+		"relayCursorSeq":   `SELECT coalesce(max(seq), 0) FROM relay_cursor`,
 		"orphanEntries":    `SELECT count(*) FROM payroll_entries pe LEFT JOIN employees e ON e.id = pe.employee_id WHERE e.id IS NULL`,
 		"incompleteEmploy": `SELECT count(*) FROM employees WHERE first_name = '' OR last_name = '' OR gross_centimes < 0`,
 		"backends":         `SELECT count(*) FROM pg_stat_activity WHERE datname = 'paiemaroc'`,

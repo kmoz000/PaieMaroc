@@ -85,6 +85,9 @@ type aeSummary struct {
 	Seq   int64                        `json:"s"`
 	Epoch int64                        `json:"e"`
 	Roots map[string]map[string]string `json:"d"` // domain → entity → keyed root
+	// SV is the sender's schema version (absent from 0.5.33): the entities
+	// added later are compared only when both sides digest them (aeComparable).
+	SV int `json:"sv,omitempty"`
 }
 
 // aeEnvelope is the payload of a round signal; Box is sealed with the key
@@ -152,6 +155,28 @@ type antiEntropy struct {
 	ticking atomic.Bool
 	// onRoundEnd (tests) is called when a round ends (nil error: completed).
 	onRoundEnd func(id string, initiator bool, err error)
+	// legacy (tests) makes this poste speak as a 0.5.33 poste: digest wire
+	// version 1, no SV in its summary, only the first digest's entities.
+	legacy bool
+}
+
+// legacyDigestVersion is the digest wire version of 0.5.33 postes.
+const legacyDigestVersion = 1
+
+// wire is the digest wire version this poste speaks.
+func (ae *antiEntropy) wire() int {
+	if ae.legacy {
+		return legacyDigestVersion
+	}
+	return digestVersion
+}
+
+// schemaVersion is the schema version this poste announces (0: none, 0.5.33).
+func (ae *antiEntropy) schemaVersion() int {
+	if ae.legacy {
+		return 0
+	}
+	return SchemaVersion
 }
 
 var antiEntropies sync.Map // *Engine → *antiEntropy
@@ -363,7 +388,7 @@ func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, err
 	if err != nil {
 		return aeSummary{}, err
 	}
-	summary := aeSummary{V: digestVersion, Seq: view.seq, Epoch: view.epoch, Roots: map[string]map[string]string{}}
+	summary := aeSummary{V: ae.wire(), SV: ae.schemaVersion(), Seq: view.seq, Epoch: view.epoch, Roots: map[string]map[string]string{}}
 	for _, domain := range sortedKeys(digest.tree) {
 		key := view.keys(view.epoch, domain)
 		if key == nil {
@@ -371,7 +396,10 @@ func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, err
 		}
 		roots := map[string]string{}
 		for entity, entityDigest := range digest.tree[domain] {
-			roots[entity] = rootMAC(key, domain, entity, entityDigest.root)
+			if !aeComparable(entity, ae.schemaVersion()) {
+				continue
+			}
+			roots[entity] = rootMAC(uint64(ae.wire()), key, domain, entity, entityDigest.root)
 		}
 		summary.Roots[domain] = roots
 	}
@@ -381,7 +409,7 @@ func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, err
 // onSummary compares a peer's summary and starts a round on a mismatch.
 func (ae *antiEntropy) onSummary(ctx context.Context, signal ReceivedSignal) {
 	var summary aeSummary
-	if json.Unmarshal(signal.Payload, &summary) != nil || summary.V != digestVersion {
+	if json.Unmarshal(signal.Payload, &summary) != nil || summary.V != ae.wire() {
 		return // another digest version: never compared
 	}
 	cfg := ae.config()
@@ -441,17 +469,22 @@ func (ae *antiEntropy) startRound(ctx context.Context, peerKid string, summary a
 			continue
 		}
 		remote := summary.Roots[domain]
+		// Entities both sides digest: an older peer (0.5.33) is compared on
+		// the first digest's entities only, as it compares itself.
+		sv := min(summary.SV, ae.schemaVersion())
 		entities := map[string]bool{}
 		for entity := range digest.tree[domain] {
-			entities[entity] = true
+			if aeComparable(entity, sv) {
+				entities[entity] = true
+			}
 		}
 		for entity := range remote {
-			if aeEntityKind[entity] != "" {
+			if aeEntityKind[entity] != "" && aeComparable(entity, sv) {
 				entities[entity] = true
 			}
 		}
 		for _, entity := range sortedKeys(entities) {
-			if rootMAC(key, domain, entity, digest.entity(domain, entity).root) != remote[entity] {
+			if rootMAC(uint64(ae.wire()), key, domain, entity, digest.entity(domain, entity).root) != remote[entity] {
 				round.pairs[domain] = append(round.pairs[domain], entity)
 			}
 		}
@@ -502,7 +535,7 @@ func (ae *antiEntropy) sendParts(ctx context.Context, view aeView, round *aeRoun
 		parts = parts[:max]
 	}
 	for i, part := range parts {
-		envelope := aeEnvelope{V: digestVersion, Round: round.id, Part: i, Parts: len(parts), Seq: view.seq, Epoch: epoch, Domain: part.domain}
+		envelope := aeEnvelope{V: ae.wire(), Round: round.id, Part: i, Parts: len(parts), Seq: view.seq, Epoch: epoch, Domain: part.domain}
 		if part.domain != "" {
 			key := view.keys(epoch, part.domain)
 			if key == nil {
@@ -553,7 +586,7 @@ func openPart(view aeView, envelope aeEnvelope, kind string, inner any) error {
 // runs the step.
 func (ae *antiEntropy) onPart(ctx context.Context, signal ReceivedSignal) {
 	var envelope aeEnvelope
-	if json.Unmarshal(signal.Payload, &envelope) != nil || envelope.V != digestVersion ||
+	if json.Unmarshal(signal.Payload, &envelope) != nil || envelope.V != ae.wire() ||
 		envelope.Parts <= 0 || envelope.Part < 0 || envelope.Part >= envelope.Parts || envelope.Parts > 256 {
 		return
 	}

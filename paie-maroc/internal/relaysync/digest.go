@@ -24,9 +24,20 @@ import (
 // Clocks are not part of the digest: the same value applied on two postes
 // keeps different clock rows (author, bumped times) and must still match.
 
-// digestVersion changes whenever the canonical encoding or the entity list
-// changes: postes of different versions never compare (no endless repairs).
+// digestVersion changes whenever the canonical encoding changes: postes of
+// different versions never compare (no endless repairs). An entity added
+// later is not a new version: it is compared only with peers that announce
+// it in their summary (aeSummary.SV, see aeEntityFrom), so a group mixing
+// versions keeps repairing every entity both sides know (0.5.33 included).
 const digestVersion = 1
+
+// aeEntityFrom is the schema version (Change.SV) from which a poste digests
+// an entity added after the first digest; a peer announcing an older one
+// (0.5.33 announces none) is never compared on it.
+var aeEntityFrom = map[string]int{aeEmployeeDoc: 3}
+
+// aeComparable reports an entity compared with a peer of schema version sv.
+func aeComparable(entity string, sv int) bool { return sv >= aeEntityFrom[entity] }
 
 // digestBuckets is the number of buckets of an entity.
 const digestBuckets = 256
@@ -43,6 +54,9 @@ const (
 	aeLeave          = "leave"
 	aeNavette        = "navrow" // one record per (draft month, employee): its cells
 	aeCNSSSituation  = "cnsssit"
+	// One record per employee document (metadata; content by its SHA-256).
+	// Sorts after "emp": a repair sends an employee before its documents.
+	aeEmployeeDoc = "empdoc"
 )
 
 // aeEntities lists the entities covered by the digest. Not covered (their
@@ -50,14 +64,14 @@ const (
 // reminder marks, punches, month lifecycle and closed months, numbering,
 // user directories and employee photos.
 var aeEntities = []string{aeSettings, aeSite, aeSiteIdentity, aeLetterhead, aeTemplates,
-	aeEmployee, aePeriodEmployee, aeLeave, aeNavette, aeCNSSSituation}
+	aeEmployee, aePeriodEmployee, aeLeave, aeNavette, aeCNSSSituation, aeEmployeeDoc}
 
 // aeEntityKind is the change kind that carries a record of each entity.
 var aeEntityKind = map[string]string{
 	aeSettings: KindSettingsSave, aeSite: KindSiteSave, aeSiteIdentity: KindSiteIdentitySave,
 	aeLetterhead: KindLetterheadSave, aeTemplates: KindDocTemplateSave, aeEmployee: KindEmployeeSave,
 	aePeriodEmployee: KindPeriodEmployeeSave, aeLeave: KindLeaveSave, aeNavette: KindNavetteSave,
-	aeCNSSSituation: KindCNSSSituationSave,
+	aeCNSSSituation: KindCNSSSituationSave, aeEmployeeDoc: KindEmployeeDocumentSave,
 }
 
 // aeLocalFields are local-only fields left out of a record's hash (top
@@ -317,10 +331,10 @@ func (digest *entityDigest) differingBuckets(vector string) ([]int, bool) {
 // rootMAC keys an entity root with the domain key, so that only the
 // members holding that domain can compare it (a branch never learns
 // anything about another site's data).
-func rootMAC(key []byte, domain, entity string, root [32]byte) string {
+func rootMAC(wire uint64, key []byte, domain, entity string, root [32]byte) string {
 	mac := hmac.New(sha256.New, key)
 	var version [8]byte
-	binary.BigEndian.PutUint64(version[:], digestVersion)
+	binary.BigEndian.PutUint64(version[:], wire)
 	mac.Write([]byte("PAIE-AE-ROOT\n"))
 	mac.Write(version[:])
 	mac.Write([]byte(domain + "\n" + entity + "\n"))

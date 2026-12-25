@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,10 @@ var appTables = []string{
 	// Annual reminders « Fait » / « Reporter » (reminder_marks.go). No
 	// foreign keys; older backups have none.
 	"annual_reminder_marks",
+	// Employee documents and their tombstones (employee_documents.go); the
+	// content is bytea (base64 in the dump). No foreign keys; older backups
+	// have none.
+	"employee_documents",
 	"app_settings",
 	// Cross-site user administration (user_admin.go): the directory the
 	// group's instances publish and the audit of user commands (which also
@@ -843,6 +848,20 @@ func copyTable(ctx context.Context, tx pgx.Tx, table string, sourceColumns []str
 func coerce(value any, dataType string) (any, error) {
 	if value == nil {
 		return nil, nil
+	}
+	if dataType == "bytea" {
+		switch v := value.(type) {
+		case []byte:
+			return v, nil
+		case string:
+			// A dump holds bytea as base64 (encoding/json of []byte).
+			raw, err := base64.StdEncoding.DecodeString(v)
+			if err != nil {
+				return nil, fmt.Errorf("binaire base64 attendu: %w", err)
+			}
+			return raw, nil
+		}
+		return nil, fmt.Errorf("valeur %T inattendue pour bytea", value)
 	}
 	if raw, ok := value.([]byte); ok {
 		value = string(raw)

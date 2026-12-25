@@ -35,7 +35,7 @@ import (
 // instead of emptying a table that is not listed).
 var groupJoinClearTables = []string{
 	"payroll_entries", "navette_entries", "employee_leaves", "attendance_punch_changes",
-	"attendance_punches", "attendance_employee_links", "employee_changes", "hr_document_log",
+	"attendance_punches", "attendance_employee_links", "employee_changes", "hr_document_log", "employee_documents",
 	"annual_reminder_marks", "talent_onboarding", "talents", "payroll_periods", "employees",
 	"sites", "sync_conflicts", "relay_installation_codes", "relay_user_directory",
 }
@@ -750,7 +750,7 @@ func (m *joinMerger) table(ctx context.Context, table *backupTable, values [][]a
 			m.report.Periods = append(m.report.Periods, period)
 			m.report.Counts["payroll_periods"]++
 		}
-	case "payroll_entries", "employee_leaves", "employee_changes", "hr_document_log", "annual_reminder_marks":
+	case "payroll_entries", "employee_leaves", "employee_changes", "hr_document_log", "annual_reminder_marks", "employee_documents":
 		drop := map[string]bool{}
 		conflict := ""
 		switch table.Name {

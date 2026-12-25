@@ -206,7 +206,7 @@ func journalEmployeeSave(ctx context.Context, tx *Tx, before payroll.Employee, e
 }
 
 func deleteEmployeeJournals(ctx context.Context, tx *Tx, id string) error {
-	for _, table := range []string{"employee_changes", "hr_document_log"} {
+	for _, table := range []string{"employee_changes", "hr_document_log", "employee_documents"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE employee_id = ?`, strings.TrimSpace(id)); err != nil {
 			return fmt.Errorf("suppression de l'historique: %w", err)
 		}

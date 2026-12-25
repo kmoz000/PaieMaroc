@@ -583,7 +583,7 @@ func (applier StoreApplier) ApplyStrict(ctx context.Context, author Member, chan
 	if err != nil || !applied {
 		return err
 	}
-	if applier.RemoteApplied != nil && change.Kind != KindBlobChunk && change.Kind != KindUserDirectory &&
+	if applier.RemoteApplied != nil && !IsChunkKind(change.Kind) && change.Kind != KindUserDirectory &&
 		change.Kind != KindSessionClaim && change.Kind != KindPeriodArchive &&
 		(applier.Self == nil || author.Kid == "" || author.Kid != applier.Self()) {
 		applier.RemoteApplied(change)
@@ -623,7 +623,7 @@ func (applier StoreApplier) quarantine(ctx context.Context, author Member, fault
 // dropRefusedBlob removes the slices kept of a refused chunked change (its
 // earlier slices are useless: the change will never apply).
 func (applier StoreApplier) dropRefusedBlob(ctx context.Context, change Change) {
-	if change.Kind != KindBlobChunk {
+	if !IsChunkKind(change.Kind) {
 		return
 	}
 	var chunk BlobChunk
@@ -707,15 +707,25 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 		}
 		_, err := target.SaveCompanySettings(ctx, settings)
 		return err
-	case KindBlobChunk:
+	case KindBlobChunk, KindSiteBlobChunk:
 		// A slice of an over-size global-config change; apply the inner change
 		// once every slice has arrived (write authorisation was checked on emit).
+		// A site slice (blob.site_chunk) stays on its own site: its inner change
+		// is on the same site, which the author must cover.
 		if _, persisted := target.(BlobPartTarget); !persisted && applier.Blobs == nil {
 			return fmt.Errorf("type de modification non pris en charge: %s", change.Kind)
 		}
 		var chunk BlobChunk
 		if err := json.Unmarshal(change.Data, &chunk); err != nil {
 			return err
+		}
+		if change.Kind == KindSiteBlobChunk {
+			if normalizeSite(chunk.Site) != normalizeSite(change.Site) {
+				return fmt.Errorf("blob.site_chunk %q : site %s différent de %s", chunk.BlobID, chunk.Site, change.Site)
+			}
+			if err := covers(change.Site); err != nil {
+				return err
+			}
 		}
 		if parts, persisted := target.(BlobPartTarget); persisted {
 			// Slices kept in the database: a restart between two slices
@@ -966,6 +976,9 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 	}
 	if change.Kind == KindReminderMarkSave {
 		return applier.applyReminderMark(ctx, author, change)
+	}
+	if change.Kind == KindEmployeeDocumentSave {
+		return applier.applyEmployeeDocument(ctx, author, change)
 	}
 	if change.Kind == KindDeviceAuthorize {
 		return applier.applyDeviceGrant(ctx, author, change)

@@ -185,6 +185,96 @@ the data dir it is given).
 Known noise ignored by the console check: the Wails dev overlay error
 `Cannot read properties of null (reading 'nodes')`.
 
+## Upgrade safety (`make upgrade-audit`)
+
+Every release must pass it against the previous release before tagging: it
+proves an update cannot break postes already running at clients. N is the
+working tree (built as `UPGRADE_NEW_VERSION`, default N-1 + 1 patch), N-1 the
+newest `v*` tag (`UPGRADE_PREV`), N-2 the tag before (`UPGRADE_PREV2`, `none`
+skips it). Old versions are built from their tag with `git archive` (the tree
+is never touched) as `-tags dev,e2e` binaries, never from the downloaded
+release (a production build would use the real data folder, Keychain and
+update bucket); they serve the working tree's frontend and are driven through
+their own Go bindings.
+
+```sh
+cd paie-maroc
+make upgrade-audit                     # all four parts (about 7 minutes, builds included)
+make upgrade-audit-db                  # 1. data dirs of past releases
+make upgrade-audit-mixed               # 2. mixed-version sync group
+make upgrade-audit-update              # 4. auto-update N-1 → N
+make upgrade-audit-package UPGRADE_TAG=v0.5.33   # 3. release packages (no build)
+make upgrade-fixtures VERSIONS="0.5.34"           # after a release: its fixture
+```
+
+The fixtures stay local (git-ignored: they hold throwaway test passwords and
+keys). On a fresh checkout run `make upgrade-fixtures` once (0.5.28 onwards).
+
+Options: `UPGRADE_KEEP_BUILDS=1` keeps `$TMPDIR/radex-upgrade-builds` for the
+next run, `UPGRADE_FIXTURES=0.5.31,0.5.33` limits part 1, `E2E_KEEP=1`.
+Everything else is deleted at the end (run dir, builds, own `GOCACHE`).
+
+1. **DB upgrade** (`upgrade/specs/1-db.test.mjs`). `upgrade/fixtures/<v>.tar.xz`
+   is the data dir a poste of version `<v>` leaves (made once by
+   `upgrade/fixture.mjs` with that version's binary and seeder: admin
+   `upg.admin` and manager `upg.gestion`, 3 sites and 12 closed months of
+   2026, 2026-12 reopened with navette codes and a changed pay, a modified
+   template, letterhead with logo / stamp / signature, a site logo and
+   identity, an employee photo, settings, a leave, a talent, a punch, a sync
+   group on the local relay then sync paused; the cluster stopped cleanly and its recycled WAL
+   segments dropped, 5–6 MB each, about 32 MB for 0.5.28–0.5.33) and `<v>.expected.json.gz` what that
+   version read from it. The new build opens each in place and must: not show
+   the first-run screen, take the pre-upgrade backup and move the version
+   marker, accept both logins, keep users/roles/sites, the sync membership and
+   cursor (`relay_cursor`, read by `seeder inspect`), every record (fields
+   added since are allowed), tables added since answering, the payroll totals
+   per month and site (2026-12 recomputed, closed months frozen) and the
+   SIMT 500 / ISO 20022 / CSV files of 2026-06 and 2026-12 byte for byte
+   (their dates come from the execution date, the 28th, not the clock). A difference that is intended goes in `upgrade/accepted-diffs.json`
+   with its reason (`version`: `"0.5.30"`, `"<=0.5.32"` or `"*"`; `section`,
+   `kind`, `match` regex); never regenerate a fixture to get green.
+2. **Mixed versions** (`2-mixed.test.mjs`): N-1 owns a group on the local
+   relay, N and N-2 join; employees, photo, navette, pay, site with logo and
+   identity, settings, template, letterhead with logo / stamp / signature,
+   leave, talent and punch changed from each version in turn,
+   months created / closed / reopened from each; after every round all postes
+   at the relay head, the same dump, no sync error, no quarantined change
+   (`RelayQuarantinedCount`, from 0.5.33). Then N uploads two employee
+   documents, one of 2 MB (kinds the old postes do not know:
+   `employee_document.save`, `blob.site_chunk`): they pass them without error
+   or quarantine; N-1 is then « updated » (its binary swapped for N on the
+   same data dir) and must catch both up (same size and sha256). Not covered
+   across versions: matricule scheme, reminders, onboarding, month delete,
+   accounts (sync matrix 33–36 covers them within one version).
+3. **Packages** (`upgrade/package-check.sh`, read only, nothing launched):
+   `--local build/bin/RadexPaieRH.app` (`make build` has no Postgres archive:
+   a warning), `--installed "/Applications/Radex Paie & RH.app"`, and with
+   `UPGRADE_TAG` the GitHub assets: SHA256SUMS, the .dmg mounted read-only
+   (Info.plist version = tag, version string in the executable, complete
+   `Contents/Resources/postgres/postgres-darwin.txz` (bin/postgres, initdb,
+   pg_ctl, postgres.bki), `codesign --verify --deep --strict`), the .deb
+   (control version, `/usr/lib/radex-paierh/postgres/postgres-linux-x86_64.txz`),
+   the Windows Setup.exe (Authenticode block present; its NSIS content only
+   with 7-Zip `7zz`; signature validity only on Windows). `--manifest
+   <dist/stable/manifest.json>` checks the signature with the embedded key,
+   version = tag, and that the macOS entry's sha256/size equal the canonical
+   tar of the .app inside the .dmg; `--payload-dir` checks every referenced
+   file. The live update bucket is never read.
+4. **Auto-update** (`4-update.test.mjs`): N-1 runs from a temp
+   `Radex Paie & RH.app` with a temp data dir; `e2e/updateserver -payload-exe
+   <N binary>` offers N signed with a throwaway key; N-1's updater downloads,
+   verifies and stages it; N-1's own `Swapper.ApplyPending` (`upgrade/swaptool`,
+   compiled from N-1's tag) applies it. Only the relaunch is not the real one:
+   `open -n` (LaunchServices) would start the bundle without the test
+   environment, on the real data folder (and LaunchServices refuses agent
+   sessions, error -54), so the suite starts the swapped executable itself.
+   Then: same data and users, no first run, settings kept, PostgreSQL up,
+   `updates/state.json` applied + healthy, pre-upgrade backup present.
+
+Mac only: parts 1, 2 and 4 drive macOS builds; Windows (MSIX / NSIS update,
+WebView2) is covered by `make e2e-windows` on the PC. Not in release CI: the
+suite needs old builds, the local relay (wrangler + workerd) and a Mac.
+
 ## Mac ↔ Windows (real cross-machine sync)
 
 `e2e/cross/run.sh` syncs a COPY of a real backup from this Mac into a clean dev

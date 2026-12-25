@@ -616,7 +616,7 @@ func (app *App) relayJournal(ctx context.Context, author relaysync.Member, chang
 	first := map[key]relaysync.Change{}
 	var order []key
 	for _, change := range changes {
-		if change.Kind == relaysync.KindBlobChunk {
+		if relaysync.IsChunkKind(change.Kind) {
 			var chunk relaysync.BlobChunk
 			if json.Unmarshal(change.Data, &chunk) != nil || chunk.Seq != 0 {
 				continue

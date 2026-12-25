@@ -37,7 +37,7 @@ import (
 //     a model this poste cannot read (SYNC_SCHEMA_TOO_NEW).
 
 // SchemaVersion is the version of the data model written by this build.
-const SchemaVersion = 2 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded)
+const SchemaVersion = 3 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded); 3: employee_document.save, blob.site_chunk
 
 // Fault codes (stable: logged, stored in the quarantine, shown to support).
 const (
@@ -304,6 +304,30 @@ var schemas = map[string]kindSchema{
 		}
 		if chunk.Total <= 0 || chunk.Seq < 0 || chunk.Seq >= chunk.Total {
 			return invalid("seq", "tranche %d sur %d", chunk.Seq, chunk.Total)
+		}
+		return nil
+	}),
+	KindSiteBlobChunk: schemaOf(func(chunk *BlobChunk) error {
+		if err := required("id", chunk.BlobID, "kind", chunk.Inner, "site", chunk.Site); err != nil {
+			return err
+		}
+		if chunk.Inner != KindEmployeeDocumentSave {
+			return invalid("kind", "type de bloc %q non découpable", chunk.Inner)
+		}
+		if normalizeSite(chunk.Site) == DomainCommon {
+			return invalid("site", "bloc de site sans site")
+		}
+		if chunk.Total <= 0 || chunk.Seq < 0 || chunk.Seq >= chunk.Total {
+			return invalid("seq", "tranche %d sur %d", chunk.Seq, chunk.Total)
+		}
+		return nil
+	}),
+	KindEmployeeDocumentSave: schemaOf(func(doc *store.EmployeeDocument) error {
+		if err := required("id", doc.ID, "employeeId", doc.EmployeeID); err != nil {
+			return err
+		}
+		if err := store.ValidateEmployeeDocument(*doc); err != nil {
+			return invalid("content", "%s", err.Error())
 		}
 		return nil
 	}),

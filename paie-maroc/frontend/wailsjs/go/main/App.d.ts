@@ -66,6 +66,8 @@ export function DeleteDocumentTemplate(arg1:string):Promise<void>;
 
 export function DeleteEmployee(arg1:string):Promise<void>;
 
+export function DeleteEmployeeDocument(arg1:string):Promise<void>;
+
 export function DeleteEmployeeLeave(arg1:number):Promise<void>;
 
 export function DeletePeriod(arg1:string):Promise<void>;
@@ -125,6 +127,10 @@ export function GetDatabaseNotice():Promise<pgserver.Notice>;
 export function GetDatabaseStatus():Promise<main.DatabaseStatus>;
 
 export function GetEmployeeCumuls(arg1:string,arg2:string):Promise<store.Cumuls>;
+
+export function GetEmployeeDocument(arg1:string):Promise<store.EmployeeDocument>;
+
+export function GetEmployeeNavette(arg1:string,arg2:string):Promise<store.EmployeeNavette>;
 
 export function GetEmployeePhoto(arg1:string):Promise<string>;
 
@@ -209,6 +215,8 @@ export function ListDocumentPrinters():Promise<main.PrinterState>;
 export function ListDocumentTemplateHistory(arg1:string):Promise<Array<store.TemplateVersion>>;
 
 export function ListDocumentTemplates():Promise<main.DocumentTemplateCatalog>;
+
+export function ListEmployeeDocuments(arg1:string):Promise<Array<store.EmployeeDocument>>;
 
 export function ListEmployeeLeaves(arg1:string):Promise<Array<store.LeaveRecord>>;
 
@@ -350,6 +358,8 @@ export function RemoveEmployeeFromPeriod(arg1:string,arg2:string):Promise<void>;
 
 export function RemoveLegacyDatabaseServices():Promise<main.DatabaseStatus>;
 
+export function RenameEmployeeDocument(arg1:string,arg2:string,arg3:string):Promise<store.EmployeeDocument>;
+
 export function RenderHRDocumentPDF(arg1:main.HRDocumentInput):Promise<main.PDFFile>;
 
 export function RenderLivrePDF(arg1:string):Promise<main.PDFFile>;
@@ -415,6 +425,8 @@ export function SaveCompanySettingsEdit(arg1:store.CompanySettings,arg2:store.Co
 export function SaveDocumentTemplate(arg1:hrdocs.Template):Promise<hrdocs.Template>;
 
 export function SaveEmployee(arg1:payroll.Employee):Promise<main.EmployeeSaveResult>;
+
+export function SaveEmployeeDocumentFile(arg1:string):Promise<main.SavedFile>;
 
 export function SaveEmployeeEdit(arg1:payroll.Employee,arg2:payroll.Employee):Promise<main.EmployeeSaveResult>;
 
@@ -525,6 +537,8 @@ export function TrustMCPCertificate():Promise<main.MCPStatus>;
 export function UntrustMCPCertificate():Promise<main.MCPStatus>;
 
 export function UpgradeTalentToEmployee(arg1:string,arg2:talents.UpgradeInput):Promise<main.TalentUpgradeResult>;
+
+export function UploadEmployeeDocument(arg1:string,arg2:string,arg3:string,arg4:string):Promise<store.EmployeeDocument>;
 
 export function ValidatePayroll(arg1:Array<payroll.Employee>):Promise<Array<payroll.ValidationIssue>>;
 

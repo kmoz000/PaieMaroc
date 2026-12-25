@@ -1,4 +1,5 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows shot audit-layout
+.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows shot audit-layout \
+	upgrade-audit upgrade-audit-db upgrade-audit-mixed upgrade-audit-package upgrade-audit-update upgrade-fixtures
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
 # (`make postgres` downloads it once, SHA-256 checked).
@@ -59,6 +60,25 @@ shot:
 # Layout audit of every demo state (frontend/scripts/layout-audit.mjs).
 audit-layout:
 	./e2e/heavy.sh npm --prefix frontend run audit:layout -- $(ARGS)
+
+# Upgrade safety (e2e/upgrade, e2e/README.md « Upgrade safety »): run before
+# every release against the previous one. N = working tree, N-1 = newest tag
+# (UPGRADE_PREV), N-2 = the tag before (UPGRADE_PREV2=none skips it);
+# UPGRADE_TAG=vX.Y.Z also checks that release's GitHub assets.
+upgrade-audit:
+	./e2e/heavy.sh ./e2e/upgrade/run.sh all
+upgrade-audit-db:
+	./e2e/heavy.sh ./e2e/upgrade/run.sh db
+upgrade-audit-mixed:
+	./e2e/heavy.sh ./e2e/upgrade/run.sh mixed
+upgrade-audit-update:
+	./e2e/heavy.sh ./e2e/upgrade/run.sh update
+upgrade-audit-package:
+	./e2e/upgrade/run.sh package
+# Data-dir fixture of a released version (once per release, after tagging):
+#   make upgrade-fixtures VERSIONS="0.5.34"
+upgrade-fixtures:
+	./e2e/heavy.sh ./e2e/upgrade/run.sh fixtures $(VERSIONS)
 
 # Stops processes / clusters left by an e2e run killed with SIGKILL.
 e2e-clean:

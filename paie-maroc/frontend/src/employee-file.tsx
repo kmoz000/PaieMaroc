@@ -6,6 +6,8 @@ import type { Employee } from "./employee-validation";
 import { formatMAD } from "./format";
 import { PayslipExportActions, PayslipWithData } from "./payslip";
 import type { PayslipCompany, PayslipCumuls, PayslipRow } from "./payslip";
+import { EmployeeJournal } from "./employee-journal";
+import { EmployeeDocuments } from "./employee-documents";
 import "./employee-file.css";
 import { catalogs, formatMonth, getLocale, isolateLTR, t, type MessageKey } from "./i18n";
 import { translateError } from "./i18n/errors";
@@ -225,6 +227,7 @@ export default function EmployeeFilePage({
   const [error, setError] = useState("");
   const [openSlip, setOpenSlip] = useState<TimelineItem | null>(null);
   const [savingDoc, setSavingDoc] = useState("");
+  const [tab, setTab] = useState<"history" | "journal" | "documents">("history");
   const backRef = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const initialRef = useRef(initial);
@@ -346,7 +349,24 @@ export default function EmployeeFilePage({
           ))}
         </dl>
       </section>
-      <section className="panel ef-history" aria-label={t("ef.history")}>
+      <div className="folder-tabs ef-tabs" role="tablist" aria-label={t("ef.summaryAria")}>
+        {(["history", "journal", "documents"] as const).map((id) => (
+          <button key={id} type="button" role="tab" id={`ef-tab-${id}`} aria-selected={tab === id} aria-controls={`ef-panel-${id}`} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+            {id === "history" ? t("ef.history") : id === "journal" ? t("ef.journal.title") : t("ef.docs.title")}
+          </button>
+        ))}
+      </div>
+      {tab === "journal" && (
+        <div role="tabpanel" id="ef-panel-journal" aria-labelledby="ef-tab-journal">
+          <EmployeeJournal employee={employee} />
+        </div>
+      )}
+      {tab === "documents" && (
+        <div role="tabpanel" id="ef-panel-documents" aria-labelledby="ef-tab-documents">
+          <EmployeeDocuments employee={employee} />
+        </div>
+      )}
+      <section className="panel ef-history" id="ef-panel-history" role="tabpanel" aria-labelledby="ef-tab-history" hidden={tab !== "history"}>
         <div className="ef-filters" role="group" aria-label={t("ef.filterAria")}>
           {(["all", ...kinds] as (TimelineKind | "all")[]).map((kind) => (
             <button key={kind} type="button" aria-pressed={filter === kind} className={filter === kind ? "active" : ""} onClick={() => setFilter(kind)}>

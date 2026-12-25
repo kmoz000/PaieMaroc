@@ -261,6 +261,17 @@ func DescribeChange(change Change) (entityID, summary string) {
 		return clean(ids.ID), "Onboarding du talent " + clean(ids.ID) + " supprimé"
 	case KindReminderMarkSave:
 		return clean(ids.EmployeeID), "Rappel annuel du salarié " + clean(ids.EmployeeID) + " mis à jour"
+	case KindEmployeeDocumentSave:
+		var doc struct {
+			ID         string `json:"id"`
+			EmployeeID string `json:"employeeId"`
+			Deleted    bool   `json:"deleted"`
+		}
+		_ = json.Unmarshal(change.Data, &doc)
+		if doc.Deleted {
+			return clean(doc.ID), "Document du salarié " + clean(doc.EmployeeID) + " supprimé"
+		}
+		return clean(doc.ID), "Document du salarié " + clean(doc.EmployeeID) + " enregistré"
 	}
 	return "", "Modification " + change.Kind
 }
@@ -278,7 +289,7 @@ func ChangeLogSite(change Change) string {
 // every kind but the slices of a chunked change and the account directory
 // (republished routinely, it is a status broadcast, not a modification).
 func JournaledKind(kind string) bool {
-	return kind != "" && kind != KindBlobChunk && kind != KindUserDirectory
+	return kind != "" && !IsChunkKind(kind) && kind != KindUserDirectory
 }
 
 // recordApplied writes the change-log row of a remote change applied here.

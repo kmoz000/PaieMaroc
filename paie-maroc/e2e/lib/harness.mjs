@@ -164,21 +164,22 @@ const openPages = new Set();
  *   port stored in its pg-credentials.json.
  * options.keepPostgres: stop() leaves the cluster running (shared data dir).
  * options.servePoll: poll interval (ms) while waiting for the dev server (perf: 25).
+ * options.bin / options.assets: another build (e2e/upgrade: a previous release built from its tag).
  */
-export async function startInstance(name, { env = {}, prepare, bundle = false, configDir, dataDir: sharedDataDir, keepPostgres = false, servePoll = 250 } = {}) {
+export async function startInstance(name, { env = {}, prepare, bundle = false, configDir, dataDir: sharedDataDir, keepPostgres = false, servePoll = 250, bin = BIN, assets = ASSETS } = {}) {
   const root = join(RUN_DIR, name);
   const dataDir = configDir ? join(configDir, "RadexPaieRH") : (sharedDataDir || join(root, "data"));
   const dialogs = join(root, "dialogs");
   if (!configDir) mkdirSync(dataDir, { recursive: true });
   mkdirSync(dialogs, { recursive: true });
   if (prepare) await prepare(dataDir);
-  let exe = BIN;
+  let exe = bin;
   if (bundle) {
     const macos = join(root, "app", "Radex Paie & RH.app", "Contents", "MacOS");
     mkdirSync(macos, { recursive: true });
     exe = join(macos, "RadexPaieRH");
     // A hard link (not a symlink): the updater resolves symlinks to find its bundle.
-    if (!existsSync(exe)) linkSync(BIN, exe);
+    if (!existsSync(exe)) linkSync(bin, exe);
   }
   const port = await freePort();
   const pgPort = storedPgPort(dataDir) || await freePort();
@@ -187,7 +188,7 @@ export async function startInstance(name, { env = {}, prepare, bundle = false, c
   if (configDir) appendFileSync(PGDATAS, join(configDir, "PaieMaroc", "postgres", "pgdata") + "\n");
   const logFile = join(root, "app.log");
   const out = openSync(logFile, "a");
-  const child = track(name, spawn(exe, ["-assetdir", ASSETS, "-devserver", `127.0.0.1:${port}`, "-loglevel", "Warning"], {
+  const child = track(name, spawn(exe, ["-assetdir", assets, "-devserver", `127.0.0.1:${port}`, "-loglevel", "Warning"], {
     env: {
       ...process.env,
       PAIEMAROC_DATA_DIR: dataDir,

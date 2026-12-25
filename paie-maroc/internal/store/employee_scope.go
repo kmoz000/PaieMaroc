@@ -91,8 +91,8 @@ func employeeHasPayslips(ctx context.Context, q payslipQuerier, id string) (bool
 
 // DropEmployeeOutOfScope removes an employee that moved to a site this poste
 // does not hold, with its current data: the record, pays of open months,
-// navette of open months, leaves, punches, reminder marks, journals and
-// photo. It is not a user delete (no payslip guard): the employee lives on in
+// navette of open months, leaves, punches, reminder marks, journals,
+// documents and photo. It is not a user delete (no payslip guard): the employee lives on in
 // the group, on its new site (newSite). Closed months are frozen history of
 // the site where they were earned: their lines stay, as on the main site,
 // shown and printed from their snapshot.
@@ -108,6 +108,7 @@ func (store *Store) DropEmployeeOutOfScope(ctx context.Context, id, newSite stri
 			`DELETE FROM annual_reminder_marks WHERE employee_id = ?`,
 			`DELETE FROM employee_changes WHERE employee_id = ?`,
 			`DELETE FROM hr_document_log WHERE employee_id = ?`,
+			`DELETE FROM employee_documents WHERE employee_id = ?`, // its documents: none left on the old branch
 			// navette_entries, employee_leaves, attendance_employee_links: ON DELETE CASCADE.
 			`DELETE FROM employees WHERE id = ?`,
 		} {

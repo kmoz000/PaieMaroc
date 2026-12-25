@@ -104,7 +104,7 @@ var mcpMethodScopes = map[string]string{
 	"DefaultDocumentTemplate": mcpRead, "DefaultSageConfig": mcpRead, "GetSiteLetterheadLogos": mcpRead, "ExportNavetteCSV": mcpRead,
 	"GetAnnualSummary": mcpRead, "GetAttendanceWorkPolicy": mcpRead, "GetCompanySettings": mcpRead, "GetCNSSExportSettings": mcpRead, "GetDashboard": mcpRead,
 	"GetDatabaseNotice": mcpRead, "GetDatabaseStatus": mcpRead, "GetDataNotices": mcpRead, "GetEmployeeCumuls": mcpRead,
-	"GetEmployeePhoto": mcpRead, "GetEmployeePhotoThumbs": mcpRead, "GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
+	"GetEmployeeNavette": mcpRead, "GetEmployeePhoto": mcpRead, "GetEmployeePhotoThumbs": mcpRead, "GetEmployeeTimeline": mcpRead, "GetLeaveBalance": mcpRead, "GetLetterhead": mcpRead, "GetLetterheadDesigner": mcpRead,
 	"GetMatriculeNumbering": mcpRead, "GetMatriculeScheme": mcpRead, "GetPointerConnectivity": mcpRead,
 	"GetPrinterState": mcpRead, "GetRestorableSnapshot": mcpRead, "GetSetupChecklist": mcpRead, "GetSiteIdentities": mcpRead, "GetSnapshotStatus": mcpRead,
 	"GetStartupDiagnostic": mcpRead, "GetStartupStatus": mcpRead, "GetSystemPermissions": mcpRead,
@@ -164,6 +164,11 @@ var mcpMethodScopes = map[string]string{
 	"MarkAnnualReminderDone": mcpManage, "SnoozeAnnualReminder": mcpManage,
 	"SetUserEnabled": mcpManage, "SetUserPaused": mcpManage, "SetUserPermissions": mcpManage,
 	"SyncWithRemoteSite": mcpManage, "VerifySiteSyncToken": mcpManage,
+	// Employee documents (fiche collaborateur › Documents): read like the photo,
+	// written like it; the download asks for a path (mcpFileMethods).
+	"ListEmployeeDocuments": mcpRead, "GetEmployeeDocument": mcpRead,
+	"UploadEmployeeDocument": mcpManage, "RenameEmployeeDocument": mcpManage, "DeleteEmployeeDocument": mcpManage,
+	"SaveEmployeeDocumentFile": mcpManage,
 }
 
 // Methods that ask for a file in the window: over MCP the paths are given as
@@ -175,7 +180,7 @@ var mcpFileMethods = map[string]bool{
 	"SaveExport": true, "SaveAllEmployeesExport": true, "GenerateCNSSBDS": true, "SaveAttendanceExport": true,
 	"SaveSignedDocument": true, "SaveHRDocumentPDF": true, "SaveLivrePDF": true, "SavePayslipsPDF": true,
 	"SaveTemplatePreviewPDF": true, "SaveMultiPeriodExport": true, "SaveAnalyticsExport": true,
-	"SaveTalentDocumentPDF": true, "SaveSageConfigKit": true,
+	"SaveTalentDocumentPDF": true, "SaveSageConfigKit": true, "SaveEmployeeDocumentFile": true,
 }
 
 // mcpFilePlan: the paths an MCP call gives in place of the file dialogs.

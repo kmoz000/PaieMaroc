@@ -89,9 +89,10 @@ E2E: `make e2e` (~45 min, includes sync matrix specs 33–36), or `make e2e SPEC
 
 ## 7. Release (only when asked)
 
-1. Install on the Mac and wait for the user's QA:
+1. Run `make upgrade-audit` against the previous release before tagging; release only after it passes and the user confirms after testing the installed build. (`e2e/README.md` « Upgrade safety »; after the release, `make upgrade-fixtures VERSIONS="X.Y.Z"` adds its fixture.)
+2. Install on the Mac and wait for the user's QA:
    - `ditto build/bin/RadexPaieRH.app "/Applications/Radex Paie & RH.app"`, keeping the old one as `.app.old`;
    - **then copy `build/postgres/postgres-darwin.txz` into `Contents/Resources/postgres/` and re-sign with `codesign --force --deep -s -`.** `make build` does not bundle Postgres; without it the app fails with PG_NO_BINARIES. Release CI adds it (release.yml line ~519).
-2. Commit on the current branch with the message style `vX.Y.Z: <summary>`, then push and tag.
-3. Deploy the relay first when the protocol changed (`relay/`, wrangler with `~/.cf_radex.env`).
-4. Store: see the `radex-microsoft-store` skill.
+3. Commit on the current branch with the message style `vX.Y.Z: <summary>`, then push and tag.
+4. Deploy the relay first when the protocol changed (`relay/`, wrangler with `~/.cf_radex.env`).
+5. Store: see the `radex-microsoft-store` skill.

@@ -225,6 +225,24 @@ func (s StoreState) loadEntity(ctx context.Context, cache *recordCache, entity s
 				add("navrow:"+period+":"+row.EmployeeID, site, navetteCells(row.Days), navetteRow{site: site, days: row.Days})
 			}
 		}
+	case aeEmployeeDoc:
+		// Metadata only (the content is read when the record is sent): the
+		// SHA-256 stands for the content. On the employee's current site; a
+		// document of an employee not held here is not listed.
+		if err := s.employeeSites(ctx, cache); err != nil {
+			return err
+		}
+		docs, err := db.AllEmployeeDocuments(ctx)
+		if err != nil {
+			return err
+		}
+		for _, doc := range docs {
+			site, known := cache.empSite[doc.EmployeeID]
+			if !known {
+				continue
+			}
+			add(aeEmployeeDoc+":"+doc.ID, site, doc, nil)
+		}
 	case aeCNSSSituation:
 		rows, err := db.AllCNSSSituations(ctx)
 		if err != nil {
@@ -343,6 +361,14 @@ func (s StoreState) loadRecord(ctx context.Context, cache *recordCache, key stri
 	switch entity {
 	case aeLetterhead, aeTemplates, aeSiteIdentity:
 		changes, err = ChunkedChanges(kind, site, data)
+	case aeEmployeeDoc:
+		doc := data.(store.EmployeeDocument)
+		if !doc.Deleted {
+			if doc, err = s.Store.GetEmployeeDocument(ctx, doc.ID, true); err != nil {
+				return digestRecord{}, false, err
+			}
+		}
+		changes, err = EmployeeDocumentChanges(site, doc)
 	default:
 		var change Change
 		change, err = NewChange(kind, site, data)

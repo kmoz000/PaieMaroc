@@ -41,6 +41,7 @@ func main() {
 	work := flag.String("work", "", "scratch directory")
 	pubkeyOut := flag.String("pubkey-out", "", "file receiving the base64 public key")
 	addrOut := flag.String("addr-out", "", "file receiving the listening address")
+	payloadExe := flag.String("payload-exe", "/usr/bin/true", "executable put in the payload bundle (e2e/upgrade: the new build)")
 	flag.Parse()
 	if *work == "" || *pubkeyOut == "" || *addrOut == "" {
 		log.Fatal("usage: updateserver -work DIR -pubkey-out FILE -addr-out FILE")
@@ -48,7 +49,7 @@ func main() {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	check(err)
 
-	tarball, sum := buildPayload(*work)
+	tarball, sum := buildPayload(*work, *payloadExe)
 	tarName := "stable/RadexPaieRH-" + *version + ".app.tar"
 	manifest := func(expires time.Time) []byte {
 		data, err := json.Marshal(updater.Manifest{
@@ -107,8 +108,9 @@ func main() {
 
 // buildPayload makes an ad-hoc signed bundle (archived under
 // updater.BundleRootName, like real payloads) and returns its canonical
-// tar (updater.WriteTree) with the SHA-256 the client verifies.
-func buildPayload(work string) ([]byte, string) {
+// tar (updater.WriteTree) with the SHA-256 the client verifies. exePath is
+// the bundle's executable (/usr/bin/true, or a real build for e2e/upgrade).
+func buildPayload(work, exePath string) ([]byte, string) {
 	app := filepath.Join(work, "payload", updater.BundleRootName)
 	check(os.RemoveAll(app))
 	check(os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755))
@@ -121,7 +123,7 @@ func buildPayload(work string) ([]byte, string) {
 </dict></plist>
 `
 	check(os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(plist), 0o644))
-	exe, err := os.ReadFile("/usr/bin/true")
+	exe, err := os.ReadFile(exePath)
 	check(err)
 	check(os.WriteFile(filepath.Join(app, "Contents", "MacOS", "RadexPaieRH"), exe, 0o755))
 	if out, err := exec.Command("/usr/bin/codesign", "--force", "--deep", "-s", "-", app).CombinedOutput(); err != nil {

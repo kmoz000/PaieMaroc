@@ -170,6 +170,12 @@ func TestSiteRestrictionsAreEnforcedServerSide(t *testing.T) {
 	if _, err := app.ListNavette("CASA", "2026-10"); err != nil {
 		t.Fatalf("own-site navette error = %v", err)
 	}
+	if _, err := app.GetEmployeeNavette("EMP-0002", "2026-10"); err == nil {
+		t.Fatal("another site's employee navette read by a site-limited user")
+	}
+	if journal, err := app.GetEmployeeNavette("EMP-0001", "2026-10"); err != nil || journal.Row.SiteID != "CASA" {
+		t.Fatalf("own-site employee navette = %+v, %v", journal, err)
+	}
 	if _, err := app.SavePeriodEmployee("2026-10", casa); err != nil {
 		t.Fatalf("own-site edit error = %v", err)
 	}

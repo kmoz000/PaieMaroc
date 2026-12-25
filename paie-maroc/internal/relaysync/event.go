@@ -116,6 +116,22 @@ const KindCNSSSituationSave = "cnss_situation.save"
 // Written by the owner or an all-sites admin.
 const KindDeviceAuthorize = "device.authorize"
 
+// KindEmployeeDocumentSave (schema version 3) carries one document of an
+// employee (fiche collaborateur › Documents), on the employee's site domain:
+// last writer wins per document id (« empdoc:<id> »), Deleted as a tombstone,
+// Content (base64) absent for a rename. Over one event it travels as
+// blob.site_chunk slices. Older clients skip it (unknown kind).
+const KindEmployeeDocumentSave = "employee_document.save"
+
+// KindSiteBlobChunk is blob.chunk for a site-domain change (an employee
+// document): sealed with the key of its site, never the common key every
+// branch holds, and written by the payroll scope. Older clients skip it
+// (unknown kind: no error, no quarantine).
+const KindSiteBlobChunk = "blob.site_chunk"
+
+// IsChunkKind reports a slice of a chunked change (blob.chunk, blob.site_chunk).
+func IsChunkKind(kind string) bool { return kind == KindBlobChunk || kind == KindSiteBlobChunk }
+
 // MaxCiphertext is the relay's per-event ciphertext limit.
 const MaxCiphertext = 256 << 10
 
@@ -162,6 +178,9 @@ var kindScope = map[string]string{
 	KindSessionClaim:       ScopePayroll,
 	KindPeriodArchive:      ScopePayroll,
 	KindPeriodArchiveClose: ScopePayroll,
+
+	KindEmployeeDocumentSave: ScopePayroll,
+	KindSiteBlobChunk:        ScopePayroll,
 }
 
 // globalConfigKinds are company-wide config kinds that any owner/admin may set

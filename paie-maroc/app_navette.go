@@ -41,6 +41,30 @@ func (app *App) SaveNavetteBulk(siteID, month string, entries []store.NavetteEnt
 	return saved, err
 }
 
+// GetEmployeeNavette returns one employee's navette month (his own site's
+// cells), the pay month's status and, with the payroll module, the days and
+// hours that month holds for him.
+func (app *App) GetEmployeeNavette(employeeID, month string) (store.EmployeeNavette, error) {
+	user, err := app.requireModule("attendance")
+	if err != nil {
+		return store.EmployeeNavette{}, err
+	}
+	if err := app.requireEmployeeSite(user, employeeID); err != nil {
+		return store.EmployeeNavette{}, err
+	}
+	_, payrollErr := app.requireModule("payroll")
+	result, err := app.store.GetEmployeeNavette(app.ctx, employeeID, month, payrollErr == nil)
+	if err != nil {
+		return store.EmployeeNavette{}, err
+	}
+	// A restricted poste never reads another site's employee (requireEmployeeSite
+	// lets an unknown ID through; the store refused it above).
+	if !siteAllowed(user, result.Row.SiteID) {
+		return store.EmployeeNavette{}, errSiteRestricted
+	}
+	return result, nil
+}
+
 // FillNavetteDefaults fills empty days with REPO (rest day) or P.
 func (app *App) FillNavetteDefaults(siteID, month, employeeID string) (int, error) {
 	user, err := app.requireModule("attendance")

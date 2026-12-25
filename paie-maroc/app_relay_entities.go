@@ -129,7 +129,7 @@ func (app *App) relayLeaveAndPunchChanges(ctx context.Context, keep func(employe
 
 // relayEmployeeDataChanges are an employee's dependent data, on its current
 // site: its pays of every open month, its navette of every month, its leaves
-// and punches. Sent after a site change, so that the new site's branch (which
+// and punches, its documents. Sent after a site change, so that the new site's branch (which
 // could not read them on the old site's domain) holds them too.
 func (app *App) relayEmployeeDataChanges(ctx context.Context, id string) ([]relaysync.Change, error) {
 	only := func(employeeID string) bool { return employeeID == id }
@@ -175,5 +175,36 @@ func (app *App) relayEmployeeDataChanges(ctx context.Context, id string) ([]rela
 	if err != nil {
 		return nil, err
 	}
-	return append(changes, leavesAndPunches...), nil
+	changes = append(changes, leavesAndPunches...)
+	documents, err := app.relayEmployeeDocumentChanges(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, documents...), nil
+}
+
+// relayEmployeeDocumentChanges are an employee's documents (content
+// included, chunked) on its current site.
+func (app *App) relayEmployeeDocumentChanges(ctx context.Context, id string) ([]relaysync.Change, error) {
+	employee, err := app.store.GetEmployee(ctx, id)
+	if err != nil {
+		return nil, nil // no longer held here: nothing to send
+	}
+	docs, err := app.store.ListEmployeeDocuments(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var changes []relaysync.Change
+	for _, listed := range docs {
+		doc, err := app.store.GetEmployeeDocument(ctx, listed.ID, true)
+		if err != nil {
+			return nil, err
+		}
+		parts, err := relaysync.EmployeeDocumentChanges(relaySite(employee.SiteID), doc)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, parts...)
+	}
+	return changes, nil
 }

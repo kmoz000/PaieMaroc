@@ -102,6 +102,10 @@ export function DeleteEmployee(arg1) {
   return window['go']['main']['App']['DeleteEmployee'](arg1);
 }
 
+export function DeleteEmployeeDocument(arg1) {
+  return window['go']['main']['App']['DeleteEmployeeDocument'](arg1);
+}
+
 export function DeleteEmployeeLeave(arg1) {
   return window['go']['main']['App']['DeleteEmployeeLeave'](arg1);
 }
@@ -220,6 +224,14 @@ export function GetDatabaseStatus() {
 
 export function GetEmployeeCumuls(arg1, arg2) {
   return window['go']['main']['App']['GetEmployeeCumuls'](arg1, arg2);
+}
+
+export function GetEmployeeDocument(arg1) {
+  return window['go']['main']['App']['GetEmployeeDocument'](arg1);
+}
+
+export function GetEmployeeNavette(arg1, arg2) {
+  return window['go']['main']['App']['GetEmployeeNavette'](arg1, arg2);
 }
 
 export function GetEmployeePhoto(arg1) {
@@ -388,6 +400,10 @@ export function ListDocumentTemplateHistory(arg1) {
 
 export function ListDocumentTemplates() {
   return window['go']['main']['App']['ListDocumentTemplates']();
+}
+
+export function ListEmployeeDocuments(arg1) {
+  return window['go']['main']['App']['ListEmployeeDocuments'](arg1);
 }
 
 export function ListEmployeeLeaves(arg1) {
@@ -670,6 +686,10 @@ export function RemoveLegacyDatabaseServices() {
   return window['go']['main']['App']['RemoveLegacyDatabaseServices']();
 }
 
+export function RenameEmployeeDocument(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenameEmployeeDocument'](arg1, arg2, arg3);
+}
+
 export function RenderHRDocumentPDF(arg1) {
   return window['go']['main']['App']['RenderHRDocumentPDF'](arg1);
 }
@@ -800,6 +820,10 @@ export function SaveDocumentTemplate(arg1) {
 
 export function SaveEmployee(arg1) {
   return window['go']['main']['App']['SaveEmployee'](arg1);
+}
+
+export function SaveEmployeeDocumentFile(arg1) {
+  return window['go']['main']['App']['SaveEmployeeDocumentFile'](arg1);
 }
 
 export function SaveEmployeeEdit(arg1, arg2) {
@@ -1020,6 +1044,10 @@ export function UntrustMCPCertificate() {
 
 export function UpgradeTalentToEmployee(arg1, arg2) {
   return window['go']['main']['App']['UpgradeTalentToEmployee'](arg1, arg2);
+}
+
+export function UploadEmployeeDocument(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['UploadEmployeeDocument'](arg1, arg2, arg3, arg4);
 }
 
 export function ValidatePayroll(arg1) {

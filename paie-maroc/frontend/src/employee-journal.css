@@ -1,0 +1,60 @@
+/* Fiche collaborateur « Journal »: month calendar of navette codes.
+   The code colours come from the navette grid (.navette-grid .ng-code-*). */
+.ej-journal { display: flex; flex-direction: column; gap: 12px; min-width: 0; font-size: 13px; }
+.ej-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ej-switch { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ej-btn { font-size: 13px; white-space: nowrap; flex: none; }
+/* Fixed width: a long month name never moves the buttons. */
+.ej-month { margin: 0; width: 11.5em; text-align: center; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.ej-status { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); color: var(--text-muted); background: var(--surface-muted); }
+.ej-status:empty { visibility: hidden; }
+.ej-status-closed { color: var(--danger-fg); border-color: currentColor; background: var(--surface); }
+.ej-status-draft { color: var(--success-fg); border-color: currentColor; background: var(--surface); }
+
+.ej-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.ej-cal-col { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+
+.ej-journal .ej-legend { padding: 0; margin: 0; max-width: calc(7 * 64px + 6 * 4px); }
+.ej-journal .ej-chip { font-size: 12px; min-height: 26px; }
+.ej-journal .ej-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 6 weeks × 7 fixed cells: no month, code or edit changes the size. */
+.ej-cal { display: grid; grid-auto-rows: auto; gap: 4px; outline: none; user-select: none; border-radius: var(--radius-md, 8px); padding: 2px; }
+.ej-cal:focus-visible { box-shadow: 0 0 0 2px var(--green-300, #86efac); }
+.ej-row { display: grid; grid-template-columns: repeat(7, 64px); gap: 4px; }
+.ej-wd { height: 22px; line-height: 22px; text-align: center; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.ej-wd.ej-weekend { color: var(--text); }
+.ej-wd.ej-rest { text-decoration: underline; text-underline-offset: 3px; }
+
+.ej-day { position: relative; box-sizing: border-box; width: 64px; height: 52px; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); background: var(--surface); cursor: cell; transition: box-shadow 50ms linear, background-color 50ms linear; }
+.ej-readonly .ej-day { cursor: default; }
+.ej-out { border-style: dashed; background: transparent; opacity: 0.45; cursor: default; }
+.ej-num { position: absolute; top: 3px; inset-inline-start: 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.ej-code { position: absolute; inset: 18px 0 0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+.ej-weekend:not([class*="ng-code-"]) { background: var(--surface-muted); }
+.ej-rest:not([class*="ng-code-"]) { background: repeating-linear-gradient(135deg, var(--surface-muted) 0 6px, var(--surface) 6px 12px); }
+/* Holiday: an inner top band, the cell keeps its box. */
+.ej-holiday { box-shadow: inset 0 3px 0 #7c3aed; }
+.ej-today .ej-num { color: var(--surface); background: var(--accent, #0d7440); border-radius: 999px; padding: 0 5px; inset-inline-start: 3px; font-weight: 600; }
+.ej-selected { box-shadow: inset 0 0 0 999px rgba(13, 116, 64, 0.16); }
+.ej-holiday.ej-selected { box-shadow: inset 0 3px 0 #7c3aed, inset 0 0 0 999px rgba(13, 116, 64, 0.16); }
+.ej-active { outline: 2px solid var(--accent, #0d7440); outline-offset: -2px; }
+.ej-readonly .ej-day:not(.ej-out) { opacity: 0.8; }
+
+/* One reserved line: save state, errors and hints never push the page. */
+.ej-line { margin: 0; min-height: 18px; max-width: calc(7 * 64px + 6 * 4px); font-size: 12px; line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
+.ej-line-error { color: var(--danger-fg); font-weight: 600; }
+.ej-gate { color: var(--warning-fg, #92400e); }
+
+.ej-state { flex: 1 1 220px; min-width: 220px; max-width: 340px; border: 1px solid var(--border); border-radius: var(--radius-md, 8px); padding: 12px 14px; background: var(--surface); }
+.ej-state h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.ej-state h4:not(:first-child) { margin-top: 14px; }
+.ej-state dl { margin: 0; display: grid; gap: 2px; }
+.ej-kv { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 20px; }
+.ej-kv dt { color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; }
+.ej-kv dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ej-strong dt, .ej-strong dd { color: var(--text); font-weight: 600; }
+.ej-kv[data-key="paid"] { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
+.ej-payroll { margin: 0; font-size: 12px; line-height: 18px; color: var(--text-muted); }
+.ej-payroll-ok { color: var(--success-fg); }
+.ej-payroll-warn { color: var(--warning-fg, #92400e); }
