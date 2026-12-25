@@ -1,7 +1,17 @@
-// Release history (from the git tags v0.1.0 … v0.4.1, then v0.5.33, and the project README),
+// Release history (from the git tags v0.1.0 … v0.4.1, then v0.5.33 and v0.5.34, and the project README),
 // rewritten for users. Newest first. Add an entry for each release.
 
 export const CHANGELOG = [
+  {
+    version: "0.5.34",
+    date: "2026-12-25",
+    notes: [
+      "Fiche collaborateur en trois onglets : historique, journal de pointage et documents.",
+      "Journal de pointage du salarié : calendrier du mois modifiable sur place, avec l’état navette à côté.",
+      "Documents du salarié (contrat, CIN, attestations) : PDF ou image jusqu’à 5 Mo, synchronisés uniquement avec les postes de son site.",
+      "Mises à jour plus sûres : chaque version est vérifiée sur les données des versions précédentes et avec des postes pas encore mis à jour.",
+    ],
+  },
   {
     version: "0.5.33",
     date: "2026-12-24",
