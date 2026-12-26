@@ -110,13 +110,13 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 	}
 	if input.CopyFrom != "" {
 		// Recurring amounts and pay items come from the source month; days worked
-		// (half day included) and an hourly employee's hours restart from the
-		// master default (absences are monthly), and overtime, advances and the
-		// frozen pay terms are reset.
+		// (half day and CNSS days included) and an hourly employee's hours
+		// restart from the master default (absences are monthly), and overtime,
+		// advances and the frozen pay terms are reset.
 		result, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
 		) SELECT ?, pe.employee_id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
-			(COALESCE(pe.variables_json::jsonb - ARRAY['overtimeHours25', 'overtimeHours50', 'overtimeHours100', 'pay', 'halfDay', 'hoursWorked'], '{}'::jsonb) || `+masterHoursSQL+`)::text
+			(COALESCE(pe.variables_json::jsonb - ARRAY['overtimeHours25', 'overtimeHours50', 'overtimeHours100', 'pay', 'halfDay', 'hoursWorked', 'cnssDays'], '{}'::jsonb) || `+masterHoursSQL+`)::text
 			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? AND `+notExitedBefore,
 			input.Period, input.CopyFrom, input.Period)
 		if err != nil {
@@ -292,12 +292,16 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
 	employee.Period = period
-	employee = withComputedGross(employee)
 	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("début enregistrement salarié: %w", err)
 	}
 	defer tx.Rollback()
+	// Gross computed with the prime d'ancienneté choice reconcileSeniority stores.
+	if employee, err = withResolvedSeniority(ctx, tx, employee); err != nil {
+		return err
+	}
+	employee = withComputedGross(employee)
 	if err := requireDraftPeriod(ctx, tx, period); err != nil {
 		return err
 	}
@@ -319,16 +323,23 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(master), strings.TrimSpace(master.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
 	}
+	if _, err := reconcileSeniority(ctx, tx, strings.TrimSpace(master.ID)); err != nil {
+		return err
+	}
 	if err := journalEmployeeSave(ctx, tx, before, existed, master.ID); err != nil {
 		return err
 	}
 	var previous string
-	if err := tx.QueryRowContext(ctx, `SELECT variables_json FROM payroll_entries WHERE period = ? AND employee_id = ?`,
-		period, employee.ID).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	storedDays := -1
+	if err := tx.QueryRowContext(ctx, `SELECT variables_json, days_worked FROM payroll_entries WHERE period = ? AND employee_id = ?`,
+		period, employee.ID).Scan(&previous, &storedDays); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
 	}
 	variables := employee
 	variables.Items = keepLegacySeniority(employee.Items, previous)
+	if !lineAsSent(ctx) {
+		variables.CNSSDays = keptCNSSDays(previous, storedDays, employee)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 		period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -343,6 +354,35 @@ func (store *Store) SavePeriodEmployee(ctx context.Context, period string, emplo
 		return fmt.Errorf("enregistrement paie mensuelle: %w", err)
 	}
 	return tx.Commit()
+}
+
+type lineAsSentKey struct{}
+
+// WithLineAsSent makes SavePeriodEmployee store the line's CNSS days as
+// given (a relay apply: the sender already resolved them with
+// keptCNSSDays against its own line; resolving them again here, against
+// this poste's older line, would drop them and the postes would differ).
+func WithLineAsSent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lineAsSentKey{}, true)
+}
+
+func lineAsSent(ctx context.Context) bool {
+	asSent, _ := ctx.Value(lineAsSentKey{}).(bool)
+	return asSent
+}
+
+// keptCNSSDays keeps the navette's CNSS day count of the stored line only
+// while its days are unchanged: days retyped by hand are declared from the
+// days typed (payroll.CNSSWorkedDays), never from a stale navette count.
+func keptCNSSDays(previous string, storedDays int, employee payroll.Employee) int {
+	var stored periodVariables
+	if strings.TrimSpace(previous) == "" || json.Unmarshal([]byte(previous), &stored) != nil {
+		return 0
+	}
+	if storedDays != employee.DaysWorked || stored.HalfDay != employee.HalfDay {
+		return 0
+	}
+	return stored.CNSSDays
 }
 
 // AddEmployeesToPeriod puts existing collaborateurs (master records) into a
@@ -510,6 +550,11 @@ func (store *Store) ClosePeriod(ctx context.Context, period string) error {
 			rows.Close()
 			return fmt.Errorf("clôture impossible pour %s: %w", employee.ID, err)
 		}
+		// The CNSS days are frozen with the month (payroll.CNSSWorkedDays): a
+		// later rule never changes what the closed month declares. 0 (no
+		// day, no salary) is omitted and reads back the same way.
+		employee.CNSSDays = payroll.CNSSWorkedDays(employee, result.TaxableGross)
+		employee.CNSSLegacy = employee.CNSSDays == 0
 		frozen, err := snapshotEmployeeJSON(employee)
 		if err != nil {
 			rows.Close()
@@ -706,6 +751,7 @@ func refreshPeriodEntries(ctx context.Context, tx *Tx, period string, refreeze, 
 			employee.TargetNetCentimes = master.TargetNetCentimes
 			employee.CIMRRateBP = master.CIMRRateBP
 			employee.HourlyPaid, employee.HourlyRateCentimes = master.HourlyPaid, master.HourlyRateCentimes
+			employee.DailyPaid, employee.DailyRateCentimes = master.DailyPaid, master.DailyRateCentimes
 		} else {
 			applyVariablesJSON(&employee, variablesJSON, derive)
 		}

@@ -48,6 +48,9 @@ const (
 	mcpCAKeyFile       = "radex-mcp-ca.key"
 	mcpLeafCertFile    = "server.pem"
 	mcpLeafKeyFile     = "server.key"
+	// mcpLegacyCACertFile keeps the public part of a replaced CA until it is
+	// removed from the trust store (next « Faire confiance »).
+	mcpLegacyCACertFile = "radex-mcp-ca.legacy.pem"
 )
 
 // mcpTrustStore adds or removes the CA in the current user's trust store.
@@ -137,12 +140,43 @@ func decodeCert(data []byte) (*x509.Certificate, error) {
 	return x509.ParseCertificate(block.Bytes)
 }
 
-// mcpLoopbackRanges are the only names the CA may sign.
-func mcpLoopbackRanges() []*net.IPNet {
-	return []*net.IPNet{
-		{IP: net.IPv4(127, 0, 0, 0).To4(), Mask: net.CIDRMask(8, 32)},
-		{IP: net.IPv6loopback, Mask: net.CIDRMask(128, 128)},
+// legacyIPConstrainedCA reports a CA made before 0.5.35, whose name
+// constraints include IP ranges. BoringSSL clients (Claude Code, Bun) refuse
+// IP name constraints (UNSUPPORTED_CONSTRAINT_TYPE), so such a CA is replaced
+// by one constrained to DNS « localhost » only.
+func legacyIPConstrainedCA(ca *x509.Certificate) bool {
+	return len(ca.PermittedIPRanges) > 0 || len(ca.ExcludedIPRanges) > 0
+}
+
+func (c *mcpCerts) legacyCAPath() string { return filepath.Join(c.dir, mcpLegacyCACertFile) }
+
+// replaceLegacyCA keeps the old CA's public certificate (to remove it from the
+// trust store later), deletes its key and makes a new CA. A CA whose key is
+// gone can sign nothing more, even while it is still trusted.
+func (c *mcpCerts) replaceLegacyCA(certPEM []byte) error {
+	if err := writeSecretFile(c.legacyCAPath(), certPEM, 0o644); err != nil {
+		return err
 	}
+	for _, name := range []string{mcpCAKeyFile, mcpCACertFile, mcpLeafCertFile, mcpLeafKeyFile} {
+		if err := os.Remove(filepath.Join(c.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return c.createCA()
+}
+
+// legacyCA returns the replaced CA still waiting for removal from the trust
+// store, or nil.
+func (c *mcpCerts) legacyCA() *x509.Certificate {
+	data, err := os.ReadFile(c.legacyCAPath())
+	if err != nil {
+		return nil
+	}
+	ca, err := decodeCert(data)
+	if err != nil {
+		return nil
+	}
+	return ca
 }
 
 // ensure loads the CA (making it only when neither of its files exists) and
@@ -175,6 +209,9 @@ func (c *mcpCerts) loadOrCreateCA() error {
 		if !c.now().Before(ca.NotAfter) {
 			return fmt.Errorf("l'autorité MCP locale a expiré : supprimez le dossier %s puis réactivez HTTPS", c.dir)
 		}
+		if legacyIPConstrainedCA(ca) {
+			return c.replaceLegacyCA(certPEM)
+		}
 		c.ca, c.caKey = ca, key
 		return nil
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
@@ -204,17 +241,19 @@ func (c *mcpCerts) createCA() error {
 	}
 	now := c.now()
 	template := &x509.Certificate{
-		SerialNumber:                serial,
-		Subject:                     pkix.Name{CommonName: mcpCAName, Organization: []string{"Radex Paie & RH"}},
-		NotBefore:                   now.Add(-time.Hour),
-		NotAfter:                    now.Add(mcpCALifetime),
-		IsCA:                        true,
-		BasicConstraintsValid:       true,
-		MaxPathLenZero:              true,
-		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: mcpCAName, Organization: []string{"Radex Paie & RH"}},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(mcpCALifetime),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		// DNS « localhost » only: IP name constraints are refused by BoringSSL
+		// clients (Claude Code). The server certificate's 127.0.0.1 / ::1
+		// SANs are not DNS names, so they stay valid under this constraint.
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         []string{"localhost"},
-		PermittedIPRanges:           mcpLoopbackRanges(),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {

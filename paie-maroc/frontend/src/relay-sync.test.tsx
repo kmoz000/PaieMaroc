@@ -188,6 +188,8 @@ describe("join token sharing and checks", () => {
       const href = open.mock.calls[0][0] as string;
       expect(href.startsWith("mailto:tanger@atlas.ma?subject=")).toBe(true);
       expect(href).not.toContain("+");
+      // Wails BrowserOpenURL silently drops URLs with these characters (« utilisation(s) »).
+      expect(href).not.toMatch(/[;|`$\\<>*{}[\]()~! ]/);
       const url = new URL(href);
       expect(url.searchParams.get("subject")).toContain("« Atlas & Fils »");
       const body = url.searchParams.get("body") || "";

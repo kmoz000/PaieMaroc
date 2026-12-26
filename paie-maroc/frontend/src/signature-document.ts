@@ -2,11 +2,8 @@
 // et production du PDF final à enregistrer ou imprimer. Tout se passe dans
 // le navigateur embarqué : aucun document ne quitte le poste.
 
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { getDocument } from "./pdf-render";
 import { PDFDocument } from "pdf-lib";
-
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export type DocumentKind = "pdf" | "docx" | "image";
 

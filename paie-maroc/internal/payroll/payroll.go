@@ -108,6 +108,72 @@ type Employee struct {
 	// HoursWorked: normal hours of the month for an hourly employee; 0 means
 	// derived from the days worked (191 h for 26 days).
 	HoursWorked float64 `json:"hoursWorked,omitempty"`
+	// DailyPaid (« payé à la journée »): the base pay is the paid days of
+	// the navette × DailyRateCentimes (a half day pays half), overtime on the
+	// daily rate × 26 / 191 h. Exclusive with hourly pay and net → brut.
+	DailyPaid         bool  `json:"dailyPaid,omitempty"`
+	DailyRateCentimes int64 `json:"dailyRateCentimes,omitempty"`
+	// CNSSDays: calendar days of the month with a paid presence or paid
+	// leave in the navette, a half day counting 1 (P/A, P/C, P/S, P/M): the
+	// days declared to the CNSS (CNSSWorkedDays). 0 = no navette count (the
+	// days typed are rounded up). Frozen in a closed month's snapshot.
+	CNSSDays int `json:"cnssDays,omitempty"`
+	// CNSSLegacy: a closed month frozen before CNSSDays existed declares its
+	// days as it did then (days worked, a half day rounded down). Read from
+	// the snapshot, never stored.
+	CNSSLegacy bool `json:"-"`
+	// SeniorityMode: the fiche's choice for the prime d'ancienneté (art.
+	// 350): "" follows the company setting, SeniorityOn or SeniorityOff.
+	SeniorityMode string `json:"seniorityMode,omitempty"`
+	// SeniorityOff: the bonus is effectively not applied (the fiche's choice
+	// resolved with the company setting by the store; frozen in closed months).
+	SeniorityOff bool `json:"seniorityOff,omitempty"`
+}
+
+// Seniority modes of the fiche (Employee.SeniorityMode; "" = company setting).
+const (
+	SeniorityOn  = "on"
+	SeniorityOff = "off"
+)
+
+// SeniorityWaived reports the prime d'ancienneté set aside for this employee.
+// The fiche's choice wins: « on » applies it even beside a stale resolved
+// SeniorityOff (company default off), « off » sets it aside; only a fiche
+// following the company setting ("") reads the resolved SeniorityOff.
+func (employee Employee) SeniorityWaived() bool {
+	switch NormalizeSeniorityMode(employee.SeniorityMode) {
+	case SeniorityOff:
+		return true
+	case SeniorityOn:
+		return false
+	}
+	return employee.SeniorityOff
+}
+
+// SeniorityWaivedRateBP is the legal art. 350 rate NOT applied to this
+// employee at ref: set aside, in a pay mode where the engine computes the
+// bonus (Itemized: base, net → brut, hourly, daily; a typed gross includes
+// it), and a service giving a rate > 0. 0 means nothing to warn about.
+func (employee Employee) SeniorityWaivedRateBP(rules *RuleSet, ref time.Time) int {
+	if !employee.SeniorityWaived() || !employee.Itemized() {
+		return 0
+	}
+	return rules.SeniorityRateBP(SeniorityYears(employee.HireDate, ref.Format("2006-01-02")))
+}
+
+// SeniorityWaivedWarns reports the seniority-waived warning at ref (the
+// rules in force that day): SeniorityWaivedRateBP > 0.
+func SeniorityWaivedWarns(employee Employee, ref time.Time) bool {
+	rules, _ := rulesAt(ref)
+	return employee.SeniorityWaivedRateBP(rules, ref) > 0
+}
+
+// seniorityRate is the art. 350 rate applied to the employee (0 when set aside).
+func (employee Employee) seniorityRate(rules *RuleSet, years int) int {
+	if employee.SeniorityWaived() {
+		return 0
+	}
+	return rules.SeniorityRateBP(years)
 }
 
 // Result exposes every intermediate amount used to obtain net pay.
@@ -128,7 +194,10 @@ type Result struct {
 	EmployerCost        int64    `json:"employerCost"`
 	SeniorityYears      int      `json:"seniorityYears"`
 	SeniorityRateBP     int      `json:"seniorityRateBp"`
-	RulesVersion        string   `json:"rulesVersion"`
+	// SeniorityWaivedBP: the legal seniority rate NOT applied because the
+	// bonus is set aside (fiche or company setting); 0 otherwise.
+	SeniorityWaivedBP int    `json:"seniorityWaivedBp,omitempty"`
+	RulesVersion      string `json:"rulesVersion"`
 	// RulesID is the rules file applied (MA-<effective date>); RulesWarning is
 	// set when the period's year has no confirmed rules (warn, never block).
 	RulesID      string `json:"rulesId,omitempty"`
@@ -259,7 +328,18 @@ func Sanitize(employee Employee) (Employee, []ValidationIssue) {
 			warnings = append(warnings, ValidationIssue{EmployeeID: employee.ID, Field: field.name, Message: fmt.Sprintf("Texte tronqué à %d caractères.", field.max), Severity: SeverityWarning})
 		}
 	}
+	employee.SeniorityMode = NormalizeSeniorityMode(employee.SeniorityMode)
 	return employee, warnings
+}
+
+// NormalizeSeniorityMode returns "", SeniorityOn or SeniorityOff (any other
+// value follows the company setting).
+func NormalizeSeniorityMode(mode string) string {
+	switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+	case SeniorityOn, SeniorityOff:
+		return mode
+	}
+	return ""
 }
 
 // Validate checks boundary data before it enters payroll or export logic.
@@ -309,8 +389,12 @@ func Validate(employee Employee) []ValidationIssue {
 	if rib != "" && (len(rib) != 24 || !digitsOnly.MatchString(rib)) {
 		add("rib", "Le RIB marocain doit contenir exactement 24 chiffres.")
 	}
-	if employee.DaysWorked < 0 || employee.DaysWorked > MaxDaysWorked || (employee.HalfDay && employee.DaysWorked >= MaxDaysWorked) {
-		add("daysWorked", "Le nombre de jours doit être compris entre 0 et 30.")
+	if maxDays := employee.MaxDaysWorkedFor(); employee.DaysWorked < 0 || employee.DaysWorked > maxDays || (employee.HalfDay && employee.DaysWorked >= maxDays) {
+		if employee.DailyPaid {
+			add("daysWorked", DailyDaysRangeMessage)
+		} else {
+			add("daysWorked", "Le nombre de jours doit être compris entre 0 et 30.")
+		}
 	}
 	if employee.HourlyPaid {
 		if employee.HourlyRateCentimes <= 0 {
@@ -322,6 +406,20 @@ func Validate(employee Employee) []ValidationIssue {
 	}
 	if employee.HourlyRateCentimes < 0 {
 		add("hourlyRateCentimes", "Le taux horaire ne peut pas être négatif.")
+	}
+	if employee.DailyPaid {
+		if employee.DailyRateCentimes <= 0 {
+			add("dailyRateCentimes", "Le taux journalier doit être supérieur à zéro.")
+		}
+		if employee.HourlyPaid {
+			add("dailyRateCentimes", "Le paiement à la journée ne se combine pas avec le paiement à l'heure.")
+		}
+		if employee.TargetNetCentimes > 0 {
+			add("dailyRateCentimes", "Le paiement à la journée ne se combine pas avec un net cible.")
+		}
+	}
+	if employee.DailyRateCentimes < 0 {
+		add("dailyRateCentimes", "Le taux journalier ne peut pas être négatif.")
 	}
 	if employee.HoursWorked < 0 || employee.HoursWorked > MaxHoursWorked {
 		add("hoursWorked", fmt.Sprintf("Les heures du mois doivent être comprises entre 0 et %d.", MaxHoursWorked))
@@ -404,8 +502,14 @@ func ValidateForSave(employee Employee) []ValidationIssue {
 	}
 	// The CNSS e-BDS counts 26 days for a full month; more is plausible (extra
 	// days, a correction) but worth confirming.
-	if employee.DaysWorkedHalves() > 2*StandardMonthlyDays && employee.DaysWorked <= MaxDaysWorked {
+	if employee.DaysWorkedHalves() > 2*StandardMonthlyDays && employee.DaysWorked <= employee.MaxDaysWorkedFor() {
 		add("daysWorked", "Plus de 26 jours travaillés : à vérifier.")
+	}
+	// Daily pay: more paid days than the month minus 4 weekly rest days means
+	// the weekly rest (art. 205) was not taken. Warn, never block.
+	if employee.DailyPaid && employee.DaysWorkedHalves() > 2*(MonthDays(employee.Period)-WeeklyRestDaysPerMonth) &&
+		employee.DaysWorked <= employee.MaxDaysWorkedFor() {
+		add("daysWorked", WeeklyRestMessage)
 	}
 	if visit := strings.TrimSpace(employee.LastMedicalVisit); visit != "" {
 		if day, err := time.Parse("2006-01-02", visit); err != nil {
@@ -491,6 +595,10 @@ func smigWarnings(employee Employee, add func(field, message string)) {
 		if hourly, known := rules.SMIGHourlyOn(periodStart(employee.Period)); known && employee.HourlyRateCentimes > 0 && employee.HourlyRateCentimes < hourly {
 			add("hourlyRateCentimes", "Taux horaire inférieur au SMIG horaire : à vérifier.")
 		}
+	case employee.DailyPaid:
+		if daily, known := rules.SMIGDailyOn(periodStart(employee.Period)); known && employee.DailyRateCentimes > 0 && employee.DailyRateCentimes < daily {
+			add("dailyRateCentimes", "Taux journalier inférieur au SMIG journalier (SMIG mensuel / 26 jours) : à vérifier.")
+		}
 	case employee.TargetNetCentimes > 0:
 		if smigKnown && len(Validate(employee)) == 0 {
 			if result, err := Calculate(employee); err == nil && result.Employee.BaseSalaryCentimes < smig {
@@ -507,11 +615,48 @@ func smigWarnings(employee Employee, add func(field, message string)) {
 		}
 		refDate := employee.PeriodReferenceDate().Format("2006-01-02")
 		years := SeniorityYears(employee.HireDate, refDate)
-		if rate := rules.SeniorityRateBP(years); rate > 0 && employee.GrossCentimes > 0 {
+		if rate := employee.seniorityRate(rules, years); rate > 0 && employee.GrossCentimes > 0 {
 			add("grossCentimes", fmt.Sprintf("Brut saisi : la prime d'ancienneté (%d %%, %d ans de service) n'est pas calculée. Incluez-la dans le brut.", rate/100, years))
 		}
 	}
+	if employee.SeniorityWaivedRateBP(rules, employee.PeriodReferenceDate()) > 0 {
+		add("seniorityMode", SeniorityWaivedMessage)
+	}
 }
+
+// DailyDaysRangeMessage: the days of a daily-paid employee are 0 up to the
+// days of the month (every paid day is paid).
+const DailyDaysRangeMessage = "Le nombre de jours doit être compris entre 0 et le nombre de jours du mois."
+
+// WeeklyRestMessage warns a daily-paid employee paid on more days than the
+// month minus 4 weekly rest days (Code du travail art. 205).
+const WeeklyRestMessage = "Plus de jours payés que le mois moins 4 jours de repos : repos hebdomadaire non pris (Code du travail art. 205), à vérifier."
+
+// WeeklyRestDaysPerMonth: the weekly rest days of a month (one a week).
+const WeeklyRestDaysPerMonth = 4
+
+// MonthDays is the number of days of period (AAAA-MM), 31 when unknown.
+func MonthDays(period string) int {
+	t, err := time.Parse("2006-01", strings.TrimSpace(period))
+	if err != nil {
+		return 31
+	}
+	return t.AddDate(0, 1, -1).Day()
+}
+
+// MaxDaysWorkedFor is the most days the month may count: MaxDaysWorked (30),
+// or for a daily-paid employee every day of the month (31 in a 31-day
+// month). The CNSS still declares 26 at most (CNSSDeclaredDays).
+func (employee Employee) MaxDaysWorkedFor() int {
+	if employee.DailyPaid {
+		return MonthDays(employee.Period)
+	}
+	return MaxDaysWorked
+}
+
+// SeniorityWaivedMessage is the warning of a prime d'ancienneté set aside
+// while the employee's service gives a legal rate (warn, never block).
+const SeniorityWaivedMessage = "Prime d'ancienneté légale non appliquée (art. 350)."
 
 // HasInvalidRIBKey reports whether value is a well-formed 24-digit RIB whose
 // key (2 last digits) is wrong. Malformed values are left to Validate.
@@ -553,7 +698,8 @@ func calculate(employee Employee) (Result, error) {
 	rules, rulesWarning := rulesAt(periodStart(employee.Period))
 	refDate := employee.PeriodReferenceDate()
 	seniorityYears := SeniorityYears(employee.HireDate, refDate.Format("2006-01-02"))
-	seniorityRateBP := rules.SeniorityRateBP(seniorityYears)
+	seniorityRateBP := employee.seniorityRate(rules, seniorityYears)
+	waivedBP := employee.SeniorityWaivedRateBP(rules, refDate)
 	comp := compose(employee, rules, seniorityRateBP)
 	gross := comp.Gross
 	if gross <= 0 {
@@ -614,6 +760,7 @@ func calculate(employee Employee) (Result, error) {
 		EmployerCost:        gross + employerCharges,
 		SeniorityYears:      seniorityYears,
 		SeniorityRateBP:     seniorityRateBP,
+		SeniorityWaivedBP:   waivedBP,
 		RulesVersion:        RulesVersion,
 		RulesID:             rules.ID,
 		RulesWarning:        rulesWarning,

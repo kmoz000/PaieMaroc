@@ -14,13 +14,12 @@
 // Usage: npm run audit:layout [-- outDir] [--quick] [--only=payroll,settings]
 // Needs playwright-core from ../e2e/node_modules and its headless shell.
 // Exit code 1 when a runtime check fails (static findings are reported only).
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { inspect, issueId, SIZES as ALL_SIZES, sizeKey, viewportOf } from "./layout-inspect.mjs";
+import { applySize, inspect, issueId, SIZES as ALL_SIZES, sizeKey, sweepPopovers } from "./layout-inspect.mjs";
 import { findChrome, launchOptions } from "../../e2e/lib/browser.mjs";
 
 const frontend = fileURLToPath(new URL("..", import.meta.url));
@@ -76,23 +75,19 @@ function staticScan() {
 }
 
 // ---------- server and browser ----------
-const server = spawn("npx", ["vite", "--port", String(PORT), "--strictPort"], { cwd: frontend, stdio: "pipe" });
-const stop = () => server.kill("SIGTERM");
-process.on("exit", stop);
-await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error("vite did not start")), 30000);
-  const on = (chunk) => {
-    if (String(chunk).includes(String(PORT))) {
-      clearTimeout(timer);
-      resolve();
-    }
-  };
-  server.stdout.on("data", on);
-  server.stderr.on("data", on);
-});
+// One Vite server without file watching or HMR: edits made in the tree while
+// the audit runs (other work in progress) never reload the page mid-state.
+const { createServer } = await import(join(frontend, "node_modules/vite/dist/node/index.js"));
+const server = await createServer({ root: frontend, logLevel: "warn", server: { port: PORT, strictPort: true, hmr: false, watch: { ignored: ["**/*"] } } });
+await server.listen();
+const stop = () => server.close().catch(() => {});
 
-const SIZES = quick ? [{ w: 1120, h: 700 }, { w: 1366, h: 768 }, { w: 1440, h: 900 }] : ALL_SIZES;
-const SHOT_SIZES = new Set(["1120x700", "1366x768", "1440x900", "1920x1080@1.5"]);
+const SIZES = quick ? [{ w: 1024, h: 640 }, { w: 1120, h: 720 }, { w: 1440, h: 900 }] : ALL_SIZES;
+const SHOT_SIZES = new Set(["1024x640", "1440x900"]);
+// Dark theme and the popover sweep: the smallest window and a common one.
+const DARK_SIZES = new Set(["1024x640", "1440x900"]);
+const SWEEP_SIZES = new Set(["1024x640", "1440x900"]);
+const noSweep = Boolean(flag("no-sweep"));
 const LANGS = ["fr", "ar"];
 
 function catalog(lang) {
@@ -107,7 +102,7 @@ const close = async (page) => {
   // Menus and popovers (period, site, date pickers) are not modal: close them too.
   await page.keyboard.press("Escape");
   for (let i = 0; i < 3; i++) {
-    const open = await page.locator(".backdrop, [role=dialog][aria-modal=true], .cmdk-backdrop, .notice-panel").count();
+    const open = await page.locator(".backdrop, [role=dialog][aria-modal=true], .palette-backdrop, .notice-panel, .pm-calendar, .ds-select-list").count();
     if (!open) return;
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
@@ -129,6 +124,9 @@ const tap = async (locator) => {
 const TARGETS = [
   [/^overview-bell$/, ".notice-panel"],
   [/^overview-cmdk/, ".palette-backdrop"],
+  [/^employees-fiche-journal$/, "#ef-panel-journal"],
+  [/^employees-fiche-documents-preview$/, ".edocs-preview"],
+  [/^employees-fiche-documents$/, "#ef-panel-documents"],
   [/^employees-fiche/, ".employee-file"],
   [/^employees-new-errors$/, ".employee-dialog .field-error"],
   [/^employees-edit-foreign/, ".employee-dialog input[name=idDocNumber]"],
@@ -230,6 +228,19 @@ function states(lang) {
     ["employees-reminders", then("employees", click(".reminder-filter"))],
     ["employees-fiche", then("employees", click(".person-open"))],
     ...Array.from({ length: 9 }, (_, i) => [`employees-fiche-tab${i + 1}`, then("employees", click(".person-open"), click(".ef-filters button", undefined, i))]),
+    ["employees-fiche-journal", then("employees", click(".person-open"), (p) => tap(p.locator(".ef-tabs [role=tab]").nth(1)))],
+    ["employees-fiche-documents", then("employees", click(".person-open"), (p) => tap(p.locator(".ef-tabs [role=tab]").nth(2)))],
+    ["employees-fiche-documents-preview", then("employees", click(".person-open"), (p) => tap(p.locator(".ef-tabs [role=tab]").nth(2)), async (p) => {
+      // One image with a long name through the browser file chooser, then « Aperçu ».
+      const chooser = p.waitForEvent("filechooser", { timeout: 8000 });
+      await p.locator("#ef-panel-documents .edocs-button").first().click();
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+      await (await chooser).setFiles({ name: "Contrat de travail CDD saison été 2026 — avenant n°3 signé par les deux parties.png", mimeType: "image/png", buffer: png });
+      await p.locator("#ef-panel-documents tbody tr .edocs-button").first().waitFor({ timeout: 8000 });
+      await p.locator("#ef-panel-documents tbody tr .edocs-button").first().click();
+      await wait(p, 500);
+      return true;
+    })],
     ["employees-new", then("employees", click("button.button.primary", k("app.nouveauCollaborateur")))],
     ["employees-new-errors", then("employees", click("button.button.primary", k("app.nouveauCollaborateur")), submit)],
     ["employees-edit", then("employees", edit)],
@@ -305,7 +316,7 @@ function states(lang) {
     ["access-remove", then("access", click(".user-remove:not([disabled])"))],
     ["settings", nav("settings")],
     ["settings-mcp-key", then("settings", tab("settings.tab.mcp"), async (p) => { const f = ws(p, ".mcp-key-form input:not([type=checkbox])").first(); if (!(await f.count())) return false; await f.fill("Clé de démonstration pour un assistant avec un nom assez long"); return true; }, click(".mcp-key-form button.button.primary"))],
-    ["settings-backup-restore", then("settings", tab("settings.tab.data"), click("button.button.secondary", k("sys.restaurerUneSauvegarde")))],
+    // « Restaurer une sauvegarde » needs the native file chooser: audited in e2e/specs/95-layout (real backend).
     ["settings-help-search", then("settings", tab("settings.tab.help"), async (p) => { await ws(p, "input[type=search]").first().fill("zzqx"); await wait(p); return true; })],
     ["settings-company-errors", then("settings", tab("settings.tab.company"), async (p) => { for (const [n, v] of [["ice", "12"], ["rib", "0123"], ["affiliateCnss", "1"], ["if", "x"]]) { const f = ws(p, `input[name=${n}]`).first(); if (await f.count()) { await f.fill(v); await f.blur(); } } await wait(p); return true; }, reveal(".workspace .field-error"))],
     ["settings-sage-errors", then("settings", tab("settings.tab.company"), async (p) => { const inputs = ws(p, ".settings-accounts input"); if ((await inputs.count()) < 2) return false; for (const i of [0, 1]) { await inputs.nth(i).fill("4441-ABCDEFGHIJKLMNOPQRSTUVWXYZ"); await inputs.nth(i).blur(); } return true; }, reveal(".settings-accounts input[aria-invalid=true]"))],
@@ -330,93 +341,144 @@ const tabState = (i) => async (page) => {
 const CHROME = findChrome();
 const browser = await chromium.launch({ ...(CHROME ? { executablePath: CHROME } : {}), ...launchOptions() });
 const failures = new Map();
+const samples = new Map(); // first full detail of each issue (measured px)
 const skipped = [];
 const counts = {};
-const SHOT_STATES = new Set(); // every state is screenshotted at SHOT_SIZES
-try {
-  for (const lang of LANGS) {
-    const lightOnly = lang === "ar";
-    for (const theme of lightOnly ? ["light"] : ["light", "dark"]) {
-      const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
-      await context.addInitScript(([l, th]) => {
-        localStorage.setItem("radex.locale", l);
-        localStorage.setItem("paiemaroc.theme", th);
-        // Skip the welcome tour and the opt-in banner in the demo.
-        localStorage.setItem("radex.guide.autoTours", "off");
-      }, [lang, theme]);
-      let page = await context.newPage();
-      // Leave guards (beforeunload) must not cancel the reload between states.
-      page.on("dialog", (dialog) => dialog.accept().catch(() => {}));
-      await page.goto(`http://localhost:${PORT}/`);
-      await page.waitForSelector("nav[data-tour=nav] button", { timeout: 30000 });
-      await page.waitForTimeout(1200);
-      // Expand the state list with each settings tab.
-      const list = states(lang);
-      await list.find(([n]) => n === "settings")[1](page);
-      await page.waitForTimeout(600);
-      const tabs = await page.locator(".settings-tabs [role=tab]").count();
-      for (let i = 0; i < tabs; i++)
-        list.push([`settings-tab${i + 1}`, tabState(i)]);
-      let dirty = false;
-      for (const [name, open] of list) {
-        if (only && !only.some((o) => name.startsWith(o))) continue;
-        await close(page);
-        // A conditional state leaves things behind (typed values, filters, a
-        // segment, an unsaved form whose leave guard blocks navigation): start
-        // the next one from a fresh load (the demo data is reset too).
-        if (dirty) {
-          await page.reload();
-          await page.waitForSelector(".app-shell", { timeout: 30000 });
-          await page.waitForTimeout(800);
-          // The closed sidebar is remembered: every state starts open.
-          if (await page.locator(".app-shell.sidebar-closed").count()) await page.locator("#sidebar-toggle").click();
-        }
-        dirty = name.includes("-");
-        let ok = false;
-        let why = "";
-        try {
-          ok = await open(page);
-        } catch (error) {
-          why = String(error.message).split("\n")[0];
-        }
-        if (ok) await page.waitForTimeout(700);
-        const target = TARGETS.find(([re]) => re.test(name))?.[1];
-        if (ok && target && !(await page.locator(target).first().isVisible().catch(() => false))) {
-          ok = false;
-          why = `${target} not shown`;
-        }
-        if (!ok) {
-          console.log(`skip ${lang}/${theme} ${name}: could not open ${why}`);
-          skipped.push(`${lang}/${theme} ${name}`);
-          continue;
-        }
-        // Dark theme: screenshots only (geometry is theme-independent).
-        const sizes = theme === "dark" ? SIZES.filter((s) => sizeKey(s) === "1366x768") : SIZES;
-        for (const size of sizes) {
-          await page.setViewportSize(viewportOf(size));
-          await page.waitForTimeout(250);
-          const key = sizeKey(size);
-          if (theme === "light") {
-            const issues = await page.evaluate(inspect);
-            for (const issue of issues) {
-              counts[issue.kind] = (counts[issue.kind] || 0) + 1;
-              // Same element across window sizes → one line listing the sizes.
-              const id = `${lang} ${name}: ${issueId(issue)}`;
-              if (!failures.has(id)) failures.set(id, []);
-              failures.get(id).push(key);
-            }
-          }
-          if (SHOT_SIZES.has(key) || theme === "dark")
-            await page.screenshot({ path: join(outDir, `${name}--${key}-${lang}-${theme}.png`) });
-        }
-        await page.setViewportSize({ width: 1366, height: 768 });
-      }
-      await context.close();
-    }
+const same = []; // states whose screen was identical to an earlier one (not re-measured)
+const t0 = Date.now();
+const elapsed = () => `${Math.round((Date.now() - t0) / 1000)}s`;
+const record = (lang, theme, name, key, issues) => {
+  for (const issue of issues) {
+    counts[issue.kind] = (counts[issue.kind] || 0) + 1;
+    // Same element across window sizes → one line listing the sizes.
+    const id = `${lang}${theme === "dark" ? "/dark" : ""} ${name}: ${issueId(issue)}`;
+    if (!failures.has(id)) failures.set(id, []);
+    if (!samples.has(id)) samples.set(id, issue.detail);
+    failures.get(id).push(key);
   }
+};
+// Fingerprint of what is on screen (shell, workspace, dialogs, layers) at the
+// reference size: a state that opens exactly the same screen as an earlier one
+// of the same language would only repeat its measurements.
+const fingerprint = (page) => page.evaluate(() => {
+  const html = document.body.innerHTML.replace(/ data-sweep="\d+"/g, "");
+  let h = 2166136261;
+  for (let i = 0; i < html.length; i++) h = Math.imul(h ^ html.charCodeAt(i), 16777619);
+  return `${html.length}:${h >>> 0}:${document.documentElement.dataset.theme}`;
+});
+// Repaint after a resize or a theme flip: two frames, then a short settle for
+// ResizeObserver-driven placement (floating layers, virtualised grids).
+const settle = async (page, ms = 120) => {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(ms);
+};
+const setTheme = (page, theme) => page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+
+// One language per browser context, both languages at once (2 pages in
+// parallel, never more). Each opened state is measured at every size in the
+// light theme, then flipped to dark (html[data-theme], what the theme setting
+// does) and measured again at DARK_SIZES: the dark spot check reuses the open
+// state instead of opening every state a second time.
+async function auditLang(lang) {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  await context.addInitScript((l) => {
+    localStorage.setItem("radex.locale", l);
+    localStorage.setItem("paiemaroc.theme", "light");
+    // Skip the welcome tour and the opt-in banner in the demo.
+    localStorage.setItem("radex.guide.autoTours", "off");
+  }, lang);
+  const page = await context.newPage();
+  // Leave guards (beforeunload) must not cancel the reload between states.
+  page.on("dialog", (dialog) => dialog.accept().catch(() => {}));
+  await page.goto(`http://localhost:${PORT}/`);
+  await page.waitForSelector("nav[data-tour=nav] button", { timeout: 30000 });
+  await page.waitForTimeout(1200);
+  // Expand the state list with each settings tab.
+  const list = states(lang);
+  await list.find(([n]) => n === "settings")[1](page);
+  await page.waitForTimeout(600);
+  const tabs = await page.locator(".settings-tabs [role=tab]").count();
+  for (let i = 0; i < tabs; i++) list.push([`settings-tab${i + 1}`, tabState(i)]);
+  const seen = new Map(); // fingerprint → first state name
+  let dirty = false;
+  for (const [name, open] of list) {
+    if (only && !only.some((o) => name.startsWith(o))) continue;
+    await close(page);
+    // A conditional state leaves things behind (typed values, filters, a
+    // segment, an unsaved form whose leave guard blocks navigation): start
+    // the next one from a fresh load (the demo data is reset too).
+    if (dirty) {
+      await page.reload();
+      await page.waitForSelector(".app-shell", { timeout: 30000 });
+      await page.waitForTimeout(500);
+      // The closed sidebar is remembered: every state starts open.
+      if (await page.locator(".app-shell.sidebar-closed").count()) await page.locator("#sidebar-toggle").click();
+    }
+    dirty = name.includes("-");
+    let ok = false;
+    let why = "";
+    try {
+      ok = await open(page);
+    } catch (error) {
+      why = String(error.message).split("\n")[0];
+    }
+    if (ok) await page.waitForTimeout(500);
+    const target = TARGETS.find(([re]) => re.test(name))?.[1];
+    if (ok && target && !(await page.locator(target).first().isVisible().catch(() => false))) {
+      ok = false;
+      why = `${target} not shown`;
+    }
+    if (!ok) {
+      console.log(`skip ${lang} ${name}: could not open ${why}`);
+      skipped.push(`${lang} ${name}`);
+      continue;
+    }
+    const print = await fingerprint(page);
+    if (seen.has(print)) {
+      same.push(`${lang} ${name}=${seen.get(print)}`);
+      continue;
+    }
+    seen.set(print, name);
+    try {
+      for (const size of SIZES) {
+        await applySize(page, size);
+        await settle(page);
+        const key = sizeKey(size);
+        const issues = await page.evaluate(inspect);
+        // Date pickers, selects, comboboxes and bubbles of this screen, opened one at a time.
+        if (!noSweep && SWEEP_SIZES.has(key)) issues.push(...(await sweepPopovers(page)));
+        record(lang, "light", name, key, issues);
+        if (SHOT_SIZES.has(key)) await page.screenshot({ path: join(outDir, `${name}--${key}-${lang}-light.png`) });
+      }
+      // Dark theme: the smallest window and 1440 only, same open state.
+      await setTheme(page, "dark");
+      for (const size of SIZES.filter((s) => DARK_SIZES.has(sizeKey(s)))) {
+        await applySize(page, size);
+        await settle(page);
+        const key = sizeKey(size);
+        record(lang, "dark", name, key, await page.evaluate(inspect));
+        if (SHOT_SIZES.has(key)) await page.screenshot({ path: join(outDir, `${name}--${key}-${lang}-dark.png`) });
+      }
+      await setTheme(page, "light");
+    } catch (error) {
+      // The page navigated away mid-check (a link, a reload): the state is not audited.
+      console.log(`skip ${lang} ${name}: ${String(error.message).split("\n")[0]}`);
+      skipped.push(`${lang} ${name}`);
+      await page.goto(`http://localhost:${PORT}/`).catch(() => {});
+      await page.waitForSelector(".app-shell", { timeout: 30000 }).catch(() => {});
+      dirty = false;
+    }
+    await applySize(page, { w: 1366, h: 768 });
+  }
+  console.log(`${lang}: ${seen.size} states measured in ${elapsed()}`);
+  await context.close();
+}
+
+try {
+  await Promise.all(LANGS.map(auditLang));
 } finally {
   await browser.close();
-  stop();
+  await stop();
 }
 
 const findings = staticScan();
@@ -426,9 +488,11 @@ console.log("\n== static: hard-coded fonts/colours outside token declarations ==
 console.log(Object.entries(byKind).map(([k, n]) => `${k}: ${n}`).join(", ") || "none");
 if (flag("static-details")) for (const f of findings) console.log(`  ${f.file}:${f.line} ${f.kind}${f.print ? " (print)" : ""} ${f.text}`);
 console.log("\n== runtime ==");
-const lines = [...failures].map(([id, sizes]) => `${id} @ ${sizes.join(" ")}`).sort();
+const lines = [...failures].map(([id, sizes]) => `${id} @ ${[...new Set(sizes)].join(" ")}${flag("details") ? `  [${samples.get(id)}]` : ""}`).sort();
 for (const line of lines.slice(0, Number(flag("max")?.split("=")[1] ?? 400))) console.log("  " + line);
 console.log(`\n${lines.length} distinct runtime issue(s) (${JSON.stringify(counts)} across sizes); screenshots in ${outDir}`);
 // A state that could not be opened is a failure too: its layout went unchecked.
+if (same.length) console.log(`${same.length} state(s) identical to an earlier one (measured once): ${same.join(", ")}`);
+console.log(`total ${elapsed()}`);
 console.log(`${skipped.length} state(s) could not be opened${skipped.length ? ": " + skipped.join(", ") : ""}`);
 process.exit(lines.length || skipped.length ? 1 : 0);

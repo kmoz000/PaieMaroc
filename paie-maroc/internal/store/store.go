@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +80,7 @@ func Open(dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	store.resumeStaleDrafts() // a recompute of the open months left unfinished
 	return store, nil
 }
 
@@ -124,12 +126,17 @@ func (store *Store) Upsert(ctx context.Context, employee payroll.Employee) error
 	if issues := payroll.Validate(employee); len(issues) > 0 {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
-	employee = withComputedGross(employee)
 	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	defer tx.Rollback()
+	// The stored gross is computed with the prime d'ancienneté choice that
+	// reconcileSeniority will store (fiche choice, else the company setting).
+	if employee, err = withResolvedSeniority(ctx, tx, employee); err != nil {
+		return err
+	}
+	employee = withComputedGross(employee)
 	if err := upsertInTx(ctx, tx, employee); err != nil {
 		return err
 	}
@@ -151,6 +158,9 @@ func upsertInTx(ctx context.Context, tx *Tx, employee payroll.Employee) error {
 	}
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), strings.TrimSpace(employee.ID)); err != nil {
 		return fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	if _, err := reconcileSeniority(ctx, tx, strings.TrimSpace(employee.ID)); err != nil {
+		return err
 	}
 	if err := journalEmployeeSave(ctx, tx, before, existed, employee.ID); err != nil {
 		return err
@@ -425,9 +435,7 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 		}
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
-		if parseErr == nil && employee.HourlyPaid && hourlyRefusal(ctx) != "" {
-			parseErr = errors.New(hourlyRefusal(ctx))
-		}
+		parseErr = importGate(ctx, &employee, parseErr)
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -454,6 +462,8 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 	if err := transaction.Commit(); err != nil {
 		return stats, fmt.Errorf("validation import: %w", err)
 	}
+	// New fiches follow the company's prime d'ancienneté setting.
+	store.alignSeniorityAfterImport(ctx, &stats)
 	stats.DurationMS = time.Since(startedAt).Milliseconds()
 	return stats, nil
 }
@@ -551,9 +561,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 		}
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
-		if parseErr == nil && employee.HourlyPaid && hourlyRefusal(ctx) != "" {
-			parseErr = errors.New(hourlyRefusal(ctx))
-		}
+		parseErr = importGate(ctx, &employee, parseErr)
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
@@ -581,6 +589,7 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 	if err := commitBatch(); err != nil {
 		return stats, fmt.Errorf("validation import: %w", err)
 	}
+	store.alignSeniorityAfterImport(ctx, &stats)
 	stats.DurationMS = time.Since(startedAt).Milliseconds()
 	return stats, nil
 }
@@ -1141,11 +1150,23 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 	if err := applyCSVProfileColumns(&employee, value); err != nil {
 		return payroll.Employee{}, nil, err
 	}
-	// Optional « payé à l'heure » column: a rate switches the employee to hourly pay.
-	if rate, err := parseOptionalMAD(csvFirst(value, "taux_horaire_mad", "taux_horaire")); err != nil {
+	// Optional « payé à l'heure » / « payé à la journée » columns: a rate
+	// switches the employee to that mode; both on one row is refused.
+	hourlyRate, err := parseOptionalMAD(csvFirst(value, "taux_horaire_mad", "taux_horaire"))
+	if err != nil {
 		return payroll.Employee{}, nil, fmt.Errorf("taux horaire: %w", err)
-	} else if rate > 0 {
-		employee.HourlyPaid, employee.HourlyRateCentimes = true, rate
+	}
+	dailyRate, err := parseOptionalMAD(csvFirst(value, "taux_journalier_mad", "taux_journalier"))
+	if err != nil {
+		return payroll.Employee{}, nil, fmt.Errorf("taux journalier: %w", err)
+	}
+	switch {
+	case hourlyRate > 0 && dailyRate > 0:
+		return payroll.Employee{}, nil, errors.New("taux horaire et taux journalier renseignés : un seul mode de paiement par salarié (à l'heure ou à la journée)")
+	case hourlyRate > 0:
+		employee.HourlyPaid, employee.HourlyRateCentimes = true, hourlyRate
+	case dailyRate > 0:
+		employee.DailyPaid, employee.DailyRateCentimes = true, dailyRate
 	}
 	// Warn, never block: sanitize the free text, keep the row and surface the
 	// plausibility notices. Only the calculation-time checks of Validate still
@@ -1175,6 +1196,42 @@ func employeeFromRecord(record []string, columns map[string]int) (payroll.Employ
 }
 
 // csvFirst returns the first non-empty value among column aliases.
+// importGate applies the sync group's gates to a parsed import row: hourly
+// rows refused while hourly pay is blocked, daily rows while daily pay (model
+// v4) is; a new fiche gets « Aucun » as rest day when the group allows it
+// (insert only: importUpsertSQL keeps a stored employee's rest day).
+func importGate(ctx context.Context, employee *payroll.Employee, parseErr error) error {
+	if parseErr != nil {
+		return parseErr
+	}
+	if employee.HourlyPaid && hourlyRefusal(ctx) != "" {
+		return errors.New(hourlyRefusal(ctx))
+	}
+	if employee.DailyPaid && dailyRefusal(ctx) != "" {
+		return errors.New(dailyRefusal(ctx))
+	}
+	if strings.TrimSpace(employee.RestDay) == "" && dailyRefusal(ctx) == "" {
+		employee.RestDay = RestDayNone
+	}
+	return nil
+}
+
+// seniorityAfterImport is applySeniorityDefault (a variable for the tests).
+var seniorityAfterImport = (*Store).applySeniorityDefault
+
+// alignSeniorityAfterImport resolves the company's prime d'ancienneté
+// setting into the imported fiches. The rows are already committed: a
+// failure here is a warning (logged), never an import error, or the user
+// would import the file again and get duplicates; the next settings change
+// or employee save aligns them.
+func (store *Store) alignSeniorityAfterImport(ctx context.Context, stats *ImportStats) {
+	if err := seniorityAfterImport(store, ctx); err != nil {
+		log.Printf("import: prime d'ancienneté non alignée après l'import: %v", err)
+		stats.addWarning("Import enregistré, mais la prime d'ancienneté par défaut n'a pas encore été appliquée aux nouvelles fiches : " +
+			err.Error() + ". Elle le sera au prochain enregistrement des paramètres société.")
+	}
+}
+
 func csvFirst(value func(string) string, names ...string) string {
 	for _, name := range names {
 		if v := value(name); v != "" {
@@ -1327,6 +1384,27 @@ type employeeProfile struct {
 	// HoursWorked: usual hours of the month of an hourly employee, the hours a
 	// new month row starts from (« Ajouter au mois », a new month).
 	HoursWorked float64 `json:"hoursWorked,omitempty"`
+	// Payé à la journée: flag and daily rate of the fiche.
+	DailyPaid         bool  `json:"dailyPaid,omitempty"`
+	DailyRateCentimes int64 `json:"dailyRateCentimes,omitempty"`
+	// SeniorityMode: the fiche's prime d'ancienneté choice ("" = company
+	// setting); SeniorityOff: the choice resolved with the company setting
+	// (reconcileSeniority), what the open months compute with.
+	SeniorityMode string `json:"seniorityMode,omitempty"`
+	SeniorityOff  bool   `json:"seniorityOff,omitempty"`
+}
+
+// profileSeniorityOff resolves the fiche's choice; inherit keeps the value
+// the record carries (resolved where it was read), reconcileSeniority then
+// aligns it with this poste's company setting.
+func profileSeniorityOff(e payroll.Employee) bool {
+	switch payroll.NormalizeSeniorityMode(e.SeniorityMode) {
+	case payroll.SeniorityOff:
+		return true
+	case payroll.SeniorityOn:
+		return false
+	}
+	return e.SeniorityOff
 }
 
 func encodeProfileJSON(e payroll.Employee) string {
@@ -1365,6 +1443,10 @@ func encodeProfileJSON(e payroll.Employee) string {
 		TargetNetCentimes:        e.TargetNetCentimes,
 		HourlyPaid:               e.HourlyPaid,
 		HourlyRateCentimes:       e.HourlyRateCentimes,
+		DailyPaid:                e.DailyPaid,
+		DailyRateCentimes:        e.DailyRateCentimes,
+		SeniorityMode:            payroll.NormalizeSeniorityMode(e.SeniorityMode),
+		SeniorityOff:             profileSeniorityOff(e),
 	}
 	if e.HourlyPaid {
 		p.HoursWorked = e.HoursWorked
@@ -1409,6 +1491,8 @@ func applyProfileJSON(e *payroll.Employee, raw string) {
 	e.TargetNetCentimes = p.TargetNetCentimes
 	e.HourlyPaid, e.HourlyRateCentimes = p.HourlyPaid, p.HourlyRateCentimes
 	e.HoursWorked = p.HoursWorked
+	e.DailyPaid, e.DailyRateCentimes = p.DailyPaid, p.DailyRateCentimes
+	e.SeniorityMode, e.SeniorityOff = p.SeniorityMode, p.SeniorityOff
 }
 
 // profileOverwriteSQL replaces the profile exactly as edited in the UI. The bulk
@@ -1474,7 +1558,16 @@ const keepPersonUIDSQL = `CASE WHEN coalesce(paie_profile(employees.profile_json
 // exit, person identity).
 var importUpsertSQL = strings.Replace(upsertSQL,
 	`(excluded.profile_json::jsonb || `+keepPersonUIDSQL+`)::text`,
-	`(paie_profile(employees.profile_json) || excluded.profile_json::jsonb || `+keepPersonUIDSQL+`)::text`, 1)
+	`(`+importProfileMergeSQL+` || `+keepPersonUIDSQL+`)::text`, 1)
+
+// importProfileMergeSQL merges an imported profile into the stored one. The
+// rest day is never taken from the file (no such column: a default for new
+// fiches only), and a row switching to hourly or daily pay drops the other
+// mode's fields and a net → brut target, so a fiche never holds two modes.
+const importProfileMergeSQL = `(paie_profile(employees.profile_json) - CASE
+		WHEN excluded.profile_json::jsonb->>'dailyPaid' = 'true' THEN ARRAY['hourlyPaid', 'hourlyRateCentimes', 'hoursWorked', 'targetNetCentimes']
+		WHEN excluded.profile_json::jsonb->>'hourlyPaid' = 'true' THEN ARRAY['dailyPaid', 'dailyRateCentimes', 'targetNetCentimes']
+		ELSE ARRAY[]::text[] END) || (excluded.profile_json::jsonb - 'restDay')`
 
 // profileSchemaStatements are appended to the schema statements of prepare().
 // paie_profile reads profile_json as jsonb ('{}' when damaged);

@@ -8,11 +8,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./info-tip.css";
+import { placeFloating } from "../floating-place";
 
-type Placement = { top: number; left: number; above: boolean };
+type Placement = { top: number; left: number; above: boolean; maxHeight: number };
 
 const GAP = 6;
-const MARGIN = 8;
 
 export function InfoTip({
   label,
@@ -58,11 +58,10 @@ export function InfoTip({
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const viewportHeight = window.innerHeight;
     const rtl = getComputedStyle(button.current!).direction === "rtl";
-    let left = rtl ? anchor.right - width : anchor.left;
-    left = Math.max(MARGIN, Math.min(left, viewportWidth - width - MARGIN));
-    const below = anchor.bottom + GAP;
-    const above = below + height > viewportHeight - MARGIN && anchor.top - GAP - height >= MARGIN;
-    setPlacement({ top: above ? anchor.top - GAP - height : below, left, above });
+    // Below, or above when the room below is short; shifted and capped
+    // inside the window (a long text scrolls in the bubble).
+    const p = placeFloating(anchor, { width, height }, { width: viewportWidth, height: viewportHeight }, { gap: GAP, rtl, minHeight: 80 });
+    setPlacement({ top: p.top, left: p.left, above: p.up, maxHeight: p.maxHeight });
   }, []);
 
   useLayoutEffect(() => {
@@ -83,6 +82,10 @@ export function InfoTip({
       if (!root.current?.contains(target) && !bubble.current?.contains(target)) close();
     };
     const onMove = () => place();
+    // The text can reflow after the first placement (a web font arriving):
+    // place it again when the bubble's size changes.
+    const resize = typeof ResizeObserver === "undefined" || !bubble.current ? null : new ResizeObserver(onMove);
+    if (resize && bubble.current) resize.observe(bubble.current);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onPointer);
     window.addEventListener("scroll", onMove, true);
@@ -92,6 +95,7 @@ export function InfoTip({
       document.removeEventListener("mousedown", onPointer);
       window.removeEventListener("scroll", onMove, true);
       window.removeEventListener("resize", onMove);
+      resize?.disconnect();
     };
   }, [open, close, place]);
 
@@ -147,7 +151,7 @@ export function InfoTip({
             role="note"
             aria-label={title}
             className={`info-tip-bubble${placement?.above ? " above" : ""}`}
-            style={placement ? { top: placement.top, left: placement.left } : { top: 0, left: 0, visibility: "hidden" }}
+            style={placement ? { top: placement.top, left: placement.left, maxHeight: placement.maxHeight, overflowY: "auto" } : { top: 0, left: 0, visibility: "hidden" }}
             onMouseEnter={hoverIn}
             onMouseLeave={hoverOut}
           >

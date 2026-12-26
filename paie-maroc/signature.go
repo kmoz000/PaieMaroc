@@ -4,9 +4,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/printing"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/signing"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -129,7 +129,7 @@ func (app *App) SaveSignedDocument(name string, contentBase64 string) (SignedDoc
 	if path == "" {
 		return SignedDocumentResult{}, errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, content, 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, content, 0o600); err != nil {
 		return SignedDocumentResult{}, fmt.Errorf("écriture du document signé: %w", err)
 	}
 	return SignedDocumentResult{Path: path}, nil

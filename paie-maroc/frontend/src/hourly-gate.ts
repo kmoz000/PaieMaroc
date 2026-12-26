@@ -5,7 +5,14 @@ import { HourlyPayStatus } from "../wailsjs/go/main/App";
  * Whether « Payé à l'heure » may be chosen (app_hourly_gate.go): blocked while
  * a poste of the sync group runs a version that does not know hourly pay.
  */
-export type HourlyGate = { blocked: boolean; postes: string[]; unread?: boolean };
+export type HourlyGate = {
+  blocked: boolean;
+  postes: string[];
+  unread?: boolean;
+  /** Daily pay and the prime d'ancienneté off wait for these postes (model v4, app_daily_gate.go). */
+  dailyBlocked?: boolean;
+  dailyPostes?: string[];
+};
 
 export const OPEN_HOURLY_GATE: HourlyGate = { blocked: false, postes: [] };
 
@@ -27,7 +34,13 @@ export async function loadHourlyGate(fromFiche = false): Promise<HourlyGate> {
   if (!isNative()) return demoGate;
   try {
     const status = (await HourlyPayStatus(fromFiche)) as unknown as HourlyGate;
-    return { blocked: Boolean(status.blocked), postes: status.postes ?? [], unread: status.unread };
+    return {
+      blocked: Boolean(status.blocked),
+      postes: status.postes ?? [],
+      unread: status.unread,
+      dailyBlocked: Boolean(status.dailyBlocked),
+      dailyPostes: status.dailyPostes ?? [],
+    };
   } catch {
     return OPEN_HOURLY_GATE;
   }
@@ -57,7 +70,7 @@ export function useHourlyGate(): HourlyGate {
   const [gate, setGate] = useState(cached);
   useEffect(() => {
     listeners.add(setGate);
-    if (cached.blocked) void refreshHourlyGate(true);
+    if (cached.blocked || cached.dailyBlocked) void refreshHourlyGate(true);
     return () => {
       listeners.delete(setGate);
     };

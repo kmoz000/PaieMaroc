@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../internal/hrdocs/testdata/payslip-lines.json";
 import hourlyFixture from "../../internal/hrdocs/testdata/payslip-lines-hourly.json";
+import dailyFixture from "../../internal/hrdocs/testdata/payslip-lines-daily.json";
 import { payslipIdentity, payslipLines, payslipName } from "./payslip";
 import type { PayslipRow } from "./payslip";
 
@@ -26,5 +27,11 @@ describe("payslip lines shared with the Go PDF", () => {
     expect(lines).toEqual(hourlyFixture.lines.map((line) => normalize(line)));
     expect(payslipName(hourlyFixture.row.employee as unknown as PayslipRow["employee"])).toBe(hourlyFixture.name);
     expect(payslipIdentity(hourlyFixture.row.employee as unknown as PayslipRow["employee"])).toEqual(hourlyFixture.identity);
+  });
+
+  it("matches internal/hrdocs/testdata/payslip-lines-daily.json (days × daily rate)", () => {
+    const lines = payslipLines(dailyFixture.row as unknown as PayslipRow).map((line) => normalize(line));
+    expect(lines).toEqual(dailyFixture.lines.map((line) => normalize(line)));
+    expect(lines[0]).toMatchObject({ label: "Salaire journalier", number: "21,50" });
   });
 });

@@ -96,51 +96,9 @@ export function validateJoinToken(token: string): string | null {
   return null;
 }
 
-type WailsWindow = {
-  runtime?: { ClipboardSetText?: (text: string) => Promise<boolean>; BrowserOpenURL?: (url: string) => void };
-};
-
-// copyText copies to the clipboard, falling back to a hidden textarea and
-// document.execCommand("copy") when the async clipboard API is missing or
-// refused (e.g. some WebViews). Returns false when both fail.
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the native and textarea fallbacks
-  }
-  // In the desktop app the Wails runtime can write to the system clipboard
-  // even when the WebView refuses navigator.clipboard.
-  const runtime = typeof window !== "undefined" ? (window as unknown as WailsWindow).runtime : undefined;
-  if (runtime?.ClipboardSetText) {
-    try {
-      if (await runtime.ClipboardSetText(text)) return true;
-    } catch {
-      // fall through
-    }
-  }
-  if (typeof document === "undefined" || !document.body) return false;
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.setAttribute("aria-hidden", "true");
-  area.style.position = "fixed";
-  area.style.top = "-1000px";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  try {
-    area.select();
-    return typeof document.execCommand === "function" && document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    area.value = "";
-    area.remove();
-  }
-}
+// Clipboard and external links live in system-bridge.ts (Wails runtime
+// first, browser fallback); re-exported for the existing callers.
+export { copyText, openExternal } from "./system-bridge";
 
 // mailtoHref builds a mailto: link. encodeURIComponent encodes spaces as %20
 // (never "+"), and line breaks are normalised to CRLF (%0D%0A) per RFC 6068.
@@ -162,13 +120,3 @@ export function validEmail(text: string): boolean {
   return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(text.trim());
 }
 
-// openExternal hands a mailto:/https: link to the system (Wails runtime in the
-// desktop app; plain navigation in a browser).
-export function openExternal(href: string): void {
-  const runtime = (window as unknown as WailsWindow).runtime;
-  if (runtime?.BrowserOpenURL) {
-    runtime.BrowserOpenURL(href);
-    return;
-  }
-  window.location.href = href;
-}

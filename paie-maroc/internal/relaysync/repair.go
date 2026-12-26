@@ -88,6 +88,20 @@ type aeSummary struct {
 	// SV is the sender's schema version (absent from 0.5.33): the entities
 	// added later are compared only when both sides digest them (aeComparable).
 	SV int `json:"sv,omitempty"`
+	// Levels: the roots at the field levels above the base one (level →
+	// domain → entity → keyed root), only where they differ from Roots
+	// (computed at aeBaseSV, what older postes hash). Absent before 0.5.35.
+	Levels map[int]map[string]map[string]string `json:"l,omitempty"`
+}
+
+// remoteRoot is the peer's root of an entity at a field level.
+func (summary aeSummary) remoteRoot(level int, domain, entity string) string {
+	if level > aeBaseSV {
+		if root, ok := summary.Levels[level][domain][entity]; ok {
+			return root
+		}
+	}
+	return summary.Roots[domain][entity]
 }
 
 // aeEnvelope is the payload of a round signal; Box is sealed with the key
@@ -101,6 +115,9 @@ type aeEnvelope struct {
 	Epoch  int64  `json:"e"`
 	Domain string `json:"d,omitempty"`
 	Box    string `json:"b,omitempty"`
+	// SV is the sender's schema version (absent before 0.5.35): the field
+	// level of a request's bucket vectors (aeFieldLevel).
+	SV int `json:"sv,omitempty"`
 }
 
 // aeEntry is one record in a reply or final manifest.
@@ -150,7 +167,7 @@ type antiEntropy struct {
 	emitted     map[string]time.Time
 
 	digestMu sync.Mutex
-	digest   *digestSet
+	digests  map[int]*digestSet // field level → digest, one chain position
 
 	ticking atomic.Bool
 	// onRoundEnd (tests) is called when a round ends (nil error: completed).
@@ -158,6 +175,9 @@ type antiEntropy struct {
 	// legacy (tests) makes this poste speak as a 0.5.33 poste: digest wire
 	// version 1, no SV in its summary, only the first digest's entities.
 	legacy bool
+	// announce (tests) makes this poste announce an older schema version
+	// (3: a 0.5.34 poste): no field-level roots, base-level digests only.
+	announce int
 }
 
 // legacyDigestVersion is the digest wire version of 0.5.33 postes.
@@ -175,6 +195,9 @@ func (ae *antiEntropy) wire() int {
 func (ae *antiEntropy) schemaVersion() int {
 	if ae.legacy {
 		return 0
+	}
+	if ae.announce > 0 {
+		return ae.announce
 	}
 	return SchemaVersion
 }
@@ -329,26 +352,39 @@ func (ae *antiEntropy) idle(ctx context.Context, view aeView) error {
 	return nil
 }
 
-// currentDigest returns the digest at the view's chain position.
-func (ae *antiEntropy) currentDigest(ctx context.Context, view aeView) (*digestSet, error) {
+// currentDigests returns the digests at every field level this poste
+// knows, at the view's chain position (one walk of the records).
+func (ae *antiEntropy) currentDigests(ctx context.Context, view aeView) (map[int]*digestSet, error) {
 	ae.digestMu.Lock()
 	defer ae.digestMu.Unlock()
 	now := ae.engine.now()
-	if ae.digest != nil && ae.digest.seq == view.seq && now.Sub(ae.digest.computed) < ae.config().CacheTTL {
-		return ae.digest, nil
+	if base := ae.digests[aeBaseSV]; base != nil && base.seq == view.seq && now.Sub(base.computed) < ae.config().CacheTTL {
+		return ae.digests, nil
 	}
-	digest, err := computeDigest(ctx, ae.source, view.seq, view.covers, now)
+	digests, err := computeDigests(ctx, ae.source, view.seq, view.covers, now, aeLevels(ae.schemaVersion()))
 	if err != nil {
 		return nil, err
 	}
-	ae.digest = digest
-	return digest, nil
+	ae.digests = digests
+	return digests, nil
 }
 
-// forgetDigest drops the cached digest (after a repair).
+// currentDigest returns the digest at a field level.
+func (ae *antiEntropy) currentDigest(ctx context.Context, view aeView, level int) (*digestSet, error) {
+	digests, err := ae.currentDigests(ctx, view)
+	if err != nil {
+		return nil, err
+	}
+	if digest := digests[level]; digest != nil {
+		return digest, nil
+	}
+	return nil, fmt.Errorf("anti-entropie: niveau de champs %d inconnu", level)
+}
+
+// forgetDigest drops the cached digests (after a repair).
 func (ae *antiEntropy) forgetDigest() {
 	ae.digestMu.Lock()
-	ae.digest = nil
+	ae.digests = nil
 	ae.digestMu.Unlock()
 }
 
@@ -384,10 +420,11 @@ func (ae *antiEntropy) publishSummary(ctx context.Context) error {
 
 // summary builds this poste's summary at the view's chain position.
 func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, error) {
-	digest, err := ae.currentDigest(ctx, view)
+	digests, err := ae.currentDigests(ctx, view)
 	if err != nil {
 		return aeSummary{}, err
 	}
+	digest := digests[aeBaseSV]
 	summary := aeSummary{V: ae.wire(), SV: ae.schemaVersion(), Seq: view.seq, Epoch: view.epoch, Roots: map[string]map[string]string{}}
 	for _, domain := range sortedKeys(digest.tree) {
 		key := view.keys(view.epoch, domain)
@@ -400,6 +437,23 @@ func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, err
 				continue
 			}
 			roots[entity] = rootMAC(uint64(ae.wire()), key, domain, entity, entityDigest.root)
+			// The higher field levels, where they differ from the base.
+			for _, level := range aeLevels(ae.schemaVersion())[1:] {
+				higher := digests[level].entity(domain, entity)
+				if higher.root == entityDigest.root {
+					continue
+				}
+				if summary.Levels == nil {
+					summary.Levels = map[int]map[string]map[string]string{}
+				}
+				if summary.Levels[level] == nil {
+					summary.Levels[level] = map[string]map[string]string{}
+				}
+				if summary.Levels[level][domain] == nil {
+					summary.Levels[level][domain] = map[string]string{}
+				}
+				summary.Levels[level][domain][entity] = rootMAC(uint64(ae.wire()), key, domain, entity, higher.root)
+			}
 		}
 		summary.Roots[domain] = roots
 	}
@@ -452,7 +506,9 @@ func (ae *antiEntropy) startRound(ctx context.Context, peerKid string, summary a
 	ae.round, ae.lastRound = round, now
 	ae.mu.Unlock()
 	ae.expireLater(round, ae.config().RoundTimeout)
-	digest, err := ae.currentDigest(ctx, view)
+	// Compared at the older side's field level: a field the peer drops on
+	// apply is never compared with it (no endless repair).
+	digest, err := ae.currentDigest(ctx, view, aeFieldLevel(summary.SV, ae.schemaVersion()))
 	if err != nil {
 		ae.endRound(round, err)
 		return err
@@ -469,6 +525,7 @@ func (ae *antiEntropy) startRound(ctx context.Context, peerKid string, summary a
 			continue
 		}
 		remote := summary.Roots[domain]
+		level := digest.level
 		// Entities both sides digest: an older peer (0.5.33) is compared on
 		// the first digest's entities only, as it compares itself.
 		sv := min(summary.SV, ae.schemaVersion())
@@ -484,7 +541,7 @@ func (ae *antiEntropy) startRound(ctx context.Context, peerKid string, summary a
 			}
 		}
 		for _, entity := range sortedKeys(entities) {
-			if rootMAC(uint64(ae.wire()), key, domain, entity, digest.entity(domain, entity).root) != remote[entity] {
+			if rootMAC(uint64(ae.wire()), key, domain, entity, digest.entity(domain, entity).root) != summary.remoteRoot(level, domain, entity) {
 				round.pairs[domain] = append(round.pairs[domain], entity)
 			}
 		}
@@ -535,7 +592,8 @@ func (ae *antiEntropy) sendParts(ctx context.Context, view aeView, round *aeRoun
 		parts = parts[:max]
 	}
 	for i, part := range parts {
-		envelope := aeEnvelope{V: ae.wire(), Round: round.id, Part: i, Parts: len(parts), Seq: view.seq, Epoch: epoch, Domain: part.domain}
+		envelope := aeEnvelope{V: ae.wire(), Round: round.id, Part: i, Parts: len(parts), Seq: view.seq, Epoch: epoch, Domain: part.domain,
+			SV: ae.schemaVersion()}
 		if part.domain != "" {
 			key := view.keys(epoch, part.domain)
 			if key == nil {
@@ -701,7 +759,8 @@ func (ae *antiEntropy) answerRequest(ctx context.Context, round *aeRound, parts 
 	if err := ae.idle(ctx, view); err != nil {
 		return err
 	}
-	digest, err := ae.currentDigest(ctx, view)
+	// The initiator's vectors are at the older side's field level.
+	digest, err := ae.currentDigest(ctx, view, aeFieldLevel(parts[0].SV, ae.schemaVersion()))
 	if err != nil {
 		return err
 	}
@@ -884,6 +943,7 @@ func (ae *antiEntropy) buildManifests(ctx context.Context, round *aeRound) ([]ae
 	release := ae.engine.gate.beginEdit()
 	defer release()
 	cache := newRecordCache()
+	cache.level = round.digest.level
 	var parts []aePart
 	total := 0
 	for _, domain := range sortedKeys(round.buckets) {
@@ -1031,6 +1091,7 @@ func (ae *antiEntropy) reconcile(ctx context.Context, view aeView, peer Member, 
 	release := ae.engine.gate.beginEdit()
 	defer release()
 	cache := newRecordCache()
+	cache.level = round.digest.level
 	var queue []Change
 	var notes []string
 	now := ae.engine.now()

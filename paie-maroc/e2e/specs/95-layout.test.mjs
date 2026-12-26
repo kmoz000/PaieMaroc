@@ -14,9 +14,9 @@
 // clipped control, no control outside its panel, dialogs inside the window,
 // no interface text below 12 px, at every window size / zoom, in French and
 // Arabic (RTL).
-// Not part of `make e2e`; run with  make e2e SPEC=layout
+// Part of `make e2e` (a layout regression fails the build); alone:  make e2e SPEC=layout
 // (E2E_SHOTS_DIR=<dir> keeps the screenshots: <name>--<size>-<lang>.png at
-// 1120x700 and 1440x900).
+// 1024x640 and 1440x900).
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -30,10 +30,12 @@ import {
   accessStates, cnssStates, exportsStates, hrdocsStates, payrollStates, setSidebar, settingsStates, sitesStates,
   syncBeforeGroupStates, syncGroupStates, syncJoinStates, syncJoinedStates, updaterReadyStates, updaterStates,
 } from "../lib/layout-states.mjs";
-import { inspect, issueId, SIZES, sizeKey, viewportOf } from "../../frontend/scripts/layout-inspect.mjs";
+import { applySize, inspect, issueId, SIZES, sizeKey, sweepPopovers } from "../../frontend/scripts/layout-inspect.mjs";
 
 const OUT = join(process.env.E2E_SHOTS_DIR || join(tmpdir(), "radex-layout-shots"), "native");
-const SHOT_SIZES = new Set(["1120x700", "1440x900"]);
+const SHOT_SIZES = new Set(["1024x640", "1440x900"]);
+// Date pickers, selects, comboboxes and bubbles opened one at a time at these sizes.
+const SWEEP_SIZES = new Set(["1024x640", "1440x900"]);
 const UPDATESERVER = process.env.E2E_UPDATESERVER;
 const LANGS = ["fr", "ar"];
 // States audited again with the sidebar collapsed (⌃⌘S): the content gets ~240 px more.
@@ -49,18 +51,20 @@ const problems = new Map();
 async function audit(view, name, lang, el) {
   const p = view.page;
   for (const size of SIZES) {
-    await p.setViewportSize(viewportOf(size));
+    await applySize(p, size);
     await p.waitForTimeout(250);
     // The state's own block in view (inner scroller): the screenshot shows it.
     if (el) await p.locator(el).first().scrollIntoViewIfNeeded().catch(() => {});
-    for (const issue of await p.evaluate(inspect)) {
+    const issues = await p.evaluate(inspect);
+    if (SWEEP_SIZES.has(sizeKey(size))) issues.push(...(await sweepPopovers(p)));
+    for (const issue of issues) {
       const id = `${lang} ${name}: ${issueId(issue)}`;
       if (!problems.has(id)) problems.set(id, []);
       problems.get(id).push(sizeKey(size));
     }
     if (SHOT_SIZES.has(sizeKey(size))) await p.screenshot({ path: join(OUT, `${name}--${sizeKey(size)}-${lang}.png`) });
   }
-  await p.setViewportSize({ width: 1366, height: 768 });
+  await applySize(p, { w: 1366, h: 768 });
 }
 
 /** Drives each state then audits it; a state not reached is an issue too (never a silent pass). */
@@ -240,10 +244,33 @@ describe("layout: screens behind the real backend", () => {
     assert.ok(reverted.some((issue) => /hrdocs-form/.test(issue.detail)), `overflow-box ne voit pas la colonne STC élargie: ${JSON.stringify(reverted)}`);
   });
 
-  it("sync group through a local relay: create, invitation, join preview, collision report, members", async () => {
+  it("the new checks catch an overflow of each kind (synthetic page)", async () => {
+    const p = await ui.page.context().newPage();
+    try {
+      await p.setViewportSize({ width: 1024, height: 640 });
+      await p.setContent(`<style>body{margin:0;font:14px sans-serif}</style><div class="app-shell" style="height:100vh;overflow:hidden">
+        <div class="backdrop" style="position:fixed;inset:0;display:grid;place-items:center">
+          <div class="dialog" style="width:500px;max-height:400px;overflow:auto">
+            <div class="dialog-head"><h2>Titre</h2></div><div style="height:900px"></div><div class="dialog-actions"><button>OK</button></div>
+          </div></div>
+        <ul class="ds-select-list" style="position:fixed;top:600px;left:10px;height:200px;margin:0">x</ul>
+        <span style="position:fixed;top:10px;left:990px;width:200px">hors écran</span>
+        <span style="position:fixed;top:50px;left:10px;display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">RIB 011780000012345678901234</span>
+        <main style="position:fixed;top:100px;left:0;width:400px;height:300px;overflow:auto"><div style="overflow:auto"><table>
+          <thead><tr><th>Nom</th></tr></thead><tbody>${"<tr><td>Ligne</td></tr>".repeat(60)}</tbody></table></div></main>
+      </div>`);
+      const kinds = new Set((await p.evaluate(inspect)).map((issue) => issue.kind));
+      for (const kind of ["dialog-scroll", "floating-overflow", "offscreen", "truncated", "table-header"]) assert.ok(kinds.has(kind), `${kind} manquant: ${[...kinds]}`);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it("sync group through a local relay: create, authorise by device ID, join preview, collision report, members", async () => {
     const relay = await startRelay({ name: "layout-relay" });
     assert.match(relay.url, /^http:\/\/127\.0\.0\.1:\d+$/, "relais local uniquement");
-    const b = await startInstance("layout-b");
+    // The device flow claims on PAIEMAROC_RELAY_URL (default: the real relay): always the local one.
+    const b = await startInstance("layout-b", { env: { PAIEMAROC_RELAY_URL: relay.url } });
     try {
       const uiB = await b.open();
       await uiB.ready();
@@ -261,16 +288,22 @@ describe("layout: screens behind the real backend", () => {
       // defaults to the production relay: it is never submitted here).
       await ui.call("RelayCreateGroup", { relayUrl: relay.url, groupLabel: "Groupe hôtelier Atlas Souss-Massa — saison 2026-2027", instanceLabel: "Siège Casablanca" });
       await waitFor("groupe en ligne", async () => (await ui.call("RelayStatus")).state === "online", { timeout: 30000 });
-      data.joinToken = (await ui.call("RelayIssueJoinToken", { role: "admin", sites: [], maxUses: 3, ttlHours: 2 })).token;
+      // B asks by its device ID, A authorises it (no invitation token since 0.5.33).
+      data.deviceB = (await uiB.call("RelayDeviceInfo")).deviceId;
+      data.askB = { token: "", instanceLabel: "Réception principale du complexe d’Agadir (bâtiment B)", mode: "", targetSiteId: "", targetSiteName: "" };
+      await uiB.call("RelayDeviceRequest", data.askB);
+      await ui.call("RelayAuthorizeDevice", { deviceId: data.deviceB, role: "admin", kind: "clone", sites: "", confirmNewKeys: false });
       for (const lang of LANGS) {
         await useLanguage(ui, lang);
         await useLanguage(uiB, lang);
         await auditStates([...syncGroupStates(), ...syncJoinStates()], lang, { ctx });
       }
-      await uiB.call("RelayJoin", { token: data.joinToken, instanceLabel: "Réception principale du complexe d’Agadir (bâtiment B)", mode: "migrate", targetSiteId: "", targetSiteName: "Agence B Tanger" });
+      const migrate = { ...data.askB, mode: "migrate", targetSiteName: "Agence B Tanger" };
+      await uiB.call("RelayDeviceCheck", migrate);
       await waitFor("migration de B terminée", async () => {
         const join = (await uiB.call("RelayStatus")).join;
         if (join?.error) throw new Error(join.error);
+        if (!join) await uiB.call("RelayDeviceCheck", migrate);
         return join?.phase === "done";
       }, { timeout: 180000, interval: 1000 });
       for (const lang of LANGS) {
@@ -286,6 +319,23 @@ describe("layout: screens behind the real backend", () => {
       await relay.stop();
     }
     assertClean("sync", ["sync-"]);
+  });
+
+  // Every page, dialog, menu and popover of the browser demo (the screens the
+  // real backend reaches above are not repeated there): same inspector, same sizes.
+  // E2E_LAYOUT_DEMO=0 skips it (the demo audit was just run on its own: make audit-layout).
+  it("demo audit: every page and open state fits every size (npm run audit:layout)", { timeout: 3 * 60 * 60 * 1000, skip: process.env.E2E_LAYOUT_DEMO === "0" }, async () => {
+    const frontend = new URL("../../frontend/", import.meta.url).pathname;
+    const out = join(OUT, "..", "demo");
+    const code = await new Promise((resolve) => {
+      const child = track("layout-demo", spawn(process.execPath, ["scripts/layout-audit.mjs", out, "--details"], { cwd: frontend, stdio: ["ignore", "pipe", "pipe"] }));
+      let tail = "";
+      const keep = (chunk) => { tail = (tail + chunk).slice(-20000); };
+      child.stdout.on("data", keep);
+      child.stderr.on("data", keep);
+      child.on("exit", (c) => { console.log(tail.split("\n").filter((l) => /^ {2}\S|distinct|could not|skip /.test(l)).slice(-80).join("\n")); resolve(c); });
+    });
+    assert.equal(code, 0, "demo layout audit failed (lines above)");
   });
 
   it("updater notices against the local test update server", async () => {

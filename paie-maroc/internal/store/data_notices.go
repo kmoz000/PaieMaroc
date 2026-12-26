@@ -304,6 +304,10 @@ func employeeNoticeFor(employee payroll.Employee) (DataNotice, bool) {
 		builder.add(NoticeTodo, "idDocExpiry", employeeFieldLabel("idDocExpiry"),
 			"Pièce d'identité expirée le "+expiry.Format("02/01/2006")+" : demandez le renouvellement.")
 	}
+	// Prime d'ancienneté set aside while the service gives a legal rate.
+	if employee.ExitDate == "" && payroll.SeniorityWaivedWarns(employee, time.Now().UTC().Truncate(24*time.Hour)) {
+		builder.add(NoticeTodo, "seniorityMode", employeeFieldLabel("seniorityMode"), payroll.SeniorityWaivedMessage)
+	}
 	return builder.result()
 }
 
@@ -347,6 +351,10 @@ func employeeFieldLabel(field string) string {
 		return "Expiration de la pièce"
 	case "exitDate":
 		return "Date de sortie"
+	case "seniorityMode":
+		return "Prime d'ancienneté"
+	case "dailyRateCentimes":
+		return "Taux journalier"
 	}
 	return field
 }
@@ -415,6 +423,10 @@ func applyNoticeProfile(employee *payroll.Employee, raw string) {
 		TargetNetCentimes  int64  `json:"targetNetCentimes"`
 		HourlyPaid         bool   `json:"hourlyPaid"`
 		HourlyRate         int64  `json:"hourlyRateCentimes"`
+		DailyPaid          bool   `json:"dailyPaid"`
+		DailyRate          int64  `json:"dailyRateCentimes"`
+		SeniorityMode      string `json:"seniorityMode"`
+		SeniorityOff       bool   `json:"seniorityOff"`
 		Nationality        string `json:"nationality"`
 		IDDocType          string `json:"idDocType"`
 		IDDocNumber        string `json:"idDocNumber"`
@@ -427,6 +439,8 @@ func applyNoticeProfile(employee *payroll.Employee, raw string) {
 	employee.ContractType, employee.BirthDate, employee.Address = profile.ContractType, profile.BirthDate, profile.Address
 	employee.BaseSalaryCentimes, employee.TargetNetCentimes = profile.BaseSalaryCentimes, profile.TargetNetCentimes
 	employee.HourlyPaid, employee.HourlyRateCentimes = profile.HourlyPaid, profile.HourlyRate
+	employee.DailyPaid, employee.DailyRateCentimes = profile.DailyPaid, profile.DailyRate
+	employee.SeniorityMode, employee.SeniorityOff = profile.SeniorityMode, profile.SeniorityOff
 	employee.Nationality, employee.IDDocType, employee.IDDocNumber = profile.Nationality, profile.IDDocType, profile.IDDocNumber
 	employee.IDDocExpiry, employee.ExitDate = profile.IDDocExpiry, profile.ExitDate
 }

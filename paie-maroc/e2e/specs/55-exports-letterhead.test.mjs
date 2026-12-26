@@ -156,7 +156,9 @@ describe("exports and letterhead on a seeded year", () => {
     await waitFor("mise en page classique", async () => (await dialog.locator(".hf-item").count()) > 2);
     const banner = join(app.root, "banner.png");
     copyFileSync(new URL("../../build/appicon.png", import.meta.url), banner);
-    await dialog.getByLabel("Fichier image").setInputFiles(banner);
+    // The OS dialog is opened by Go (App.PickFiles); the e2e hook answers it.
+    app.answerOpen(banner);
+    await dialog.getByRole("button", { name: "Image…" }).click();
     await waitFor("image insérée", async () => (await dialog.locator(".hf-item.hf-image").count()) > 0);
     await dialog.getByRole("button", { name: "Marge droite" }).click();
     const width = dialog.getByLabel("L (mm)");

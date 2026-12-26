@@ -2,10 +2,11 @@
 // des documents). Stored and synced with the letterhead like the logo; the
 // template editor inserts them with « Insertion › Cachet / Signature ».
 import { Suspense, lazy, useState } from "react";
-import type { ChangeEvent } from "react";
 import type { Letterhead, Signatory } from "./letterhead-settings";
 import { t } from "./i18n";
-import { IMAGE_ACCEPT, imageKind, readImageDataURL } from "./image-file";
+import { imageKind, readImageDataURL } from "./image-file";
+import { pickFile } from "./file-pick";
+import { translateError } from "./i18n/errors";
 
 const DrawPad = lazy(() =>
   import("./signature-page").then((m) => ({ default: m.DrawPad })),
@@ -99,10 +100,13 @@ export function DocumentAssets({
   async function pick(
     kind: AssetKind,
     target: string,
-    event: ChangeEvent<HTMLInputElement>,
   ) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+    let file: File | null;
+    try {
+      file = await pickFile("image");
+    } catch (e) {
+      return notify(translateError(e));
+    }
     if (!file) return;
     try {
       const error = await assetFileError(file);
@@ -120,20 +124,16 @@ export function DocumentAssets({
     label: string,
     aria: string,
   ) => (
-    <label
+    <button
+      type="button"
       className={`button secondary letterhead-upload${busy === target ? " is-busy" : ""}`}
       aria-busy={busy === target || undefined}
+      title={aria}
+      disabled={readOnly}
+      onClick={() => void pick(kind, target)}
     >
       {label}
-      <input
-        type="file"
-        accept={IMAGE_ACCEPT}
-        hidden
-        aria-label={aria}
-        disabled={readOnly}
-        onChange={(e) => void pick(kind, target, e)}
-      />
-    </label>
+    </button>
   );
 
   return (

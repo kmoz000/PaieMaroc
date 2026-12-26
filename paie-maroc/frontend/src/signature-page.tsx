@@ -28,6 +28,7 @@ import { printerDisplayName } from "./printer-name";
 import { translateError } from "./i18n/errors";
 import { Select } from "./ds-select";
 import { confirmDialog } from "./ui-dialogs";
+import { pickFile } from "./file-pick";
 
 const isNative = Boolean((window as unknown as { go?: unknown }).go);
 
@@ -351,17 +352,18 @@ export default function SignaturePage({
       <section className="panel signature-document-panel">
         <div className="signature-toolbar">
           <div className="signature-toolbar-group">
-            <label className="button primary signature-file-button">
-              <input
-                type="file"
-                accept=".pdf,.docx,image/*"
-                onChange={(event) => {
-                  void openDocument(event.target.files?.[0] ?? null);
-                  event.target.value = "";
-                }}
-              />
+            <button
+              type="button"
+              className="button primary signature-file-button"
+              onClick={() => {
+                pickFile("sign-document").then(
+                  (file) => void openDocument(file),
+                  (error) => notify(friendly(error)),
+                );
+              }}
+            >
               {t("sig.ouvrirUnDocument")}
-            </label>
+            </button>
             <button
               className="button secondary"
               disabled={Boolean(working) || !document_ || !signature || placements.length === 0}
@@ -944,7 +946,16 @@ function drawStroke(context: CanvasRenderingContext2D, stroke: Stroke) {
 /* Import photo/scan : détourage IA optionnel puis nettoyage d'encre.  */
 /* ------------------------------------------------------------------ */
 
-function ImportCleaner({
+/**
+ * The AI cutout (rembg-webgpu) downloads a 45 MB model and ONNX/WASM files
+ * from Hugging Face, which the app's CSP (connect-src 'self', no
+ * 'wasm-unsafe-eval') refuses in the desktop webviews and in the browser
+ * build alike. The user chose to keep only the classic cutout; the button
+ * stays hidden rather than loosening the CSP.
+ */
+export const AI_CUTOUT_ENABLED = false;
+
+export function ImportCleaner({
   onUse,
   notify,
 }: {
@@ -1016,11 +1027,13 @@ function ImportCleaner({
           label={t("sig.choisirUnePhotoUnScan")}
           onPick={(file) => void readFile(file, false)}
         />
+{AI_CUTOUT_ENABLED && (
         <FilePick
           label={t("sig.choisirDetourageIa")}
           hint={t("sig.telechargeUnModele45Mo")}
           onPick={(file) => void readFile(file, true)}
         />
+        )}
       </div>
       {(busy || aiProgress) && (
         <p className="signature-working">{aiProgress || busy}</p>
@@ -1078,6 +1091,7 @@ function ImportCleaner({
   );
 }
 
+/** A picture of a signature: Go's dialog in the app, a detached input in a browser (file-pick.ts). */
 function FilePick({
   label,
   hint,
@@ -1087,20 +1101,25 @@ function FilePick({
   hint?: string;
   onPick: (file: File | null) => void;
 }) {
-  const id = useId();
+  const [error, setError] = useState("");
   return (
-    <label className="button signature-file-button" htmlFor={id} title={hint}>
-      <input
-        id={id}
-        type="file"
-        accept="image/*"
-        onChange={(event) => {
-          onPick(event.target.files?.[0] ?? null);
-          event.target.value = "";
+    <>
+      <button
+        type="button"
+        className="button signature-file-button"
+        title={hint}
+        onClick={() => {
+          setError("");
+          pickFile("photo").then(
+            (file) => file && onPick(file),
+            (reason) => setError(translateError(reason)),
+          );
         }}
-      />
-      {label}
-    </label>
+      >
+        {label}
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </>
   );
 }
 

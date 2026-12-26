@@ -81,7 +81,7 @@ var mcpMethodScopes = map[string]string{
 	"SetMyLanguage": mcpExcluded, "CheckForUpdates": mcpExcluded, "DismissUpdateNotice": mcpExcluded,
 	"GetUpdateJournal": mcpExcluded, "GetUpdateStatus": mcpExcluded, "RestartToUpdate": mcpExcluded, "InstallWindowsUpdate": mcpExcluded,
 	"SetSilentUpdates": mcpExcluded, "RepairDatabase": mcpExcluded, "RescueDatabaseFromSnapshot": mcpExcluded,
-	"RetryStartup": mcpExcluded, "RemoveLegacyDatabaseServices": mcpExcluded, "RequestSystemPermission": mcpExcluded,
+	"RetryStartup": mcpExcluded, "PickFiles": mcpExcluded, "TakeDroppedFiles": mcpExcluded, "RemoveLegacyDatabaseServices": mcpExcluded, "RequestSystemPermission": mcpExcluded,
 	"ReportFrontendError": mcpExcluded, "TrackFeature": mcpExcluded, "TrackTiming": mcpExcluded,
 	"DismissDatabaseNotice": mcpExcluded, "DismissUpgradeBackupNotice": mcpExcluded,
 	"GetMCPStatus": mcpExcluded, "SetMCPServer": mcpExcluded, "ListMCPKeys": mcpExcluded, "CreateMCPKey": mcpExcluded,

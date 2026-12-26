@@ -64,7 +64,7 @@ func BuildNavetteCSV(siteName, month string, rows []NavetteRow) (string, error) 
 
 	totals := NavetteCounts{}
 	for _, row := range rows {
-		counts := SummarizeNavetteDays(row.Days)
+		counts := SummarizeNavetteDaysFor(row.Days, row.DailyPaid)
 		record := line(safeNavetteCell(row.EmployeeName), safeNavetteCell(row.RestDay))
 		for day := 1; day <= lastDay; day++ {
 			record[1+day] = row.Days[day]

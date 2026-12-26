@@ -6,6 +6,17 @@ const api = vi.hoisted(() => ({
   RestoreDatabase: vi.fn(),
 }));
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
+// The pickers ask file-pick (Go dialog in the app, detached input in a browser).
+const picks: (File | null)[] = [];
+vi.mock("./file-pick", async (original) => ({
+  ...(await original<typeof import("./file-pick")>()),
+  pickFile: vi.fn(async () => picks.shift() ?? null),
+}));
+/** Clicks « Remplacer » and answers the dialog with file (null = cancel). */
+const choose = (file: File | null) => {
+  picks.push(file);
+  fireEvent.click(screen.getByRole("button", { name: /^Remplacer/ }));
+};
 
 import { BackupPanel } from "./system-settings";
 import { PictureField } from "./picture";
@@ -22,8 +33,7 @@ describe("picture upload refused by the server", () => {
       throw new Error("Logo refusé : format d'image non reconnu : le fichier n'est pas une image PNG ou JPEG valide");
     });
     render(<PictureField label="Logo" hint="PNG ou JPEG." src={OLD_LOGO} onPick={onPick} onRemove={vi.fn(async () => {})} />);
-    const input = screen.getByLabelText("Logo", { selector: "input" });
-    fireEvent.change(input, { target: { files: [new File(["pas une image"], "logo.png", { type: "image/png" })] } });
+    choose(new File(["pas une image"], "logo.png", { type: "image/png" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Logo refusé : format d'image non reconnu");
     expect(onPick).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".picture-preview img")?.getAttribute("src")).toBe(OLD_LOGO);
@@ -36,17 +46,16 @@ describe("picture upload refused by the server", () => {
       throw new Error("");
     });
     render(<PictureField label="Photo" hint="h" src={OLD_LOGO} onPick={onPick} onRemove={vi.fn(async () => {})} />);
-    fireEvent.change(screen.getByLabelText("Photo", { selector: "input" }), {
-      target: { files: [new File(["x"], "p.jpg", { type: "image/jpeg" })] },
-    });
+    choose(new File(["x"], "p.jpg", { type: "image/jpeg" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent?.trim()).not.toBe("");
   });
 
-  it("does nothing when the file dialog is cancelled (no error, no upload)", () => {
+  it("does nothing when the file dialog is cancelled (no error, no upload)", async () => {
     const onPick = vi.fn(async () => {});
     render(<PictureField label="Logo" hint="PNG ou JPEG." src={OLD_LOGO} onPick={onPick} onRemove={vi.fn(async () => {})} />);
-    fireEvent.change(screen.getByLabelText("Logo", { selector: "input" }), { target: { files: [] } });
+    choose(null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onPick).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("PNG ou JPEG.")).toBeInTheDocument();
@@ -69,7 +78,7 @@ describe("letterhead logo upload", () => {
         notify={notify}
       />,
     );
-    const input = screen.getByLabelText("Fichier du logo", { selector: "input" });
+    const input = (file: File) => choose(file);
     return { set, notify, input };
   }
 
@@ -78,7 +87,7 @@ describe("letterhead logo upload", () => {
       throw new Error("Logo refusé : image illisible ou tronquée : le fichier est peut-être endommagé");
     });
     const { set, notify, input } = renderSection(normalizeLogo);
-    fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "logo.png", { type: "image/png" })] } });
+    input(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "logo.png", { type: "image/png" }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Logo refusé : image illisible ou tronquée : le fichier est peut-être endommagé"));
     expect(set).not.toHaveBeenCalled();
   });
@@ -86,10 +95,8 @@ describe("letterhead logo upload", () => {
   it("refuses other formats and oversized files before any upload", async () => {
     const normalizeLogo = vi.fn(async () => "x");
     const { notify, input } = renderSection(normalizeLogo);
-    fireEvent.change(input, { target: { files: [new File(["x"], "photo.heic", { type: "image/heic" })] } });
-    fireEvent.change(input, {
-      target: { files: [new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" })] },
-    });
+    input(new File(["x"], "photo.heic", { type: "image/heic" }));
+    input(new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" }));
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
     for (const [message] of notify.mock.calls) expect(String(message).trim()).not.toBe("");
     expect(normalizeLogo).not.toHaveBeenCalled();
@@ -97,7 +104,7 @@ describe("letterhead logo upload", () => {
 
   it("never notifies an empty message", async () => {
     const { notify, input } = renderSection(vi.fn(async () => Promise.reject("")));
-    fireEvent.change(input, { target: { files: [new File(["x"], "logo.png", { type: "image/png" })] } });
+    input(new File(["x"], "logo.png", { type: "image/png" }));
     await waitFor(() => expect(notify).toHaveBeenCalled());
     expect(String(notify.mock.calls[0][0]).trim()).not.toBe("");
   });

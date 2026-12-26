@@ -7,6 +7,7 @@ import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeybo
 import { GetEmployeeNavette, ListAttendanceHolidays, SaveNavetteBulk } from "../wailsjs/go/main/App";
 import type { Employee } from "./employee-validation";
 import { useHourlyGate } from "./hourly-gate";
+import { copyText, readClipboardText } from "./system-bridge";
 import { formatMonth, intlLocale, isRTL, t, type MessageKey } from "./i18n";
 import { translateError } from "./i18n/errors";
 import {
@@ -27,7 +28,7 @@ import "./employee-journal.css";
 
 /** GetEmployeeNavette (store.EmployeeNavette). */
 export type EmployeeNavette = {
-  row: { employeeId: string; employeeName: string; siteId: string; restDay: string; days: Record<number, string> } & NavetteCounts;
+  row: { employeeId: string; employeeName: string; siteId: string; restDay: string; dailyPaid?: boolean; days: Record<number, string> } & NavetteCounts;
   /** "" (no pay month), "draft" or "closed". */
   periodStatus: string;
   payrollRead: boolean;
@@ -39,8 +40,11 @@ export type EmployeeNavette = {
 };
 
 type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
-type Change = { month: string; day: number; code: string };
-type UndoEntry = { month: string; changes: Change[] };
+type DayChange = { month: string; day: number; code: string };
+/** A queued day, with the employee and site it belongs to (saved there even after the fiche changes). */
+type Change = DayChange & { employeeId: string; siteId: string };
+type UndoEntry = { month: string; changes: DayChange[] };
+const pendingKey = (c: Change) => `${c.employeeId}|${c.month}|${c.day}`;
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 
@@ -91,9 +95,10 @@ function demoJournal(employee: Employee, month: string): EmployeeNavette {
   const current = monthOf(today);
   const last = month === current ? today.getDate() : month < current ? daysInMonth(month) : 0;
   for (let d = 1; d <= last; d++) days[d] = navetteWeekday(month, d) === restDay ? "REPO" : d % 11 === 0 ? "P/CGE" : d % 13 === 0 ? "ABS" : "P";
-  const counts = summarizeNavetteDays(days);
+  const dailyPaid = Boolean(employee.dailyPaid);
+  const counts = summarizeNavetteDays(days, dailyPaid);
   return {
-    row: { employeeId: employee.id, employeeName: `${employee.firstName} ${employee.lastName}`.trim(), siteId: employee.siteId || "SITE-01", restDay, days, ...counts },
+    row: { employeeId: employee.id, employeeName: `${employee.firstName} ${employee.lastName}`.trim(), siteId: employee.siteId || "SITE-01", restDay, dailyPaid, days, ...counts },
     periodStatus: month < current ? "closed" : month === current ? "draft" : "",
     payrollRead: month <= current,
     inPeriod: month <= current,
@@ -123,7 +128,10 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
   const pending = useRef(new Map<string, Change>());
   const flushTimer = useRef<number | undefined>(undefined);
   const flushing = useRef<Promise<void>>(Promise.resolve());
+  /** A save failed: its days are queued again and the error stays shown. */
+  const unsaved = useRef(false);
   const dragging = useRef(false);
+  const pasteHandled = useRef(false);
   const loadSeq = useRef(0);
   const rtl = isRTL();
   const employeeRef = useRef(employee);
@@ -136,7 +144,12 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
   const readOnly = !loaded || closed;
   const siteId = journal?.row.siteId || employee.siteId || "";
 
-  /** Saves the queued days, one call per month, in order (SaveNavetteBulk, like the grid). */
+  /**
+   * Saves the queued days, one call per employee and month, in order
+   * (SaveNavetteBulk, like the grid). A failed call puts its days back in the
+   * queue (unless edited again meanwhile: the newer value is queued) and the
+   * error stays shown until a save including them succeeds.
+   */
   const flush = useCallback((): Promise<void> => {
     window.clearTimeout(flushTimer.current);
     flushing.current = flushing.current.then(async () => {
@@ -147,29 +160,44 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
         setSaveState("saved");
         return;
       }
-      setSaveState("saving");
-      const byMonth = new Map<string, Change[]>();
-      for (const change of batch) byMonth.set(change.month, [...(byMonth.get(change.month) ?? []), change]);
-      try {
-        for (const [changeMonth, changes] of byMonth) {
-          await SaveNavetteBulk(
-            siteId,
-            changeMonth,
-            changes.map((c) => ({ siteId, month: changeMonth, employeeId: employee.id, day: c.day, code: c.code })) as never,
-          );
-        }
-        setSaveError("");
-        setSaveState(pending.current.size ? "pending" : "saved");
-      } catch (error) {
-        setSaveState("error");
-        setSaveError(translateError(error));
+      if (!unsaved.current) setSaveState("saving");
+      const groups = new Map<string, Change[]>();
+      for (const change of batch) {
+        const group = `${change.employeeId}|${change.siteId}|${change.month}`;
+        groups.set(group, [...(groups.get(group) ?? []), change]);
       }
+      let failure: unknown = null;
+      for (const changes of groups.values()) {
+        const { employeeId, siteId: changeSite, month: changeMonth } = changes[0];
+        try {
+          await SaveNavetteBulk(
+            changeSite,
+            changeMonth,
+            changes.map((c) => ({ siteId: changeSite, month: changeMonth, employeeId, day: c.day, code: c.code })) as never,
+          );
+        } catch (error) {
+          failure = error;
+          for (const change of changes) {
+            const key = pendingKey(change);
+            if (!pending.current.has(key)) pending.current.set(key, change);
+          }
+        }
+      }
+      if (failure !== null) {
+        unsaved.current = true;
+        setSaveState("error");
+        setSaveError(translateError(failure));
+        return;
+      }
+      unsaved.current = false;
+      setSaveError("");
+      setSaveState(pending.current.size ? "pending" : "saved");
     });
     return flushing.current;
-  }, [employee.id, siteId]);
+  }, []);
 
   // Pending days are saved before the month changes and when the tab closes.
-  useEffect(() => () => void flush(), [flush]);
+  useEffect(() => () => void flush(), [flush, employee.id]);
 
   useEffect(() => {
     const seq = ++loadSeq.current;
@@ -185,7 +213,17 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
       try {
         const fresh = (await GetEmployeeNavette(employee.id, month)) as unknown as EmployeeNavette;
         if (seq !== loadSeq.current) return;
-        setJournal({ ...fresh, month, row: { ...fresh.row, days: { ...(fresh.row.days ?? {}) } } });
+        // Days still queued (a failed save) are shown as queued, not as read.
+        const days = { ...(fresh.row.days ?? {}) };
+        let overlaid = false;
+        for (const change of pending.current.values()) {
+          if (change.employeeId !== employee.id || change.month !== month) continue;
+          overlaid = true;
+          if (change.code) days[change.day] = change.code;
+          else delete days[change.day];
+        }
+        const row = overlaid ? { ...fresh.row, days, ...summarizeNavetteDays(days, fresh.row.dailyPaid) } : { ...fresh.row, days };
+        setJournal({ ...fresh, month, row });
       } catch (error) {
         if (seq !== loadSeq.current) return;
         setJournal(null);
@@ -209,7 +247,8 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
   }, []);
 
   const days = useMemo(() => loaded?.row.days ?? {}, [loaded]);
-  const counts = useMemo(() => summarizeNavetteDays(days), [days]);
+  const dailyPaid = Boolean(loaded?.row.dailyPaid);
+  const counts = useMemo(() => summarizeNavetteDays(days, dailyPaid), [days, dailyPaid]);
   const selFrom = Math.min(anchor, active);
   const selTo = Math.max(anchor, active);
 
@@ -219,7 +258,8 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
       const current = journalRef.current;
       if (!current || current.month !== month || current.periodStatus === "closed") return;
       const next = { ...current.row.days };
-      const undo: Change[] = [];
+      const undo: DayChange[] = [];
+      const changeSite = current.row.siteId || employeeRef.current.siteId || "";
       let halfRefused = 0;
       for (const { day, code } of cells) {
         if (day < 1 || day > lastDay) continue;
@@ -232,15 +272,16 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
         if (code) next[day] = code;
         else delete next[day];
         undo.push({ month, day, code: prev });
-        pending.current.set(`${month}|${day}`, { month, day, code });
+        const change = { month, day, code, employeeId: current.row.employeeId || employeeRef.current.id, siteId: changeSite };
+        pending.current.set(pendingKey(change), change);
       }
       setNotice(halfRefused ? t("ng.halfBlocked", { postes: gate.postes.join(", ") }) : "");
       if (!undo.length) return;
-      const updated = { ...current, row: { ...current.row, days: next, ...summarizeNavetteDays(next) } };
+      const updated = { ...current, row: { ...current.row, days: next, ...summarizeNavetteDays(next, current.row.dailyPaid) } };
       journalRef.current = updated;
       setJournal(updated);
       if (record) setUndoStack((stack) => [...stack.slice(-19), { month, changes: undo }]);
-      setSaveState("pending");
+      setSaveState(unsaved.current ? "error" : "pending");
       window.clearTimeout(flushTimer.current);
       flushTimer.current = window.setTimeout(() => void flush(), 500);
     },
@@ -293,7 +334,15 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
         event.preventDefault();
         undoLast();
       } else if (lower === "c") {
-        navigator.clipboard?.writeText(selectionText()).catch(() => undefined);
+        void copyText(selectionText());
+      } else if (lower === "v" && !readOnly) {
+        // WKWebView refuses « paste » on a non-editable calendar: read the
+        // system clipboard when no paste event arrived.
+        pasteHandled.current = false;
+        window.setTimeout(() => {
+          if (pasteHandled.current) return;
+          readClipboardText().then(pasteText).catch(() => undefined);
+        }, 80);
       }
       return;
     }
@@ -363,6 +412,7 @@ export function EmployeeJournal({ employee }: { employee: Employee }) {
 
   function onPaste(event: ReactClipboardEvent) {
     event.preventDefault();
+    pasteHandled.current = true;
     pasteText(event.clipboardData.getData("text/plain"));
   }
 

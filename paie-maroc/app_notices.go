@@ -48,6 +48,11 @@ func (app *App) GetDataNotices(siteID, cursor string, limit int, blockingOnly bo
 			notices.General = append(notices.General, notice)
 			notices.Todo++
 		}
+		// Daily pay and prime d'ancienneté set aside, kept likewise (v4).
+		if notice, ok := app.dailyPayNotice(sites); ok {
+			notices.General = append(notices.General, notice)
+			notices.Todo++
+		}
 	}
 	if err != nil || !query.Company || blockingOnly {
 		return notices, err

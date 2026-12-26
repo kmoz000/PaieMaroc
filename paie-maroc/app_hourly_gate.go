@@ -43,6 +43,11 @@ const posteHelloReqKind = "verify.poste_hello_req"
 // hourlyPaySchemaVersion is the relaysync model version that added hourly pay.
 const hourlyPaySchemaVersion = 2
 
+// dailyPaySchemaVersion is the model version that added daily pay and the
+// prime d'ancienneté choice (fiche and company setting): the same gate, at
+// version 4 (HourlyPayStatus.DailyBlocked).
+const dailyPaySchemaVersion = 4
+
 const (
 	posteHelloEvery = 6 * time.Hour
 	// posteGateTick: local check (hello due, engine's member list), no request.
@@ -74,6 +79,10 @@ type HourlyPayStatus struct {
 	Unread bool `json:"unread,omitempty"`
 	// silent: blocking postes that never announced a version here.
 	silent int
+	// DailyBlocked: daily pay, and turning the prime d'ancienneté off (fiche
+	// or company), wait for these postes (model v4; a superset of Postes).
+	DailyBlocked bool     `json:"dailyBlocked,omitempty"`
+	DailyPostes  []string `json:"dailyPostes,omitempty"`
 }
 
 var posteGate struct {
@@ -212,6 +221,14 @@ func (app *App) onRelaySession() {
 	sendPosteHello(ctx, engine, status.Room)
 }
 
+// gateNeedsHellos: the hourly gate waits for postes that never announced a
+// version, or the model-v4 gate (daily pay, prime d'ancienneté, « Aucun »)
+// waits for postes last heard on an older version (a missed update hello
+// would otherwise keep it locked until the next periodic hello).
+func gateNeedsHellos(gate HourlyPayStatus) bool {
+	return (gate.Blocked && gate.silent > 0) || gate.DailyBlocked
+}
+
 // requestHellos asks the group again for the hellos of the postes whose
 // version is unknown here, while they block hourly pay: one request in
 // flight, none within minGap of the last one.
@@ -220,7 +237,7 @@ func (app *App) requestHellos(ctx context.Context, minGap time.Duration) {
 	if engine == nil || app.store == nil {
 		return
 	}
-	if gate := app.hourlyPayStatus(ctx); !gate.Blocked || gate.silent == 0 {
+	if gate := app.hourlyPayStatus(ctx); !gateNeedsHellos(gate) {
 		return
 	}
 	if !beginHelloRequest(time.Now(), minGap) {
@@ -428,26 +445,37 @@ func (app *App) hourlyPayStatus(ctx context.Context) HourlyPayStatus {
 
 // hourlyPayGate: no room, no gate; a member list not read yet for this room
 // blocks (« postes du groupe »); otherwise the postes without the version.
+// DailyBlocked/DailyPostes: the same at version 4 (daily pay, seniority off).
 func hourlyPayGate(room, self string, postes store.RelayPostes) HourlyPayStatus {
 	if room == "" {
 		return HourlyPayStatus{Postes: []string{}}
 	}
 	if postes.Room != room || len(postes.Members) == 0 {
-		return HourlyPayStatus{Blocked: true, Unread: true, Postes: []string{"postes du groupe (liste non encore lue)"}}
+		unread := []string{"postes du groupe (liste non encore lue)"}
+		return HourlyPayStatus{Blocked: true, Unread: true, Postes: unread, DailyBlocked: true, DailyPostes: unread}
 	}
-	return hourlyPayBlockers(postes, self)
+	gate := hourlyPayBlockers(postes, self)
+	daily := posteBlockers(postes, self, dailyPaySchemaVersion)
+	gate.DailyBlocked, gate.DailyPostes = daily.Blocked, daily.Postes
+	return gate
 }
 
 // hourlyPayBlockers lists the postes (other than self) without a version
 // holding hourly pay.
 func hourlyPayBlockers(postes store.RelayPostes, self string) HourlyPayStatus {
+	return posteBlockers(postes, self, hourlyPaySchemaVersion)
+}
+
+// posteBlockers lists the postes (other than self) that announced no model
+// of version minSV or later.
+func posteBlockers(postes store.RelayPostes, self string, minSV int) HourlyPayStatus {
 	out := HourlyPayStatus{Postes: []string{}}
 	for _, member := range postes.Members {
 		if member.Kid == self || member.Status == relaysync.StatusRevoked {
 			continue
 		}
 		announced, ok := postes.Versions[member.Kid]
-		if ok && announced.SV >= hourlyPaySchemaVersion {
+		if ok && announced.SV >= minSV {
 			continue
 		}
 		if !ok {
@@ -472,7 +500,7 @@ func (app *App) HourlyPayStatus(fromFiche bool) (HourlyPayStatus, error) {
 		return HourlyPayStatus{}, err
 	}
 	status := app.hourlyPayStatus(app.ctx)
-	if fromFiche && status.Blocked {
+	if fromFiche && (status.Blocked || status.DailyBlocked) {
 		app.readMembersOnEvent("fiche ouverte")
 		app.requestHellos(app.ctx, posteMembersEvent)
 	}
@@ -481,14 +509,20 @@ func (app *App) HourlyPayStatus(fromFiche bool) (HourlyPayStatus, error) {
 
 // refuseNewHourlyPay refuses a save that makes an employee hourly while the
 // group holds postes that cannot (an employee already hourly is kept).
+// It also holds the model-v4 choices (daily pay, prime d'ancienneté off on
+// the fiche: refuseNewDailyChoicesWith).
 func (app *App) refuseNewHourlyPay(ctx context.Context, employee payroll.Employee) error {
-	if !employee.HourlyPaid {
+	if !employee.HourlyPaid && !employee.DailyPaid && payroll.NormalizeSeniorityMode(employee.SeniorityMode) == "" &&
+		!isRestDayNone(employee.RestDay) {
 		return nil
 	}
 	return app.refuseNewHourlyPayWith(ctx, employee, app.hourlyPayStatus(ctx))
 }
 
 func (app *App) refuseNewHourlyPayWith(ctx context.Context, employee payroll.Employee, gate HourlyPayStatus) error {
+	if err := app.refuseNewDailyChoicesWith(ctx, employee, gate); err != nil {
+		return err
+	}
 	if !employee.HourlyPaid || !gate.Blocked {
 		return nil
 	}
@@ -500,12 +534,22 @@ func (app *App) refuseNewHourlyPayWith(ctx context.Context, employee payroll.Emp
 	return errHourlyPayBlocked(gate.Postes)
 }
 
-// hourlyImportRefusal is the CSV import gate: hourly rows are refused while blocked.
-func (app *App) hourlyImportRefusal(ctx context.Context) string {
-	if gate := app.hourlyPayStatus(ctx); gate.Blocked {
-		return errHourlyPayBlocked(gate.Postes).Error()
+// importGateContext carries the CSV import gates (one gate read): hourly
+// rows refused while hourly pay is blocked, daily rows while the model-v4
+// gate is (which also keeps new fiches on Sunday instead of « Aucun »).
+func (app *App) importGateContext(ctx context.Context) context.Context {
+	return importGateContextWith(ctx, app.hourlyPayStatus(ctx))
+}
+
+func importGateContextWith(ctx context.Context, gate HourlyPayStatus) context.Context {
+	hourly, daily := "", ""
+	if gate.Blocked {
+		hourly = errHourlyPayBlocked(gate.Postes).Error()
 	}
-	return ""
+	if gate.DailyBlocked {
+		daily = errDailyPayBlocked(gate.DailyPostes).Error()
+	}
+	return store.WithDailyRefusal(store.WithHourlyRefusal(ctx, hourly), daily)
 }
 
 // hourlyPayNotice warns, while hourly pay is blocked, about the employees

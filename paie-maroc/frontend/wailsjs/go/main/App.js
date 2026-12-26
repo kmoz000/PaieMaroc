@@ -494,6 +494,10 @@ export function PeekMatricule(arg1, arg2) {
   return window['go']['main']['App']['PeekMatricule'](arg1, arg2);
 }
 
+export function PickFiles(arg1, arg2) {
+  return window['go']['main']['App']['PickFiles'](arg1, arg2);
+}
+
 export function PreviewCrashReport(arg1) {
   return window['go']['main']['App']['PreviewCrashReport'](arg1);
 }
@@ -1008,6 +1012,10 @@ export function SyncAttendanceDevice(arg1) {
 
 export function SyncWithRemoteSite(arg1) {
   return window['go']['main']['App']['SyncWithRemoteSite'](arg1);
+}
+
+export function TakeDroppedFiles(arg1, arg2) {
+  return window['go']['main']['App']['TakeDroppedFiles'](arg1, arg2);
 }
 
 export function TakeSnapshotNow() {

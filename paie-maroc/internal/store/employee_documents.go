@@ -76,6 +76,13 @@ var (
 	ErrEmployeeDocumentTooLarge = errors.New("document trop volumineux : 5 Mo au maximum")
 	ErrEmployeeDocumentType     = errors.New("format non pris en charge : PDF, JPEG, PNG ou HEIC uniquement")
 	ErrEmployeeDocumentEmpty    = errors.New("document vide")
+	// ErrEmployeeDocumentPending: a document received before what it needs
+	// here (its employee, or its content for a rename): not applied, nothing
+	// written; the anti-entropy repair sends it whole later.
+	ErrEmployeeDocumentPending = errors.New("document en attente")
+	// ErrEmployeeDocumentConflict: a document id held here for another
+	// employee (refused, quarantined).
+	ErrEmployeeDocumentConflict = errors.New("document rattaché à un autre salarié sur ce poste")
 )
 
 // SniffEmployeeDocument returns the MIME type of a document from its first
@@ -342,6 +349,8 @@ func (store *Store) DeleteEmployeeDocument(ctx context.Context, id string) (Empl
 // (last writer wins is decided by the caller on the record clocks). The
 // employee must be held here. A save without content (a rename) applies only
 // to the same document already held here; a tombstone drops the content.
+// Received before its employee or its content: ErrEmployeeDocumentPending
+// (nothing written); held for another employee: ErrEmployeeDocumentConflict.
 // Runs on the caller's transaction (ctx): no other connection is used.
 func (store *Store) ApplyRemoteEmployeeDocument(ctx context.Context, doc EmployeeDocument) error {
 	if err := ValidateEmployeeDocument(doc); err != nil {
@@ -352,7 +361,7 @@ func (store *Store) ApplyRemoteEmployeeDocument(ctx context.Context, doc Employe
 		return fmt.Errorf("document du salarié: %w", err)
 	}
 	if !exists {
-		return fmt.Errorf("document %s : salarié %s inconnu sur ce poste", doc.ID, doc.EmployeeID)
+		return fmt.Errorf("%w : document %s, salarié %s pas encore sur ce poste", ErrEmployeeDocumentPending, doc.ID, doc.EmployeeID)
 	}
 	var storedEmployee, storedSHA string
 	var storedDeleted, held bool
@@ -363,7 +372,7 @@ func (store *Store) ApplyRemoteEmployeeDocument(ctx context.Context, doc Employe
 		return fmt.Errorf("document du salarié: %w", err)
 	}
 	if found && storedEmployee != doc.EmployeeID {
-		return fmt.Errorf("document %s : rattaché à un autre salarié sur ce poste", doc.ID)
+		return fmt.Errorf("document %s : %w", doc.ID, ErrEmployeeDocumentConflict)
 	}
 	var content []byte
 	switch {
@@ -378,7 +387,7 @@ func (store *Store) ApplyRemoteEmployeeDocument(ctx context.Context, doc Employe
 	default:
 		// Its content never reached this poste: refused (not applied, no
 		// clock), so the anti-entropy repair sends it whole later.
-		return fmt.Errorf("document %s : contenu absent de ce poste", doc.ID)
+		return fmt.Errorf("%w : document %s, contenu pas encore sur ce poste", ErrEmployeeDocumentPending, doc.ID)
 	}
 	_, err = store.q().ExecContext(ctx, `INSERT INTO employee_documents
 		(id, employee_id, file_name, mime, size, sha256, label, uploaded_at, uploaded_by, updated_at, deleted, content)

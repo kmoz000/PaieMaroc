@@ -5,7 +5,9 @@
 // « Aperçu PDF » renders the unsaved layout with the backend PDF writer used
 // by every document, so the preview is the generated PDF. Loaded lazily.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { IMAGE_ACCEPT_SVG, imageKind, type ImageKind } from "../image-file";
+import { imageKind, type ImageKind } from "../image-file";
+import { pickFile } from "../file-pick";
+import { translateError } from "../i18n/errors";
 import { createPortal } from "react-dom";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -279,7 +281,10 @@ export default function HeaderFooterEditor({
   const [notice, setNotice] = useState<{ kind: "info" | "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const imageInput = useRef<HTMLInputElement>(null);
+  // Asks Go for the image (desktop) or a detached input (browser): file-pick.ts.
+  const chooseImage = () => {
+    pickFile("image-svg").then((f) => f && pickImage(f), (e) => setNotice({ kind: "error", text: translateError(e) }));
+  };
   const replaceTarget = useRef<Selection>(null);
   const drag = useRef<Drag | null>(null);
   const editingRef = useRef<Editing>(null);
@@ -824,7 +829,7 @@ export default function HeaderFooterEditor({
             <Group label={tr("tpl.inserer")}>
               <div className="wd-row">
                 <Btn label={tr("tpl.zoneDeTexte")} wide icon="T" onClick={() => insert("text")} />
-                <Btn label={tr("tpl.imageEllipsis")} wide icon="🖼" disabled={busy} onClick={() => { replaceTarget.current = null; imageInput.current?.click(); }} />
+                <Btn label={tr("tpl.imageEllipsis")} wide icon="🖼" disabled={busy} onClick={() => { replaceTarget.current = null; chooseImage(); }} />
               </div>
               <div className="wd-row">
                 <Btn label={tr("tpl.ligneHorizontale")} icon="―" onClick={() => insert("line", { orientation: "h" })} />
@@ -842,7 +847,6 @@ export default function HeaderFooterEditor({
                   )}
                 </Popover>
               </div>
-              <input ref={imageInput} type="file" hidden accept={IMAGE_ACCEPT_SVG} aria-label={tr("tpl.fichierImage")} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void pickImage(f); }} />
             </Group>
             <TextTools editor={editing ? editor : null} fields={fields} insertField={insertField} />
             <Group label={tr("tpl.bandes")}>
@@ -946,7 +950,7 @@ export default function HeaderFooterEditor({
                       </div>
                       <div className="wd-row">
                         <Btn label={tr("tpl.tailleDorigine")} icon="1:1" onClick={() => selection && updateItem(selection.band, selection.id, (i) => resized({ ...i, keepRatio: true }, i.w, i.h, "w"))} />
-                        <Btn label={tr("tpl.remplacerLimage")} wide icon="⟳" onClick={() => { replaceTarget.current = selection; imageInput.current?.click(); }} />
+                        <Btn label={tr("tpl.remplacerLimage")} wide icon="⟳" onClick={() => { replaceTarget.current = selection; chooseImage(); }} />
                       </div>
                     </Group>
                     <Group label={tr("tpl.rogner")}>

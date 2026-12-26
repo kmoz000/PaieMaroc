@@ -105,15 +105,19 @@ func TestCNSSDeclaredDays(t *testing.T) {
 		e    Employee
 		want int
 	}{
-		{"half day rounds down", Employee{DaysWorked: 25, HalfDay: true}, 25},
-		{"half a day only", Employee{HalfDay: true}, 0},
+		{"a typed half day counts a day", Employee{DaysWorked: 25, HalfDay: true}, 26},
+		{"half a day only", Employee{HalfDay: true}, 1},
 		{"capped at 26", Employee{DaysWorked: 30}, 26},
 		{"hourly: days of presence, not hours", Employee{HourlyPaid: true, DaysWorked: 26, HoursWorked: 100}, 26},
-		{"hourly half day rounds down", Employee{HourlyPaid: true, DaysWorked: 12, HalfDay: true, HoursWorked: 300}, 12},
+		{"hourly typed half day counts a day", Employee{HourlyPaid: true, DaysWorked: 12, HalfDay: true, HoursWorked: 300}, 13},
 		{"hourly capped", Employee{HourlyPaid: true, DaysWorked: 30}, 26},
+		{"navette: 24 full + 2 half days = 26", Employee{DaysWorked: 25, CNSSDays: 26}, 26},
+		{"navette: 20 full + 3 half days = 23", Employee{DaysWorked: 21, HalfDay: true, CNSSDays: 23}, 23},
+		{"navette count beyond the days (retyped) ignored", Employee{DaysWorked: 10, CNSSDays: 23}, 10},
+		{"closed before the rule: rounded down", Employee{DaysWorked: 25, HalfDay: true, CNSSLegacy: true}, 25},
 	}
 	for _, c := range cases {
-		if got := CNSSDeclaredDays(c.e); got != c.want {
+		if got := CNSSDeclaredDays(c.e, 100_000); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}

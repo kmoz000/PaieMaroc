@@ -38,6 +38,10 @@ func openFileDialog(ctx context.Context, options runtime.OpenDialogOptions) (str
 	return runtime.OpenFileDialog(ctx, options)
 }
 
+func openMultipleFilesDialog(ctx context.Context, options runtime.OpenDialogOptions) ([]string, error) {
+	return runtime.OpenMultipleFilesDialog(ctx, options)
+}
+
 // discoverScanOverride: release builds always scan the local /24 networks.
 func discoverScanOverride() (hosts []string, port int, ok bool) { return nil, 0, false }
 

@@ -9,6 +9,8 @@
 }
 
 .edocs-drop {
+  /* Wails OnFileDrop target (main.go DragAndDrop, employee-documents.tsx). */
+  --wails-drop-target: drop;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,16 +83,27 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
+/* Text cells take a share of the width and ellipsize (full value in their
+   title): a long file name never widens the table past the fiche. A table
+   cell ignores a max-width in rem; max-width: 0 plus a share is the rule
+   that lets it shrink. */
 .edocs-name,
 .edocs-label,
 .edocs-author {
-  max-width: 16rem;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .edocs-name {
+  width: 34%;
   color: var(--text-strong);
+}
+.edocs-label {
+  width: 22%;
+}
+.edocs-author {
+  width: 14%;
 }
 .edocs .edocs-num {
   text-align: end;
@@ -101,6 +114,9 @@
 }
 .edocs-actions {
   display: flex;
+  /* A narrow fiche (1024 px, sidebar open) moves whole buttons to a second
+     line instead of pushing them out of the table sideways. */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-1, 4px);
   white-space: nowrap;

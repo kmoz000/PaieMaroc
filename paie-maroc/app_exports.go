@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/osperm"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/payroll"
@@ -335,7 +335,7 @@ func (app *App) SaveAnalyticsExport(input AnalyticsExportInput) (AnalyticsExport
 // writeExportFile writes a generated export where the user chose, with a
 // message that says what to do when the system refuses the folder.
 func writeExportFile(path string, content []byte) error {
-	if err := os.WriteFile(path, content, 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, content, 0o600); err != nil {
 		if osperm.IsPermissionError(err) {
 			return errors.New("écriture refusée par le système dans ce dossier : autorisez l'accès aux fichiers dans Paramètres › Autorisations système, ou choisissez un autre dossier")
 		}

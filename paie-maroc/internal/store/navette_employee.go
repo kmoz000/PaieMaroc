@@ -51,10 +51,12 @@ func (store *Store) GetEmployeeNavette(ctx context.Context, employeeID, month st
 		return EmployeeNavette{}, fmt.Errorf("lecture salarié navette: %w", err)
 	}
 	var profile struct {
-		RestDay string `json:"restDay"`
+		RestDay   string `json:"restDay"`
+		DailyPaid bool   `json:"dailyPaid"`
 	}
 	_ = decodeJSONString(profileJSON, &profile)
-	row := NavetteRow{EmployeeID: employeeID, EmployeeName: name, SiteID: site, RestDay: normalizeRestDay(profile.RestDay), Days: map[int]string{}}
+	row := NavetteRow{EmployeeID: employeeID, EmployeeName: name, SiteID: site, RestDay: normalizeRestDay(profile.RestDay),
+		DailyPaid: profile.DailyPaid, Days: map[int]string{}}
 
 	// Same cells as the site's navette: the ones stored under his own site.
 	rows, err := store.q().QueryContext(ctx, `SELECT day, code FROM navette_entries WHERE month = ? AND employee_id = ? AND site_id = ?`, month, employeeID, site)
@@ -78,7 +80,7 @@ func (store *Store) GetEmployeeNavette(ctx context.Context, employeeID, month st
 	if err := rows.Err(); err != nil {
 		return EmployeeNavette{}, err
 	}
-	row.NavetteCounts = SummarizeNavetteDays(row.Days)
+	row.NavetteCounts = SummarizeNavetteDaysFor(row.Days, row.DailyPaid)
 	result := EmployeeNavette{Row: row}
 
 	err = store.q().QueryRowContext(ctx, `SELECT status FROM payroll_periods WHERE period = ?`, month).Scan(&result.PeriodStatus)

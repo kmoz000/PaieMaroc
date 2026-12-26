@@ -5,13 +5,13 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
@@ -48,6 +48,9 @@ func (app *App) SaveCompanySettingsEdit(base, settings store.CompanySettings) (s
 
 func (app *App) saveCompanySettings(settings store.CompanySettings, edited []string) (store.CompanySettings, error) {
 	if _, err := app.requireAdmin(); err != nil {
+		return store.CompanySettings{}, err
+	}
+	if err := app.refuseSeniorityDefaultOff(app.ctx, settings); err != nil {
 		return store.CompanySettings{}, err
 	}
 	release, err := app.relayEdit(relaysync.KindSettingsSave, "ALL")
@@ -141,7 +144,7 @@ func (app *App) SaveAnnualSummary(year string) (string, error) {
 	if path == "" {
 		return "", errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, content, 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, content, 0o600); err != nil {
 		return "", fmt.Errorf("écriture de l'état annuel: %w", err)
 	}
 	return path, nil

@@ -13,6 +13,35 @@ const api = vi.hoisted(() => ({
   SaveEmployeeDocumentFile: vi.fn(),
 }));
 vi.mock("../wailsjs/go/main/App", () => api);
+// Desktop pickers and drops go through Go (file-pick.ts, Wails OnFileDrop).
+const picks: File[][] = [];
+const drops: File[][] = [];
+let desktop = true;
+let dropCallback: ((x: number, y: number, paths: string[]) => void) | null = null;
+vi.mock("./file-pick", async (original) => ({
+  ...(await original<typeof import("./file-pick")>()),
+  isDesktopApp: () => desktop,
+  pickFiles: vi.fn(async () => picks.shift() ?? []),
+  takeDroppedFiles: vi.fn(async () => drops.shift() ?? []),
+}));
+vi.mock("../wailsjs/runtime/runtime", () => ({
+  OnFileDrop: vi.fn((callback: (x: number, y: number, paths: string[]) => void) => {
+    dropCallback = callback;
+  }),
+  OnFileDropOff: vi.fn(() => {
+    dropCallback = null;
+  }),
+}));
+/** « Ajouter un document » answered with files (Go's dialog in the app). */
+const add = (files: File[]) => {
+  picks.push(files);
+  fireEvent.click(document.querySelector(".edocs-button")!);
+};
+/** Files dropped on the window, handed over by Go (Wails OnFileDrop). */
+const dropOnWindow = (files: File[]) => {
+  drops.push(files);
+  dropCallback?.(10, 10, files.map((f) => `/dropped/${f.name}`));
+};
 
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("./ui-dialogs", () => ({ confirmDialog: confirm }));
@@ -89,15 +118,14 @@ describe("EmployeeDocuments", () => {
   it("refuses a file over 5 MB or of another type before sending it, and uploads a PDF", async () => {
     render(<EmployeeDocuments employee={employee} />);
     await screen.findByText("contrat.pdf");
-    const input = screen.getByTestId("edocs-input") as HTMLInputElement;
 
-    fireEvent.change(input, { target: { files: [file("scan.pdf", PDF, MAX_DOCUMENT_BYTES + 1)] } });
+    add([file("scan.pdf", PDF, MAX_DOCUMENT_BYTES + 1)]);
     expect(await screen.findByText("« scan.pdf » dépasse 5 Mo : il n’a pas été ajouté.")).toBeTruthy();
-    fireEvent.change(input, { target: { files: [file("photo.pdf", GIF)] } });
+    add([file("photo.pdf", GIF)]);
     expect(await screen.findByText("« photo.pdf » n’est pas un PDF, JPEG, PNG ou HEIC : il n’a pas été ajouté.")).toBeTruthy();
     expect(api.UploadEmployeeDocument).not.toHaveBeenCalled();
 
-    fireEvent.change(input, { target: { files: [file("contrat-2.pdf", PDF)] } });
+    add([file("contrat-2.pdf", PDF)]);
     await waitFor(() => expect(api.UploadEmployeeDocument).toHaveBeenCalledTimes(1));
     const [id, name, label, content] = api.UploadEmployeeDocument.mock.calls[0];
     expect([id, name, label]).toEqual(["EMP-0007", "contrat-2.pdf", ""]);
@@ -109,7 +137,7 @@ describe("EmployeeDocuments", () => {
   it("keeps a refusal visible when another file of the same drop is added", async () => {
     render(<EmployeeDocuments employee={employee} />);
     await screen.findByText("contrat.pdf");
-    fireEvent.drop(screen.getByTestId("edocs-drop"), { dataTransfer: { files: [file("big.pdf", PDF, MAX_DOCUMENT_BYTES + 1), file("ok.pdf", PDF)] } });
+    dropOnWindow([file("big.pdf", PDF, MAX_DOCUMENT_BYTES + 1), file("ok.pdf", PDF)]);
     await waitFor(() => expect(api.UploadEmployeeDocument).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.ListEmployeeDocuments).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("alert").textContent).toContain("« big.pdf » dépasse 5 Mo");
@@ -118,8 +146,26 @@ describe("EmployeeDocuments", () => {
   it("uploads a file dropped on the drop zone", async () => {
     render(<EmployeeDocuments employee={employee} />);
     await screen.findByText("contrat.pdf");
-    fireEvent.drop(screen.getByTestId("edocs-drop"), { dataTransfer: { files: [file("cin.png", PNG)] } });
+    dropOnWindow([file("cin.png", PNG)]);
     await waitFor(() => expect(api.UploadEmployeeDocument).toHaveBeenCalledWith("EMP-0007", "cin.png", "", expect.any(String)));
+  });
+
+  it("uploads a file dropped in the browser build (no Wails drop)", async () => {
+    desktop = false;
+    try {
+      render(<EmployeeDocuments employee={employee} />);
+      await screen.findByText("contrat.pdf");
+      fireEvent.drop(screen.getByTestId("edocs-drop"), { dataTransfer: { files: [file("cin.png", PNG)] } });
+      await waitFor(() => expect(api.UploadEmployeeDocument).toHaveBeenCalledWith("EMP-0007", "cin.png", "", expect.any(String)));
+    } finally {
+      desktop = true;
+    }
+  });
+
+  it("renders no file input in the desktop app", async () => {
+    const { container } = render(<EmployeeDocuments employee={employee} />);
+    await screen.findByText("contrat.pdf");
+    expect(container.querySelector("input[type=file]")).toBeNull();
   });
 
   it("shows a server refusal in the interface language", async () => {
@@ -127,7 +173,7 @@ describe("EmployeeDocuments", () => {
     api.UploadEmployeeDocument.mockRejectedValue(new Error("document trop volumineux : 5 Mo au maximum"));
     render(<EmployeeDocuments employee={employee} />);
     await screen.findByText("contrat.pdf");
-    fireEvent.change(screen.getByTestId("edocs-input"), { target: { files: [file("a.pdf", PDF)] } });
+    add([file("a.pdf", PDF)]);
     expect(await screen.findByText("document too large: 5 MB at most")).toBeTruthy();
   });
 

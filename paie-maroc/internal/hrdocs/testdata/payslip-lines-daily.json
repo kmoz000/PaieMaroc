@@ -1,0 +1,133 @@
+{
+  "row": {
+    "employee": {
+      "id": "00078",
+      "firstName": "Nadia",
+      "lastName": "Idrissi",
+      "cin": "BK654322",
+      "cnss": "123456780",
+      "rib": "",
+      "daysWorked": 21,
+      "dependants": 0,
+      "grossCentimes": 365980,
+      "exemptCentimes": 0,
+      "advanceCentimes": 0,
+      "hireDate": "2020-03-01",
+      "paymentMethod": "Espèces",
+      "period": "2026-11",
+      "overtimeHours25": 4,
+      "halfDay": true,
+      "dailyPaid": true,
+      "dailyRateCentimes": 15000
+    },
+    "taxableGross": 365980,
+    "employeeCnss": 16396,
+    "employeeAmo": 8271,
+    "employeeCimr": 0,
+    "professionalExpense": 128093,
+    "incomeTax": 0,
+    "netPay": 341313,
+    "employerCnss": 32865,
+    "employerAmo": 15042,
+    "employerCimr": 0,
+    "familyAllowance": 23423,
+    "trainingTax": 5856,
+    "employerCost": 443166,
+    "seniorityYears": 6,
+    "seniorityRateBp": 1000,
+    "rulesVersion": "MA-2026.2",
+    "rulesId": "MA-2026-01-01",
+    "baseProrated": 322500,
+    "overtimePay": 10209,
+    "seniorityBonus": 33271,
+    "seniorityBase": 332709,
+    "taxableGains": 0,
+    "exemptGains": 0,
+    "otherDeductions": 0,
+    "mutuelleEmployee": 0,
+    "mutuelleEmployer": 0,
+    "netTaxable": 213220,
+    "familyRelief": 0
+  },
+  "lines": [
+    {
+      "code": "30",
+      "label": "Salaire journalier",
+      "number": "21,50",
+      "rate": "150,00",
+      "gain": 322500
+    },
+    {
+      "code": "110",
+      "label": "Heures sup. 25 %",
+      "number": "4,00",
+      "gain": 10209
+    },
+    {
+      "code": "200",
+      "label": "Prime d'ancienneté",
+      "base": 332709,
+      "rate": "10,000",
+      "gain": 33271
+    },
+    {
+      "code": "",
+      "label": "Total Brut",
+      "gain": 365980,
+      "total": true
+    },
+    {
+      "code": "7010",
+      "label": "Cotisation CNSS",
+      "base": 365980,
+      "rate": "4,480",
+      "deduction": 16396,
+      "employerRate": "8,980",
+      "employer": 32865
+    },
+    {
+      "code": "7020",
+      "label": "Cotisation AMO",
+      "base": 365980,
+      "rate": "2,260",
+      "deduction": 8271,
+      "employerRate": "2,260",
+      "employer": 8271
+    },
+    {
+      "code": "",
+      "label": "Total Cotisations",
+      "deduction": 24667,
+      "employer": 41136,
+      "total": true
+    },
+    {
+      "code": "7950",
+      "label": "Frais professionnels (déduits de l'IR)",
+      "number": "1 280,93"
+    }
+  ],
+  "name": "IDRISSI Nadia",
+  "identity": [
+    {
+      "label": "N° CNSS",
+      "value": "123456780"
+    },
+    {
+      "label": "Date d'embauche",
+      "value": "01/03/20"
+    },
+    {
+      "label": "Contrat",
+      "value": "CDI"
+    },
+    {
+      "label": "Règlement",
+      "value": "Espèces"
+    },
+    {
+      "label": "Nb déductions",
+      "value": "0"
+    }
+  ]
+}

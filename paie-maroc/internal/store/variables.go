@@ -17,6 +17,9 @@ type periodVariables struct {
 	HalfDay bool `json:"halfDay,omitempty"`
 	// HoursWorked: normal hours of the month of an hourly employee (0 = from the days).
 	HoursWorked float64 `json:"hoursWorked,omitempty"`
+	// CNSSDays: the navette's days with a paid presence (a half day counts
+	// 1), the days declared to the CNSS (payroll.Employee.CNSSDays).
+	CNSSDays int `json:"cnssDays,omitempty"`
 	// Pay freezes the contractual terms used by this month, so editing another
 	// month (which also updates the master record) never changes it. Absent in
 	// rows written before it existed: the master profile applies.
@@ -31,6 +34,8 @@ type periodPay struct {
 	CIMRRateBP               int   `json:"cimrRateBp"`
 	HourlyPaid               bool  `json:"hourlyPaid,omitempty"`
 	HourlyRateCentimes       int64 `json:"hourlyRateCentimes,omitempty"`
+	DailyPaid                bool  `json:"dailyPaid,omitempty"`
+	DailyRateCentimes        int64 `json:"dailyRateCentimes,omitempty"`
 }
 
 func payTerms(e payroll.Employee) *periodPay {
@@ -42,6 +47,8 @@ func payTerms(e payroll.Employee) *periodPay {
 		CIMRRateBP:               e.CIMRRateBP,
 		HourlyPaid:               e.HourlyPaid,
 		HourlyRateCentimes:       e.HourlyRateCentimes,
+		DailyPaid:                e.DailyPaid,
+		DailyRateCentimes:        e.DailyRateCentimes,
 	}
 }
 
@@ -53,6 +60,7 @@ func encodeVariablesJSON(e payroll.Employee) string {
 		Items:            e.Items,
 		HalfDay:          e.HalfDay,
 		HoursWorked:      e.HoursWorked,
+		CNSSDays:         e.CNSSDays,
 		Pay:              payTerms(e),
 	})
 	if err != nil {
@@ -79,7 +87,7 @@ func applyVariablesJSON(e *payroll.Employee, raw string, derive bool) {
 	e.OvertimeHours50 = v.OvertimeHours50
 	e.OvertimeHours100 = v.OvertimeHours100
 	e.Items = payroll.WithSeniorityFlags(v.Items, derive)
-	e.HalfDay, e.HoursWorked = v.HalfDay, v.HoursWorked
+	e.HalfDay, e.HoursWorked, e.CNSSDays = v.HalfDay, v.HoursWorked, v.CNSSDays
 	if v.Pay != nil {
 		e.BaseSalaryCentimes = v.Pay.BaseSalaryCentimes
 		e.MutuelleEmployeeCentimes = v.Pay.MutuelleEmployeeCentimes
@@ -87,6 +95,7 @@ func applyVariablesJSON(e *payroll.Employee, raw string, derive bool) {
 		e.TargetNetCentimes = v.Pay.TargetNetCentimes
 		e.CIMRRateBP = v.Pay.CIMRRateBP
 		e.HourlyPaid, e.HourlyRateCentimes = v.Pay.HourlyPaid, v.Pay.HourlyRateCentimes
+		e.DailyPaid, e.DailyRateCentimes = v.Pay.DailyPaid, v.Pay.DailyRateCentimes
 	}
 }
 
@@ -159,6 +168,9 @@ func decodePeriodEmployee(e *payroll.Employee, period, profileJSON, variablesJSO
 			// bonus on base salary and overtime only: their items stay out of the
 			// base so an issued payslip never changes.
 			frozen.Items = payroll.WithSeniorityFlags(frozen.Items, false)
+			// Frozen before the per-day CNSS count (no cnssDays): the days
+			// are declared as they were then.
+			frozen.CNSSLegacy = !strings.Contains(snapshotJSON, `"cnssDays"`)
 			*e = frozen
 			e.Period = period
 			return

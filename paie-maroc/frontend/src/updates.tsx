@@ -3,7 +3,8 @@ import {
   CheckForUpdates, DismissUpdateNotice, DismissUpgradeBackupNotice, GetUpdateJournal, GetUpdateStatus, GetUpgradeBackupNotice, InstallWindowsUpdate,
   RestartToUpdate, SetSilentUpdates,
 } from "../wailsjs/go/main/App";
-import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
+import { EventsOn } from "../wailsjs/runtime/runtime";
+import { openExternal } from "./system-bridge";
 import { intlLocale, t } from "./i18n";
 import { translateError } from "./i18n/errors";
 
@@ -353,7 +354,7 @@ export function UpdatesPanelView({
           <p>
             <small>
               © 2026 Radex. Tous droits réservés. ·{" "}
-              <a href={THIRD_PARTY_LICENSES_URL} onClick={(event) => { event.preventDefault(); BrowserOpenURL(THIRD_PARTY_LICENSES_URL); }}>
+              <a href={THIRD_PARTY_LICENSES_URL} onClick={(event) => { event.preventDefault(); openExternal(THIRD_PARTY_LICENSES_URL); }}>
                 {t("upd.licencesTierces")}
               </a>
             </small>

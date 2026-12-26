@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import assert from "node:assert/strict";
 import { ADMIN, startInstance, waitFor } from "./harness.mjs";
-import { allPages } from "./data.mjs";
+import { allPages, reminderComparable } from "./data.mjs";
 
 export const slow = { timeout: 180000, interval: 1000 };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -163,6 +163,7 @@ export async function dump(view, { months } = {}) {
     return (page.items || []).map((p) => [siteOf.get(p.employeeId) ?? "?", `${p.employeeId}|${p.occurredAt}|${p.direction}|${p.note || ""}|${p.edited}`]);
   });
   await section("reminders", async () => ((await view.call("ListAnnualReminders", "ALL")).items || [])
+    .filter((r) => reminderComparable(r.dueDate))
     .map((r) => [r.siteId || "", `${r.employeeId}|${r.kind}|${r.year}|${r.dueDate}|${r.snoozedUntil || ""}`]));
   for (const key of Object.keys(out)) out[key] = out[key].map(([site, line]) => [site, line]).sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0));
   return out;
@@ -218,8 +219,10 @@ export function logTail(view, lines = 12) {
  * first poste's), unchanged over `stableMs` (at least 3 samples). Returns the
  * dumps. `keys` restricts the compared sections; `shape(view, dump)` adjusts
  * a dump before comparing (e.g. drop a branch's own local SITE-01).
+ * `pairShape(dump, i, j)`: every pair of postes compared, each dump shaped for
+ * that pair (dump of poste i as compared with poste j), instead of `expect`.
  */
-export async function settle(what, views, { keys, expect, shape, stableMs = 8000, timeout = 240000, months } = {}) {
+export async function settle(what, views, { keys, expect, shape, pairShape, stableMs = 8000, timeout = 240000, months } = {}) {
   const deadline = Date.now() + timeout;
   let last, lastStates, stableSince = 0, stableRef = "", samples = 0, skipped0;
   const states = async () => Promise.all(views.map((v) => v.call("RelayStatus").catch(() => null)));
@@ -236,7 +239,10 @@ export async function settle(what, views, { keys, expect, shape, stableMs = 8000
     const dumps = await Promise.all(views.map(async (v) => (shape ? shape(v, await dump(v, { months })) : dump(v, { months }))));
     last = dumps;
     const expected = expect ? views.map((v, i) => expect(v, dumps, i)) : dumps.map(() => dumps[0]);
-    const equal = dumps.every((d, i) => JSON.stringify(flat(d, keys)) === JSON.stringify(flat(expected[i], keys)));
+    const same = (a, b) => JSON.stringify(flat(a, keys)) === JSON.stringify(flat(b, keys));
+    const equal = pairShape
+      ? dumps.every((d, i) => dumps.every((e, j) => j <= i || same(pairShape(d, i, j), pairShape(e, j, i))))
+      : dumps.every((d, i) => same(d, expected[i]));
     const fp = JSON.stringify(dumps.map((d) => flat(d, keys))) + JSON.stringify(lastStates.map((s) => s.headSeq));
     if (!equal) {
       stableSince = 0;
@@ -263,9 +269,11 @@ export async function settle(what, views, { keys, expect, shape, stableMs = 8000
     const expected = expect ? views.map((v, i) => expect(v, last, i)) : last.map(() => last[0]);
     for (const key of keys || Object.keys(last[0])) {
       for (let i = 0; i < views.length; i++) {
-        if (JSON.stringify(flat(last[i], [key])) === JSON.stringify(flat(expected[i], [key]))) continue;
-        message += `\n  ${key} [${views[i].instance.name}] en trop : ${JSON.stringify(diffLines(last[i], expected[i], key))}`;
-        message += `\n  ${key} [${views[i].instance.name}] manquant : ${JSON.stringify(diffLines(expected[i], last[i], key))}`;
+        // With pairShape: poste i against the first poste, both shaped for that pair.
+        const [mine, ref] = pairShape ? [pairShape(last[i], i, 0), pairShape(last[0], 0, i)] : [last[i], expected[i]];
+        if (JSON.stringify(flat(mine, [key])) === JSON.stringify(flat(ref, [key]))) continue;
+        message += `\n  ${key} [${views[i].instance.name}] en trop : ${JSON.stringify(diffLines(mine, ref, key))}`;
+        message += `\n  ${key} [${views[i].instance.name}] manquant : ${JSON.stringify(diffLines(ref, mine, key))}`;
       }
     }
   } else {

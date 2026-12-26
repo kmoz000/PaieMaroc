@@ -10,6 +10,7 @@ import {ErrorBoundary} from './error-boundary'
 import {UndoRedoProvider} from './undo-redo'
 import {DialogHost} from './ui-dialogs'
 import {installErrorReporting} from './telemetry'
+import {installTruncationTitles} from './truncation-title'
 
 // Before the first render, so the first paint already has the right theme.
 initTheme()
@@ -19,6 +20,8 @@ initLocale()
 installDialogManager()
 // Interface errors go to the local crash log (sent only if opted in).
 installErrorReporting()
+// Text cut by an ellipsis shows its full value on hover.
+installTruncationTitles()
 
 if (import.meta.env.PROD) {
     installInspectionGuard()

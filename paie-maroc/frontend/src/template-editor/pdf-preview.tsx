@@ -12,11 +12,7 @@ export default function PdfPreview({ pdfBase64, zoom }: { pdfBase64: string; zoo
     if (!target || !pdfBase64) return;
     setError("");
     (async () => {
-      const [{ GlobalWorkerOptions, getDocument }, worker] = await Promise.all([
-        import("pdfjs-dist"),
-        import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-      ]);
-      GlobalWorkerOptions.workerSrc = worker.default;
+      const { getDocument } = await import("../pdf-render");
       const bytes = Uint8Array.from(atob(pdfBase64), (c) => c.charCodeAt(0));
       const task = getDocument({ data: bytes });
       const pdf = await task.promise;

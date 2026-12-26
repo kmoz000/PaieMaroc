@@ -101,6 +101,34 @@ describe("EmployeeJournal", () => {
     expect(view.getByTestId("ej-payroll").textContent).toContain("26");
   });
 
+  it("puts a failed save back in the queue and keeps the error until it is saved", async () => {
+    const view = await mount(journal({ 1: "P" }));
+    api.SaveNavetteBulk.mockRejectedValueOnce(new Error("réseau"));
+    typeOn(view, 5, "a");
+    typeOn(view, 8, "a");
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushPromises();
+    const line = () => view.container.querySelector(".ej-line")!;
+    expect(api.SaveNavetteBulk).toHaveBeenCalledTimes(1);
+    expect(line().className).toContain("ej-line-error");
+    // A newer edit of a failed day wins; the error stays shown meanwhile.
+    typeOn(view, 5, "p");
+    typeOn(view, 7, "p");
+    expect(line().className).toContain("ej-line-error");
+    expect(cell(view, 8).textContent).toContain("ABS");
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushPromises();
+    expect(api.SaveNavetteBulk).toHaveBeenCalledTimes(2);
+    const sent = (api.SaveNavetteBulk.mock.calls[1][2] as { day: number; code: string }[]).map((c) => `${c.day}:${c.code}`).sort();
+    expect(sent).toEqual(["5:P", "7:P", "8:ABS"]);
+    expect(api.SaveNavetteBulk.mock.calls[1][2]).toContainEqual({ siteId: "SITE-01", month: "2026-10", employeeId: "E1", day: 8, code: "ABS" });
+    expect(line().className).not.toContain("ej-line-error");
+  });
+
   it("types a day and saves it with the navette grid's call", async () => {
     const view = await mount(journal({ 1: "P" }));
     typeOn(view, 5, "a");
@@ -127,6 +155,26 @@ describe("EmployeeJournal", () => {
     expect(cell(view, 1).textContent).toContain("P");
     // The payroll line now shows the difference with the month.
     expect(view.getByTestId("ej-payroll").className).toContain("ej-payroll-warn");
+  });
+
+  it("pastes from the system clipboard in the desktop app when WKWebView sends no paste event", async () => {
+    const ClipboardGetText = vi.fn(async () => "ABS\tP");
+    (window as unknown as { runtime?: unknown }).runtime = { ClipboardGetText };
+    try {
+      const view = await mount(journal({}));
+      fireEvent.mouseDown(cell(view, 5));
+      fireEvent.mouseUp(window);
+      fireEvent.keyDown(calendar(view), { key: "v", metaKey: true });
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      await flushPromises();
+      expect(ClipboardGetText).toHaveBeenCalledTimes(1);
+      expect(cell(view, 5).textContent).toContain("ABS");
+      expect(cell(view, 6).textContent).toContain("P");
+    } finally {
+      delete (window as unknown as { runtime?: unknown }).runtime;
+    }
   });
 
   it("shows a refused save on its reserved line", async () => {

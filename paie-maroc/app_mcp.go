@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -119,6 +120,14 @@ func (app *App) changeMCPTrust(install bool) (MCPStatus, error) {
 	if err != nil {
 		return MCPStatus{}, err
 	}
+	// A CA replaced by this version (IP-constrained, refused by some
+	// clients) leaves the trust store on the next trust change; its key is
+	// already gone. Failure keeps the file for the next attempt.
+	if legacy := certs.legacyCA(); legacy != nil {
+		if trust.Remove(ctx, certs.legacyCAPath(), legacy) == nil {
+			_ = os.Remove(certs.legacyCAPath())
+		}
+	}
 	return app.GetMCPStatus()
 }
 
@@ -148,7 +157,7 @@ func (app *App) ExportMCPCertificate() (string, error) {
 	if err != nil || path == "" {
 		return "", err
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0o644); err != nil {
 		return "", err
 	}
 	return path, nil

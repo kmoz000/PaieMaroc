@@ -104,7 +104,7 @@ func WithSeniorityFlags(items []PayItem, derive bool) []PayItem {
 // Itemized reports whether gross pay is built from base salary and rubrics
 // instead of being typed directly as a single gross amount.
 func (employee Employee) Itemized() bool {
-	return employee.BaseSalaryCentimes > 0 || employee.TargetNetCentimes > 0 || employee.HourlyPaid
+	return employee.BaseSalaryCentimes > 0 || employee.TargetNetCentimes > 0 || employee.HourlyPaid || employee.DailyPaid
 }
 
 // DaysWorkedHalves returns the days worked in half-days (25,5 days → 51).
@@ -134,18 +134,38 @@ func (employee Employee) HoursHundredths() int64 {
 	return roundDiv(StandardMonthlyHours*100*halves, 2*StandardMonthlyDays)
 }
 
-// CNSSDeclaredDays returns the whole days declared to the CNSS (e-BDS) for
-// the month, at most 26: the days of presence (days worked from the
-// navette), for monthly and hourly employees alike (hours are not
-// converted into days). A half day is rounded down (à confirmer: no
-// official CNSS rule found for partial days).
-func CNSSDeclaredDays(employee Employee) int {
-	return min(CNSSWorkedDays(employee), MaxCNSSDays)
+// CNSSDeclaredDays returns the days declared to the CNSS (e-BDS) for the
+// month, at most 26 (CNSSWorkedDays capped). declaredCentimes is the salary
+// declared (brut soumis).
+func CNSSDeclaredDays(employee Employee, declaredCentimes int64) int {
+	return min(CNSSWorkedDays(employee, declaredCentimes), MaxCNSSDays)
 }
 
-// CNSSWorkedDays is CNSSDeclaredDays before the 26-day cap.
-func CNSSWorkedDays(employee Employee) int {
-	return max(employee.DaysWorked, 0)
+// CNSSWorkedDays is CNSSDeclaredDays before the 26-day cap: the calendar
+// days with a paid presence or paid leave, full or half (a half day counts
+// as a whole declared day: the protective reading, no CNSS text on partial
+// days found, à confirmer). It is a per-day count, not a rounding of the
+// month's total: 24 full days + 2 half days = 26. From the navette
+// (CNSSDays) when it matches the days worked, else the days typed rounded
+// up. A month with salary declares at least 1 day (a normal situation
+// requires days and salary, cnss bds.go). Monthly, hourly and daily staff
+// alike (hours are not converted into days). A closed month frozen before
+// this rule (CNSSLegacy) keeps what it declared: days worked, rounded down.
+func CNSSWorkedDays(employee Employee, declaredCentimes int64) int {
+	if employee.CNSSLegacy {
+		return max(employee.DaysWorked, 0)
+	}
+	halves := max(employee.DaysWorkedHalves(), 0)
+	days := (halves + 1) / 2
+	// A navette count lies between the rounded-up total (every half day
+	// paired) and one day per half day; outside, the days were retyped.
+	if employee.CNSSDays >= days && employee.CNSSDays <= halves {
+		days = employee.CNSSDays
+	}
+	if days == 0 && declaredCentimes > 0 {
+		days = 1
+	}
+	return days
 }
 
 // solveTargetNet finds the smallest base salary whose full-month net pay (before
@@ -241,7 +261,7 @@ func ComposedGross(employee Employee) (gross int64, ok bool) {
 	}
 	rules := periodRules(employee)
 	refDate := employee.PeriodReferenceDate().Format("2006-01-02")
-	rate := rules.SeniorityRateBP(SeniorityYears(employee.HireDate, refDate))
+	rate := employee.seniorityRate(rules, SeniorityYears(employee.HireDate, refDate))
 	return compose(employee, rules, rate).Gross, true
 }
 
@@ -278,6 +298,13 @@ func compose(employee Employee, rules *RuleSet, seniorityRateBP int) Composition
 		c.HoursHundredths = employee.HoursHundredths()
 		c.BaseProrated = roundDiv(rate*c.HoursHundredths, 100)
 		c.OvertimePay = roundDiv(rate*overtimeUnits, 100*100)
+	} else if employee.DailyPaid {
+		// Payé à la journée: paid days × daily rate, a half day pays half;
+		// not capped at 26 (every paid day is paid). Overtime on the daily
+		// rate × 26 / 191 h, the monthly convention (26 days = 191 h).
+		rate := employee.DailyRateCentimes
+		c.BaseProrated = roundDiv(rate*int64(employee.DaysWorkedHalves()), 2)
+		c.OvertimePay = roundDiv(rate*StandardMonthlyDays*overtimeUnits, StandardMonthlyHours*100*100)
 	} else {
 		base := employee.BaseSalaryCentimes
 		// Prorata on half-days (26 days = 52 halves): whole days give the

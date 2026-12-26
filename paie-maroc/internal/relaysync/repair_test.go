@@ -65,8 +65,7 @@ func (f *fakeDigest) walkDigest(_ context.Context, covers func(string) bool, vis
 	}
 	for _, key := range sortedKeys(f.records) {
 		record := f.records[key]
-		hash, _ := hashRecord(entityOfKey(key), map[string]string{"id": key, "value": record.value})
-		if err := visit(entityOfKey(key), key, record.domain, hash); err != nil {
+		if err := visit(entityOfKey(key), key, record.domain, map[string]string{"id": key, "value": record.value}); err != nil {
 			return err
 		}
 	}

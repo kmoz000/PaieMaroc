@@ -487,6 +487,10 @@ func (store *Store) CreateEmployee(ctx context.Context, employee payroll.Employe
 	if issues := payroll.Validate(check); len(issues) > 0 {
 		return payroll.Employee{}, fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
+	// Gross computed with the prime d'ancienneté choice the profile will hold.
+	if employee, err = withResolvedSeniority(ctx, store.q(), employee); err != nil {
+		return payroll.Employee{}, err
+	}
 	employee = withComputedGross(employee)
 	var created payroll.Employee
 	for attempt := 0; attempt < 5; attempt++ {
@@ -534,6 +538,9 @@ func (store *Store) createEmployeeOnce(ctx context.Context, employee payroll.Emp
 	}
 	if _, err := tx.ExecContext(ctx, profileOverwriteSQL, encodeProfileJSON(employee), employee.ID); err != nil {
 		return payroll.Employee{}, fmt.Errorf("enregistrement fiche salarié: %w", err)
+	}
+	if _, err := reconcileSeniority(ctx, tx, employee.ID); err != nil {
+		return payroll.Employee{}, err
 	}
 	if err := journalEmployeeSave(ctx, tx, payroll.Employee{}, false, employee.ID); err != nil {
 		return payroll.Employee{}, err

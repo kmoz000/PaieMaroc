@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { IMAGE_ACCEPT, imageKind } from "../image-file";
+import { imageKind } from "../image-file";
+import { pickFile } from "../file-pick";
+import { translateError } from "../i18n/errors";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { FONTS, MAX_IMAGE_BYTES, marginMM, type PageSetup } from "./helpers";
 import { Select } from "../ds-select";
 import { t as tr } from "../i18n";
+import { hasNativeClipboard, readClipboardText } from "../system-bridge";
 import { canMergeInRow, cellHasAsset } from "./extensions";
 import { ASSET_MAX_MM, ASSET_MIN_MM, ASSET_SIZES, normalizeAttrs, type AssetSource, type DocAssetAttrs } from "./asset-attrs";
 
@@ -230,7 +233,20 @@ export function AlignIcon({ kind }: { kind: "left" | "center" | "right" | "justi
 export default function Ribbon(p: RibbonProps) {
   const { editor, readOnly } = p;
   const [customMargins, setCustomMargins] = useState(false);
-  const imageInput = useRef<HTMLInputElement>(null);
+  // The image comes from Go's dialog (desktop) or a detached input (browser): file-pick.ts.
+  const chooseImage = async () => {
+    let file: File | null;
+    try {
+      file = await pickFile("image");
+    } catch (e) {
+      return p.onError(translateError(e));
+    }
+    if (!file) return;
+    if (file.size > MAX_IMAGE_BYTES) return p.onError(tr("tpl.imageTropLourde"));
+    const kind = await imageKind(file).catch(() => "" as const);
+    if (kind !== "png" && kind !== "jpeg") return p.onError(tr("tpl.seulesLesImagesPngJpeg"));
+    p.onImage(file, kind);
+  };
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -276,7 +292,10 @@ export default function Ribbon(p: RibbonProps) {
       return;
     }
     try {
-      const items = (await navigator.clipboard.read?.()) ?? [];
+      // Desktop app: plain text through the Wails runtime (navigator.clipboard
+      // shows a second « Coller » callout in WKWebView and may be refused).
+      // Browser: rich HTML first.
+      const items = hasNativeClipboard() ? [] : ((await navigator.clipboard.read?.()) ?? []);
       for (const item of items) {
         if (item.types.includes("text/html")) {
           const html = await (await item.getType("text/html")).text();
@@ -284,7 +303,7 @@ export default function Ribbon(p: RibbonProps) {
           return;
         }
       }
-      const text = await navigator.clipboard.readText();
+      const text = await readClipboardText();
       editor.chain().focus().insertContent(text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] ?? c)).run();
     } catch {
       p.onError(tr("tpl.collageRefuse"));
@@ -449,27 +468,12 @@ export default function Ribbon(p: RibbonProps) {
               </div>
             )}
           </Popover>
-          <Tb label={tr("tpl.image")} disabled={dis || s.inTable} onClick={() => imageInput.current?.click()}>
+          <Tb label={tr("tpl.image")} disabled={dis || s.inTable} onClick={() => void chooseImage()}>
             {Icon.image}
           </Tb>
           <Tb label={tr("tpl.logoDeLaSociete")} disabled={dis || s.inTable} onClick={() => chain().insertContent({ type: "image", attrs: { logo: true } }).run()}>
             {Icon.logo}
           </Tb>
-          <input
-            ref={imageInput}
-            type="file"
-            accept={IMAGE_ACCEPT}
-            hidden
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (!file) return;
-              const kind = await imageKind(file).catch(() => "" as const);
-              if (kind !== "png" && kind !== "jpeg") return p.onError(tr("tpl.seulesLesImagesPngJpeg"));
-              if (file.size > MAX_IMAGE_BYTES) return p.onError(tr("tpl.imageTropLourde"));
-              p.onImage(file, kind);
-            }}
-          />
           <Popover label={tr("tpl.champs")} disabled={dis} className="wd-tb" icon={Icon.field}>
             {(close) => (
               <div className="wd-menu" role="menu">

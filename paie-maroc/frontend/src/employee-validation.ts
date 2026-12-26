@@ -53,6 +53,15 @@ export type Employee = {
   hourlyRateCentimes?: number;
   /** Normal hours of the month (hourly employees); 0 = from the days (191 h for 26 days). */
   hoursWorked?: number;
+  /** « Payé à la journée »: base pay = paid days × daily rate (a half day pays half). */
+  dailyPaid?: boolean;
+  dailyRateCentimes?: number;
+  /** Days declared to the CNSS from the navette (payroll.Employee.CNSSDays), kept as read. */
+  cnssDays?: number;
+  /** Prime d'ancienneté on the fiche: "" follows the company setting, "on" or "off". */
+  seniorityMode?: string;
+  /** The bonus is effectively set aside (resolved by the store). */
+  seniorityOff?: boolean;
   overtimeHours25?: number;
   overtimeHours50?: number;
   overtimeHours100?: number;
@@ -112,7 +121,7 @@ export type PayItem = {
 
 /** Itemized employees have gross pay built from base salary / target net and rubrics. */
 export const isItemized = (employee: Employee) =>
-  (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0 || Boolean(employee.hourlyPaid);
+  (employee.baseSalaryCentimes ?? 0) > 0 || (employee.targetNetCentimes ?? 0) > 0 || Boolean(employee.hourlyPaid) || Boolean(employee.dailyPaid);
 
 /** Days worked with the half day (payroll.Employee.DaysWorkedHalves / 2). */
 export const exactDaysWorked = (employee: Pick<Employee, "daysWorked" | "halfDay">) =>
@@ -127,6 +136,10 @@ export function withExactDays<T extends Pick<Employee, "daysWorked" | "halfDay">
 /** Hourly SMIG of the payroll year (monthly SMIG on 191 h); 0 when unknown. */
 export const smigHourlyFor = (period?: string) =>
   Math.floor(smigFor(period) / ENGINE_RULES.workTime.standardMonthlyHours);
+
+/** Daily equivalent of the SMIG (monthly SMIG / 26 days, payroll.SMIGDailyOn); 0 when unknown. */
+export const smigDailyFor = (period?: string) =>
+  Math.floor(smigFor(period) / ENGINE_RULES.workTime.standardMonthlyDays);
 
 /**
  * Severity mirrors payroll.ValidationIssue: "error" blocks the save (the
@@ -220,13 +233,19 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
   else if (digits(employee.rib).length === 24 && rib.error) add("rib", rib.error, "warning");
   else if (digits(employee.rib).length === 0)
     add("rib", "RIB manquant : paiement en espèces ou par chèque (pas d'export virement).", "warning");
-  if (employee.daysWorked < 0 || employee.daysWorked > 30 || (employee.halfDay && employee.daysWorked >= 30))
+  const maxDays = maxDaysWorkedFor(employee);
+  if (employee.daysWorked < 0 || employee.daysWorked > maxDays || (employee.halfDay && employee.daysWorked >= maxDays))
     add(
       "daysWorked",
-      "Les jours travaillés doivent être compris entre 0 et 30.",
+      employee.dailyPaid ? DAILY_DAYS_RANGE_MESSAGE : "Les jours travaillés doivent être compris entre 0 et 30.",
     );
-  else if (exactDaysWorked(employee) > ENGINE_RULES.workTime.standardMonthlyDays)
-    add("daysWorked", "Plus de 26 jours travaillés : à vérifier.", "warning");
+  else {
+    if (exactDaysWorked(employee) > ENGINE_RULES.workTime.standardMonthlyDays)
+      add("daysWorked", "Plus de 26 jours travaillés : à vérifier.", "warning");
+    // Daily pay: more paid days than the month minus 4 weekly rest days (payroll.WeeklyRestMessage).
+    if (employee.dailyPaid && exactDaysWorked(employee) > monthDays(employee.period) - WEEKLY_REST_DAYS)
+      add("daysWorked", WEEKLY_REST_MESSAGE, "warning");
+  }
   if (employee.dependants < 0 || employee.dependants > 20)
     add(
       "dependants",
@@ -263,6 +282,16 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
       add("hourlyRateCentimes", "Taux horaire inférieur au SMIG horaire : à vérifier.", "warning");
     if ((employee.targetNetCentimes ?? 0) > 0)
       add("hourlyRateCentimes", "Le paiement à l'heure ne se combine pas avec un net cible.");
+  }
+  // Payé à la journée (payroll.Validate / smigWarnings): same model as hourly pay.
+  if (employee.dailyPaid) {
+    const rate = employee.dailyRateCentimes ?? 0;
+    if (!(rate > 0)) add("dailyRateCentimes", "Le taux journalier doit être supérieur à zéro.");
+    else if (rate < smigDailyFor(employee.period))
+      add("dailyRateCentimes", "Taux journalier inférieur au SMIG journalier (SMIG mensuel / 26 jours) : à vérifier.", "warning");
+    if (employee.hourlyPaid) add("dailyRateCentimes", "Le paiement à la journée ne se combine pas avec le paiement à l'heure.");
+    if ((employee.targetNetCentimes ?? 0) > 0)
+      add("dailyRateCentimes", "Le paiement à la journée ne se combine pas avec un net cible.");
   }
   if ((employee.hoursWorked ?? 0) < 0 || (employee.hoursWorked ?? 0) > 300)
     add("hoursWorked", "Les heures du mois doivent être comprises entre 0 et 300.");
@@ -326,6 +355,22 @@ export function validateEmployee(employee: Employee): EmployeeIssue[] {
  * without a verified value, so no SMIG warning (like the engine). Without a
  * period: the current rules.
  */
+/** Days of the month AAAA-MM (payroll.MonthDays), 31 when unknown. */
+export function monthDays(period?: string): number {
+  const m = /^(\d{4})-(\d{2})$/.exec((period ?? "").trim());
+  return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate() : 31;
+}
+
+/** payroll.Employee.MaxDaysWorkedFor: 30, or every day of the month for daily pay. */
+export const maxDaysWorkedFor = (employee: Pick<Employee, "dailyPaid" | "period">) =>
+  employee.dailyPaid ? monthDays(employee.period) : ENGINE_RULES.workTime.maxDaysWorked;
+
+const WEEKLY_REST_DAYS = 4;
+/** payroll.DailyDaysRangeMessage and payroll.WeeklyRestMessage (fr.ts val.dailyDays, val.weeklyRest). */
+export const DAILY_DAYS_RANGE_MESSAGE = "Le nombre de jours doit être compris entre 0 et le nombre de jours du mois.";
+export const WEEKLY_REST_MESSAGE =
+  "Plus de jours payés que le mois moins 4 jours de repos : repos hebdomadaire non pris (Code du travail art. 205), à vérifier.";
+
 export function smigFor(period?: string): number {
   const year = Number((period ?? "").slice(0, 4));
   if (!Number.isInteger(year) || year < 1900) return ENGINE_RULES.minimumWage.smigMonthlyCentimes;

@@ -159,13 +159,8 @@ func writeClosedMonth(ctx context.Context, tx *Tx, closeID, period, closedAt str
 		if err := json.Unmarshal([]byte(snapshot), &employee); err != nil {
 			return fmt.Errorf("instantané de clôture illisible pour %s", id)
 		}
-		if olderCloser(ctx) {
-			kept, err := keepNewerLineFields(ctx, tx, period, id, snapshot, &employee)
-			if err != nil {
-				return fmt.Errorf("clôture %s (%s): %w", period, id, err)
-			}
-			snapshot = kept
-		}
+		// Stored as sent, whatever the closer's model: a closed month
+		// reproduces exactly the payslips its closer issued.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (period, employee_id, days_worked, dependants,
 			gross_centimes, exempt_centimes, advance_centimes, variables_json, snapshot_json)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (period, employee_id) DO UPDATE SET
@@ -185,87 +180,6 @@ func writeClosedMonth(ctx context.Context, tx *Tx, closeID, period, closedAt str
 		return err
 	}
 	return nil
-}
-
-type closerModelKey struct{}
-
-// WithCloserModel tells writeClosedMonth the sync model version (sv) of the
-// poste that closed the month (relay applies only).
-func WithCloserModel(ctx context.Context, sv int) context.Context {
-	return context.WithValue(ctx, closerModelKey{}, sv)
-}
-
-// olderCloser: the month was closed by a poste whose model predates the
-// half-day and hourly fields (sv < 2).
-func olderCloser(ctx context.Context) bool {
-	sv, ok := ctx.Value(closerModelKey{}).(int)
-	return ok && sv < 2
-}
-
-// keepNewerLineFields keeps, in a snapshot frozen by an older poste (which
-// does not know them), the half-day and hourly fields this poste's line of
-// the month holds: halfDay, hoursWorked, hourlyPaid, hourlyRateCentimes. A
-// field the snapshot already sets is left alone. Returns the snapshot to
-// store (employee updated to match).
-func keepNewerLineFields(ctx context.Context, tx *Tx, period, id, snapshot string, employee *payroll.Employee) (string, error) {
-	var variablesJSON, localSnapshot string
-	err := tx.QueryRowContext(ctx, `SELECT variables_json, snapshot_json FROM payroll_entries WHERE period = ? AND employee_id = ?`,
-		period, id).Scan(&variablesJSON, &localSnapshot)
-	if errors.Is(err, sql.ErrNoRows) {
-		return snapshot, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var local payroll.Employee
-	if strings.TrimSpace(localSnapshot) != "" {
-		_ = json.Unmarshal([]byte(localSnapshot), &local)
-	}
-	var vars periodVariables
-	if strings.TrimSpace(variablesJSON) != "" {
-		_ = json.Unmarshal([]byte(variablesJSON), &vars)
-	}
-	halfDay := local.HalfDay || vars.HalfDay
-	hoursWorked := local.HoursWorked
-	if vars.HoursWorked != 0 {
-		hoursWorked = vars.HoursWorked
-	}
-	hourlyPaid, hourlyRate := local.HourlyPaid, local.HourlyRateCentimes
-	if vars.Pay != nil && (vars.Pay.HourlyPaid || vars.Pay.HourlyRateCentimes != 0) {
-		hourlyPaid, hourlyRate = vars.Pay.HourlyPaid, vars.Pay.HourlyRateCentimes
-	}
-	patch := map[string]any{}
-	if halfDay && !employee.HalfDay {
-		employee.HalfDay, patch["halfDay"] = true, true
-	}
-	if hoursWorked != 0 && employee.HoursWorked == 0 {
-		employee.HoursWorked, patch["hoursWorked"] = hoursWorked, hoursWorked
-	}
-	if hourlyPaid && !employee.HourlyPaid {
-		employee.HourlyPaid, patch["hourlyPaid"] = true, true
-	}
-	if hourlyRate != 0 && employee.HourlyRateCentimes == 0 {
-		employee.HourlyRateCentimes, patch["hourlyRateCentimes"] = hourlyRate, hourlyRate
-	}
-	if len(patch) == 0 {
-		return snapshot, nil
-	}
-	fields := map[string]json.RawMessage{}
-	if err := json.Unmarshal([]byte(snapshot), &fields); err != nil {
-		return "", err
-	}
-	for field, value := range patch {
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return "", err
-		}
-		fields[field] = raw
-	}
-	raw, err := json.Marshal(fields)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // ApplyPeriodReopen reopens a month (no-op when already in preparation).

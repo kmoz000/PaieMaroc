@@ -6,6 +6,32 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Azure Trusted Signing (public certificate, see release.yml). The account
+# comes from `azure/login` (OIDC); no key ever reaches the runner.
+if ($env:PAIEMAROC_TRUSTED_SIGNING -eq 'true') {
+    # Newest SDK signtool by version (/dlib needs 10.0.22621.755 or later);
+    # the legacy bin\x64 copy is never picked.
+    $signTool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Filter signtool.exe -Recurse |
+        Where-Object { $_.Directory.Name -eq 'x64' -and $_.Directory.Parent.Name -match '^10\.' } |
+        Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+    if (-not $signTool) { throw 'signtool.exe est introuvable sur le runner Windows.' }
+    if (-not $VerifyOnly) {
+        # Network signing (Azure + timestamp): up to 5 attempts.
+        $signed = $false
+        for ($attempt = 1; $attempt -le 5 -and -not $signed; $attempt++) {
+            & $signTool.FullName sign /v /fd SHA256 /tr 'http://timestamp.acs.microsoft.com' /td SHA256 `
+                /dlib $env:PAIEMAROC_DLIB /dmdf $env:PAIEMAROC_DMDF $Path
+            if ($LASTEXITCODE -eq 0) { $signed = $true } else { Start-Sleep -Seconds (5 * $attempt) }
+        }
+        if (-not $signed) { throw "Échec de la signature Azure Trusted Signing de $Path" }
+    }
+    & $signTool.FullName verify /pa /v $Path
+    if ($LASTEXITCODE -ne 0) { throw "Échec de la vérification Authenticode de $Path" }
+    Write-Host "Signature publique vérifiée : $Path"
+    $global:LASTEXITCODE = 0
+    return
+}
+
 if (-not $env:PAIEMAROC_CERTIFICATE_PATH -or -not $env:WINDOWS_CERTIFICATE_PASSWORD) {
     throw 'Les variables de signature Authenticode sont absentes.'
 }

@@ -2,6 +2,7 @@ import {useEffect, useId, useMemo, useRef, useState} from "react";
 import { intlLocale, t, useLocale } from "./i18n";
 import type { RuleId } from "./rules/legal-catalog";
 import { FieldLabel } from "./rules/rule-field";
+import { useFloatingPlacement } from "./floating-place";
 
 type PickerProps = {
   label: string;
@@ -103,10 +104,14 @@ export function DateField({label, value, set, compact = false, required = true, 
   const locale = useLocale();
   const { monthNames, weekDays } = useMemo(calendarNames, [locale]);
   const root = useRef<HTMLDivElement>(null);
+  const shell = useRef<HTMLSpanElement>(null);
+  const calendar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const selected = dateFromISO(value);
   const [draft, setDraft] = useState(formatDateInput(value));
   const [open, setOpen] = useState(false);
+  // Inside the window whatever box scrolls around the field (dialog body, table).
+  useFloatingPlacement(open, calendar, shell, { gap: 7 });
   const [invalid, setInvalid] = useState(false);
   const [view, setView] = useState(() => selected || new Date());
 
@@ -167,7 +172,7 @@ export function DateField({label, value, set, compact = false, required = true, 
       ) : (
         <label className="control-label" htmlFor={id}>{label}<small>{t("dp.jjMmAaaa")}</small></label>
       )}
-      <span className="control-shell date-control-shell">
+      <span ref={shell} className="control-shell date-control-shell">
         <input
           ref={input}
           id={id}
@@ -206,7 +211,7 @@ export function DateField({label, value, set, compact = false, required = true, 
       </span>
       {(invalid || error) && <small className="field-error" id={`${id}-error`}>{invalid ? t("dp.dateInvalideOuHorsPeriode") : error}</small>}
       {open && (
-        <div className="pm-calendar" role="dialog" aria-label={`Calendrier — ${label}`}>
+        <div ref={calendar} className="pm-calendar" role="dialog" aria-label={`Calendrier — ${label}`}>
           <header>
             <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1, 12))} aria-label={t("dp.moisPrecedent")}>‹</button>
             <strong>{monthNames[view.getMonth()]} <b>{view.getFullYear()}</b></strong>
@@ -245,10 +250,14 @@ export function MonthField({label, value, set, required = true, name, error}: Om
   const locale = useLocale();
   const { monthNames, monthShort } = useMemo(calendarNames, [locale]);
   const root = useRef<HTMLDivElement>(null);
+  const shell = useRef<HTMLSpanElement>(null);
+  const calendar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const currentYear = /^\d{4}-\d{2}$/.test(value) ? Number(value.slice(0, 4)) : new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [open, setOpen] = useState(false);
+  // Inside the window whatever box scrolls around the field (dialog body, table).
+  useFloatingPlacement(open, calendar, shell, { gap: 7 });
   const [draft, setDraft] = useState(value ? `${value.slice(5, 7)}/${value.slice(0, 4)}` : "");
   const [invalid, setInvalid] = useState(false);
   useEffect(() => {
@@ -266,7 +275,7 @@ export function MonthField({label, value, set, required = true, name, error}: Om
   return (
     <div ref={root} className={`field pm-control date-field month-field ${invalid || error ? "invalid" : ""} ${open ? "is-open" : ""}`}>
       <label className="control-label" htmlFor={id}>{label}<small>{t("dp.mmAaaa")}</small></label>
-      <span className="control-shell date-control-shell">
+      <span ref={shell} className="control-shell date-control-shell">
         <input
           ref={input}
           id={id}
@@ -300,7 +309,7 @@ export function MonthField({label, value, set, required = true, name, error}: Om
       </span>
       {(invalid || error) && <small className="field-error">{invalid ? t("dp.moisInvalide") : error}</small>}
       {open && (
-        <div className="pm-calendar pm-month-picker" role="dialog" aria-label={`Mois — ${label}`}>
+        <div ref={calendar} className="pm-calendar pm-month-picker" role="dialog" aria-label={`Mois — ${label}`}>
           <header>
             <button type="button" onClick={() => setYear((current) => current - 1)} aria-label={t("dp.anneePrecedente")}>‹</button>
             <strong><b>{year}</b></strong>

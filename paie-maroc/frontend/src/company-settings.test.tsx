@@ -12,6 +12,7 @@ const api = vi.hoisted(() => {
     SaveSageConfigKit: vi.fn(),
     NormalizeLogo: vi.fn(),
     NormalizeDocumentAsset: vi.fn(),
+    HourlyPayStatus: vi.fn(async () => ({ blocked: false, postes: [] })),
   };
 });
 vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
@@ -21,6 +22,8 @@ vi.mock("../wailsjs/go/main/App", async (importOriginal) => ({
 
 const { default: CompanySettingsPage, companySettingsDirty, blankCompany } = await import("./company-settings");
 const { hasUnsaved, setUnsaved } = await import("./unsaved-changes");
+const { refreshHourlyGate } = await import("./hourly-gate");
+const { t } = await import("./i18n");
 
 const account = (value: string) => ({ account: value, tiers: "" });
 const defaults = {
@@ -141,5 +144,41 @@ describe("leaving with unsaved changes", () => {
     await waitFor(() => expect(answer).toBe(false));
     expect(await grossInput()).toHaveValue("61710000");
     expect(hasUnsaved()).toBe(true);
+  });
+});
+
+describe("prime d'ancienneté default in Paramètres", () => {
+  const toggle = () => screen.getByRole("checkbox", { name: new RegExp(t("cs.seniorityDefault").replace(/[()]/g, "\\$&")) }) as HTMLInputElement;
+
+  it("is on by default; turning it off warns and saves seniorityBonusOff", async () => {
+    render(<CompanySettingsPage isAdmin notify={vi.fn()} />);
+    await grossInput();
+    expect(toggle().checked).toBe(true);
+    expect(screen.queryByTestId("seniority-default-off")).toBeNull();
+    fireEvent.click(toggle());
+    expect(screen.getByTestId("seniority-default-off").textContent).toBe(t("cs.seniorityDefaultOff"));
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await waitFor(() => expect(api.SaveCompanySettingsEdit).toHaveBeenCalledTimes(1));
+    expect(api.SaveCompanySettingsEdit.mock.calls[0][1].seniorityBonusOff).toBe(true);
+    expect(api.SaveCompanySettingsEdit.mock.calls[0][0].seniorityBonusOff).toBeUndefined();
+  });
+
+  it("cannot be turned off while a poste of the group is older; turning it back on stays possible", async () => {
+    api.HourlyPayStatus.mockResolvedValue({ blocked: false, postes: [], dailyBlocked: true, dailyPostes: ["Agadir"] } as never);
+    await refreshHourlyGate();
+    const view = render(<CompanySettingsPage isAdmin notify={vi.fn()} />);
+    await grossInput();
+    expect(toggle().disabled).toBe(true);
+    expect(screen.getByTestId("seniority-default-blocked").textContent).toBe(t("cs.seniorityDefaultBlocked", { postes: "Agadir" }));
+    view.unmount();
+    stored = { ...stored, seniorityBonusOff: true } as typeof stored;
+    render(<CompanySettingsPage isAdmin notify={vi.fn()} />);
+    await grossInput();
+    expect(toggle().checked).toBe(false);
+    expect(toggle().disabled).toBe(false);
+    api.HourlyPayStatus.mockResolvedValue({ blocked: false, postes: [] });
+    await refreshHourlyGate();
   });
 });

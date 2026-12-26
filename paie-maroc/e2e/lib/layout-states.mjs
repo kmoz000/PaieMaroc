@@ -438,6 +438,21 @@ export function settingsStates() {
       name: "settings-data",
       drive: async ({ ui }) => { await settingsTab(ui, 3); },
     },
+    {
+      // « Restaurer une sauvegarde »: the summary of the chosen file (name,
+      // date, accounts, last month, navettes) before the confirmation.
+      name: "settings-backup-restore-confirm",
+      el: ".settings-confirm",
+      drive: async ({ ui, app }) => {
+        const path = join(app.dialogs, "layout-backup.paiebak");
+        app.answerSave(path);
+        const saved = await ui.call("BackupDatabase");
+        app.answerOpen(saved || path);
+        await settingsTab(ui, 3);
+        await ui.page.locator(".settings-actions:has(.button.primary) .button.secondary").first().click();
+        await ui.page.locator(".settings-confirm").waitFor({ timeout: 30000 });
+      },
+    },
   ];
 }
 
@@ -447,7 +462,7 @@ const syncSection = (page, id) => page.locator(`section[aria-labelledby="${id}"]
 const LONG_GROUP = "Groupe hôtelier Atlas Souss-Massa — saison 2026-2027";
 const LONG_POSTE = "Réception principale du complexe d’Agadir (bâtiment B)";
 
-/** Instance A, before any group: create and join forms (token refused). */
+/** Instance A, before any group: create form and the « join by device ID » form. */
 export function syncBeforeGroupStates() {
   return [
     {
@@ -463,21 +478,19 @@ export function syncBeforeGroupStates() {
       },
     },
     {
-      name: "sync-join-token-error",
-      el: 'section[aria-labelledby="relay-join-title"]',
+      name: "sync-device-join-form",
+      el: 'section[aria-labelledby="relay-device-join-title"]',
       drive: async ({ ui }) => {
         await settingsTab(ui, 4);
-        const join = syncSection(ui.page, "relay-join-title");
-        await join.locator("textarea").fill("rpj1.ceci-n-est-pas-un-jeton-valide");
+        const join = syncSection(ui.page, "relay-device-join-title");
+        await join.getByTestId("device-id").filter({ hasText: /^[A-Z0-9]{4}-/ }).waitFor({ timeout: 15000 });
         await join.locator("input").first().fill(LONG_POSTE);
-        await join.locator(".settings-actions .button.primary").first().click();
-        await join.locator(".form-error, [role=alert]").first().waitFor({ timeout: 15000 });
       },
     },
   ];
 }
 
-/** Instance A in a group: status, invitation issued (both kinds), members. */
+/** Instance A in a group: status, « Autoriser un poste » (unknown ID, then B's request), members. */
 export function syncGroupStates() {
   return [
     {
@@ -485,24 +498,25 @@ export function syncGroupStates() {
       drive: async ({ ui }) => { await settingsTab(ui, 4); await syncSection(ui.page, "relay-status-title").waitFor(); },
     },
     {
-      name: "sync-invite-issued",
-      el: ".relay-token",
+      name: "sync-authorize-unknown",
+      el: 'section[aria-labelledby="relay-device-authorize-title"]',
       drive: async ({ ui }) => {
         await settingsTab(ui, 4);
-        const invite = syncSection(ui.page, "relay-invite-title");
-        await invite.locator(".settings-actions .button.primary").last().click();
-        await invite.locator(".relay-token").waitFor({ timeout: 20000 });
+        const box = syncSection(ui.page, "relay-device-authorize-title");
+        await box.locator("input").first().fill("ZZZZ-ZZZZ-ZZZZ");
+        await box.locator(".settings-actions .button.secondary").first().click();
+        await box.locator(".form-error, [role=alert]").first().waitFor({ timeout: 15000 });
       },
     },
     {
-      name: "sync-invite-branch",
-      el: 'section[aria-labelledby="relay-invite-title"]',
-      drive: async ({ ui }) => {
+      name: "sync-authorize-record",
+      el: 'section[aria-labelledby="relay-device-authorize-title"]',
+      drive: async ({ ui, data }) => {
         await settingsTab(ui, 4);
-        const tabs = syncSection(ui.page, "relay-invite-title").locator(".folder-tabs [role=tab]");
-        if ((await tabs.count()) < 2) throw new Error("invitation: onglet « succursale » absent");
-        await tabs.nth(1).click();
-        await ui.page.waitForTimeout(300);
+        const box = syncSection(ui.page, "relay-device-authorize-title");
+        await box.locator("input").first().fill(data.deviceB);
+        await box.locator(".settings-actions .button.secondary").first().click();
+        await box.getByTestId("record-fingerprint").waitFor({ timeout: 15000 });
       },
     },
     {
@@ -519,14 +533,18 @@ export function syncJoinStates() {
     {
       name: "sync-join-preview",
       on: "B",
-      el: 'section[aria-labelledby="relay-join-title"]',
-      drive: async ({ uiB: ui, data }) => {
+      el: 'section[aria-labelledby="relay-device-join-title"]',
+      drive: async ({ uiB: ui }) => {
         await settingsTab(ui, 4);
-        const join = syncSection(ui.page, "relay-join-title");
-        await join.locator("textarea").fill(data.joinToken);
-        await join.locator("input").first().fill(LONG_POSTE);
-        await join.locator(".settings-actions .button.primary").first().click();
+        // B is authorised by its device ID: asking again shows the data choice.
+        const join = syncSection(ui.page, "relay-device-join-title");
+        await join.getByTestId("device-id").filter({ hasText: /^[A-Z0-9]{4}-/ }).waitFor({ timeout: 15000 });
         const choice = join.locator("input[type=radio]");
+        // The window's poll may already show the choice (the ask button is then disabled).
+        if (!(await choice.count())) {
+          await join.locator("input").first().fill(LONG_POSTE);
+          await join.locator(".settings-actions .button.primary").first().click();
+        }
         await choice.first().waitFor({ timeout: 30000 });
         await choice.first().check();
         await ui.page.waitForTimeout(400);

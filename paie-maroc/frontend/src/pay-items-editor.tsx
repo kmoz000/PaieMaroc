@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { Employee, PayItem } from "./employee-validation";
+import { isItemized, seniorityRatePercent, seniorityYears } from "./employee-validation";
 import { LegalTip, LegalTips } from "./rules/legal-tip";
 import type { ReactNode } from "react";
 import { Combobox } from "./combobox";
@@ -8,7 +9,7 @@ import { Select } from "./ds-select";
 import { ENGINE_RULES } from "./rules/engine-values.generated";
 import { OPEN_HOURLY_GATE, type HourlyGate } from "./hourly-gate";
 
-export type PayMode = "gross" | "base" | "net" | "hourly";
+export type PayMode = "gross" | "base" | "net" | "hourly" | "daily";
 
 /**
  * Codes kept out of the seniority base although taxable (Code du travail
@@ -55,6 +56,7 @@ export const PAY_ITEM_PRESETS: PayItem[] = (
 
 export function payModeOf(employee: Employee): PayMode {
   if (employee.hourlyPaid) return "hourly";
+  if (employee.dailyPaid) return "daily";
   if ((employee.targetNetCentimes ?? 0) > 0) return "net";
   if ((employee.baseSalaryCentimes ?? 0) > 0) return "base";
   return "gross";
@@ -62,10 +64,19 @@ export function payModeOf(employee: Employee): PayMode {
 
 /** Switches pay mode, seeding the new amount from the current one. */
 export function withPayMode(employee: Employee, mode: PayMode): Employee {
+  // Leaving hourly or daily pay: the base component on the monthly convention
+  // (rate × 191 h, rate × 26 days; the inverse of the seeds below), never the
+  // whole gross (seniority, primes and overtime included).
+  const unitBase = employee.hourlyPaid
+    ? Math.round((employee.hourlyRateCentimes ?? 0) * ENGINE_RULES.workTime.standardMonthlyHours)
+    : employee.dailyPaid
+      ? (employee.dailyRateCentimes ?? 0) * ENGINE_RULES.workTime.standardMonthlyDays
+      : 0;
   const reference =
-    employee.targetNetCentimes || employee.baseSalaryCentimes || employee.grossCentimes || 0;
-  // Leaving hourly pay clears the flag and its rate (payroll.Employee.HourlyPaid).
-  const notHourly = { hourlyPaid: undefined, hourlyRateCentimes: 0, hoursWorked: 0 };
+    unitBase || employee.targetNetCentimes || employee.baseSalaryCentimes || employee.grossCentimes || 0;
+  // Leaving hourly or daily pay clears the flag and its rate (payroll.Employee.HourlyPaid, DailyPaid).
+  const notDaily = { dailyPaid: undefined, dailyRateCentimes: 0 };
+  const notHourly = { hourlyPaid: undefined, hourlyRateCentimes: 0, hoursWorked: 0, ...notDaily };
   switch (mode) {
     case "gross":
       return { ...employee, ...notHourly, baseSalaryCentimes: 0, targetNetCentimes: 0, grossCentimes: employee.grossCentimes || reference };
@@ -77,13 +88,47 @@ export function withPayMode(employee: Employee, mode: PayMode): Employee {
       // The monthly amount becomes a rate on the legal 191-hour month.
       return {
         ...employee,
+        ...notDaily,
         hourlyPaid: true,
         hourlyRateCentimes: employee.hourlyRateCentimes || Math.round(reference / ENGINE_RULES.workTime.standardMonthlyHours),
         baseSalaryCentimes: 0,
         targetNetCentimes: 0,
       };
+    case "daily":
+      // The monthly amount becomes a rate on the 26-day month.
+      return {
+        ...employee,
+        ...notHourly,
+        dailyPaid: true,
+        dailyRateCentimes: employee.dailyRateCentimes || Math.round(reference / ENGINE_RULES.workTime.standardMonthlyDays),
+        baseSalaryCentimes: 0,
+        targetNetCentimes: 0,
+      };
   }
 }
+
+/** Prime d'ancienneté of the fiche: "" follows the company setting. */
+export type SeniorityMode = "" | "on" | "off";
+
+/** The bonus is set aside for this employee (fiche « Non appliquée », or the company default resolved by the store). */
+export const seniorityWaived = (employee: Employee) =>
+  employee.seniorityMode === "off" || (employee.seniorityMode !== "on" && Boolean(employee.seniorityOff));
+
+/** Last day of the employee's month (payroll.Employee.PeriodReferenceDate), else today. */
+const periodReference = (period?: string) => {
+  const m = /^(\d{4})-(\d{2})$/.exec((period ?? "").trim());
+  if (!m) return undefined;
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  return `${m[1]}-${m[2]}-${String(last).padStart(2, "0")}`;
+};
+
+/**
+ * The seniority-waived warning (payroll.SeniorityWaivedWarns): set aside, in a
+ * mode where the engine computes the bonus (not a typed gross), and a service
+ * giving a legal rate > 0 at the end of the month (today without a month).
+ */
+export const seniorityWaivedWarns = (employee: Employee, refDate = periodReference(employee.period)) =>
+  seniorityWaived(employee) && isItemized(employee) && seniorityRatePercent(seniorityYears(employee.hireDate, refDate)) > 0;
 
 /**
  * Parses an amount typed or pasted the way the app displays it ("8.589,02 MAD",
@@ -155,6 +200,21 @@ function Hours({ label, value, onChange, max = 200, hint, compact = true }: { la
 export function PayItemsEditor({ employee, onChange, disabled = false, monthly = false, hourlyGate = OPEN_HOURLY_GATE }: { employee: Employee; onChange: (next: Employee) => void; disabled?: boolean; /** A month's variables (not the fiche): the hours of the month are edited here. */ monthly?: boolean; /** Hourly pay blocked by older postes of the sync group (hourly-gate.ts). */ hourlyGate?: HourlyGate }) {
   const mode = payModeOf(employee);
   const postes = hourlyGate.unread ? t("pie.hourlyPostesUnread") : hourlyGate.postes.join(", ");
+  const dailyPostes = hourlyGate.unread ? t("pie.hourlyPostesUnread") : (hourlyGate.dailyPostes ?? []).join(", ");
+  const dailyBlocked = Boolean(hourlyGate.dailyBlocked);
+  // One gate line: the mode kept, or what the group blocks.
+  const gateNote =
+    mode === "daily" && dailyBlocked
+      ? t("pie.dailyKept", { postes: dailyPostes })
+      : mode === "hourly" && hourlyGate.blocked
+        ? t("pie.hourlyKept", { postes })
+        : hourlyGate.blocked
+          ? t("pie.unitPayBlocked", { postes })
+          : dailyBlocked
+            ? t("pie.dailyBlocked", { postes: dailyPostes })
+            : "";
+  const seniorityId = useId();
+  const seniorityMode = (employee.seniorityMode ?? "") as SeniorityMode;
   const items = employee.items ?? [];
   const setItems = (next: PayItem[]) => onChange({ ...employee, items: next });
   // Changing the type, code or « imposable » resets « soumis ancienneté » to
@@ -180,15 +240,16 @@ export function PayItemsEditor({ employee, onChange, disabled = false, monthly =
           ["base", t("pie.mode.base")],
           ["net", t("pie.mode.net")],
           ["hourly", t("pie.mode.hourly")],
+          ["daily", t("pie.mode.daily")],
         ] as const).map(([value, label]) => (
-          <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} disabled={value === "hourly" && hourlyGate.blocked && mode !== "hourly"} onClick={() => onChange(withPayMode(employee, value))}>
+          <button key={value} type="button" role="radio" aria-checked={mode === value} className={`button ${mode === value ? "primary" : "secondary"}`} disabled={((value === "hourly" && hourlyGate.blocked) || (value === "daily" && dailyBlocked)) && mode !== value} onClick={() => onChange(withPayMode(employee, value))}>
             {label}
           </button>
         ))}
       </div>
-      {hourlyGate.blocked && (
+      {gateNote && (
         <p className="form-warning pay-mode-note" role="note">
-          {t(mode === "hourly" ? "pie.hourlyKept" : "pie.hourlyBlocked", { postes })}
+          {gateNote}
         </p>
       )}
       {mode === "base" && (
@@ -199,6 +260,32 @@ export function PayItemsEditor({ employee, onChange, disabled = false, monthly =
       )}
       {mode === "hourly" && (
         <Amount label={t("pie.tauxHoraireMad")} tip={<LegalTips rules={["minimumWage", "overtime"]} />} hint={t("pie.tauxHoraireHint")} value={employee.hourlyRateCentimes} onChange={(c) => onChange({ ...employee, hourlyRateCentimes: c })} />
+      )}
+      {mode === "daily" && (
+        <Amount label={t("pie.tauxJournalierMad")} tip={<LegalTips rules={["minimumWage", "overtime"]} />} hint={t("pie.tauxJournalierHint")} value={employee.dailyRateCentimes} onChange={(c) => onChange({ ...employee, dailyRateCentimes: c })} />
+      )}
+      {mode !== "gross" && !monthly && (
+        <label className="field pm-control" htmlFor={seniorityId}>
+          <span className="control-label">
+            <span className="control-label-main">
+              {t("pie.seniorityMode")}
+              <LegalTip rule="seniority" />
+            </span>
+          </span>
+          <span className="control-shell">
+            <Select id={seniorityId} value={seniorityMode} onChange={(e) => onChange({ ...employee, seniorityMode: e.target.value || undefined })}>
+              <option value="">{t(employee.seniorityOff && seniorityMode === "" ? "pie.seniorityInheritOff" : "pie.seniorityInherit")}</option>
+              {/* An older poste of the group drops the choice: held until it updates (app_daily_gate.go). */}
+              <option value="on" disabled={dailyBlocked && seniorityMode !== "on"}>{t("pie.seniorityOn")}</option>
+              <option value="off" disabled={dailyBlocked && seniorityMode !== "off"}>{t("pie.seniorityOff")}</option>
+            </Select>
+          </span>
+        </label>
+      )}
+      {seniorityWaivedWarns(employee) && (
+        <p className="form-warning pay-mode-note" role="note" data-testid="seniority-waived">
+          {t("pie.seniorityWaived")}
+        </p>
       )}
       {mode === "hourly" && monthly && (
         <Hours label={t("pie.heuresDuMois")} hint={t("pie.heuresDuMoisHint")} compact={false} max={MAX_HOURS_WORKED} value={employee.hoursWorked} onChange={(h) => onChange({ ...employee, hoursWorked: h })} />

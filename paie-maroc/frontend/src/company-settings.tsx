@@ -28,6 +28,7 @@ import { LetterheadSection, blankLetterhead, normalizeLetterhead } from "./lette
 import type { Letterhead } from "./letterhead-settings";
 import { LegalTip } from "./rules/legal-tip";
 import { t } from "./i18n";
+import { useHourlyGate } from "./hourly-gate";
 import { isCancelled } from "./document-output";
 import { useUnsavedGuard } from "./unsaved-changes";
 
@@ -69,6 +70,8 @@ export type CompanySettings = {
   sage: SageConfig;
   /** Version of the Sage defaults the settings were saved under (kept as loaded). */
   sageDefaults?: number;
+  /** Prime d'ancienneté (art. 350) not applied by default; absent = applied (fiches may choose). */
+  seniorityBonusOff?: boolean;
 };
 
 type AccountKey =
@@ -217,6 +220,7 @@ export default function CompanySettingsPage({
   const [settings, setSettings] = useState<CompanySettings>(blankCompany);
   // Last value read from or written to the database: the baseline of « Enregistrer ».
   const [saved, setSaved] = useState<CompanySettings>(blankCompany);
+  const gate = useHourlyGate();
   const [savedLetterhead, setSavedLetterhead] = useState<Letterhead>(blankLetterhead);
   const [loading, setLoading] = useState(isNative());
   const [saving, setSaving] = useState(false);
@@ -353,6 +357,10 @@ export default function CompanySettingsPage({
     );
 
   const ro = !isAdmin;
+  // Turning the bonus off waits for every poste of the sync group on a
+  // version that knows it (app_daily_gate.go); turning it back on never does.
+  const seniorityLocked = gate.dailyBlocked === true && !saved.seniorityBonusOff && !settings.seniorityBonusOff;
+  const gatePostes = gate.unread ? t("pie.hourlyPostesUnread") : (gate.dailyPostes ?? []).join(", ");
   return (
     <form className="settings-page" onSubmit={save} noValidate>
       <div className="page-title">
@@ -402,6 +410,35 @@ export default function CompanySettingsPage({
             <Combobox kind="bankName" label={t("wizard.bank")} value={settings.bankName} set={set("bankName")} maxLength={maLimits.name} error={errors.bankName} />
             <Input label={t("cs.codeParticipantSimt")} value={settings.participant} set={set("participant")} />
           </fieldset>
+        </div>
+      </section>
+
+      <section className="panel settings-section">
+        <header>
+          <h2>{t("cs.payrollRules")}</h2>
+          <p>{t("cs.payrollRulesHint")}</p>
+          <LegalTip rule="seniority" />
+        </header>
+        <div className="settings-body">
+          <fieldset disabled={ro} className="settings-grid">
+            <Toggle
+              label={t("cs.seniorityDefault")}
+              hint={t("cs.seniorityDefaultHint")}
+              checked={!settings.seniorityBonusOff}
+              disabled={seniorityLocked}
+              set={(on) => setSettings((current) => ({ ...current, seniorityBonusOff: on ? undefined : true }))}
+            />
+          </fieldset>
+          {gate.dailyBlocked && !saved.seniorityBonusOff && (
+            <p className="form-warning" role="note" data-testid="seniority-default-blocked">
+              {t("cs.seniorityDefaultBlocked", { postes: gatePostes })}
+            </p>
+          )}
+          {settings.seniorityBonusOff && (
+            <p className="form-warning" role="note" data-testid="seniority-default-off">
+              {t("cs.seniorityDefaultOff")}
+            </p>
+          )}
         </div>
       </section>
 

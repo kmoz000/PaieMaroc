@@ -61,11 +61,33 @@ func hourlyRefusal(ctx context.Context) string {
 	return message
 }
 
+type dailyRefusalKey struct{}
+
+// WithDailyRefusal makes a CSV import refuse every daily row with message
+// (daily pay, model v4, blocked by an older poste of the sync group), and
+// keeps new fiches on today's default rest day (Sunday) instead of « Aucun »;
+// "" allows both.
+func WithDailyRefusal(ctx context.Context, message string) context.Context {
+	return context.WithValue(ctx, dailyRefusalKey{}, message)
+}
+
+// dailyRefusal is the import's refusal of daily rows ("" none).
+func dailyRefusal(ctx context.Context) string {
+	message, _ := ctx.Value(dailyRefusalKey{}).(string)
+	return message
+}
+
 // HourlyEmployees lists the matricules of the employees paid by the hour
 // (fiche), limited to sites when given. Reads: employees.
 func (store *Store) HourlyEmployees(ctx context.Context, sites []string) ([]string, error) {
-	query := `SELECT id, site_id FROM employees WHERE profile_json LIKE '%"hourlyPaid":true%' ORDER BY id`
-	rows, err := store.q().QueryContext(ctx, query)
+	return store.profileFlagEmployees(ctx, sites, `%"hourlyPaid":true%`)
+}
+
+// profileFlagEmployees lists the matricules whose profile matches pattern
+// (LIKE), limited to sites when given. Reads: employees.
+func (store *Store) profileFlagEmployees(ctx context.Context, sites []string, pattern string) ([]string, error) {
+	query := `SELECT id, site_id FROM employees WHERE profile_json LIKE ? ORDER BY id`
+	rows, err := store.q().QueryContext(ctx, query, pattern)
 	if err != nil {
 		return nil, err
 	}

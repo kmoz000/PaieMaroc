@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/relaysync"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/store"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -156,7 +157,7 @@ func (app *App) SaveNavetteCSVFile(siteID, month string) (string, error) {
 	if path == "" {
 		return "", errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(content), 0o600); err != nil {
 		return "", fmt.Errorf("écriture du fichier: %w", err)
 	}
 	return path, nil

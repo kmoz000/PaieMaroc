@@ -104,6 +104,16 @@
 .relay-device-list td:not(:has(> .row-actions)) {
   white-space: normal;
 }
+/* Machine IDs and poste names are long single words: text cells break
+   anywhere and headers wrap, so the table fits the settings column at the
+   minimum window (1120 px) beside the pinned « Retirer » column. */
+.relay-device-list td:not(:has(> .row-actions)) {
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+.relay-device-list th {
+  white-space: normal;
+}
 /* Browser preview only: switch between the two sides. */
 .relay-device-preview-tabs {
   margin-top: var(--space-3);

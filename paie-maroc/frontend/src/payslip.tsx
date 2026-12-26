@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { exactDaysWorked, type Employee } from "./employee-validation";
+import { exactDaysWorked, isItemized, type Employee } from "./employee-validation";
 import { PrintDialog, friendlyError, isCancelled, printOptionsFor } from "./document-output";
 import type { PDFFile, PrinterState } from "./document-output";
 import { t } from "./i18n";
@@ -182,8 +182,9 @@ export function companyIds(c: PayslipCompany): string {
  */
 export function baseSalaryCentimes(row: PayslipRow): number {
   const e = row.employee;
-  return row.baseProrated && row.baseProrated > 0
-    ? row.baseProrated
+  // Itemized pay: the engine's prorated base, 0 included (hrdocs.baseSalary).
+  return (row.baseProrated && row.baseProrated > 0) || isItemized(e)
+    ? (row.baseProrated ?? 0)
     : e.grossCentimes - e.exemptCentimes - (row.taxableGains ?? 0);
 }
 
@@ -197,6 +198,8 @@ export function payslipLines(row: PayslipRow): PayslipLine[] {
   // Payé à l'heure: hours × hourly rate (hrdocs.PayslipLines); otherwise the days to the half day.
   if (e.hourlyPaid)
     lines.push({ code: "30", label: "Salaire horaire", number: fixed2((row.hoursHundredths ?? 0) / 100), rate: amount(e.hourlyRateCentimes ?? 0), gain: base });
+  else if (e.dailyPaid)
+    lines.push({ code: "30", label: "Salaire journalier", number: fixed2(exactDaysWorked(e)), rate: amount(e.dailyRateCentimes ?? 0), gain: base });
   else lines.push({ code: "30", label: "Salaire de Base", number: fixed2(exactDaysWorked(e)), gain: base });
   const hours = [
     ["110", "Heures sup. 25 %", e.overtimeHours25],

@@ -140,12 +140,15 @@ func (store *Store) ApplyRemoteEmployee(ctx context.Context, employee payroll.Em
 	if issues := payroll.Validate(employee); len(issues) > 0 {
 		return fmt.Errorf("%s: %s", issues[0].Field, issues[0].Message)
 	}
-	employee = withComputedGross(employee)
 	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("enregistrement salarié: %w", err)
 	}
 	defer tx.Rollback()
+	if employee, err = withResolvedSeniority(ctx, tx, employee); err != nil {
+		return err
+	}
+	employee = withComputedGross(employee)
 	conflict, err := identityConflictTx(ctx, tx, employee, author)
 	if err != nil {
 		return err

@@ -74,3 +74,19 @@ export async function allPages(view, method, ...leading) {
   }
   return items;
 }
+
+/**
+ * Annual reminders are listed from the poste's local day (30 days before the
+ * due date to 60 days after), so two postes in different time zones (spec 33: one
+ * clone in UTC+14) legitimately list different reminders at a window edge
+ * for part of the day. Only reminders whose due date is at least 2 days
+ * inside the window on the UTC day `now` are compared: those are listed by
+ * every poste whatever its time zone (local day within one day of UTC).
+ */
+export function reminderComparable(dueDate, now = new Date()) {
+  const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const due = Date.parse(`${dueDate}T00:00:00Z`);
+  if (Number.isNaN(due)) return true;
+  const offset = Math.round((due - day) / 86400000); // due date minus today
+  return offset >= -58 && offset <= 28;
+}

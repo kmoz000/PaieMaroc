@@ -566,6 +566,13 @@ func (applier StoreApplier) ApplyStrict(ctx context.Context, author Member, chan
 	if err == nil {
 		err = refused
 	}
+	if errors.Is(err, store.ErrEmployeeDocumentPending) {
+		// Received before what it needs here (its employee, its content):
+		// nothing was written (no clock either), the anti-entropy repair
+		// delivers it whole later. Neither an error nor a quarantine.
+		log.Printf("relaysync: %s reporté : %v", change.Kind, err)
+		return nil
+	}
 	if err != nil && refused == nil && !transientApplyError(ctx, err) {
 		var fault *Fault
 		if !errors.As(err, &fault) {
@@ -952,7 +959,8 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 				return err
 			}
 		}
-		return target.SavePeriodEmployee(ctx, data.Period, data.Employee)
+		// The CNSS days as sent (resolved by the sender).
+		return target.SavePeriodEmployee(store.WithLineAsSent(ctx), data.Period, data.Employee)
 	case KindNavetteSave:
 		var data NavetteData
 		if err := json.Unmarshal(change.Data, &data); err != nil {
@@ -1057,9 +1065,6 @@ func applyExtended(ctx context.Context, applier StoreApplier, target ExtendedTar
 		if err := json.Unmarshal(change.Data, &data); err != nil {
 			return err
 		}
-		// An older poste's snapshots lack the half-day and hourly fields:
-		// the line kept here supplies them (store.keepNewerLineFields).
-		ctx = store.WithCloserModel(ctx, change.SV)
 		if data.Sites != nil {
 			siteTarget, ok := target.(SiteCloseTarget)
 			if !ok {

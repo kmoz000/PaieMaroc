@@ -39,6 +39,34 @@ var aeEntityFrom = map[string]int{aeEmployeeDoc: 3}
 // aeComparable reports an entity compared with a peer of schema version sv.
 func aeComparable(entity string, sv int) bool { return sv >= aeEntityFrom[entity] }
 
+// Field levels: a field added to a kind after the first digest (schema
+// added maps, e.g. dailyPaid in v4) is dropped by an older poste on apply,
+// so it is hashed only between postes that both keep it. A digest is
+// computed at a field level (a schema version): the fields added after it
+// are left out of every record's hash.
+//
+// aeBaseSV is the field level of the summary roots every poste reads ("d"):
+// postes before field-level digests (0.5.33: sv 2, 0.5.34: sv 3) hash no
+// field added after v3. The roots at the higher levels this poste knows
+// travel beside them (aeSummary.Levels), for updated peers only.
+const aeBaseSV = 3
+
+// aeFieldLevel is the field level a pair compares at: the older side's
+// (a peer announcing none, 0.5.33, is at the base level).
+func aeFieldLevel(peerSV, ownSV int) int {
+	return min(max(peerSV, aeBaseSV), max(ownSV, aeBaseSV))
+}
+
+// aeLevels lists the field levels a poste of schema version sv digests at
+// (the base level first).
+func aeLevels(sv int) []int {
+	levels := []int{aeBaseSV}
+	for level := aeBaseSV + 1; level <= sv; level++ {
+		levels = append(levels, level)
+	}
+	return levels
+}
+
 // digestBuckets is the number of buckets of an entity.
 const digestBuckets = 256
 
@@ -79,6 +107,10 @@ var aeEntityKind = map[string]string{
 var aeLocalFields = map[string]map[string]bool{
 	// The picker logo is optional on the wire (absent keeps the local one).
 	aeSite: {"logo": true},
+	// The resolved prime d'ancienneté (each poste resolves it with its own
+	// company setting): the fiche's choice (seniorityMode) is compared.
+	aeEmployee:       {"seniorityOff": true},
+	aePeriodEmployee: {"seniorityOff": true},
 }
 
 // entityOfKey returns the entity of a record key.
@@ -99,11 +131,17 @@ type recordHash [16]byte
 // hashRecord hashes the data of an entity's record (the change data it is
 // sent with) over its canonical encoding.
 func hashRecord(entity string, data any) (recordHash, error) {
+	return hashRecordAt(entity, data, SchemaVersion)
+}
+
+// hashRecordAt hashes a record at a field level (fields added after it left
+// out).
+func hashRecordAt(entity string, data any, level int) (recordHash, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return recordHash{}, err
 	}
-	canonical, err := canonicalRecord(entity, raw)
+	canonical, err := canonicalRecordAt(entity, raw, level)
 	if err != nil {
 		return recordHash{}, err
 	}
@@ -117,6 +155,12 @@ func hashRecord(entity string, data any) (recordHash, error) {
 // in their shortest exact form, RFC 3339 times in UTC, empty values (null,
 // "", 0, false, [], {}) dropped like omitempty, local-only fields dropped.
 func canonicalRecord(entity string, raw []byte) ([]byte, error) {
+	return canonicalRecordAt(entity, raw, SchemaVersion)
+}
+
+// canonicalRecordAt is canonicalRecord at a field level: the fields of the
+// entity's kind added after level are dropped too.
+func canonicalRecordAt(entity string, raw []byte, level int) ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var value any
@@ -133,6 +177,11 @@ func canonicalRecord(entity string, raw []byte) ([]byte, error) {
 		}
 		for field := range drop {
 			delete(target, field)
+		}
+		for field, version := range schemas[aeEntityKind[entity]].added {
+			if version > level {
+				delete(target, field)
+			}
 		}
 	}
 	normal, keep := canonicalValue(value)
@@ -219,12 +268,14 @@ type entityDigest struct {
 type digestSet struct {
 	seq      int64
 	computed time.Time
+	level    int                                 // field level (see aeFieldLevel)
 	tree     map[string]map[string]*entityDigest // domain → entity
 	records  int
 }
 
-// digestVisit receives one record during a walk.
-type digestVisit func(entity, key, domain string, hash recordHash) error
+// digestVisit receives one record during a walk: data is its hashed value
+// (the change data it is sent with).
+type digestVisit func(entity, key, domain string, data any) error
 
 // digestSource enumerates and reads back the synced records (implemented by
 // StoreState, see digest_store.go).
@@ -238,39 +289,61 @@ type digestSource interface {
 	tombstone(ctx context.Context, key string) (aeClock, bool, error)
 }
 
-// computeDigest walks the source and builds the digest tree.
+// computeDigest walks the source and builds the digest tree (every field
+// this build knows).
 func computeDigest(ctx context.Context, source digestSource, seq int64, covers func(string) bool, now time.Time) (*digestSet, error) {
-	set := &digestSet{seq: seq, computed: now, tree: map[string]map[string]*entityDigest{}}
+	sets, err := computeDigests(ctx, source, seq, covers, now, []int{SchemaVersion})
+	if err != nil {
+		return nil, err
+	}
+	return sets[SchemaVersion], nil
+}
+
+// computeDigests walks the source once and builds the digest tree at each
+// field level.
+func computeDigests(ctx context.Context, source digestSource, seq int64, covers func(string) bool, now time.Time, levels []int) (map[int]*digestSet, error) {
+	sets := map[int]*digestSet{}
+	for _, level := range levels {
+		sets[level] = &digestSet{seq: seq, computed: now, level: level, tree: map[string]map[string]*entityDigest{}}
+	}
 	seen := map[string]bool{}
-	err := source.walkDigest(ctx, covers, func(entity, key, domain string, hash recordHash) error {
+	err := source.walkDigest(ctx, covers, func(entity, key, domain string, data any) error {
 		if !covers(domain) || seen[domain+"\x00"+key] {
 			return nil
 		}
 		seen[domain+"\x00"+key] = true
-		byEntity := set.tree[domain]
-		if byEntity == nil {
-			byEntity = map[string]*entityDigest{}
-			set.tree[domain] = byEntity
+		for _, set := range sets {
+			hash, err := hashRecordAt(entity, data, set.level)
+			if err != nil {
+				return err
+			}
+			byEntity := set.tree[domain]
+			if byEntity == nil {
+				byEntity = map[string]*entityDigest{}
+				set.tree[domain] = byEntity
+			}
+			digest := byEntity[entity]
+			if digest == nil {
+				digest = &entityDigest{}
+				byEntity[entity] = digest
+			}
+			bucket := bucketOf(key)
+			digest.buckets[bucket] = append(digest.buckets[bucket], digestEntry{key: key, hash: hash})
+			set.records++
 		}
-		digest := byEntity[entity]
-		if digest == nil {
-			digest = &entityDigest{}
-			byEntity[entity] = digest
-		}
-		bucket := bucketOf(key)
-		digest.buckets[bucket] = append(digest.buckets[bucket], digestEntry{key: key, hash: hash})
-		set.records++
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, byEntity := range set.tree {
-		for _, digest := range byEntity {
-			digest.seal()
+	for _, set := range sets {
+		for _, byEntity := range set.tree {
+			for _, digest := range byEntity {
+				digest.seal()
+			}
 		}
 	}
-	return set, nil
+	return sets, nil
 }
 
 // seal sorts the buckets and computes their hashes and the root.

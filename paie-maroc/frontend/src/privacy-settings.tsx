@@ -15,6 +15,7 @@ import {
 import { intlLocale, t } from "./i18n";
 import { translateError } from "./i18n/errors";
 import { BusyButton } from "./form-controls";
+import { copyText } from "./system-bridge";
 
 export type TelemetrySettings = {
   crashReports: boolean;
@@ -205,7 +206,7 @@ export function DiagnosticPanel({ isAdmin }: { isAdmin: boolean }) {
   async function copy(crash: LocalCrash) {
     setError("");
     try {
-      await navigator.clipboard.writeText(await PreviewCrashReport(crash.id));
+      if (!(await copyText(await PreviewCrashReport(crash.id)))) throw new Error(t("start.copieImpossible"));
       setMessage(t("priv.rapportCopieDansLePresse"));
     } catch (reason) {
       setError(errorText(reason));

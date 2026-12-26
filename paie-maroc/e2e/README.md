@@ -32,6 +32,27 @@ started only when enough memory is available (`E2E_MIN_FREE_MB`, default
 repeatable), `--sidebar=closed`, `--widths`, `--lang`, `--theme`, `--full`;
 prints each screenshot path and the layout inspector's findings.
 
+Layout gate (`specs/95-layout.test.mjs`, part of `make e2e`): the inspector
+(`frontend/scripts/layout-inspect.mjs`) runs on the real-backend screens and,
+through `npm run audit:layout`, on every page and open state of the browser
+demo, at 1024×640, 1100×700, 1120×720 (main.go minimum), 1280×800, 1366×768,
+1440×900, 1920×1080, OS scaling 125 % / 150 % (smaller CSS viewport and
+devicePixelRatio), in French and Arabic, light and dark,
+sidebar open and collapsed. It fails on: horizontal page scroll (or vertical
+scroll of the signed-in shell), anything sticking out of the window where
+nothing scrolls, clipped controls, controls spilling out of their panel,
+dialogs larger than the window or whose header / actions scroll away,
+floating layers (lists, calendars, menus, bubbles, toasts) outside the window
+or cut by a scrolling box, ellipsized text with no full value (title, label or
+the shared hover title of `truncation-title.ts`), tables taller than their
+scroller without a sticky header, and text below 12 px. At 1024×640 and
+1440×900 it also opens the first, last, lowest and inline-end-most date
+picker, select, combobox and info bubble of each screen. `--no-sweep` skips
+that in a quick demo run. The demo audit runs French and Arabic in two pages
+at once, measures dark mode on the same opened state (at 1024×640 and
+1440×900) and measures a state whose screen is identical to an earlier one only
+once (about 12 minutes; the whole spec about 25).
+
 Requirements:
 
 - PostgreSQL 17 binaries: `PAIEMAROC_PG_BIN` (directory with `initdb`,
@@ -74,7 +95,7 @@ adds test-only hooks, all driven by environment variables:
 | Variable | Effect (e2e build only) |
 | --- | --- |
 | `PAIEMAROC_E2E_PG_PORT` | PostgreSQL port of the instance |
-| `PAIEMAROC_E2E_DIALOG_DIR` | file dialogs answer without a human: `next-save` / `next-open` files hold the next answer; saves default to `<dir>/<default file name>` |
+| `PAIEMAROC_E2E_DIALOG_DIR` | file dialogs answer without a human: `next-save` / `next-open` files hold the next answer (`next-open` may list several paths, one per line, for multi-file pickers such as « Ajouter un document »; every picker goes through `App.PickFiles`, so specs answer it with `app.answerOpen(path)` and click the button); saves default to `<dir>/<default file name>`. `PAIEMAROC_E2E_NATIVE_DIALOGS=1` shows the real dialogs instead (e2e/native) |
 | `PAIEMAROC_E2E_UPDATE_URL`, `PAIEMAROC_E2E_UPDATE_PUBKEY` | update bucket and public key (default: a closed local port, so no real check) |
 | `PAIEMAROC_E2E_SHOW_WINDOW=1` | show the native window (hidden by default) |
 | `PAIEMAROC_E2E_CONFIG_DIR` | replaces the user configuration directory, so the data-folder migration (`<config>/PaieMaroc` → `<config>/RadexPaieRH`, spec 60) runs on a sandbox; the harness sets it with `startInstance(name, { configDir })` and clears the data-dir override |
@@ -101,6 +122,7 @@ Failed runs keep logs and `screenshots/` (one PNG per open page and failed test)
 | `specs/34-sync-matrix-sites.test.mjs` | sync matrix 2/4 (about 7 minutes): a Siège and two branch sites (AGADIR, MARRAKECH), then a clone of the Agadir branch. Each branch holds exactly the Siège's data projected on its site plus the common domain (no record of another branch); Siège edits reach one branch only; branch writes reach the Siège; writes outside the branch's site refused; an employee moved between branches (old branch keeps its closed payslips, same gross, preview and PDF), no quarantined change; letterhead, templates (edited by branch admins, also at the same moment), settings, site identities, months closed with each site's pays; last writer wins across ranks; field merge between Siège, branch and clone; a 300-edit burst |
 | `specs/35-sync-matrix-resilience.test.mjs` | sync matrix 3/4 (about 5 minutes): a poste switched off with queued edits while another makes 150 edits; the relay restarted in the middle of a 300-edit stream; a poste killed (kill -9) while it receives; edits queued on two postes with sync off (merge, newer same-field edit wins, compaction); restore of a backup or snapshot refused in a group; join with « Migrer »; leave, restore outside the group, rejoin with « Repartir »; a late joiner receiving closed, reopened and re-closed months |
 | `specs/36-sync-matrix-faults.test.mjs` | sync matrix 4/4 (about 6 minutes), through `lib/proxy.mjs`: the answer to POST …/events lost after the relay took it (month close / reopen applied once); a poste closed (SIGTERM) and killed (kill -9) while receiving a large letterhead cut into blob.chunk slices (complete after a restart); a poste whose clock is 5 minutes behind then ahead (`lib/clock-skew.c`, a `DYLD_INSERT_LIBRARIES` interposer built with clang at run time; skipped without clang) syncs or names the clock |
+| `specs/37-sync-mcp.test.mjs` | sync driven through MCP (`make e2e SPEC=37-sync-mcp`): two postes on the local relay (B joins by device ID), MCP over HTTPS with each instance's own CA (`lib/mcp-client.mjs`: JSON-RPC, bearer key, Retry-After on 429), admin / write / read keys. Through the MCP tools of A and B, alternating and concurrently: settings (field merge, seniority default), sites, employees (create, edit, move, delete), primes and variables, navette with half days, leaves, months created / closed / reopened / deleted, templates, employee documents (PDF, PNG), hourly and daily pay and the « Aucun » rest day; same-field conflicts (last writer wins), relay restart, B restarted (MCP refused until signed in). Each step settles through the OTHER poste's read key, with no quarantined change and no sync error. Security: missing / invalid / revoked key, Origin and Host, TLS only, read key cannot write, write key cannot manage, admin accounts refused, files confined to the MCP folders, exports identical on both |
 | `specs/50-documents-pdf.test.mjs` | every HR document type, one payslip, the month batch and the ZIP saved as PDF through the dialog hook (valid header, trailer, page count); « Enregistrer en PDF » from the Documents RH page |
 | `specs/40-updater.test.mjs` | tampered manifest refused, expired manifest « périmé », signed newer version « prête » (staged bundle checked, never installed) |
 | `specs/55-exports-letterhead.test.mjs` | seeder `year` (3 sites, 12 closed months) + an open month: « Contrôler et exporter » in every format for all sites and one site (scope, files saved, status message, cancel); « En-tête et pied de page » editor (image, text box with a field, save) used by a generated PDF. `RADEX_SHOTS=<dir>` copies the screenshots and the PDF there |

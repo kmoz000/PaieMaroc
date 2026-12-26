@@ -95,6 +95,8 @@ switch ($Action) {
 @echo off
 set RADEXPAIERH_DATA_DIR=%~dp0data
 set PAIEMAROC_E2E_SHOW_WINDOW=1
+rem Real Windows file dialogs for App.PickFiles (driven by winctl), not the e2e answers.
+set PAIEMAROC_E2E_NATIVE_DIALOGS=1
 set PAIEMAROC_E2E_PG_PORT=$PgPort
 set RADEXPAIERH_TELEMETRY_URL=http://127.0.0.1:9/
 set WEBVIEW2_USER_DATA_FOLDER=%~dp0webview

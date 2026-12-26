@@ -360,8 +360,24 @@ func (store *Store) ApplySyncSnapshot(ctx context.Context, snap SyncSnapshot) (i
 		}
 		applied++
 	}
+	changed, err := reconcileSeniorityAll(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	// The draft months use the profiles and navette received: recomputed
+	// after the commit (marked first: a recompute lost to a quit runs at the
+	// next start).
+	stale := applied > 0 || changed > 0
+	if stale {
+		if err := markDraftsStale(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if stale {
+		afterCommit(ctx, store.refreshStaleDrafts)
 	}
 	return applied, nil
 }

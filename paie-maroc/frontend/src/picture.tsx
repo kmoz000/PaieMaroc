@@ -1,5 +1,6 @@
-import { useId, useRef, useState, type ChangeEvent } from "react";
-import { IMAGE_ACCEPT, imageKind, readImageDataURL } from "./image-file";
+import { useId, useState } from "react";
+import { pickFile } from "./file-pick";
+import { imageKind, readImageDataURL } from "./image-file";
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { translateError } from "./i18n/errors";
@@ -120,7 +121,6 @@ export function PictureField({
   onRemove: () => Promise<void>;
 }) {
   const id = useId();
-  const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const disabled = Boolean(disabledReason) || busy;
@@ -136,10 +136,14 @@ export function PictureField({
       setBusy(false);
     }
   };
-  const pick = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const choose = () => {
+    setError("");
+    pickFile("image").then(
+      (file) => file && pick(file),
+      (reason) => setError(translateError(reason)),
+    );
+  };
+  const pick = (file: File) => {
     // The format comes from the bytes: Windows may report an empty File.type.
     void imageKind(file)
       .catch(() => "" as const)
@@ -160,8 +164,7 @@ export function PictureField({
       <div className="picture-field-row">
         <span className={`picture-preview ${shape}${src ? "" : " empty"}`}>{src && <img src={src} alt="" />}</span>
         <div className="picture-field-actions">
-          <input ref={input} type="file" accept={IMAGE_ACCEPT} hidden onChange={pick} aria-label={label} />
-          <button type="button" className="button secondary small" disabled={disabled} onClick={() => input.current?.click()}>
+          <button type="button" className="button secondary small" disabled={disabled} onClick={choose}>
             {src ? t("pic.replace") : t("pic.choose")}
           </button>
           <button

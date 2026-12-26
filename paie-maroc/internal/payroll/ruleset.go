@@ -139,6 +139,17 @@ func (set RuleSet) SMIGHourlyOn(day time.Time) (int64, bool) {
 	return monthly / StandardMonthlyHours, true
 }
 
+// SMIGDailyOn is the daily equivalent of the monthly SMIG for employees paid
+// by the day: SMIG monthly (191 h) / 26 days (warnings only; the SMAG is
+// the agricultural minimum, not this one).
+func (set RuleSet) SMIGDailyOn(day time.Time) (int64, bool) {
+	monthly, ok := set.SMIGMonthlyOn(day)
+	if !ok {
+		return 0, false
+	}
+	return monthly / StandardMonthlyDays, true
+}
+
 func (set RuleSet) clone() RuleSet {
 	set.IncomeTaxBrackets = append([]TaxBracket(nil), set.IncomeTaxBrackets...)
 	set.Seniority = append([]SeniorityTier(nil), set.Seniority...)

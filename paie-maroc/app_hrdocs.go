@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/exporter"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/hrdocs"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/imgasset"
@@ -199,7 +199,7 @@ func (app *App) saveBytes(title, name, filterName, pattern string, content func(
 	if path == "" {
 		return SavedFile{}, errors.New("enregistrement annulé")
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0o600); err != nil {
 		if osperm.IsPermissionError(err) {
 			return SavedFile{}, errors.New("écriture refusée par le système dans ce dossier : autorisez l'accès aux fichiers dans Paramètres › Autorisations système, ou choisissez un autre dossier")
 		}

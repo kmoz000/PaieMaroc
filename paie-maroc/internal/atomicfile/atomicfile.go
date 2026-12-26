@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -43,4 +44,36 @@ func Replace(from, to string) error {
 		}
 	}
 	return err
+}
+
+// WriteFile writes data to path through a temporary file in the same folder
+// and Replace, so a crash, a full disk or an antivirus lock never leaves a
+// half-written export where the user expects a complete one; an existing
+// file is only replaced once the new content is fully on disk.
+func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err = temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err = temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	if err = os.Chmod(name, perm); err != nil {
+		return err
+	}
+	return Replace(name, path)
 }

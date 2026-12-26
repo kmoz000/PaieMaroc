@@ -117,9 +117,10 @@ async function converge(what, mac, win, { months, timeout = SETTLE_MS } = {}) {
 const ADD_SIGNATORY = "Ajouter un signataire";
 /**
  * Paramètres société › Cachet et signatures: picks a cachet and a new
- * signatory's signature, saves, returns the stored digests. `pick(label,
- * input, file)` opens the file: setInputFiles on the Mac self-check, the real
- * Windows file dialog through winctl on the PC.
+ * signatory's signature, saves, returns the stored digests. `pick(button,
+ * file)` opens the file: the e2e dialog answer (next-open) on the Mac
+ * self-check, the real Windows file dialog (App.PickFiles) through winctl on
+ * the PC.
  */
 async function letterheadAssets(view, { cachet, signature, pick, signatory }) {
   const { page } = view;
@@ -132,8 +133,7 @@ async function letterheadAssets(view, { cachet, signature, pick, signatory }) {
   await assets.scrollIntoViewIfNeeded();
   const before = await view.call("GetLetterhead");
   const known = new Set((before.signatories || []).map((s) => s.imagePng).filter(Boolean));
-  const stampInput = assets.locator('input[type=file][aria-label="Fichier du cachet"]');
-  await pick(assets.locator("label", { has: stampInput }), stampInput, cachet);
+  await pick(assets.getByTitle("Fichier du cachet"), cachet);
   await waitFor("cachet chargé", async () => (await assets.locator("img.doc-asset-thumb").count()) > 0 && !(await assets.locator(".is-busy").count()), { timeout: 30000 });
   const rows = assets.locator('[aria-label^="Signataire "]');
   if ((await rows.count()) < 6) await assets.getByRole("button", { name: ADD_SIGNATORY }).click();
@@ -141,8 +141,7 @@ async function letterheadAssets(view, { cachet, signature, pick, signatory }) {
   await row.getByLabel("Nom", { exact: true }).fill(signatory);
   const title = row.getByLabel("Qualité", { exact: true });
   if (await title.count()) await title.fill("Test de synchronisation");
-  const sigInput = row.locator('input[type=file][aria-label^="Image de la signature de"]');
-  await pick(row.locator("label", { has: sigInput }), sigInput, signature);
+  await pick(row.getByTitle(/^Image de la signature de/), signature);
   await waitFor("signature chargée", async () => (await row.locator("img").count()) > 0, { timeout: 30000 });
   await page.locator(".settings-save button[type=submit]").click();
   const after = await waitFor("en-tête enregistré", async () => {
@@ -210,13 +209,16 @@ try {
     await ui.call("CreateUser", WIN_ADMIN);
   });
 
-  if (ok) await step("Mac : parcours cachet + signature (sélecteurs, setInputFiles)", async () => {
+  if (ok) await step("Mac : parcours cachet + signature (sélecteurs, réponse du dialogue)", async () => {
     const dir = join(PRIVATE, "mac-images");
     mkdirSync(dir, { recursive: true });
     const files = images(dir, 4242);
     const got = await letterheadAssets(ui, {
       ...files, signatory: "Signataire Cross Mac",
-      pick: async (_label, input, file) => input.setInputFiles(file),
+      pick: async (button, file) => {
+        mac.answerOpen(file);
+        await button.click();
+      },
     });
     await ui.page.screenshot({ path: join(SHOTS, "mac-letterhead-assets.png") });
     return `cachet ${got.stamp.split(":")[0]}, signature ${got.signature.split(":")[0]}`;

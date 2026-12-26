@@ -191,7 +191,10 @@ func fixed2(v float64) string {
 }
 
 func baseSalary(row payroll.Result) int64 {
-	if row.BaseProrated > 0 {
+	// Itemized pay (base, net → brut, hourly, daily): the engine's prorated
+	// base, 0 included (0 days); the typed-gross fallback below would count
+	// overtime and seniority a second time.
+	if row.BaseProrated > 0 || row.Employee.Itemized() {
 		return row.BaseProrated
 	}
 	e := row.Employee
@@ -216,6 +219,10 @@ func PayslipLines(row payroll.Result) []PayslipLine {
 		// Payé à l'heure: hours × hourly rate.
 		lines[0] = PayslipLine{Code: "30", Label: "Salaire horaire", Number: fixed2(float64(row.HoursHundredths) / 100),
 			Rate: amountFR(e.HourlyRateCentimes), Gain: base}
+	} else if e.DailyPaid {
+		// Payé à la journée: paid days (half days included) × daily rate.
+		lines[0] = PayslipLine{Code: "30", Label: "Salaire journalier", Number: fixed2(monthDays(row)),
+			Rate: amountFR(e.DailyRateCentimes), Gain: base}
 	}
 	hours := []struct {
 		code, label string

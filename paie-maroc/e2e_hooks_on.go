@@ -69,7 +69,14 @@ func e2eDialogAnswer(name string) (string, bool) {
 
 // saveFileDialog answers with the prepared path, else <dialog dir>/<default
 // file name>; without a dialog dir it behaves like a cancelled dialog.
-func saveFileDialog(_ context.Context, options runtime.SaveDialogOptions) (string, error) {
+// e2eNativeDialogs: the native smoke (e2e/native) wants the real AppKit /
+// Win32 sheets, so PAIEMAROC_E2E_NATIVE_DIALOGS=1 bypasses the scripted answers.
+func e2eNativeDialogs() bool { return os.Getenv("PAIEMAROC_E2E_NATIVE_DIALOGS") == "1" }
+
+func saveFileDialog(ctx context.Context, options runtime.SaveDialogOptions) (string, error) {
+	if e2eNativeDialogs() {
+		return runtime.SaveFileDialog(ctx, options)
+	}
 	if path, ok := e2eDialogAnswer("next-save"); ok {
 		return path, nil
 	}
@@ -81,9 +88,31 @@ func saveFileDialog(_ context.Context, options runtime.SaveDialogOptions) (strin
 }
 
 // openFileDialog answers with the prepared path, else cancels.
-func openFileDialog(_ context.Context, _ runtime.OpenDialogOptions) (string, error) {
+func openFileDialog(ctx context.Context, options runtime.OpenDialogOptions) (string, error) {
+	if e2eNativeDialogs() {
+		return runtime.OpenFileDialog(ctx, options)
+	}
 	path, _ := e2eDialogAnswer("next-open")
 	return path, nil
+}
+
+// openMultipleFilesDialog answers with the prepared paths (one per line of
+// next-open), else cancels.
+func openMultipleFilesDialog(ctx context.Context, options runtime.OpenDialogOptions) ([]string, error) {
+	if e2eNativeDialogs() {
+		return runtime.OpenMultipleFilesDialog(ctx, options)
+	}
+	answer, ok := e2eDialogAnswer("next-open")
+	if !ok {
+		return nil, nil
+	}
+	var paths []string
+	for _, line := range strings.Split(answer, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			paths = append(paths, line)
+		}
+	}
+	return paths, nil
 }
 
 // discoverScanOverride reads PAIEMAROC_E2E_DISCOVER_HOSTS ("127.0.0.1:4370",

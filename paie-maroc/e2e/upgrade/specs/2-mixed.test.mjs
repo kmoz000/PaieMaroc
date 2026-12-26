@@ -6,19 +6,21 @@
 // then months created, closed and reopened from each. After each step every
 // poste is quiet at the relay head with no quarantined change (0.5.33+), no
 // sync error, and the same dump (fields a version does not know are empty on
-// its side and dropped by canon()). Kinds only N knows (employee_document.save,
+// its side and dropped by canon(); see fieldsNewerThan for the ones N fills). Kinds only N knows (employee_document.save,
 // blob.site_chunk for a 2 MB document) pass the old postes without error or
 // quarantine, then reach N-1 once its binary is swapped for N on the same
 // data dir. Not covered here: matricule scheme, annual reminders, talent
 // onboarding, month delete, user accounts (covered by the sync matrix 33–36
 // between postes of one version).
 import { after, before, describe, it } from "node:test";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { closeBrowser, startInstance, waitFor, withShots } from "../../lib/harness.mjs";
 import { startRelay } from "../../lib/relay.mjs";
 import { allPages } from "../../lib/data.mjs";
-import { adminOf, employeeById, newEmployee, noisyPNG, online, poste, settle, slow } from "../../lib/sync-matrix.mjs";
+import { adminOf, employeeById, newEmployee, noisyPNG, online, poste, settle as settleDumps, slow } from "../../lib/sync-matrix.mjs";
 import { NEW_VERSION, oldBuild } from "../lib.mjs";
 
 const OLD = oldBuild("OLD");
@@ -28,6 +30,49 @@ let relay;
 const postes = []; // { name, version, instance, view, user }
 const views = () => postes.map((p) => p.view);
 const byName = (name) => postes.find((p) => p.name === name);
+
+// An older poste cannot hold a field added after its model: it drops it on
+// apply and shows it empty, by design (relaysync AddedSince; the anti-entropy
+// compares at the older side's field level the same way). So two postes are
+// compared without the fields added after the older one's model version, and
+// only those: every field the older one knows must be equal, and two postes
+// of the same model compare every field. The fields and versions are read from
+// relaysync/schema.go (the *Added maps; SchemaVersion of each release's tag),
+// never listed here, so a new field that diverges is caught once both know it.
+const SCHEMA = "internal/relaysync/schema.go";
+const schemaVersionOf = (source) => Number(/^const SchemaVersion = (\d+)/m.exec(source)?.[1] || 1);
+const addedMap = (source, name) => Object.fromEntries([...(new RegExp(`^var ${name} = map\\[string\\]int\\{([^}]*)\\}`, "m").exec(source)?.[1] || "")
+  .matchAll(/"(\w+)":\s*(\d+)/g)].map(([, field, sv]) => [field, Number(sv)]));
+const N_SCHEMA = readFileSync(new URL(`../../../${SCHEMA}`, import.meta.url), "utf8");
+const N_SV = schemaVersionOf(N_SCHEMA);
+// Dump section → fields added to its kind after version 1.
+const ADDED = { employees: addedMap(N_SCHEMA, "employeeAdded"), periodEmployees: addedMap(N_SCHEMA, "employeeAdded"), settings: addedMap(N_SCHEMA, "settingsAdded") };
+assert.ok(Object.keys(ADDED.employees).length && Object.keys(ADDED.settings).length, `${SCHEMA}: maps employeeAdded / settingsAdded introuvables`);
+function releaseSV(version) {
+  const source = execFileSync("git", ["show", `v${version}:./${SCHEMA}`], { cwd: new URL("../../../", import.meta.url), encoding: "utf8" });
+  return schemaVersionOf(source);
+}
+function fieldsNewerThan(section, sv) {
+  return Object.entries(ADDED[section] || {}).filter(([, added]) => added > sv).map(([field]) => field);
+}
+/** Dump of poste i as compared with poste j: without the fields newer than the older of the two. */
+function pairShape(d, i, j) {
+  const level = Math.min(postes[i].sv, postes[j].sv);
+  const out = { ...d };
+  for (const section of Object.keys(ADDED)) {
+    const drop = fieldsNewerThan(section, level);
+    if (!drop.length || !out[section]) continue;
+    out[section] = out[section].map(([site, line]) => {
+      const at = line.indexOf("{");
+      if (at < 0) return [site, line];
+      const record = JSON.parse(line.slice(at));
+      for (const field of drop) delete record[field];
+      return [site, line.slice(0, at) + JSON.stringify(record)];
+    });
+  }
+  return out;
+}
+const settle = (what, views, options = {}) => settleDumps(what, views, { ...options, pairShape });
 
 async function health(p) {
   const s = await p.view.call("RelayStatus");
@@ -108,7 +153,7 @@ describe(`upgrade: mixed-version sync group (N-1 ${OLD?.version}${OLD2 ? `, N-2 
     for (const [name, version, options] of specs) {
       const user = adminOf(name);
       const [instance, view] = await poste(`mix-${name}`, user, options);
-      postes.push({ name, version, instance, view, user });
+      postes.push({ name, version, instance, view, user, sv: options.bin ? releaseSV(version) : N_SV });
     }
   });
   after(async () => {
@@ -170,6 +215,7 @@ describe(`upgrade: mixed-version sync group (N-1 ${OLD?.version}${OLD2 ? `, N-2 
     await old.view.ready();
     await old.view.loginApi(old.user);
     old.version = `${NEW_VERSION} (ex ${OLD.version})`;
+    old.sv = N_SV;
     await online(old.view, "old mis à jour");
     const caught = await waitFor("document rattrapé par le poste mis à jour", async () => {
       const got = (await old.view.call("ListEmployeeDocuments", employee.id)) || [];

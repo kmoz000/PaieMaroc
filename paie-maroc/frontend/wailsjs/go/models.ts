@@ -2169,6 +2169,8 @@ export namespace main {
 	    blocked: boolean;
 	    postes: string[];
 	    unread?: boolean;
+	    dailyBlocked?: boolean;
+	    dailyPostes?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new HourlyPayStatus(source);
@@ -2179,6 +2181,8 @@ export namespace main {
 	        this.blocked = source["blocked"];
 	        this.postes = source["postes"];
 	        this.unread = source["unread"];
+	        this.dailyBlocked = source["dailyBlocked"];
+	        this.dailyPostes = source["dailyPostes"];
 	    }
 	}
 	export class LargeExportInput {
@@ -2662,6 +2666,28 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class PickedFile {
+	    name: string;
+	    size: number;
+	    mime: string;
+	    content: string;
+	    tooLarge: boolean;
+	    head: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PickedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.mime = source["mime"];
+	        this.content = source["content"];
+	        this.tooLarge = source["tooLarge"];
+	        this.head = source["head"];
+	    }
 	}
 	export class PrintOptions {
 	    printer: string;
@@ -3850,6 +3876,11 @@ export namespace payroll {
 	    hourlyPaid?: boolean;
 	    hourlyRateCentimes?: number;
 	    hoursWorked?: number;
+	    dailyPaid?: boolean;
+	    dailyRateCentimes?: number;
+	    cnssDays?: number;
+	    seniorityMode?: string;
+	    seniorityOff?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Employee(source);
@@ -3910,6 +3941,11 @@ export namespace payroll {
 	        this.hourlyPaid = source["hourlyPaid"];
 	        this.hourlyRateCentimes = source["hourlyRateCentimes"];
 	        this.hoursWorked = source["hoursWorked"];
+	        this.dailyPaid = source["dailyPaid"];
+	        this.dailyRateCentimes = source["dailyRateCentimes"];
+	        this.cnssDays = source["cnssDays"];
+	        this.seniorityMode = source["seniorityMode"];
+	        this.seniorityOff = source["seniorityOff"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3947,6 +3983,7 @@ export namespace payroll {
 	    employerCost: number;
 	    seniorityYears: number;
 	    seniorityRateBp: number;
+	    seniorityWaivedBp?: number;
 	    rulesVersion: string;
 	    rulesId?: string;
 	    rulesWarning?: string;
@@ -3985,6 +4022,7 @@ export namespace payroll {
 	        this.employerCost = source["employerCost"];
 	        this.seniorityYears = source["seniorityYears"];
 	        this.seniorityRateBp = source["seniorityRateBp"];
+	        this.seniorityWaivedBp = source["seniorityWaivedBp"];
 	        this.rulesVersion = source["rulesVersion"];
 	        this.rulesId = source["rulesId"];
 	        this.rulesWarning = source["rulesWarning"];
@@ -4574,6 +4612,7 @@ export namespace store {
 	    participant: string;
 	    sage: exporter.SageConfig;
 	    payFrequency?: string;
+	    seniorityBonusOff?: boolean;
 	    sageDefaults?: number;
 	
 	    static createFrom(source: any = {}) {
@@ -4595,6 +4634,7 @@ export namespace store {
 	        this.participant = source["participant"];
 	        this.sage = this.convertValues(source["sage"], exporter.SageConfig);
 	        this.payFrequency = source["payFrequency"];
+	        this.seniorityBonusOff = source["seniorityBonusOff"];
 	        this.sageDefaults = source["sageDefaults"];
 	    }
 	
@@ -4968,6 +5008,7 @@ export namespace store {
 	    employeeName: string;
 	    siteId: string;
 	    restDay: string;
+	    dailyPaid?: boolean;
 	    days: Record<number, string>;
 	    present: number;
 	    rcp: number;
@@ -4993,6 +5034,7 @@ export namespace store {
 	        this.employeeName = source["employeeName"];
 	        this.siteId = source["siteId"];
 	        this.restDay = source["restDay"];
+	        this.dailyPaid = source["dailyPaid"];
 	        this.days = source["days"];
 	        this.present = source["present"];
 	        this.rcp = source["rcp"];

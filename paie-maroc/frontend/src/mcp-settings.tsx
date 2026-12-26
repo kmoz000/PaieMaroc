@@ -21,6 +21,7 @@ import { Switch } from "./ds-switch";
 import { InfoTip } from "./rules/info-tip";
 import { MCP_CLIENTS, currentPlatform, mcpSnippet, type McpClient } from "./mcp-snippets";
 import "./mcp-settings.css";
+import { copyText } from "./system-bridge";
 
 type Status = {
   enabled: boolean;
@@ -92,14 +93,7 @@ function day(value: string) {
   return value ? value.slice(0, 10) : "—";
 }
 
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const copy = copyText;
 
 /** Paramètres › MCP: local server switch, keys, setup snippets and audit (administrators). */
 export function McpSettingsPanel({ isAdmin }: { isAdmin: boolean }) {

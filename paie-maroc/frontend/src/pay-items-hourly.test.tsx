@@ -70,7 +70,7 @@ describe("payé à l'heure on the fiche", () => {
     const view = render(<PayItemsEditor employee={base} onChange={onChange} hourlyGate={gate} />);
     const hourly = screen.getByRole("radio", { name: t("pie.mode.hourly") }) as HTMLButtonElement;
     expect(hourly.disabled).toBe(true);
-    expect(screen.getByRole("note").textContent).toBe(t("pie.hourlyBlocked", { postes: "Marrakech, Rabat" }));
+    expect(screen.getByRole("note").textContent).toBe(t("pie.unitPayBlocked", { postes: "Marrakech, Rabat" }));
     fireEvent.click(hourly);
     expect(onChange).not.toHaveBeenCalled();
     view.unmount();
@@ -82,6 +82,6 @@ describe("payé à l'heure on the fiche", () => {
 
   it("names the unread member list in the interface language", () => {
     render(<PayItemsEditor employee={base} onChange={vi.fn()} hourlyGate={{ blocked: true, unread: true, postes: ["postes du groupe (liste non encore lue)"] }} />);
-    expect(screen.getByRole("note").textContent).toBe(t("pie.hourlyBlocked", { postes: t("pie.hourlyPostesUnread") }));
+    expect(screen.getByRole("note").textContent).toBe(t("pie.unitPayBlocked", { postes: t("pie.hourlyPostesUnread") }));
   });
 });

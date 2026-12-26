@@ -819,6 +819,12 @@ button:disabled {
   background: var(--primary);
   content: "";
 }
+/* Opened above its field (floating-place.ts): the accent sits on the edge facing the field. */
+.pm-calendar[data-placement="top"]::before {
+  top: auto;
+  bottom: -1px;
+  border-radius: 4px 4px 0 0;
+}
 .pm-calendar header {
   min-height: 34px;
   padding: 0 1px 7px;
@@ -1244,6 +1250,11 @@ button:disabled {
   margin-top: 13px;
 }
 .desktop-window {
+  /* Containing block of every absolute box without a positioned ancestor
+     (visually hidden labels deep in a scrolled page): they stay inside the
+     window instead of making the document itself scroll. Same origin as the
+     viewport, so nothing moves. */
+  position: relative;
   height: 100vh;
   overflow: hidden;
   overscroll-behavior: none;
@@ -2229,6 +2240,18 @@ button:disabled {
   display: none;
 }
 .table-scroll.tall thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+/* Every table of a page scrolls inside its own box with its header row in
+   view: a long list (Livre de paie, absences, journal of changes, postes)
+   never pushes the page. Inside a dialog the dialog body scrolls instead.
+   Zero specificity: pinned action / first columns keep their own z-index. */
+:where(.table-scroll:not(.dialog .table-scroll)) {
+  max-height: min(62vh, 640px);
+}
+:where(.table-scroll:not(.dialog .table-scroll) > table > thead th) {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -4265,6 +4288,19 @@ td span small {
   align-items: flex-start;
   justify-content: space-between;
 }
+/* The head of a scrolling dialog stays at its top edge (the actions already
+   stick to the bottom): the body scrolls between them. The dialog's top
+   padding and the gap below move into the head, so nothing shifts. */
+.dialog > .dialog-head {
+  position: sticky;
+  top: calc(-1 * var(--space-6));
+  z-index: 3;
+  margin-top: calc(-1 * var(--space-6));
+  margin-bottom: 0;
+  padding-top: var(--space-6);
+  padding-bottom: var(--space-5);
+  background: var(--gray-0);
+}
 .dialog-head h2 {
   margin: 6px 0 0;
   color: var(--navy);
@@ -4874,6 +4910,12 @@ td span small {
   align-items: end;
   gap: var(--space-2);
 }
+/* Pay modes: at most three per row (3 + 2), each row filling the width,
+   so no mode ever sits alone on its own line. */
+.pay-mode > .button {
+  flex: 1 1 30%;
+  min-width: max-content;
+}
 .pay-overtime > .control-label {
   flex-basis: 100%;
 }
@@ -4932,6 +4974,14 @@ td span small {
 /* A two-line header (« Montant (MAD) ») keeps the others on its last line. */
 .pay-items-table thead th {
   vertical-align: bottom;
+}
+/* A table in the scrolling body of a form dialog keeps its header row in
+   view (sticks at the body's top edge, over its padding). */
+.employee-form-body thead th {
+  position: sticky;
+  top: calc(-1 * var(--space-3));
+  z-index: 1;
+  background: var(--surface-muted);
 }
 /* The label column takes the room left by the fixed-size columns (code, type,
    the two checkboxes, amount): labels stay readable at 1100 px. */

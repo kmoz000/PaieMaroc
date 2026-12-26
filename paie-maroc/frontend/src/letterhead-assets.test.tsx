@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
+// Desktop and browser pickers both go through file-pick (Go dialog / detached input).
+const picks: (File | null)[] = [];
+vi.mock("./file-pick", async (original) => ({
+  ...(await original<typeof import("./file-pick")>()),
+  pickFile: vi.fn(async () => picks.shift() ?? null),
+}));
+const pickCachet = (f: File) => {
+  picks.push(f);
+  fireEvent.click(screen.getByRole("button", { name: /Choisir un cachet|Remplacer/ }));
+};
 import {
   DocumentAssets,
   MAX_SIGNATORIES,
@@ -65,9 +75,7 @@ describe("DocumentAssets (Cachet et signatures)", () => {
         onChange={onChange}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Fichier du cachet"), {
-      target: { files: [file("image/jpeg")] },
-    });
+    pickCachet(file("image/jpeg"));
     await waitFor(() => expect(onChange).toHaveBeenCalled());
     expect(normalizeAsset).toHaveBeenCalledWith(
       "cachet",
@@ -91,12 +99,8 @@ describe("DocumentAssets (Cachet et signatures)", () => {
         notify={notify}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Fichier du cachet"), {
-      target: { files: [file("image/gif")] },
-    });
-    fireEvent.change(screen.getByLabelText("Fichier du cachet"), {
-      target: { files: [file("image/png", 2 * 1024 * 1024 + 1)] },
-    });
+    pickCachet(file("image/gif"));
+    pickCachet(file("image/png", 2 * 1024 * 1024 + 1));
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
     expect(normalizeAsset).not.toHaveBeenCalled();
     expect(notify.mock.calls.map((c) => c[0])).toEqual(
@@ -117,9 +121,7 @@ describe("DocumentAssets (Cachet et signatures)", () => {
         notify={notify}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Fichier du cachet"), {
-      target: { files: [file("image/png")] },
-    });
+    pickCachet(file("image/png"));
     await waitFor(() =>
       expect(notify).toHaveBeenCalledWith(
         "format d'image non reconnu (PNG, JPEG ou SVG)",
@@ -151,10 +153,8 @@ describe("DocumentAssets (Cachet et signatures)", () => {
       screen.getAllByRole("textbox", { name: "Qualité" })[1],
       { target: { value: "Directrice générale" } },
     );
-    fireEvent.change(
-      screen.getByLabelText("Image de la signature de Salma Idrissi"),
-      { target: { files: [file("image/png")] } },
-    );
+    picks.push(file("image/png"));
+    fireEvent.click(screen.getByTitle("Image de la signature de Salma Idrissi"));
     await waitFor(() =>
       expect(normalizeAsset).toHaveBeenCalledWith(
         "signature",

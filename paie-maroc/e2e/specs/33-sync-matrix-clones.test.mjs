@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { closeBrowser, waitFor, withShots } from "../lib/harness.mjs";
 import { startRelay } from "../lib/relay.mjs";
 import { startProxy } from "../lib/proxy.mjs";
-import { allPages } from "../lib/data.mjs";
+import { allPages, reminderComparable } from "../lib/data.mjs";
 import {
   adminOf, digest, employeeById, newEmployee, noisyPNG, online, poste, restartPoste, settle, sleep, slow,
 } from "../lib/sync-matrix.mjs";
@@ -267,7 +267,8 @@ describe("sync matrix: three clones of one site", () => {
     assert.ok(dt.talents.some(([, l]) => l.startsWith(`onboarding|${t1.id}|`) && l.includes("par C")), "intégration de C absente");
     assert.ok(!dt.talents.some(([, l]) => l.includes("Supprime")));
 
-    const reminders = (await ua.call("ListAnnualReminders", "ALL")).items || [];
+    // Away from the window edges, so every poste lists them (reminderComparable).
+    const reminders = ((await ua.call("ListAnnualReminders", "ALL")).items || []).filter((r) => reminderComparable(r.dueDate));
     if (reminders.length >= 2) {
       const [r1, r2] = reminders;
       await ub.call("MarkAnnualReminderDone", r1.employeeId, r1.kind, r1.year, r1.dueDate);

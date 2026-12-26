@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +29,14 @@ func (server *Server) stopAgent(ctx context.Context) {
 	if err != nil || !strings.Contains(string(raw), "<string>"+xmlEscape(server.data)+"</string>") {
 		return
 	}
-	_, _ = server.run(ctx, "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label)
+	domain := "gui/" + strconv.Itoa(os.Getuid())
+	// The job loaded under this label may be another cluster's (launchd
+	// labels are per user, not per HOME or data folder).
+	if other, sure := server.loadedAgentData(ctx, domain, label); !sure || (other != "" && !sameDataDir(other, server.data)) {
+		server.logf("ALERTE : l'agent launchd %s sert un autre cluster ou n'a pas pu être lu (%q) ; il n'est pas arrêté.", label, other)
+		return
+	}
+	_, _ = server.run(ctx, "launchctl", "bootout", domain+"/"+label)
 }
 
 // startService installs a launchd agent (no admin rights needed) that starts
@@ -46,6 +54,26 @@ func (server *Server) startService(ctx context.Context) (string, error) {
 	content := LaunchAgentPlist(label, server.tool("postgres"), server.data, filepath.Join(server.cfg.Root, "postgres-service.log"))
 	current, _ := os.ReadFile(plist)
 	domain := "gui/" + strconv.Itoa(os.Getuid())
+	// Never boot out or replace an agent that serves another cluster: the
+	// label is shared by every data folder of this user (a test or sandbox
+	// folder, another HOME), and a bootout would stop that cluster. The
+	// caller falls back to a background pg_ctl for this cluster.
+	if other := agentPlistData(string(current)); other != "" && !sameDataDir(other, server.data) {
+		server.logf("ALERTE : %s définit l'agent %s pour un autre cluster (%s) ; il n'est ni arrêté ni remplacé.", plist, label, other)
+		return "", fmt.Errorf("agent launchd %s réservé à un autre cluster (%s)", label, other)
+	}
+	// Only a definite answer allows a bootout: launchd has no job under this
+	// label, or the loaded job runs this very cluster. An unreadable answer
+	// (launchctl failed, unknown output) leaves the agent alone.
+	other, sure := server.loadedAgentData(ctx, domain, label)
+	if !sure {
+		server.logf("ALERTE : l'agent launchd %s n'a pas pu être vérifié ; il n'est ni arrêté ni remplacé.", label)
+		return "", fmt.Errorf("agent launchd %s : vérification impossible", label)
+	}
+	if other != "" && !sameDataDir(other, server.data) {
+		server.logf("ALERTE : l'agent launchd %s chargé sert un autre cluster (%s) ; il n'est ni arrêté ni remplacé.", label, other)
+		return "", fmt.Errorf("agent launchd %s réservé à un autre cluster (%s)", label, other)
+	}
 	if string(current) != content {
 		// Replace an outdated agent (new binaries path after an upgrade).
 		_, _ = server.run(ctx, "launchctl", "bootout", domain+"/"+label)
@@ -60,6 +88,67 @@ func (server *Server) startService(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("launchctl kickstart: %v %s", err, strings.TrimSpace(out))
 	}
 	return "agent launchd " + label, nil
+}
+
+// agentPlistData is the -D data folder of an agent definition ("" when none).
+func agentPlistData(plist string) string {
+	match := plistDataDir.FindStringSubmatch(plist)
+	if match == nil {
+		return ""
+	}
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(match[1])
+}
+
+var plistDataDir = regexp.MustCompile(`<string>-D</string>\s*<string>([^<]*)</string>`)
+
+// loadedAgentData is the -D data folder of the job launchd has loaded under
+// label. sure is false when the answer is not definite (launchctl failed for
+// another reason than « no such job », or its output has no data folder).
+func (server *Server) loadedAgentData(ctx context.Context, domain, label string) (data string, sure bool) {
+	out, err := server.run(ctx, "launchctl", "print", domain+"/"+label)
+	if err != nil {
+		// `launchctl print` exits 113 with this text when nothing is loaded.
+		return "", strings.Contains(out, "Could not find service")
+	}
+	data = printedAgentData(out)
+	return data, data != ""
+}
+
+// printedAgentData reads the data folder from `launchctl print` output:
+//
+//	arguments = {
+//		/…/postgres
+//		-D
+//		/…/pgdata
+//	}
+func printedAgentData(out string) string {
+	inArgs, next := false, false
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "arguments = {"):
+			inArgs = true
+		case inArgs && line == "}":
+			return ""
+		case inArgs && next:
+			return line
+		case inArgs && line == "-D":
+			next = true
+		}
+	}
+	return ""
+}
+
+// sameDataDir compares two data folders after resolving symbolic links
+// (/var and /private/var on macOS).
+func sameDataDir(a, b string) bool {
+	resolve := func(path string) string {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return real
+		}
+		return filepath.Clean(path)
+	}
+	return resolve(a) == resolve(b)
 }
 
 // LaunchAgentPlist renders the agent definition.

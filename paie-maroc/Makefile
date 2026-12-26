@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows shot audit-layout \
+.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows e2e-native shot audit-layout \
 	upgrade-audit upgrade-audit-db upgrade-audit-mixed upgrade-audit-package upgrade-audit-update upgrade-fixtures
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
@@ -51,6 +51,12 @@ e2e-resilience:
 #   WIN_HOST=… WIN_USER=… WIN_PASSWORD=… [WIN_EXE=RadexPaieRH.exe] make e2e-windows [PHASE=matrix|profile|install|update] [SCENARIOS=a,b]
 e2e-windows:
 	./e2e/windows/run.sh $(or $(PHASE),matrix) $(SCENARIOS)
+
+# Native smoke on this Mac (e2e/native/README.md): production-tag bundle in the
+# real WKWebView, driven through Accessibility (native sheets, file picker).
+#   make e2e-native            [APP=/path/to/Some.app]
+e2e-native:
+	./e2e/heavy.sh ./e2e/native/run.sh
 
 # Screenshot one screen of the browser demo at 1100 / 1440 px and run the
 # layout inspector:  make shot PAGE=hrdocs ARGS="--sidebar=closed --lang=fr,ar"

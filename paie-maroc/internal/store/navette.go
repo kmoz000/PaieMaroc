@@ -22,11 +22,14 @@ type NavetteEntry struct {
 }
 
 type NavetteRow struct {
-	EmployeeID   string         `json:"employeeId"`
-	EmployeeName string         `json:"employeeName"`
-	SiteID       string         `json:"siteId"`
-	RestDay      string         `json:"restDay"`
-	Days         map[int]string `json:"days"`
+	EmployeeID   string `json:"employeeId"`
+	EmployeeName string `json:"employeeName"`
+	SiteID       string `json:"siteId"`
+	RestDay      string `json:"restDay"`
+	// DailyPaid: the fiche pays by the day, so PaidDays is not capped at 26
+	// (every paid day of the month is paid).
+	DailyPaid bool           `json:"dailyPaid,omitempty"`
+	Days      map[int]string `json:"days"`
 	NavetteCounts
 }
 
@@ -93,6 +96,14 @@ const MaxNavettePaidDays = 26
 //	  - A half-day code (P/ABS, P/CGE, P/CGS, P/MAL) counts half a day in
 //	    each of its two codes: P/ABS pays 0,5 day, P/CGE pays 1 day.
 func SummarizeNavetteDays(days map[int]string) NavetteCounts {
+	return SummarizeNavetteDaysFor(days, false)
+}
+
+// SummarizeNavetteDaysFor is SummarizeNavetteDays for an employee paid by
+// the day (dailyPaid): every paid day is paid, so PaidDays is capped at
+// the days of the month instead of 26. The CNSS declared days keep their
+// own 26-day cap (payroll.CNSSDeclaredDays).
+func SummarizeNavetteDaysFor(days map[int]string, dailyPaid bool) NavetteCounts {
 	halves := map[string]int{}
 	total := 0
 	for _, code := range days {
@@ -106,13 +117,35 @@ func SummarizeNavetteDays(days map[int]string) NavetteCounts {
 		}
 		total++
 	}
-	paid := min(halves["P"]+halves["CGE"]+halves["JF"]+halves["RCP"]+halves["CN"], 2*MaxNavettePaidDays)
+	maxDays := MaxNavettePaidDays
+	if dailyPaid {
+		maxDays = 31 // every day of the month (codes exist only for its days)
+	}
+	paid := min(halves["P"]+halves["CGE"]+halves["JF"]+halves["RCP"]+halves["CN"], 2*maxDays)
 	day := func(code string) float64 { return float64(halves[code]) / 2 }
 	return NavetteCounts{
 		Present: day("P"), RCP: day("RCP"), CGE: day("CGE"), JF: day("JF"), Repos: day("REPO"),
 		CGS: day("CGS"), MAL: day("MAL"), ABS: day("ABS"), MAT: day("MAT"), CN: day("CN"),
 		PaidDays: float64(paid) / 2, PaidHalves: paid, Total: total,
 	}
+}
+
+// NavetteCNSSDays counts the calendar days with a paid presence or paid
+// leave (P, CGE, JF, RCP, CN), a half-day code counting a whole day (each
+// holds half a day present): the days declared to the CNSS
+// (payroll.CNSSWorkedDays). 24 full days and 2 half days give 26.
+func NavetteCNSSDays(days map[int]string) int {
+	count := 0
+	for _, code := range days {
+		if pair, ok := NavetteHalfDayCodes[code]; ok {
+			code = pair[0]
+		}
+		switch code {
+		case "P", "CGE", "JF", "RCP", "CN":
+			count++
+		}
+	}
+	return count
 }
 
 // NormalizeNavetteCode maps spreadsheet spellings (case-insensitive, accents
@@ -173,10 +206,20 @@ func navetteWeekday(month string, day int) string {
 	return navetteWeekdays[time.Date(parsed.Year(), parsed.Month(), day, 0, 0, 0, 0, time.UTC).Weekday()]
 }
 
+// RestDayNone (« Aucun »): no weekly rest day, nothing is pre-filled as
+// REPO; rest days are set in the navette, the Journal tab or from punches.
+// Three letters like the weekdays: a poste of 0.5.34 or older reads it as
+// DIM in its own navette but keeps it on the fiche (stored as-is, never
+// normalised on save), so it is not written back as Sunday.
+const RestDayNone = "AUC"
+
 func normalizeRestDay(value string) string {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	if len(value) > 3 {
 		value = value[:3]
+	}
+	if value == RestDayNone {
+		return RestDayNone
 	}
 	for _, day := range navetteWeekdays {
 		if day == value {
@@ -229,7 +272,8 @@ func listNavette(ctx context.Context, query navetteQuerier, siteID, month string
 			return nil, err
 		}
 		var tmp struct {
-			RestDay string `json:"restDay"`
+			RestDay   string `json:"restDay"`
+			DailyPaid bool   `json:"dailyPaid"`
 		}
 		_ = decodeJSONString(profileJSON, &tmp)
 		byEmp[empID] = len(rows)
@@ -238,6 +282,7 @@ func listNavette(ctx context.Context, query navetteQuerier, siteID, month string
 			EmployeeName: empName,
 			SiteID:       empSite,
 			RestDay:      normalizeRestDay(tmp.RestDay),
+			DailyPaid:    tmp.DailyPaid,
 			Days:         map[int]string{},
 		})
 	}
@@ -273,7 +318,7 @@ func listNavette(ctx context.Context, query navetteQuerier, siteID, month string
 		return nil, err
 	}
 	for i := range rows {
-		rows[i].NavetteCounts = SummarizeNavetteDays(rows[i].Days)
+		rows[i].NavetteCounts = SummarizeNavetteDaysFor(rows[i].Days, rows[i].DailyPaid)
 	}
 	return rows, nil
 }
@@ -516,6 +561,7 @@ func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, empl
 				continue
 			}
 			code := "P"
+			// RestDayNone matches no weekday: every empty day is P.
 			if navetteWeekday(month, day) == row.RestDay {
 				code = "REPO"
 			}
@@ -531,6 +577,13 @@ func (store *Store) FillNavetteDefaults(ctx context.Context, siteID, month, empl
 	}
 	return len(inserts), nil
 }
+
+// dailyNavetteSQL: the payroll line is paid by the day, as the month
+// computes it (applyVariablesJSON): the line's frozen pay terms when it has
+// them, else the fiche.
+const dailyNavetteSQL = `(CASE WHEN paie_profile(pe.variables_json)->'pay' IS NOT NULL
+	THEN COALESCE((paie_profile(pe.variables_json)->'pay'->>'dailyPaid')::boolean, false)
+	ELSE COALESCE((paie_profile(e.profile_json)->>'dailyPaid')::boolean, false) END)`
 
 // ApplyNavetteToPeriod copies each employee's navette PaidDays into
 // payroll_entries.days_worked of the draft period equal to month. Employees
@@ -556,30 +609,40 @@ func (store *Store) ApplyNavetteToPeriod(ctx context.Context, siteID, month stri
 	updates := [][]any{}
 	for _, row := range rows {
 		if row.Total != 0 {
-			updates = append(updates, []any{row.EmployeeID, row.PaidHalves / 2, row.PaidHalves%2 == 1})
+			// Both counts: capped at 26, and the daily-pay count (every paid
+			// day); the month's own pay terms choose (dailyNavetteSQL).
+			daily := SummarizeNavetteDaysFor(row.Days, true).PaidHalves
+			monthly := SummarizeNavetteDaysFor(row.Days, false).PaidHalves
+			updates = append(updates, []any{row.EmployeeID, monthly / 2, monthly%2 == 1, daily / 2, daily%2 == 1, NavetteCNSSDays(row.Days)})
 		}
 	}
 	updated := 0
 	for chunk := range slices.Chunk(updates, navetteBatchRows) {
-		args := make([]any, 0, len(chunk)*3+1)
+		args := make([]any, 0, len(chunk)*6+1)
 		var tuples strings.Builder
 		for i, row := range chunk {
 			if i > 0 {
 				tuples.WriteString(", ")
 			}
-			tuples.WriteString("(?, ?::bigint, ?::boolean)")
+			tuples.WriteString("(?, ?::bigint, ?::boolean, ?::bigint, ?::boolean, ?::bigint)")
 			args = append(args, row...)
 		}
 		// The half day goes to variables_json.halfDay (days_worked stays the
-		// whole days); a row without one is left as written.
-		result, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET days_worked = v.days,
+		// whole days); a row without one is left as written. A daily-paid
+		// line takes every paid day (not capped at 26). cnssDays: the days
+		// declared to the CNSS (NavetteCNSSDays).
+		result, err := tx.ExecContext(ctx, `UPDATE payroll_entries AS pe SET
+			days_worked = CASE WHEN `+dailyNavetteSQL+` THEN v.ddays ELSE v.days END,
 			variables_json = CASE
-				WHEN v.half THEN (COALESCE(NULLIF(pe.variables_json, ''), '{}')::jsonb || '{"halfDay": true}'::jsonb)::text
-				WHEN pe.variables_json LIKE '%"halfDay"%' THEN (pe.variables_json::jsonb - 'halfDay')::text
-				ELSE pe.variables_json END,
+				WHEN NOT (CASE WHEN `+dailyNavetteSQL+` THEN v.dhalf ELSE v.half END) AND v.cnss = 0
+					AND pe.variables_json NOT LIKE '%"halfDay"%' AND pe.variables_json NOT LIKE '%"cnssDays"%'
+					THEN pe.variables_json
+				ELSE ((COALESCE(NULLIF(pe.variables_json, ''), '{}')::jsonb - 'halfDay' - 'cnssDays')
+					|| CASE WHEN (CASE WHEN `+dailyNavetteSQL+` THEN v.dhalf ELSE v.half END) THEN '{"halfDay": true}'::jsonb ELSE '{}'::jsonb END
+					|| CASE WHEN v.cnss > 0 THEN jsonb_build_object('cnssDays', v.cnss) ELSE '{}'::jsonb END)::text END,
 			snapshot_json = '', updated_at = paie_now()
-			FROM (VALUES `+tuples.String()+`) AS v(employee_id, days, half)
-			WHERE pe.period = ? AND pe.employee_id = v.employee_id`, append(args, month)...)
+			FROM (VALUES `+tuples.String()+`) AS v(employee_id, days, half, ddays, dhalf, cnss), employees AS e
+			WHERE pe.period = ? AND pe.employee_id = v.employee_id AND e.id = pe.employee_id`, append(args, month)...)
 		if err != nil {
 			return 0, fmt.Errorf("mise à jour des jours travaillés: %w", err)
 		}

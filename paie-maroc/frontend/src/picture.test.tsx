@@ -92,10 +92,18 @@ describe("picture helpers and field", () => {
   it("refuses a wrong file inline and removes a picture", async () => {
     const onPick = vi.fn(async () => {});
     const onRemove = vi.fn(async () => {});
-    render(<PictureField label="Photo" hint="Facultative." src={PHOTO} onPick={onPick} onRemove={onRemove} />);
-    const input = screen.getByLabelText("Photo", { selector: "input" });
-    fireEvent.change(input, { target: { files: [new File(["x"], "a.gif", { type: "image/gif" })] } });
-    expect(await screen.findByRole("alert")).toHaveTextContent("PNG ou JPEG");
+    // Desktop: the OS dialog is opened by Go (App.PickFiles), never by a file input.
+    const PickFiles = vi.fn(async () => [{ name: "a.gif", size: 6, mime: "", content: btoa("GIF89a"), tooLarge: false, head: "" }]);
+    (window as unknown as { go?: unknown }).go = { main: { App: { PickFiles } } };
+    try {
+      const { container } = render(<PictureField label="Photo" hint="Facultative." src={PHOTO} onPick={onPick} onRemove={onRemove} />);
+      expect(container.querySelector("input[type=file]")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Remplacer" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("PNG ou JPEG");
+      expect(PickFiles).toHaveBeenCalledWith("image", false);
+    } finally {
+      delete (window as unknown as { go?: unknown }).go;
+    }
     expect(onPick).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retirer" }));
     await waitFor(() => expect(onRemove).toHaveBeenCalled());

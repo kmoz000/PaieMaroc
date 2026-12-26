@@ -6,6 +6,8 @@
 // any button of the visited pages.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ADMIN, closeBrowser, firstRunWizard, startInstance, waitFor, withShots } from "../lib/harness.mjs";
 
 const SECOND = "SITE-02";
@@ -106,7 +108,11 @@ describe("site logos, CGNC defaults, users « Supprimer »", () => {
     await page.getByRole("button", { name: "Modifier Agadir" }).click();
     const field = page.locator(".picture-field").filter({ hasText: "Logo du site" });
     const red = (await bigPNG("#b91c1c")).split(",")[1];
-    await field.locator("input[type=file]").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(red, "base64") });
+    // The OS dialog is opened by Go (App.PickFiles); the e2e hook answers it.
+    const logoFile = join(app.root, "logo.png");
+    writeFileSync(logoFile, Buffer.from(red, "base64"));
+    app.answerOpen(logoFile);
+    await field.getByRole("button", { name: /Choisir une image|Remplacer/ }).click();
     await waitFor("logo du sélecteur appliqué", async () => {
       const src = await pickerLogos();
       return Boolean(src) && src !== expected;

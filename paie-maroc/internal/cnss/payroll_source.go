@@ -240,8 +240,8 @@ func (source *PayrollSource) importPayroll(walk PayrollWalker, options Declarati
 			declared = 0
 		}
 		// The CNSS declares at most 26 days a month; payroll accepts calendar days (≤ 30).
-		// Days of presence, hourly staff included (a half day rounds down: à confirmer).
-		days := payroll.CNSSWorkedDays(employee)
+		// Days with a paid presence, hourly staff included (payroll.CNSSWorkedDays).
+		days := payroll.CNSSWorkedDays(employee, declared)
 		if days > 26 {
 			days = 26
 			if !options.CapDays {

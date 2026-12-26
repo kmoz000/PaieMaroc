@@ -46,6 +46,17 @@ type recordCache struct {
 	records map[string]cachedRecord
 	empSite map[string]string
 	drafts  []string
+	// level is the field level records are hashed at (0: every field this
+	// build knows), the round's (see aeFieldLevel).
+	level int
+}
+
+// fieldLevel is the field level of the cache's hashes.
+func (cache *recordCache) fieldLevel() int {
+	if cache.level == 0 {
+		return SchemaVersion
+	}
+	return cache.level
 }
 
 func newRecordCache() *recordCache {
@@ -70,11 +81,7 @@ func (s StoreState) walkDigest(ctx context.Context, covers func(string) bool, vi
 		if !covers(record.domain) {
 			continue
 		}
-		hash, err := hashRecord(record.entity, record.data)
-		if err != nil {
-			return err
-		}
-		if err := visit(record.entity, record.key, record.domain, hash); err != nil {
+		if err := visit(record.entity, record.key, record.domain, record.data); err != nil {
 			return err
 		}
 	}
@@ -294,7 +301,7 @@ func (s StoreState) loadRecord(ctx context.Context, cache *recordCache, key stri
 	if !found {
 		return digestRecord{}, false, nil
 	}
-	hash, err := hashRecord(entity, cached.data)
+	hash, err := hashRecordAt(entity, cached.data, cache.fieldLevel())
 	if err != nil {
 		return digestRecord{}, false, err
 	}

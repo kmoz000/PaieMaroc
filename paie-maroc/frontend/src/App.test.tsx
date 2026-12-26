@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import App from "./App";
 import { nextEmployeeID, validateEmployee } from "./employee-validation";
+import { OPEN_HOURLY_GATE, refreshHourlyGate, setDemoHourlyGate } from "./hourly-gate";
 
 const validEmployee = {
   id: "EMP-0001",
@@ -83,6 +84,28 @@ describe("employee dialog", () => {
     );
     expect(screen.getByRole("dialog", { hidden: true })).toBeInTheDocument();
   });
+
+  it("gives a new fiche the « Aucun » rest day, Sunday while an older poste blocks it", async () => {
+    const restDay = () =>
+      screen.getAllByLabelText(/Jour de repos \(Navette\)/).find((el) => el.tagName === "SELECT") as HTMLSelectElement;
+    const user = userEvent.setup();
+    try {
+      render(<App />);
+      await user.click(await screen.findByRole("button", { name: /Collaborateurs/ }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Nouveau collaborateur" }, { timeout: 2000 }));
+      expect(restDay().value).toBe("AUC");
+      await user.click(screen.getAllByRole("button", { name: /^Annuler$/ })[0]);
+      setDemoHourlyGate({ blocked: false, postes: [], dailyBlocked: true, dailyPostes: ["Agadir"] });
+      await refreshHourlyGate();
+      await user.click(await screen.findByRole("button", { name: "Nouveau collaborateur" }, { timeout: 2000 }));
+      expect(restDay().value).toBe("DIM");
+      const none = Array.from(restDay().options).find((option) => option.value === "AUC")!;
+      expect(none.disabled).toBe(true);
+    } finally {
+      setDemoHourlyGate(OPEN_HOURLY_GATE);
+      await refreshHourlyGate();
+    }
+  }, 20_000);
 
   it("keeps a newly saved employee visible in the browser preview", async () => {
     const user = userEvent.setup();

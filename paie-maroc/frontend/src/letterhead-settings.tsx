@@ -2,8 +2,8 @@
 // Paramètres société. Stored apart from the company settings (GetLetterhead /
 // SaveLetterhead), included in backups.
 import { Suspense, lazy, useState } from "react";
-import { IMAGE_ACCEPT_SVG, imageKind, readImageDataURL } from "./image-file";
-import type { ChangeEvent } from "react";
+import { imageKind, readImageDataURL } from "./image-file";
+import { pickFile } from "./file-pick";
 import type { Frames } from "./template-editor/frames";
 import { Input, Select, Toggle } from "./form-controls";
 import { checkEmail, maLimits } from "./ma-validation";
@@ -137,9 +137,13 @@ export function LetterheadSection({
   const [designing, setDesigning] = useState(false);
   const field = <K extends keyof Letterhead>(key: K) => (next: Letterhead[K]) => set({ ...value, [key]: next });
 
-  async function pickLogo(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  async function pickLogo() {
+    let file: File | null;
+    try {
+      file = await pickFile("image-svg");
+    } catch (e) {
+      return notify(translateError(e));
+    }
     if (!file) return;
     if (file.size > MAX_LOGO_BYTES) return notify(t("lh.logoTropVolumineux2Mo"));
     const kind = await imageKind(file).catch(() => "" as const);
@@ -175,13 +179,12 @@ export function LetterheadSection({
               ) : (
                 <span className="letterhead-logo-empty">{t("lh.aucunLogo")}</span>
               )}
-              <label className={`button secondary letterhead-upload${loadingLogo ? " is-busy" : ""}`} aria-busy={loadingLogo || undefined}>
+              <button type="button" className={`button secondary letterhead-upload${loadingLogo ? " is-busy" : ""}`} aria-busy={loadingLogo || undefined} title={t("lh.fichierDuLogo")} onClick={() => void pickLogo()}>
                 <span className="busy-content" aria-hidden={loadingLogo || undefined}>
                   {value.logoPng ? t("lh.remplacer") : t("lh.choisirUnLogo")}
                 </span>
                 {loadingLogo && <span className="visually-hidden" role="status">{t("lh.traitement")}</span>}
-                <input type="file" accept={IMAGE_ACCEPT_SVG} onChange={pickLogo} hidden aria-label={t("lh.fichierDuLogo")} />
-              </label>
+              </button>
               {value.logoPng && (
                 <button type="button" className="button secondary" onClick={() => set({ ...value, logoPng: "" })}>
                   {t("lh.retirer")}

@@ -41,6 +41,7 @@ import Ribbon from "./ribbon";
 import PdfPreview from "./pdf-preview";
 import BuiltinPayslipModel from "./builtin-payslip";
 import { importDocx } from "./docx-import";
+import { pickFile } from "../file-pick";
 import { FrameBandView } from "./frame-view";
 import { fieldValues, normalizeFrames, type Frames } from "./frames";
 import "./template-editor.css";
@@ -248,7 +249,6 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
   const stackRef = useRef<HTMLDivElement>(null);
-  const docxInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<Editor | null>(null);
   placeholdersRef.current = placeholders;
   showExamplesRef.current = showExamples;
@@ -695,6 +695,16 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
+  // The .docx comes from Go's dialog (desktop) or a detached input (browser): file-pick.ts.
+  async function chooseDocx() {
+    try {
+      const file = await pickFile("docx");
+      if (file) await onDocx(file);
+    } catch (reason) {
+      setNotice({ kind: "error", text: errorText(reason) });
+    }
+  }
+
   async function onDocx(file: File) {
     const e = editorRef.current;
     if (!e) return;
@@ -917,20 +927,9 @@ export default function TemplateWorkspace({ isAdmin }: { isAdmin: boolean }) {
           </label>
           <span className="wd-spacer" />
           {readOnly && <span className="wd-badge">{tr("tpl.lectureSeule")}</span>}
-          <button type="button" className="wd-action" onClick={() => docxInput.current?.click()} disabled={readOnly || busy}>
+          <button type="button" className="wd-action" onClick={() => void chooseDocx()} disabled={readOnly || busy}>
             {tr("tpl.importerDocx")}
           </button>
-          <input
-            ref={docxInput}
-            type="file"
-            hidden
-            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void onDocx(f);
-            }}
-          />
           <button type="button" className={`wd-action${previewOpen ? " active" : ""}`} aria-pressed={previewOpen} onClick={() => setPreviewOpen((o) => !o)}>
             {tr("tpl.apercuAvecUnSalarie")}
           </button>

@@ -262,6 +262,8 @@ export function OpenNavetteCSVFile(arg1:string,arg2:string):Promise<store.Navett
 
 export function PeekMatricule(arg1:string,arg2:string):Promise<store.MatriculePreview>;
 
+export function PickFiles(arg1:string,arg2:boolean):Promise<Array<main.PickedFile>>;
+
 export function PreviewCrashReport(arg1:string):Promise<string>;
 
 export function PreviewExport(arg1:main.ExportInput):Promise<main.ExportPreview>;
@@ -519,6 +521,8 @@ export function SummarizeAttendancePeriod(arg1:string):Promise<Array<attendance.
 export function SyncAttendanceDevice(arg1:number):Promise<attendance.SyncResult>;
 
 export function SyncWithRemoteSite(arg1:string):Promise<string>;
+
+export function TakeDroppedFiles(arg1:string,arg2:Array<string>):Promise<Array<main.PickedFile>>;
 
 export function TakeSnapshotNow():Promise<store.Snapshot>;
 

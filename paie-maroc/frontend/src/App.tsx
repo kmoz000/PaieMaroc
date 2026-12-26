@@ -129,7 +129,7 @@ import {
 import {DateField, MonthField} from "./date-picker";
 import { Combobox, SearchSelect, employeeOptions, resetSuggestionCache } from "./combobox";
 import { parseWireGuardConfig } from "./wireguard-config";
-import { PayItemsEditor } from "./pay-items-editor";
+import { PayItemsEditor, seniorityWaived } from "./pay-items-editor";
 import { useHourlyGate, useHourlyGatePolling } from "./hourly-gate";
 import { formatMAD } from "./format";
 import { PayslipExportActions, PayslipWithData, loadPayslipView } from "./payslip";
@@ -289,6 +289,8 @@ type Row = {
   employerCost: number;
   seniorityYears?: number;
   seniorityRateBp?: number;
+  /** Legal seniority rate set aside (fiche or company setting); 0 when applied. */
+  seniorityWaivedBp?: number;
   rulesVersion?: string;
   /** Rules file applied (MA-<effective date>) and, when its year is unconfirmed, the warning. */
   rulesId?: string;
@@ -870,6 +872,9 @@ function localCalc(employees: Employee[]): Batch {
         employeeAmo -
         employee.advanceCentimes,
       charges = pct(cnssBase, cnss.employerRateBp) + pct(taxable, amo.employerRateBp + employerOnly.familyAllowanceRateBp + employerOnly.trainingTaxRateBp);
+    // Prime d'ancienneté set aside on the fiche: the legal rate it would have (pay-line warning).
+    const years = employee.hireDate ? Math.floor((Date.now() - Date.parse(employee.hireDate)) / (365.25 * 86_400_000)) : 0;
+    const legalBp = ENGINE_RULES.seniority.reduce((rate, tier) => (years >= tier.minYears ? tier.rateBp : rate), 0);
     return {
       employee,
       employeeCnss,
@@ -877,6 +882,7 @@ function localCalc(employees: Employee[]): Batch {
       incomeTax: 0,
       netPay,
       employerCost: employee.grossCentimes + charges,
+      seniorityWaivedBp: seniorityWaived(employee) && isItemized(employee) ? legalBp : 0,
     };
   });
   return {
@@ -2312,6 +2318,9 @@ export const PayrollEmployeeTable = memo(function PayrollEmployeeTable({
                     {period && exitMonth(row.employee) === period && (
                       <> · <em className="badge warning" data-testid="exit-badge">{t("roster.exitBadge", { date: formatDisplayDate(row.employee.exitDate ?? "") })}</em></>
                     )}
+                    {(row.seniorityWaivedBp ?? 0) > 0 && (
+                      <> · <em className="badge warning" data-testid="seniority-waived-badge">{t("pie.seniorityWaivedShort")}</em></>
+                    )}
                   </small>
                 </span>
               </div>
@@ -2686,6 +2695,16 @@ function PayrollPage({
                 · {warning}
               </span>
             ))}
+            {(() => {
+              // Prime d'ancienneté set aside: warned, never blocked.
+              const waived = batch.rows.filter((row) => (row.seniorityWaivedBp ?? 0) > 0).length;
+              return waived > 0 ? (
+                <span className="rules-warning" role="note" data-testid="seniority-waived-note">
+                  {" "}
+                  · {t("pay.seniorityWaivedCount", { count: waived })}
+                </span>
+              ) : null;
+            })()}
           </p>
         </div>
         <div data-tour="payroll-actions">
@@ -5760,7 +5779,16 @@ function EmployeeDialog({
       cancelled = true;
     };
   }, [isNew, peekSite, peekHire]);
+  // « Aucun » (no fixed rest day) is the default of a new fiche when every
+  // poste of the group knows it (model v4); else today's default, Sunday.
+  const restTouched = useRef(false);
+  useEffect(() => {
+    if (!isNew || restTouched.current) return;
+    const restDefault = hourlyGate.dailyBlocked ? "DIM" : "AUC";
+    setEmployee((current) => (current.restDay === restDefault ? current : { ...current, restDay: restDefault }));
+  }, [isNew, hourlyGate.dailyBlocked]);
   const update = (next: Employee, field: keyof Employee) => {
+    if (field === "restDay") restTouched.current = true;
     setEmployee(next);
     setErrors((current) => ({ ...current, [field]: undefined }));
     setWarnings((current) => ({ ...current, [field]: undefined }));
@@ -6259,6 +6287,10 @@ function EmployeeDialog({
             <option value="MER">{t("app.mercrediMer")}</option>
             <option value="JEU">{t("app.jeudiJeu")}</option>
             <option value="VEN">{t("app.vendrediVen")}</option>
+            {/* Older postes of the group read « Aucun » as Sunday: held until they update (app_daily_gate.go); a stored value is kept. */}
+            <option value="AUC" disabled={Boolean(hourlyGate.dailyBlocked) && value.restDay !== "AUC"}>
+              {t("app.reposAucun")}
+            </option>
           </SelectField>
           <SelectField
             label={t("field.gender")}

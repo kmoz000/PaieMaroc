@@ -19,7 +19,7 @@ var EmployeeCSVHeader = []string{
 	"Salaire brut MAD", "Exonéré MAD", "Avance MAD",
 	"Ville", "Nationalité", "Type pièce", "N° pièce", "Expiration pièce",
 	"Catégorie", "Centre de coût", "Site", "Date de sortie", "Motif de sortie",
-	"Taux horaire MAD",
+	"Taux horaire MAD", "Taux journalier MAD",
 }
 
 func csvAmount(centimes int64) string {
@@ -36,6 +36,14 @@ func hourlyRateCSV(e payroll.Employee) string {
 		return ""
 	}
 	return csvAmount(e.HourlyRateCentimes)
+}
+
+// dailyRateCSV is the « Taux journalier MAD » cell: empty unless paid by the day.
+func dailyRateCSV(e payroll.Employee) string {
+	if !e.DailyPaid || e.DailyRateCentimes <= 0 {
+		return ""
+	}
+	return csvAmount(e.DailyRateCentimes)
 }
 
 // csvText neutralises spreadsheet formulas in free text (=, +, -, @).
@@ -73,7 +81,7 @@ func (store *Store) WriteEmployeesCSV(ctx context.Context, output io.Writer, sit
 				csvAmount(e.GrossCentimes), csvAmount(e.ExemptCentimes), csvAmount(e.AdvanceCentimes),
 				csvText(e.City), csvText(e.Nationality), e.IDDocType, e.IDDocNumber, e.IDDocExpiry,
 				csvText(e.Category), csvText(e.CostCenter), e.SiteID, e.ExitDate, e.ExitReason,
-				hourlyRateCSV(e),
+				hourlyRateCSV(e), dailyRateCSV(e),
 			}
 			if err := writer.Write(record); err != nil {
 				return count, err

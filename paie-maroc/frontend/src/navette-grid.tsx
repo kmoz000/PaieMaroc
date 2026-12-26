@@ -16,6 +16,7 @@ import { HelpTip } from "./guide/help-tip";
 import { t, type MessageKey } from "./i18n";
 import { showWarnings } from "./warnings-list";
 import { useHourlyGate } from "./hourly-gate";
+import { copyText, readClipboardText } from "./system-bridge";
 
 /* ---------- Pure helpers (unit-tested in navette-grid.test.tsx) ---------- */
 
@@ -63,7 +64,8 @@ export const halfDayLabel = (code: string) => (HALF_DAY_KEYS[code] ? t(HALF_DAY_
 /** Legend label of any code in the interface language. */
 const codeLabel = (code: string) => t((HALF_DAY_KEYS[code] ?? `ng.code.${code}`) as MessageKey);
 /** Weekday abbreviation (DIM…SAM, the stored rest-day values) in the interface language. */
-const weekdayLabel = (day: string) => (WEEKDAYS.includes(day) ? t(`ng.wd.${day}` as MessageKey) : day);
+/** « AUC »: no weekly rest day (store.RestDayNone), nothing pre-filled as REPO. */
+const weekdayLabel = (day: string) => (WEEKDAYS.includes(day) ? t(`ng.wd.${day}` as MessageKey) : day === "AUC" ? t("ng.restNone") : day);
 
 export type NavetteCode = (typeof NAVETTE_CODES)[number]["code"];
 
@@ -89,6 +91,8 @@ export type NavetteGridRow = NavetteCounts & {
   employeeName: string;
   siteId: string;
   restDay: string;
+  /** Paid by the day (store.NavetteRow.DailyPaid): paid days not capped at 26. */
+  dailyPaid?: boolean;
   days: Record<number, string>;
 };
 
@@ -160,8 +164,9 @@ export function normalizeNavetteCode(value: string): NavetteCode | "" | null {
 }
 
 /** Keyboard letter → code (P, R=REPO, C=CGE, J=JF, S=CGS, M=MAL, A=ABS, K=RCP, T=MAT, N=CN; 1–4 = half days). */
-export function keyToNavetteCode(key: string): NavetteCode | null {
-  if (key.length !== 1) return null;
+export function keyToNavetteCode(key: string | undefined): NavetteCode | null {
+  // WebView2 can deliver keydown events with no key (IME, autofill).
+  if (!key || key.length !== 1) return null;
   const upper = key.toUpperCase();
   return NAVETTE_CODES.find((c) => c.key === upper)?.code ?? null;
 }
@@ -216,11 +221,12 @@ export function parseNavettePaste(text: string): { codes: (NavetteCode | "")[][]
 }
 
 /**
- * Mirrors store.SummarizeNavetteDays: PaidDays = P + CGE + JF + RCP + CN, capped
- * at 26, to the half day (a half-day code counts ½ in each of its two codes).
- * Summed in integer half-days, exposed as days.
+ * Mirrors store.SummarizeNavetteDaysFor: PaidDays = P + CGE + JF + RCP + CN, capped
+ * at 26 (not capped for an employee paid by the day: every paid day of the
+ * month is paid), to the half day (a half-day code counts ½ in each of its
+ * two codes). Summed in integer half-days, exposed as days.
  */
-export function summarizeNavetteDays(days: Record<number, string>): NavetteCounts {
+export function summarizeNavetteDays(days: Record<number, string>, dailyPaid = false): NavetteCounts {
   const halves = { present: 0, rcp: 0, cge: 0, jf: 0, repos: 0, cgs: 0, mal: 0, abs: 0, mat: 0, cn: 0 };
   const field: Record<string, keyof typeof halves> = {
     P: "present", RCP: "rcp", CGE: "cge", JF: "jf", REPO: "repos", CGS: "cgs", MAL: "mal", ABS: "abs", MAT: "mat", CN: "cn",
@@ -235,7 +241,7 @@ export function summarizeNavetteDays(days: Record<number, string>): NavetteCount
     else continue;
     total++;
   }
-  const paidHalves = Math.min(halves.present + halves.cge + halves.jf + halves.rcp + halves.cn, 52);
+  const paidHalves = Math.min(halves.present + halves.cge + halves.jf + halves.rcp + halves.cn, 2 * (dailyPaid ? 31 : 26));
   const c = Object.fromEntries(Object.entries(halves).map(([k, v]) => [k, v / 2])) as typeof halves;
   return { ...c, paidDays: paidHalves / 2, paidHalves, total };
 }
@@ -264,7 +270,7 @@ export { NAVETTE_OVERSCAN, navetteWindow };
 const friendly = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 
 function withDays(row: NavetteGridRow, days: Record<number, string>): NavetteGridRow {
-  return { ...row, days, ...summarizeNavetteDays(days) };
+  return { ...row, days, ...summarizeNavetteDays(days, row.dailyPaid) };
 }
 
 type RowProps = {
@@ -625,13 +631,14 @@ export function NavetteGrid({
         event.preventDefault();
         undoLast();
       } else if (key === "c") {
-        navigator.clipboard?.writeText(selectionTsv()).catch(() => undefined);
+        void copyText(selectionTsv());
       } else if (key === "v") {
-        // Native paste fires onPaste; fall back to the async clipboard API if it doesn't.
+        // A paste event fires in browsers; WKWebView refuses « paste » on a
+        // non-editable grid, so read the system clipboard if it did not.
         pasteHandled.current = false;
         window.setTimeout(() => {
-          if (pasteHandled.current || !navigator.clipboard?.readText) return;
-          navigator.clipboard.readText().then(pasteText).catch(() => undefined);
+          if (pasteHandled.current) return;
+          readClipboardText().then(pasteText).catch(() => undefined);
         }, 80);
       }
       return;
@@ -661,7 +668,7 @@ export function NavetteGrid({
       setAnchor(active);
       return;
     }
-    const code = keyToNavetteCode(event.key);
+    const code = keyToNavetteCode(event.key ?? "");
     if (!code || event.altKey) return;
     event.preventDefault();
     const multi = sel.r1 !== sel.r2 || sel.c1 !== sel.c2;

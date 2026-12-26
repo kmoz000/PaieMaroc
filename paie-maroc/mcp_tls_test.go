@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,7 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,8 +74,9 @@ func TestMCPCertificatesGeneration(t *testing.T) {
 	if life := ca.NotAfter.Sub(ca.NotBefore); life < 9*365*24*time.Hour {
 		t.Fatalf("CA trop courte: %v", life)
 	}
-	if !ca.PermittedDNSDomainsCritical || len(ca.PermittedIPRanges) != 2 {
-		t.Fatal("contraintes de nom absentes")
+	// DNS « localhost » only: BoringSSL clients (Claude Code) refuse IP name constraints.
+	if !ca.PermittedDNSDomainsCritical || len(ca.PermittedDNSDomains) != 1 || len(ca.PermittedIPRanges) != 0 {
+		t.Fatal("contraintes de nom attendues : DNS localhost uniquement")
 	}
 	if life := leaf.NotAfter.Sub(leaf.NotBefore); life > 398*24*time.Hour {
 		t.Fatalf("certificat serveur trop long: %v", life)
@@ -218,5 +222,54 @@ func TestMCPBridgeTransportPinsCA(t *testing.T) {
 	}
 	if _, _, err := mcpBridgeTransport(47811, filepath.Join(t.TempDir(), "absent.pem")); err == nil {
 		t.Fatal("CA absente acceptée")
+	}
+}
+
+// A CA made before 0.5.35 (IP name constraints) is replaced at load: its
+// public part is kept for removal from the trust store, its key is deleted.
+func TestMCPLegacyIPConstrainedCAIsReplaced(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), mcpTLSDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	legacy := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: mcpCAName},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
+		MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign, PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{"localhost"},
+		PermittedIPRanges: []*net.IPNet{{IP: net.IPv4(127, 0, 0, 0).To4(), Mask: net.CIDRMask(8, 32)}}}
+	der, err := x509.CreateCertificate(rand.Reader, legacy, legacy, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, _ := encodeKey(key)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(filepath.Join(dir, mcpCAKeyFile), keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, mcpCACertFile), certPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	certs := newMCPCerts(dir, nil)
+	if err := certs.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := certs.current()
+	if len(ca.PermittedIPRanges) != 0 || ca.SerialNumber.Cmp(big.NewInt(9)) == 0 {
+		t.Fatal("l'ancienne autorité à contraintes IP n'a pas été remplacée")
+	}
+	old := certs.legacyCA()
+	if old == nil || old.SerialNumber.Cmp(big.NewInt(9)) != 0 {
+		t.Fatal("certificat public de l'ancienne autorité non conservé pour retrait")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, mcpCAKeyFile)); bytes.Equal(data, keyPEM) {
+		t.Fatal("la clé de l'ancienne autorité est encore présente")
+	}
+	// A second load keeps the new CA.
+	again := newMCPCerts(dir, nil)
+	if err := again.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if ca2, _ := again.current(); ca2.SerialNumber.Cmp(ca.SerialNumber) != 0 {
+		t.Fatal("nouvelle autorité recréée au chargement suivant")
 	}
 }

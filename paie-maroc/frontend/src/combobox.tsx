@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useFloatingPlacement } from "./floating-place";
 import type { KeyboardEvent } from "react";
 import { SuggestValues } from "../wailsjs/go/main/App";
 import "./combobox.css";
@@ -158,8 +159,11 @@ function SuggestionList({
   choose: (index: number) => void;
   setActive: (index: number) => void;
 }) {
+  // Inside the window, above the field when the room below is short.
+  const ref = useRef<HTMLUListElement>(null);
+  useFloatingPlacement(true, ref, undefined, { gap: 4, matchWidth: true });
   return (
-    <ul className="pm-combo-list" role="listbox" id={id}>
+    <ul ref={ref} className="pm-combo-list" role="listbox" id={id}>
       {items.map((item, index) => (
         <li
           key={item.key}

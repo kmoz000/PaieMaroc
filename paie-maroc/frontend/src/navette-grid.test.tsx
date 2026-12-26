@@ -2,6 +2,7 @@ import { act, render } from "@testing-library/react";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { VIRTUAL_ROW_THRESHOLD } from "./virtual-rows";
+import { t } from "./i18n";
 import {
   NavetteGrid,
   type NavetteGridRow,
@@ -147,6 +148,14 @@ describe("NavetteGrid scrolling", () => {
 
   const props = { onRowsChange: vi.fn(), month: "2026-10", siteId: "SITE-01", siteLabel: "Siège", notify: vi.fn() };
   const mountedIn = (grid: HTMLElement) => [...grid.querySelectorAll("tbody tr[data-row]")].map((row) => Number(row.getAttribute("data-row")));
+
+  it("shows « Aucun » for no weekly rest day and marks no day as rest", () => {
+    const rows = gridRows(1).map((row) => ({ ...row, restDay: "AUC" }));
+    const view = render(<NavetteGrid rows={rows} {...props} />);
+    const cell = view.container.querySelector("tbody td.ng-restday");
+    expect(cell?.textContent).toBe(t("ng.restNone"));
+    expect(view.container.querySelectorAll("tbody td.ng-rest")).toHaveLength(0);
+  });
 
   it("renders every row of a 67-employee site at any scroll position (no window, no blank band)", () => {
     expect(67).toBeLessThanOrEqual(VIRTUAL_ROW_THRESHOLD);

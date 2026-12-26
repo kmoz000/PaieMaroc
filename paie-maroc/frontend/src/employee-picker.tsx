@@ -3,6 +3,7 @@
 // « Rechercher » input + separate <select> pair, where a search could match
 // while the select still showed nothing chosen.
 import { useEffect, useId, useRef, useState } from "react";
+import { useFloatingPlacement } from "./floating-place";
 import type { KeyboardEvent } from "react";
 import { t } from "./i18n";
 
@@ -35,6 +36,9 @@ export function EmployeePicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  // Inside the window, above the field when the room below is short.
+  useFloatingPlacement(open, listRef, fieldRef, { gap: 4, matchWidth: true });
   const shown = matches.slice(0, maxShown);
 
   useEffect(() => setActive(0), [query]);
@@ -72,7 +76,7 @@ export function EmployeePicker({
       <label className="visually-hidden" htmlFor={id}>
         {label}
       </label>
-      <div className="search-control">
+      <div ref={fieldRef} className="search-control">
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
           <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" />
           <path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />

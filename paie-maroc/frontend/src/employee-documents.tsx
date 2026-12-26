@@ -8,6 +8,8 @@ import type { Employee } from "./employee-validation";
 import { formatNumber, intlLocale, isolateLTR, t, useLocale } from "./i18n";
 import { rawErrorText, translateKnown } from "./i18n/errors";
 import { confirmDialog } from "./ui-dialogs";
+import { isDesktopApp, pickFiles, takeDroppedFiles } from "./file-pick";
+import { OnFileDrop, OnFileDropOff } from "../wailsjs/runtime/runtime";
 import "./employee-documents.css";
 
 const PdfPreview = lazy(() => import("./template-editor/pdf-preview"));
@@ -135,7 +137,6 @@ export function EmployeeDocuments({ employee }: { employee: Employee }) {
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<EmployeeDocument | null>(null);
   const [renaming, setRenaming] = useState<EmployeeDocument | null>(null);
-  const input = useRef<HTMLInputElement>(null);
   const employeeId = employee.id;
 
   const say = (text: string, error = false) => setStatus({ text, error });
@@ -196,6 +197,29 @@ export function EmployeeDocuments({ employee }: { employee: Employee }) {
     }
   };
 
+  // Desktop: files dropped on the zone reach Go (Wails OnFileDrop, main.go
+  // DragAndDrop); the window asks for them, Go reads and checks them.
+  const uploadRef = useRef(upload);
+  uploadRef.current = upload;
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    OnFileDrop((_x, _y, paths) => {
+      setDragging(false);
+      takeDroppedFiles("document", paths ?? []).then(
+        (files) => void uploadRef.current(files),
+        (reason) => say(translateError(reason), true),
+      );
+    }, true);
+    return () => OnFileDropOff();
+  }, []);
+
+  const choose = () => {
+    pickFiles("document", { multiple: true }).then(
+      (files) => void upload(files),
+      (reason) => say(translateError(reason), true),
+    );
+  };
+
   const download = async (doc: EmployeeDocument) => {
     try {
       const saved = await (await bindings()).SaveEmployeeDocumentFile(doc.id);
@@ -236,26 +260,14 @@ export function EmployeeDocuments({ employee }: { employee: Employee }) {
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          void upload(Array.from(event.dataTransfer?.files ?? []));
+          // Desktop drops arrive through OnFileDrop above (paths read by Go).
+          if (!isDesktopApp()) void upload(Array.from(event.dataTransfer?.files ?? []));
         }}
       >
         <p className="edocs-hint">{t("ef.docs.dropHint")}</p>
-        <button type="button" className="button secondary edocs-button" disabled={busy} onClick={() => input.current?.click()}>
+        <button type="button" className="button secondary edocs-button" disabled={busy} onClick={choose}>
           {t("ef.docs.add")}
         </button>
-        <input
-          ref={input}
-          type="file"
-          accept={DOCUMENT_ACCEPT}
-          multiple
-          hidden
-          data-testid="edocs-input"
-          onChange={(event) => {
-            const files = Array.from(event.target.files ?? []);
-            event.target.value = "";
-            void upload(files);
-          }}
-        />
       </div>
       <p className={status.error ? "edocs-status edocs-status-error" : "edocs-status"} role={status.error ? "alert" : "status"} aria-live="polite">
         {status.text}

@@ -1,4 +1,4 @@
-name: Version provisoire auto-signée
+name: Version provisoire
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            label: Windows x64 auto-signé
+            label: Windows x64 signé (Azure)
             artifact: windows-amd64
             pg_platform: windows-amd64
             pg_archive: postgres-windows-x86_64.txz
@@ -58,6 +58,8 @@ jobs:
             pg_platform: linux-amd64
             pg_archive: postgres-linux-x86_64.txz
     runs-on: ${{ matrix.os }}
+    # Azure Trusted Signing trusts only this environment (OIDC, no secret).
+    environment: release
     defaults:
       run:
         working-directory: paie-maroc
@@ -133,8 +135,54 @@ jobs:
         # Built before the macOS step wipes the Go caches to free disk space.
         run: go build -o "$RUNNER_TEMP/mkupdate" ./scripts/mkupdate
 
+      # Public Authenticode signature through Azure Trusted Signing (required:
+      # no self-signed Windows build is ever published).
+      - name: Connexion Azure (signature)
+        if: runner.os == 'Windows' && vars.WINDOWS_SIGNING != 'self'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
+
+      - name: Préparer la signature Azure Trusted Signing
+        if: runner.os == 'Windows' && vars.WINDOWS_SIGNING != 'self'
+        shell: pwsh
+        env:
+          SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'trusted-signing'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          # Pinned version and SHA-256: a changed package never reaches signtool.
+          $nupkg = Join-Path $dir 'client.zip'
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg' -OutFile $nupkg
+          $hash = (Get-FileHash $nupkg -Algorithm SHA256).Hash
+          if ($hash -ne '35375A4BC4E1102DA729FC3D8D9925F774C3BAAE6B8B7FF6398D948CA9AB0D8A') { throw "Paquet Artifact Signing inattendu ($hash)." }
+          Expand-Archive $nupkg -DestinationPath (Join-Path $dir 'client') -Force
+          $dlib = @(Get-ChildItem (Join-Path $dir 'client') -Recurse -Filter Azure.CodeSigning.Dlib.dll | Where-Object FullName -Match '\\x64\\')[0].FullName
+          if (-not $dlib) { throw 'Azure.CodeSigning.Dlib.dll introuvable.' }
+          $metadata = Join-Path $dir 'metadata.json'
+          @{ Endpoint = $env:SIGNING_ENDPOINT; CodeSigningAccountName = $env:SIGNING_ACCOUNT; CertificateProfileName = $env:SIGNING_PROFILE } | ConvertTo-Json | Set-Content $metadata -Encoding utf8
+          $env:PAIEMAROC_TRUSTED_SIGNING = 'true'
+          $env:PAIEMAROC_DLIB = $dlib
+          $env:PAIEMAROC_DMDF = $metadata
+          # Test signature on a throwaway copy: fail here, not inside NSIS.
+          $probe = Join-Path $dir 'probe.exe'
+          Copy-Item "$env:WINDIR\System32\whoami.exe" $probe
+          & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" $probe
+          Remove-Item $probe -Force
+          "PAIEMAROC_TRUSTED_SIGNING=true" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PAIEMAROC_DLIB=$dlib" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PAIEMAROC_DMDF=$metadata" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PAIEMAROC_SIGN_SCRIPT=$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Signature Authenticode : Azure Trusted Signing ($env:SIGNING_PROFILE)"
+
       - name: Préparer le certificat Windows (Radex)
-        if: runner.os == 'Windows'
+        # One-time fallback (repo variable WINDOWS_SIGNING=self): the stable
+        # self-signed Radex certificate. Default: Azure Trusted Signing.
+        if: runner.os == 'Windows' && vars.WINDOWS_SIGNING == 'self'
         shell: pwsh
         env:
           RADEX_CERT_PFX_B64: ${{ secrets.MSIX_CERT_PFX_B64 }}
@@ -187,7 +235,7 @@ jobs:
           "WINDOWS_CERTIFICATE_PASSWORD=$passwordPlain" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PAIEMAROC_SIGN_SCRIPT=$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Compiler et auto-signer l'installateur Windows
+      - name: Compiler et signer l'installateur Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -196,8 +244,8 @@ jobs:
           $installers = @(Get-ChildItem build/bin/*-installer.exe)
           if ($installers.Count -ne 1) { throw "Installateur NSIS introuvable ou ambigu." }
           $installer = $installers[0]
-          Rename-Item $installer.FullName "RadexPaieRH-$env:RELEASE_TAG-Windows-x64-SELF-SIGNED-Setup.exe"
-          # The exe signed by NSIS (ephemeral certificate, cannot be rebuilt)
+          Rename-Item $installer.FullName "RadexPaieRH-$env:RELEASE_TAG-Windows-x64-Setup.exe"
+          # The exe signed by NSIS (Azure Trusted Signing, timestamped)
           # is the update payload and the base of future patches: keep it.
           & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" (Resolve-Path build/bin/RadexPaieRH.exe).Path -VerifyOnly
           $payload = Join-Path $env:RUNNER_TEMP 'update-payload'
@@ -209,8 +257,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem build/bin/*-SELF-SIGNED-Setup.exe)
-          if ($installers.Count -ne 1) { throw "Installateur auto-signé introuvable ou ambigu." }
+          $installers = @(Get-ChildItem build/bin/*-Windows-x64-Setup.exe)
+          if ($installers.Count -ne 1) { throw "Installateur signé introuvable ou ambigu." }
           $installer = $installers[0]
           & "$env:GITHUB_WORKSPACE\paie-maroc\scripts\sign-windows.ps1" $installer.FullName -VerifyOnly
 
@@ -218,7 +266,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installer = @(Get-ChildItem build/bin/*-SELF-SIGNED-Setup.exe)[0]
+          $installer = @(Get-ChildItem build/bin/*-Windows-x64-Setup.exe)[0]
           $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
           if ($process.ExitCode -ne 0) {
             throw "L'installation silencieuse a échoué (code $($process.ExitCode))."
@@ -444,7 +492,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Remove-Item $env:PAIEMAROC_CERTIFICATE_PATH, $env:PAIEMAROC_PUBLIC_CERTIFICATE_PATH -Force
+          foreach ($file in @($env:PAIEMAROC_CERTIFICATE_PATH, $env:PAIEMAROC_PUBLIC_CERTIFICATE_PATH)) { if ($file -and (Test-Path $file)) { Remove-Item $file -Force } }
 
       - name: Libérer de l'espace disque macOS
         if: runner.os == 'macOS'
@@ -631,22 +679,20 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          windows=(artifacts/*-Windows-x64-SELF-SIGNED-Setup.exe)
+          windows=(artifacts/*-Windows-x64-Setup.exe)
           macos=(artifacts/*-macOS-universal-SELF-SIGNED.dmg)
           linux=(artifacts/*-Linux-amd64.deb)
           [ "${#windows[@]}" -eq 1 ] && [ "${#macos[@]}" -eq 1 ] && [ "${#linux[@]}" -eq 1 ]
       - name: Ajouter l'avertissement de confiance
         shell: bash
         run: |
-          cat > artifacts/SELF_SIGNED_NOTICE.txt <<'EOF'
-          VERSION PROVISOIRE AUTO-SIGNEE
+          cat > artifacts/SIGNATURE_NOTICE.txt <<'EOF'
+          SIGNATURES
 
-          Windows utilise un certificat Authenticode auto-signe et macOS une
-          signature ad hoc. Ces signatures permettent de verifier l'integrite
-          des paquets, mais elles ne sont pas reconnues par les magasins de
-          confiance Microsoft et Apple. SmartScreen ou Gatekeeper peut donc
-          afficher un avertissement. Verifiez SHA256SUMS.txt et l'attestation
-          de provenance GitHub avant installation.
+          Windows : installateur et executables signes Authenticode
+          (Azure Trusted Signing, ou certificat Radex auto-signe si indique).
+          macOS : signature ad hoc (pas encore de certificat Apple Developer ID),
+          Gatekeeper peut afficher un avertissement. Verifiez SHA256SUMS.txt.
           EOF
       - name: Créer les sommes SHA-256
         run: cd artifacts && sha256sum * | sort -k2 > SHA256SUMS.txt
@@ -664,9 +710,9 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
           > [!WARNING]
-          > Version provisoire auto-signée. Windows SmartScreen et macOS
-          > Gatekeeper peuvent afficher un avertissement. Vérifiez les sommes
-          > SHA-256 et l'attestation GitHub avant installation.
+          > Windows : signature Authenticode (voir SIGNATURE_NOTICE.txt).
+          > macOS : signature ad hoc, Gatekeeper peut afficher un avertissement.
+          > Vérifiez les sommes SHA-256 avant installation.
 
           Cette release contient l'installateur Windows x64, le DMG macOS
           universel et le paquet Debian x64.
@@ -684,7 +730,7 @@ jobs:
             --verify-tag \
             --prerelease \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
-            --title "Radex Paie & RH ${RELEASE_TAG} · auto-signée"
+            --title "Radex Paie & RH ${RELEASE_TAG}"
 
   updates:
     name: Publier la mise à jour automatique (R2)
@@ -865,7 +911,7 @@ jobs:
             fi
             cp "${matches[0]}" "$versioned/$name"
           }
-          take RadexPaieRH-Windows-x64-Setup.exe "$in"/windows/*-Windows-x64-SELF-SIGNED-Setup.exe
+          take RadexPaieRH-Windows-x64-Setup.exe "$in"/windows/*-Windows-x64-Setup.exe
           take RadexPaieRH-macOS-universal.dmg "$in"/macos/*-macOS-universal-SELF-SIGNED.dmg
           take RadexPaieRH-Linux-amd64.deb "$in"/linux/*-Linux-amd64.deb
           cp paie-maroc/build/windows/RadexPaieRH.cer "$versioned/RadexPaieRH.cer"

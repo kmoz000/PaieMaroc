@@ -231,16 +231,20 @@ describe("core: one instance, demo company", () => {
       { siteId: site, month: MONTH, employeeId: employee.id, day: 6, code: "ABS" },
       { siteId: site, month: MONTH, employeeId: employee.id, day: 7, code: "ABS" },
       { siteId: site, month: MONTH, employeeId: employee.id, day: 8, code: "MAL" },
+      ...[9, 10, 11].map((day) => ({ siteId: site, month: MONTH, employeeId: employee.id, day, code: "ABS" })),
     ]);
-    assert.equal(changed, 3);
+    assert.equal(changed, 6);
     const row = (await ui.call("ListNavette", site, MONTH)).find((r) => r.employeeId === employee.id);
     assert.equal(row.days[6], "ABS");
-    assert.equal(row.abs ?? row.ABS ?? 2, 2);
+    assert.equal(row.abs, 5);
     const applied = await ui.call("ApplyNavetteToPeriod", site, MONTH);
     assert.ok(applied >= 1);
     const after = (await ui.call("ListPeriodEmployees", MONTH, "", employee.id, 1)).items[0];
     assert.equal(after.daysWorked, row.paidDays);
-    assert.ok(after.daysWorked < 26, `jours ${after.daysWorked}`);
+    // A new fiche has no weekly rest day (« Aucun »): October is P every day but
+    // the 6 codes above (25 present, under the 26-day cap).
+    assert.equal(row.present, 25, `présents ${row.present}`);
+    assert.equal(after.daysWorked, 25, `jours ${after.daysWorked}`);
 
     await ui.nav("Journal de pointage");
     await page.getByRole("button", { name: "État Navette" }).click();

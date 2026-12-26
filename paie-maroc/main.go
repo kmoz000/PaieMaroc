@@ -77,6 +77,12 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 2, G: 58, B: 116, A: 1},
+		// Files dropped on the window reach Go (app_filepick.go OnFileDrop);
+		// the window only asks for « the files just dropped » (no path from
+		// JS). The webview keeps receiving the drop: on Windows Wails resolves
+		// the paths from the webview's drop event (employee-documents.tsx registers the
+		// runtime handler, which also stops a stray drop from navigating).
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		// Production builds keep the native webview context menu and inspector hidden.
 		EnableDefaultContextMenu: false,
 		Mac: &mac.Options{

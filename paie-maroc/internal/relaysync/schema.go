@@ -37,7 +37,7 @@ import (
 //     a model this poste cannot read (SYNC_SCHEMA_TOO_NEW).
 
 // SchemaVersion is the version of the data model written by this build.
-const SchemaVersion = 3 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded); 3: employee_document.save, blob.site_chunk
+const SchemaVersion = 4 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded); 3: employee_document.save, blob.site_chunk; 4: daily pay and the prime d'ancienneté choice (employeeAdded, settingsAdded)
 
 // Fault codes (stable: logged, stored in the quarantine, shown to support).
 const (
@@ -96,7 +96,12 @@ type kindSchema struct {
 // aside (they are omitted when empty, so ordinary records are unchanged).
 var employeeAdded = map[string]int{
 	"halfDay": 2, "hourlyPaid": 2, "hourlyRateCentimes": 2, "hoursWorked": 2,
+	"dailyPaid": 4, "dailyRateCentimes": 4, "seniorityMode": 4, "seniorityOff": 4, "cnssDays": 4,
 }
+
+// settingsAdded lists the CompanySettings fields added after version 1: the
+// company's prime d'ancienneté default (absent = applied).
+var settingsAdded = map[string]int{"seniorityBonusOff": 4}
 
 // withAdded returns schema with the fields added after version 1.
 func withAdded(schema kindSchema, added map[string]int) kindSchema {
@@ -178,7 +183,7 @@ func employeeIssues(employee payroll.Employee) error {
 }
 
 var schemas = map[string]kindSchema{
-	KindSettingsSave: schemaOf(func(settings *store.CompanySettings) error { return settings.Validate() }),
+	KindSettingsSave: withAdded(schemaOf(func(settings *store.CompanySettings) error { return settings.Validate() }), settingsAdded),
 	KindSiteSave: schemaOf(func(site *SiteData) error {
 		// The colour is not checked: an unknown colour is ignored on apply.
 		return store.ValidateSite(store.Site{ID: site.ID, Name: site.Name, Address: site.Address,

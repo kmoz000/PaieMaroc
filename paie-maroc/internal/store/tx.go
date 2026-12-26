@@ -20,11 +20,23 @@ type txKey struct{}
 type txState struct {
 	tx        *sql.Tx
 	savepoint atomic.Int64
+	after     []func() // run once the transaction commits (afterCommit)
 }
 
 func txFrom(ctx context.Context) *txState {
 	state, _ := ctx.Value(txKey{}).(*txState)
 	return state
+}
+
+// afterCommit runs fn once ctx's InTx transaction has committed (never when
+// it rolls back), or now when ctx carries none: work that must not lengthen
+// the transaction (it runs on its own, after it).
+func afterCommit(ctx context.Context, fn func()) {
+	if state := txFrom(ctx); state != nil {
+		state.after = append(state.after, fn)
+		return
+	}
+	fn()
 }
 
 // querier runs the store's statements on the pool or on ctx's transaction.
@@ -115,8 +127,10 @@ func (store *Store) InTx(ctx context.Context, fn func(ctx context.Context) error
 		return err
 	}
 	inner := ctx
+	var state *txState
 	if tx.savepoint == "" {
-		inner = context.WithValue(ctx, txKey{}, &txState{tx: tx.Tx})
+		state = &txState{tx: tx.Tx}
+		inner = context.WithValue(ctx, txKey{}, state)
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -130,5 +144,13 @@ func (store *Store) InTx(ctx context.Context, fn func(ctx context.Context) error
 	if err = fn(inner); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if state != nil {
+		for _, after := range state.after {
+			after()
+		}
+	}
+	return nil
 }

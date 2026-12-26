@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/atomicfile"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/attendance"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/auth"
 	"github.com/kmoz000/PaieMaroc/paie-maroc/internal/cnss"
@@ -198,6 +199,8 @@ func (app *App) startup(ctx context.Context) {
 	enableSnapshotPrompt(ctx)
 	// Join progress and live reloads after a group join (app_relay_join.go).
 	enableRelayEvents(ctx)
+	// Files dropped on the window (main.go DragAndDrop, app_filepick.go).
+	enableFileDrops(ctx)
 	// <config>/RadexPaieRH (migrated from <config>/PaieMaroc by main), or a
 	// sandbox set by RADEXPAIERH_DATA_DIR / PAIEMAROC_DATA_DIR.
 	resolved, override, err := resolveDataDir(false)
@@ -530,7 +533,7 @@ func (app *App) ImportEmployeesCSV() (store.ImportStats, error) {
 	if err := app.snapshotBefore("import-salaries", "Avant import CSV des salariés"); err != nil {
 		return store.ImportStats{}, err
 	}
-	stats, err := app.store.ImportCSV(store.WithHourlyRefusal(app.ctx, app.hourlyImportRefusal(app.ctx)), input)
+	stats, err := app.store.ImportCSV(app.importGateContext(app.ctx), input)
 	if err == nil {
 		app.relayEmitAfter("import", app.relayEmitAllEmployees)
 	}
@@ -562,7 +565,7 @@ func (app *App) ImportEmployeesCSVToPeriod(period string) (store.ImportStats, er
 	if err := app.snapshotBefore("import-paie", "Avant import CSV dans la paie "+period); err != nil {
 		return store.ImportStats{}, err
 	}
-	stats, err := app.store.ImportCSVForPeriod(store.WithHourlyRefusal(app.ctx, app.hourlyImportRefusal(app.ctx)), period, input)
+	stats, err := app.store.ImportCSVForPeriod(app.importGateContext(app.ctx), period, input)
 	if err == nil {
 		app.relayEmitAfter("import", func(ctx context.Context, engine *relaysync.Engine) error {
 			return app.relayEmitPeriodEmployees(ctx, engine, period)
@@ -707,7 +710,7 @@ func (app *App) SaveAllEmployeesExport(input LargeExportInput) (exporter.StreamR
 		_ = os.Remove(output.Name())
 		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", closeErr)
 	}
-	if err := os.Rename(output.Name(), path); err != nil {
+	if err := atomicfile.Replace(output.Name(), path); err != nil {
 		_ = os.Remove(output.Name())
 		return exporter.StreamResult{}, fmt.Errorf("finalisation du fichier: %w", err)
 	}
@@ -734,7 +737,7 @@ func (app *App) GenerateCNSSBDS(period string) (CNSSResult, error) {
 	}
 	preEstablishedPath, err := app.openFileDialog(runtime.OpenDialogOptions{
 		Title:   "1/2 — Choisir le fichier préétabli CNSS",
-		Filters: []runtime.FileFilter{{DisplayName: "Préétabli CNSS (DS_* ou TXT)", Pattern: "DS_*;*.txt"}},
+		Filters: currentCNSSPreEstablishedFilters(),
 	})
 	if err != nil {
 		return CNSSResult{}, fmt.Errorf("sélection du préétabli: %w", err)
@@ -825,7 +828,7 @@ func (app *App) generateCNSSBDS(period, preEstablishedPath, outputPath string) (
 		_ = os.Remove(output.Name())
 		return CNSSResult{}, fmt.Errorf("finalisation du BDS: %w", closeErr)
 	}
-	if err := os.Rename(output.Name(), outputPath); err != nil {
+	if err := atomicfile.Replace(output.Name(), outputPath); err != nil {
 		_ = os.Remove(output.Name())
 		return CNSSResult{}, fmt.Errorf("finalisation du BDS: %w", err)
 	}
@@ -982,6 +985,11 @@ func (app *App) SavePeriodEmployee(period string, employee payroll.Employee) (Em
 	}
 	if err := app.store.SavePeriodEmployee(app.actorContext(user), period, employee); err != nil {
 		return EmployeeSaveResult{}, err
+	}
+	// The CNSS days as stored (kept or dropped by the store): receivers take
+	// them as sent.
+	if stored, err := app.store.GetPeriodEmployee(app.ctx, period, employee.ID); err == nil {
+		employee.CNSSDays = stored.CNSSDays
 	}
 	app.relayEmit(relaysync.KindPeriodEmployeeSave, employee.SiteID, relaysync.PeriodEmployee{Period: period, Employee: employee})
 	return EmployeeSaveResult{Employee: employee, Warnings: warnings}, nil

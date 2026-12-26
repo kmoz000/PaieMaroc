@@ -23,7 +23,6 @@ import {
   RelayStatus,
   ListSites,
 } from "../wailsjs/go/main/App";
-import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
 import { copyText, mailtoHref, openExternal, validEmail } from "./sync-tokens";
 import { intlLocale, t, type MessageKey } from "./i18n";
 import { rawErrorText, translateError } from "./i18n/errors";
@@ -225,7 +224,7 @@ export const canManageBackups = (status: Pick<RelayStatusInfo, "role" | "sites">
 
 export function DeployOwnRelayButton({ email }: { email: string }) {
   return (
-    <button type="button" className="button secondary" onClick={() => BrowserOpenURL(contactURL(email || "karim@radex.ma"))}>
+    <button type="button" className="button secondary" onClick={() => openExternal(contactURL(email || "karim@radex.ma"))}>
       {t("relay.deployerVotrePropreRelais")}
     </button>
   );
@@ -452,7 +451,7 @@ export function RelayBackupSectionView({
           <span className="badge neutral">{t("relay.nonActive")}</span>
         </header>
         <div className="settings-actions">
-          <button type="button" className="button secondary" onClick={() => BrowserOpenURL(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent(t("relay.mail.backupSubject"))}`)}>
+          <button type="button" className="button secondary" onClick={() => openExternal(`mailto:${status.contactEmail || "karim@radex.ma"}?subject=${encodeURIComponent(t("relay.mail.backupSubject"))}`)}>
             {t("relay.demanderLActivation")}
           </button>
         </div>
