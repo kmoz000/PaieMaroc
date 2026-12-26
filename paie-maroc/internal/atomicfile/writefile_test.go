@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -17,7 +18,8 @@ func TestWriteFileReplacesWholeAndLeavesNoTemp(t *testing.T) {
 	if err != nil || string(got) != "new content" {
 		t.Fatalf("content = %q, %v", got, err)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits (files report 0666).
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("perm = %v", info.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(dir)
