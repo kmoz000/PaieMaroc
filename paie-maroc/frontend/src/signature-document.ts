@@ -2,7 +2,8 @@
 // et production du PDF final à enregistrer ou imprimer. Tout se passe dans
 // le navigateur embarqué : aucun document ne quitte le poste.
 
-import { getDocument } from "./pdf-render";
+// pdf.js (legacy build, large) is loaded only when a PDF is rendered.
+const pdfRender = () => import("./pdf-render");
 import { PDFDocument } from "pdf-lib";
 
 export type DocumentKind = "pdf" | "docx" | "image";
@@ -69,6 +70,7 @@ async function renderPDFPages(
   bytes: Uint8Array,
   targetWidth: number,
 ): Promise<HTMLCanvasElement[]> {
+  const { getDocument } = await pdfRender();
   const loadingTask = getDocument({ data: bytes });
   const document = await loadingTask.promise;
   const pages: HTMLCanvasElement[] = [];
@@ -311,6 +313,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
  */
 export async function rasterizeForPrint(pdfBytes: Uint8Array): Promise<string[]> {
   const targetWidth = 1240; // ≈ 150 ppp sur une largeur A4.
+  const { getDocument } = await pdfRender();
   const loadingTask = getDocument({ data: pdfBytes.slice() });
   const documentPDF = await loadingTask.promise;
   const pages: string[] = [];
