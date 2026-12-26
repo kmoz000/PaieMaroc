@@ -23,7 +23,7 @@ function sources(dir = root): string[] {
 function offenders(pattern: RegExp, allowed: string[] = []): string[] {
   const hits: string[] = [];
   for (const file of sources()) {
-    const rel = relative(root, file);
+    const rel = relative(root, file).split("\\").join("/"); // Windows paths use backslashes
     if (allowed.includes(rel)) continue;
     readFileSync(file, "utf8")
       .split("\n")
