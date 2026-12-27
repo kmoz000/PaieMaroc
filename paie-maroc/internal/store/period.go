@@ -115,9 +115,9 @@ func (store *Store) CreatePeriod(ctx context.Context, input CreatePeriodInput) (
 		// advances and the frozen pay terms are reset.
 		result, err := tx.ExecContext(ctx, `INSERT INTO payroll_entries (
 			period, employee_id, days_worked, dependants, gross_centimes, exempt_centimes, advance_centimes, variables_json
-		) SELECT ?, pe.employee_id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
+		) SELECT ?, e.id, e.days_worked, pe.dependants, pe.gross_centimes, pe.exempt_centimes, 0,
 			(COALESCE(pe.variables_json::jsonb - ARRAY['overtimeHours25', 'overtimeHours50', 'overtimeHours100', 'pay', 'halfDay', 'hoursWorked', 'cnssDays'], '{}'::jsonb) || `+masterHoursSQL+`)::text
-			FROM payroll_entries pe JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? AND `+notExitedBefore,
+			FROM payroll_entries pe `+periodAliasJoin+` JOIN employees e ON e.id = `+periodLineOwner+` WHERE pe.period = ? AND `+notExitedBefore,
 			input.Period, input.CopyFrom, input.Period)
 		if err != nil {
 			return Period{}, fmt.Errorf("recopie de la paie: %w", err)
@@ -627,6 +627,12 @@ func (store *Store) ReopenPeriod(ctx context.Context, period string) error {
 	}
 	if changed, _ := result.RowsAffected(); changed != 1 {
 		return errors.New("période clôturée introuvable")
+	}
+	if err := reopenAliasedLines(ctx, tx, period); err != nil {
+		return err
+	}
+	if err := releaseHeldPunches(ctx, tx, period); err != nil {
+		return err
 	}
 	// A reopened month keeps every employee's frozen pay as issued: later raises on the
 	// master record must not silently rewrite it. Only employees edited in this month

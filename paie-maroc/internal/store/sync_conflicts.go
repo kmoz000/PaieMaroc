@@ -364,8 +364,10 @@ func (store *Store) OpenMonthLines(ctx context.Context, period string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.q().QueryContext(ctx, `SELECT pe.employee_id, COALESCE(e.site_id, '') FROM payroll_entries pe
-		LEFT JOIN employees e ON e.id = pe.employee_id WHERE pe.period = ? ORDER BY pe.employee_id`, period)
+	// A reopened month's line issued under a matricule renumbered since
+	// takes its person's site (periodEmployeeFrom), never the new holder's.
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.employee_id, `+periodEmployeeSite+` FROM `+periodEmployeeFrom+`
+		WHERE pe.period = ? ORDER BY pe.employee_id`, period)
 	if err != nil {
 		return nil, err
 	}

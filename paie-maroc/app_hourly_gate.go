@@ -237,7 +237,7 @@ func (app *App) requestHellos(ctx context.Context, minGap time.Duration) {
 	if engine == nil || app.store == nil {
 		return
 	}
-	if gate := app.hourlyPayStatus(ctx); !gateNeedsHellos(gate) {
+	if !helloNeeded(app.hourlyPayStatus(ctx), app.punchDeleteBlockers(ctx)) {
 		return
 	}
 	if !beginHelloRequest(time.Now(), minGap) {
@@ -538,7 +538,15 @@ func (app *App) refuseNewHourlyPayWith(ctx context.Context, employee payroll.Emp
 // rows refused while hourly pay is blocked, daily rows while the model-v4
 // gate is (which also keeps new fiches on Sunday instead of « Aucun »).
 func (app *App) importGateContext(ctx context.Context) context.Context {
-	return importGateContextWith(ctx, app.hourlyPayStatus(ctx))
+	ctx = importGateContextWith(ctx, app.hourlyPayStatus(ctx))
+	// A branch poste imports only for the sites it manages.
+	// (also while sync is off: the rows are relayed when it is back on).
+	if engine := app.relayEngine(); engine != nil {
+		if status := engine.Status(ctx); status.Role != "" && status.Sites != "*" && strings.TrimSpace(status.Sites) != "" {
+			ctx = store.WithImportSites(ctx, strings.Split(status.Sites, ","))
+		}
+	}
+	return ctx
 }
 
 func importGateContextWith(ctx context.Context, gate HourlyPayStatus) context.Context {

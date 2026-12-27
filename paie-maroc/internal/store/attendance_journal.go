@@ -27,10 +27,14 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 	query := `SELECT p.id, COALESCE(p.employee_id, ''),
 		COALESCE(e.first_name || ' ' || e.last_name, ''), COALESCE(p.device_id, 0),
 		COALESCE(d.name, ''), p.device_user_id, p.occurred_at, p.direction,
-		p.verification, p.source, p.note, p.edited, p.updated_at
+		p.verification, p.source, p.note, p.edited, p.updated_at,
+		p.voided_at, COALESCE(del.changed_by, ''), COALESCE(del.reason, '')
 		FROM attendance_punches p
 		LEFT JOIN employees e ON e.id = p.employee_id
-		LEFT JOIN attendance_devices d ON d.id = p.device_id` + where +
+		LEFT JOIN attendance_devices d ON d.id = p.device_id
+		LEFT JOIN LATERAL (SELECT COALESCE(u.display_name, c.changed_by_label) AS changed_by, c.reason
+			FROM attendance_punch_changes c LEFT JOIN users u ON u.id = c.changed_by
+			WHERE c.punch_id = p.id AND c.action = 'delete' ORDER BY c.id DESC LIMIT 1) del ON p.voided_at <> ''` + where +
 		` ORDER BY p.id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := store.q().QueryContext(ctx, query, args...)
@@ -44,10 +48,11 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 		var edited int
 		if err := rows.Scan(&punch.ID, &punch.EmployeeID, &punch.EmployeeName, &punch.DeviceID,
 			&punch.DeviceName, &punch.DeviceUserID, &punch.OccurredAt, &punch.Direction,
-			&punch.Verification, &punch.Source, &punch.Note, &edited, &punch.UpdatedAt); err != nil {
+			&punch.Verification, &punch.Source, &punch.Note, &edited, &punch.UpdatedAt,
+			&punch.DeletedAt, &punch.DeletedBy, &punch.DeleteReason); err != nil {
 			return attendance.PunchPage{}, fmt.Errorf("décodage du pointage: %w", err)
 		}
-		punch.Edited = edited == 1
+		punch.Edited, punch.Deleted = edited == 1, punch.DeletedAt != ""
 		punch.Unlinked = punch.EmployeeID == ""
 		items = append(items, punch)
 	}
@@ -65,7 +70,7 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 	if filter.Cursor == 0 {
 		countWhere, countArgs, err := attendanceWhere(attendance.PunchFilter{
 			From: filter.From, To: filter.To, EmployeeID: filter.EmployeeID,
-			DeviceID: filter.DeviceID, Query: filter.Query,
+			DeviceID: filter.DeviceID, Query: filter.Query, ShowDeleted: filter.ShowDeleted,
 		})
 		if err != nil {
 			return attendance.PunchPage{}, err
@@ -82,7 +87,7 @@ func (store *Store) ListAttendancePunches(ctx context.Context, filter attendance
 // WalkAttendancePunches streams the matching journal in chronological order;
 // export memory usage therefore stays independent of the record count.
 func (store *Store) WalkAttendancePunches(ctx context.Context, filter attendance.PunchFilter, yield func(attendance.Punch) error) error {
-	filter.Cursor = 0
+	filter.Cursor, filter.ShowDeleted = 0, false
 	where, args, err := attendanceWhere(filter)
 	if err != nil {
 		return err
@@ -120,7 +125,14 @@ func (store *Store) WalkAttendancePunches(ctx context.Context, filter attendance
 }
 
 func attendanceWhere(filter attendance.PunchFilter) (string, []any, error) {
-	clauses := []string{" WHERE 1=1"}
+	// A deleted punch (voided_at set) stays stored with its history but is
+	// out of the journal (unless ShowDeleted), its exports and summaries.
+	// A clock punch held for a closed month (held_month) is out of it too
+	// until the month is reopened.
+	clauses := []string{" WHERE p.voided_at = '' AND p.held_month = ''"}
+	if filter.ShowDeleted {
+		clauses = []string{" WHERE p.held_month = ''"}
+	}
 	args := []any{}
 	if filter.From != "" {
 		if _, err := time.Parse("2006-01-02", filter.From); err != nil {
@@ -171,6 +183,9 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 	beforeJSON := "{}"
 	action := "create"
 	if validated.ID == 0 {
+		if err := refusePunchInClosedMonth(ctx, tx, validated.OccurredAt); err != nil {
+			return attendance.Punch{}, err
+		}
 		err := tx.QueryRowContext(ctx, `INSERT INTO attendance_punches
 			(device_id, employee_id, occurred_at, direction, verification, source, note)
 			VALUES (NULLIF(?, 0), ?, ?, ?, ?, 'manual', ?) RETURNING id`, validated.DeviceID,
@@ -184,11 +199,14 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 		if err != nil {
 			return attendance.Punch{}, err
 		}
+		if err := refusePunchInClosedMonth(ctx, tx, before.OccurredAt, validated.OccurredAt); err != nil {
+			return attendance.Punch{}, err
+		}
 		beforeBytes, _ := json.Marshal(before)
 		beforeJSON = string(beforeBytes)
 		result, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET employee_id = ?,
 			device_id = NULLIF(?, 0), occurred_at = ?, direction = ?, verification = ?, note = ?,
-			edited = 1, updated_at = paie_now() WHERE id = ?`, validated.EmployeeID,
+			edited = 1, updated_at = paie_now() WHERE id = ? AND voided_at = ''`, validated.EmployeeID,
 			validated.DeviceID, validated.OccurredAt, validated.Direction, validated.Verification,
 			validated.Note, validated.ID)
 		if err != nil {
@@ -214,6 +232,111 @@ func (store *Store) SaveAttendancePunch(ctx context.Context, actorID int64, inpu
 	return store.AttendancePunchByID(ctx, validated.ID)
 }
 
+// punchVoidSchemaStatements: a deleted punch is kept (voided_at set, out of
+// every read) so its history stays and a device re-read never brings it
+// back; the history gains the « delete » action.
+var punchVoidSchemaStatements = []string{
+	`ALTER TABLE attendance_punches ADD COLUMN IF NOT EXISTS voided_at TEXT NOT NULL DEFAULT ''`,
+	// A clock punch read for a closed month is stored but held (its YYYY-MM)
+	// until the month is reopened: never lost, counted once.
+	`ALTER TABLE attendance_punches ADD COLUMN IF NOT EXISTS held_month TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE attendance_punch_changes DROP CONSTRAINT IF EXISTS attendance_punch_changes_action_check`,
+	`ALTER TABLE attendance_punch_changes ADD CONSTRAINT attendance_punch_changes_action_check CHECK(action IN ('create', 'edit', 'delete'))`,
+}
+
+// ErrPunchMonthClosed refuses adding, correcting or deleting a punch of a closed
+// month (its payslips are frozen): the month must be reopened first.
+var ErrPunchMonthClosed = errors.New("mois clôturé : rouvrez le mois d'abord pour ajouter, corriger ou supprimer ce pointage")
+
+// refusePunchInClosedMonth refuses when one of the punch times falls in a
+// closed month (the month is the YYYY-MM of the stored time, as written).
+func refusePunchInClosedMonth(ctx context.Context, query rowQuerier, times ...string) error {
+	for _, at := range times {
+		if len(at) < 7 {
+			continue
+		}
+		var closed bool
+		if err := query.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll_periods WHERE period = ? AND status = 'closed')`,
+			at[:7]).Scan(&closed); err != nil {
+			return fmt.Errorf("contrôle du mois clôturé: %w", err)
+		}
+		if closed {
+			return fmt.Errorf("%w (%s)", ErrPunchMonthClosed, at[:7])
+		}
+	}
+	return nil
+}
+
+// heldMonthOf returns the month of occurredAt when it is closed ("" when
+// open); closed caches the answer per month for one batch.
+func heldMonthOf(ctx context.Context, query rowQuerier, closed map[string]bool, occurredAt string) (string, error) {
+	if len(occurredAt) < 7 {
+		return "", nil
+	}
+	month := occurredAt[:7]
+	shut, known := closed[month]
+	if !known {
+		if err := query.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll_periods WHERE period = ? AND status = 'closed')`,
+			month).Scan(&shut); err != nil {
+			return "", fmt.Errorf("contrôle du mois clôturé: %w", err)
+		}
+		closed[month] = shut
+	}
+	if shut {
+		return month, nil
+	}
+	return "", nil
+}
+
+// releaseHeldPunches lets the clock punches held for a month take effect
+// (the month was reopened). Writes: attendance_punches (held_month).
+func releaseHeldPunches(ctx context.Context, tx *Tx, month string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET held_month = '', updated_at = paie_now() WHERE held_month = ?`, month); err != nil {
+		return fmt.Errorf("pointages en attente du mois: %w", err)
+	}
+	return nil
+}
+
+// DeleteAttendancePunch removes a punch (manual or read from a time clock)
+// from the journal: the row is kept as deleted (voided_at), so a device
+// re-read or a later batch never brings it back, and the deletion is
+// recorded with its reason in the immutable history. Refused in a closed
+// month. Writes: attendance_punches (voided_at),
+// attendance_punch_changes (one « delete » row).
+func (store *Store) DeleteAttendancePunch(ctx context.Context, actorID int64, id int64, reason string) error {
+	reason, err := attendance.ValidateDeleteReason(reason)
+	if err != nil {
+		return err
+	}
+	tx, err := store.q().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	before, err := attendancePunchByID(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := refusePunchInClosedMonth(ctx, tx, before.OccurredAt); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET voided_at = paie_now(), updated_at = paie_now()
+		WHERE id = ? AND voided_at = ''`, id)
+	if err != nil {
+		return fmt.Errorf("suppression du pointage: %w", err)
+	}
+	if changed, _ := result.RowsAffected(); changed != 1 {
+		return errors.New("pointage introuvable")
+	}
+	beforeBytes, _ := json.Marshal(before)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO attendance_punch_changes
+		(punch_id, action, reason, changed_by, before_json, after_json) VALUES (?, 'delete', ?, ?, ?, '{}')`,
+		id, reason, actorID, string(beforeBytes)); err != nil {
+		return fmt.Errorf("journalisation de la suppression: %w", err)
+	}
+	return tx.Commit()
+}
+
 func (store *Store) AttendancePunchByID(ctx context.Context, id int64) (attendance.Punch, error) {
 	return attendancePunchByID(ctx, store.q(), id)
 }
@@ -230,7 +353,7 @@ func attendancePunchByID(ctx context.Context, query rowQuerier, id int64) (atten
 		COALESCE(d.name, ''), p.device_user_id, p.occurred_at, p.direction,
 		p.verification, p.source, p.note, p.edited, p.updated_at
 		FROM attendance_punches p LEFT JOIN employees e ON e.id = p.employee_id
-		LEFT JOIN attendance_devices d ON d.id = p.device_id WHERE p.id = ?`, id).Scan(
+		LEFT JOIN attendance_devices d ON d.id = p.device_id WHERE p.id = ? AND p.voided_at = '' AND p.held_month = ''`, id).Scan(
 		&punch.ID, &punch.EmployeeID, &punch.EmployeeName, &punch.DeviceID, &punch.DeviceName,
 		&punch.DeviceUserID, &punch.OccurredAt, &punch.Direction, &punch.Verification,
 		&punch.Source, &punch.Note, &edited, &punch.UpdatedAt)
@@ -335,14 +458,15 @@ func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []a
 	// The group-wide id is derived from the device serial when known, so twin
 	// instances reading the same device agree; otherwise it is random.
 	statement, err := tx.PrepareContext(ctx, `INSERT INTO attendance_punches
-		(sync_id, device_id, employee_id, device_user_id, external_id, occurred_at, direction, verification, source)
-		VALUES (COALESCE(NULLIF(?, ''), gen_random_uuid()::text), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 'device')
+		(sync_id, device_id, employee_id, device_user_id, external_id, occurred_at, direction, verification, source, held_month)
+		VALUES (COALESCE(NULLIF(?, ''), gen_random_uuid()::text), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 'device', ?)
 		ON CONFLICT DO NOTHING RETURNING sync_id`)
 	if err != nil {
 		return result, err
 	}
 	defer statement.Close()
 	var pending []string
+	closed := map[string]bool{}
 	for _, punch := range raw {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -353,9 +477,13 @@ func (session *AttendanceImportSession) ImportBatch(ctx context.Context, raw []a
 		if session.serial != "" {
 			syncID = DevicePunchSyncID(session.serial, punch.DeviceUserID, punch.ExternalID, occurredAt)
 		}
+		held, err := heldMonthOf(ctx, tx, closed, occurredAt)
+		if err != nil {
+			return result, err
+		}
 		var inserted string
-		err := statement.QueryRowContext(ctx, syncID, session.deviceID, employeeID, punch.DeviceUserID,
-			punch.ExternalID, occurredAt, punch.Direction, punch.Verification).Scan(&inserted)
+		err = statement.QueryRowContext(ctx, syncID, session.deviceID, employeeID, punch.DeviceUserID,
+			punch.ExternalID, occurredAt, punch.Direction, punch.Verification, held).Scan(&inserted)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Ignored++
 			continue

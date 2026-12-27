@@ -405,7 +405,7 @@ button:disabled {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }
@@ -1256,7 +1256,12 @@ button:disabled {
      viewport, so nothing moves. */
   position: relative;
   height: 100vh;
+  /* clip, not hidden: a hidden box can still be scrolled by focus or
+     scrollIntoView, which pushed the title bar out of the window. clip is
+     never a scroll container (WebKit 16+, WebView2); older WebKit keeps
+     hidden and window-scroll-guard.ts puts it back at 0. */
   overflow: hidden;
+  overflow: clip;
   overscroll-behavior: none;
   background: var(--chrome);
 }
@@ -4413,7 +4418,7 @@ td span small {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }
 
@@ -7327,3 +7332,7 @@ select:not(.control-shell *):disabled {
 .relay-paused-pending[data-on] {
   visibility: hidden;
 }
+/* Deleted punches (« Afficher supprimés »): greyed, one line (uniform virtual rows). */
+.attendance-table tr.punch-deleted td { color: var(--text-muted); }
+.attendance-table tr.punch-deleted td strong { color: var(--text-muted); text-decoration: line-through; }
+.punch-deleted-info { display: block; max-width: 320px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

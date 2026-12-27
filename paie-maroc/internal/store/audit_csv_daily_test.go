@@ -60,13 +60,13 @@ func TestEmployeeCSVDailyRateAndRestDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(strings.TrimPrefix(out.String(), "\uFEFF")), "\r\n")
-	if !strings.HasSuffix(lines[0], ";Taux horaire MAD;Taux journalier MAD") {
+	if !strings.HasSuffix(lines[0], ";Taux horaire MAD;Taux journalier MAD;Date d'embauche") {
 		t.Fatalf("header: %s", lines[0])
 	}
 	found := false
 	for _, line := range lines[1:] {
 		if strings.HasPrefix(line, "EMP-C02;") {
-			found = strings.HasSuffix(line, ";;140,00")
+			found = strings.Contains(line, ";;140,00;")
 		}
 	}
 	if !found {

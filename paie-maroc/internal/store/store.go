@@ -384,7 +384,8 @@ func (store *Store) WalkPayroll(ctx context.Context, yield func(payroll.Result) 
 
 // ImportCSV streams records in one transaction (all or nothing: an import
 // interrupted by an error, a crash or a kill leaves no partial state); it
-// never loads the file in memory.
+// never loads the file in memory: only rows without a matricule wait until
+// the end, to be numbered in hire-date order.
 func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStats, error) {
 	startedAt := time.Now()
 	reader, err := csvUTF8Reader(reader)
@@ -423,6 +424,19 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 
 	stats := ImportStats{Errors: []string{}}
 	seen := map[string]int{} // matricule → file line of its first row
+	var pending []importPending
+	write := func(employee payroll.Employee, line int, rowWarnings []string) error {
+		for _, warning := range rowWarnings {
+			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
+		}
+		stats.warnDuplicate(seen, employee.ID, line)
+		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
+		if _, execErr := statement.ExecContext(ctx, employeeArgs(employee)...); execErr != nil {
+			return fmt.Errorf("import ligne %d: %w", line, execErr)
+		}
+		stats.Imported++
+		return nil
+	}
 	for {
 		record, readErr := csvReader.Read()
 		if errors.Is(readErr, io.EOF) {
@@ -436,25 +450,39 @@ func (store *Store) ImportCSV(ctx context.Context, reader io.Reader) (ImportStat
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		parseErr = importGate(ctx, &employee, parseErr)
+		if parseErr == nil {
+			parseErr = numbering.resolveSite(&employee)
+		}
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
 			continue
 		}
-		if assignErr := numbering.assign(ctx, transaction, &employee); assignErr != nil {
+		known, identifyErr := numbering.identify(ctx, transaction, &employee)
+		if identifyErr != nil {
 			stats.Rejected++
-			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
+			stats.addError(fmt.Sprintf("ligne %d: %v", line, identifyErr))
 			continue
 		}
-		for _, warning := range rowWarnings {
-			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
+		if !known {
+			// Numbered after the whole file is read, oldest hire first.
+			pending = append(pending, importPending{employee: employee, line: line, warnings: rowWarnings})
+			continue
 		}
-		stats.warnDuplicate(seen, employee.ID, line)
-		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
-		if _, execErr := statement.ExecContext(ctx, employeeArgs(employee)...); execErr != nil {
-			return stats, fmt.Errorf("import ligne %d: %w", line, execErr)
+		if err := write(employee, line, rowWarnings); err != nil {
+			return stats, err
 		}
-		stats.Imported++
+	}
+	sortImportPending(pending)
+	for _, row := range pending {
+		if assignErr := numbering.assign(ctx, transaction, &row.employee); assignErr != nil {
+			stats.Rejected++
+			stats.addError(fmt.Sprintf("ligne %d: %v", row.line, assignErr))
+			continue
+		}
+		if err := write(row.employee, row.line, row.warnings); err != nil {
+			return stats, err
+		}
 	}
 	if err := statement.Close(); err != nil {
 		return stats, fmt.Errorf("finalisation import: %w", err)
@@ -549,6 +577,23 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 
 	stats := ImportStats{Errors: []string{}}
 	seen := map[string]int{} // matricule → file line of its first row
+	var pending []importPending
+	write := func(employee payroll.Employee, line int, rowWarnings []string) error {
+		for _, warning := range rowWarnings {
+			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
+		}
+		stats.warnDuplicate(seen, employee.ID, line)
+		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
+		if _, err := employeeStatement.ExecContext(ctx, employeeArgs(employee)...); err != nil {
+			return fmt.Errorf("import salarié ligne %d: %w", line, err)
+		}
+		if _, err := periodStatement.ExecContext(ctx, period, employee.ID, employee.DaysWorked,
+			employee.Dependants, employee.GrossCentimes, employee.ExemptCentimes, employee.AdvanceCentimes); err != nil {
+			return fmt.Errorf("import paie ligne %d: %w", line, err)
+		}
+		stats.Imported++
+		return nil
+	}
 	for {
 		record, readErr := csvReader.Read()
 		if errors.Is(readErr, io.EOF) {
@@ -562,29 +607,39 @@ func (store *Store) ImportCSVForPeriod(ctx context.Context, period string, reade
 		line, _ := csvReader.FieldPos(0) // file line (quoted fields may span lines)
 		employee, rowWarnings, parseErr := employeeFromRecord(record, columns)
 		parseErr = importGate(ctx, &employee, parseErr)
+		if parseErr == nil {
+			parseErr = numbering.resolveSite(&employee)
+		}
 		if parseErr != nil {
 			stats.Rejected++
 			stats.addError(fmt.Sprintf("ligne %d: %v", line, parseErr))
 			continue
 		}
-		if assignErr := numbering.assign(ctx, transaction, &employee); assignErr != nil {
+		known, identifyErr := numbering.identify(ctx, transaction, &employee)
+		if identifyErr != nil {
 			stats.Rejected++
-			stats.addError(fmt.Sprintf("ligne %d: %v", line, assignErr))
+			stats.addError(fmt.Sprintf("ligne %d: %v", line, identifyErr))
 			continue
 		}
-		for _, warning := range rowWarnings {
-			stats.addWarning(fmt.Sprintf("ligne %d: %s", line, warning))
+		if !known {
+			// Numbered after the whole file is read, oldest hire first.
+			pending = append(pending, importPending{employee: employee, line: line, warnings: rowWarnings})
+			continue
 		}
-		stats.warnDuplicate(seen, employee.ID, line)
-		employee.PersonUID = newPersonUID() // kept only when the row has none yet (importUpsertSQL)
-		if _, err := employeeStatement.ExecContext(ctx, employeeArgs(employee)...); err != nil {
-			return stats, fmt.Errorf("import salarié ligne %d: %w", line, err)
+		if err := write(employee, line, rowWarnings); err != nil {
+			return stats, err
 		}
-		if _, err := periodStatement.ExecContext(ctx, period, employee.ID, employee.DaysWorked,
-			employee.Dependants, employee.GrossCentimes, employee.ExemptCentimes, employee.AdvanceCentimes); err != nil {
-			return stats, fmt.Errorf("import paie ligne %d: %w", line, err)
+	}
+	sortImportPending(pending)
+	for _, row := range pending {
+		if assignErr := numbering.assign(ctx, transaction, &row.employee); assignErr != nil {
+			stats.Rejected++
+			stats.addError(fmt.Sprintf("ligne %d: %v", row.line, assignErr))
+			continue
 		}
-		stats.Imported++
+		if err := write(row.employee, row.line, row.warnings); err != nil {
+			return stats, err
+		}
 	}
 	if err := commitBatch(); err != nil {
 		return stats, fmt.Errorf("validation import: %w", err)
@@ -978,6 +1033,8 @@ func (store *Store) prepare() error {
 	statements = append(statements, sageDefaultsSchemaStatements...)     // AMO default of never-saved installs (settings.go)
 	statements = append(statements, cnssSituationSchemaStatements...)    // e-BDS situation codes (cnss_situations.go)
 	statements = append(statements, payrollEntryLinkStatements...)       // closed lines without their employee (employee_scope.go)
+	statements = append(statements, punchVoidSchemaStatements...)        // deleted punches kept with history (attendance_journal.go)
+	statements = append(statements, renumberSchemaStatements...)         // « Réordonner les matricules » (matricule_renumber.go)
 	fingerprint := sha256.Sum256([]byte(strings.Join(statements, "\x00")))
 	schemaHash := hex.EncodeToString(fingerprint[:])
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS paie_schema (id BIGINT PRIMARY KEY, hash TEXT NOT NULL)`); err != nil {
@@ -1285,6 +1342,11 @@ func applyCSVProfileColumns(employee *payroll.Employee, value func(string) strin
 		}
 	}
 	var err error
+	employee.SiteID = value("site")
+	// Optional hire date: also orders the numbering of rows without matricule.
+	if employee.HireDate, err = csvDate(csvFirst(value, "date_d_embauche", "date_embauche", "date_entree", "embauche"), "date_embauche"); err != nil {
+		return err
+	}
 	if employee.IDDocExpiry, err = csvDate(csvFirst(value, "expiration_piece", "date_expiration_piece", "expiration"), "expiration_piece"); err != nil {
 		return err
 	}

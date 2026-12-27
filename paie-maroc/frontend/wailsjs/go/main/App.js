@@ -94,6 +94,10 @@ export function DeleteAttendanceHoliday(arg1) {
   return window['go']['main']['App']['DeleteAttendanceHoliday'](arg1);
 }
 
+export function DeleteAttendancePunch(arg1, arg2) {
+  return window['go']['main']['App']['DeleteAttendancePunch'](arg1, arg2);
+}
+
 export function DeleteDocumentTemplate(arg1) {
   return window['go']['main']['App']['DeleteDocumentTemplate'](arg1);
 }
@@ -518,6 +522,10 @@ export function PreviewLetterheadPDF(arg1) {
   return window['go']['main']['App']['PreviewLetterheadPDF'](arg1);
 }
 
+export function PreviewMatriculeRenumber() {
+  return window['go']['main']['App']['PreviewMatriculeRenumber']();
+}
+
 export function PreviewPayslip(arg1) {
   return window['go']['main']['App']['PreviewPayslip'](arg1);
 }
@@ -710,6 +718,10 @@ export function RenderTalentDocumentPDF(arg1) {
   return window['go']['main']['App']['RenderTalentDocumentPDF'](arg1);
 }
 
+export function RenumberMatricules(arg1) {
+  return window['go']['main']['App']['RenumberMatricules'](arg1);
+}
+
 export function ReopenPeriod(arg1) {
   return window['go']['main']['App']['ReopenPeriod'](arg1);
 }
@@ -740,6 +752,10 @@ export function ResetTelemetryID() {
 
 export function ResetUserPassword(arg1, arg2) {
   return window['go']['main']['App']['ResetUserPassword'](arg1, arg2);
+}
+
+export function ResolvePeriodEmployeeID(arg1, arg2) {
+  return window['go']['main']['App']['ResolvePeriodEmployeeID'](arg1, arg2);
 }
 
 export function ResolveSyncConflict(arg1) {

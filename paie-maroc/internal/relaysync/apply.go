@@ -650,6 +650,12 @@ func (applier StoreApplier) dropRefusedBlob(ctx context.Context, change Change) 
 // applyChecked applies a conforming change (last writer wins); false when
 // an newer write is already here.
 func (applier StoreApplier) applyChecked(ctx context.Context, author Member, change Change) (bool, error) {
+	// Written before a renumber of its site: its matricules are the old ones.
+	change, err := applier.remapRenumbered(ctx, change)
+	if err != nil {
+		return false, err
+	}
+	ctx = renumberGenerationContext(ctx, change)
 	change, commit, newer, err := applier.lww(ctx, author, change)
 	if err != nil {
 		return false, err
@@ -687,6 +693,8 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 	switch change.Kind {
 	case KindSessionClaim:
 		return applier.applySessionClaim(ctx, author, change)
+	case KindEmployeeRenumber:
+		return applier.applyRenumber(ctx, author, change)
 	case KindPeriodArchive, KindPeriodArchiveClose:
 		return applier.applyArchive(ctx, author, change)
 	case KindCNSSSituationSave:
@@ -751,7 +759,7 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			}
 			inner := Change{Kind: chunk.Inner, Site: normalizeSite(chunk.Site), Data: raw}
 			inner.At, inner.Fields = change.At, change.Fields
-			inner.SV, inner.Ext = change.SV, change.Ext
+			inner.SV, inner.Ext, inner.RG = change.SV, change.Ext, change.RG
 			err = applier.Apply(ctx, author, inner)
 			if !transientApplyError(ctx, err) {
 				if dropErr := parts.DeleteRelayBlob(ctx, chunk.BlobID); dropErr != nil && err == nil {
@@ -765,7 +773,7 @@ func (applier StoreApplier) apply(ctx context.Context, author Member, change Cha
 			return err
 		}
 		inner.At, inner.Fields = change.At, change.Fields // the slices share the time and fields of the whole
-		inner.SV, inner.Ext = change.SV, change.Ext
+		inner.SV, inner.Ext, inner.RG = change.SV, change.Ext, change.RG
 		err = applier.Apply(ctx, author, inner)
 		if !transientApplyError(ctx, err) {
 			applier.Blobs.drop(chunk.BlobID)

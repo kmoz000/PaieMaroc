@@ -37,7 +37,7 @@ import (
 //     a model this poste cannot read (SYNC_SCHEMA_TOO_NEW).
 
 // SchemaVersion is the version of the data model written by this build.
-const SchemaVersion = 4 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded); 3: employee_document.save, blob.site_chunk; 4: daily pay and the prime d'ancienneté choice (employeeAdded, settingsAdded)
+const SchemaVersion = 5 // 2: doc_template.save (one template); half days and hourly pay (employeeAdded); 3: employee_document.save, blob.site_chunk; 4: daily pay and the prime d'ancienneté choice (employeeAdded, settingsAdded); 5: punch deletion (punch.correct with the « delete » action, no new field); also employee.renumber (« Réordonner les matricules ») and the renumber generation of every change (Change.RG)
 
 // Fault codes (stable: logged, stored in the quarantine, shown to support).
 const (

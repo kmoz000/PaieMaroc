@@ -261,6 +261,11 @@ type Change struct {
 	// Ext lists the fields of Data added by a model newer than version 1
 	// (field → version): a receiver of an older model sets them aside.
 	Ext map[string]int `json:"ext,omitempty"`
+	// RG is the renumber generation of the change's site when it was
+	// written (the site's last « Réordonner les matricules » applied at its
+	// origin, "" before any): a receiver further along maps the matricules
+	// it names (renumber.go). Absent before model v5.
+	RG string `json:"rg,omitempty"`
 	// Edited (local, never sent) lists the fields the user changed in the
 	// form of a field-merged save; nil: unknown, every field whose value
 	// differs from the last one known here counts as changed.

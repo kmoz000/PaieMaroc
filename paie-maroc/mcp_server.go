@@ -113,7 +113,7 @@ var mcpMethodScopes = map[string]string{
 	"ListCrashReports": mcpRead, "ListDocumentPrinters": mcpRead, "ListDocumentTemplateHistory": mcpRead,
 	"ListDocumentTemplates": mcpRead, "ListEmployeeLeaves": mcpRead, "ListEmployees": mcpRead, "ListNavette": mcpRead,
 	"ListPeriodEmployees": mcpRead, "ListPeriods": mcpRead, "ListSignatureTemplates": mcpRead, "ListSites": mcpRead,
-	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "RelayQuarantinedCount": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead,
+	"ListUsers": mcpRead, "NormalizeDocumentAsset": mcpRead, "RelayQuarantinedCount": mcpRead, "NormalizeLetterheadImage": mcpRead, "NormalizeLogo": mcpRead, "PeekMatricule": mcpRead, "PreviewMatriculeRenumber": mcpRead, "ResolvePeriodEmployeeID": mcpRead,
 	"PreviewCrashReport": mcpRead, "PreviewExport": mcpRead, "PreviewHRDocument": mcpRead, "PreviewHRDocumentPDF": mcpRead,
 	"PreviewLetterheadPDF": mcpRead, "RelayBackupList": mcpRead, "RelayMembers": mcpRead, "RelaySafetyNumber": mcpRead, "RelayStatus": mcpRead, "HourlyPayStatus": mcpRead,
 	"RelayUserDirectory": mcpRead, "RenderHRDocumentPDF": mcpRead, "RenderLivrePDF": mcpRead, "RenderPayslipsPDF": mcpRead, "PreviewPayslip": mcpRead,
@@ -133,7 +133,7 @@ var mcpMethodScopes = map[string]string{
 
 	// Manage (closing, exports and files, deletes, users, settings, backups, sync).
 	"BackupDatabase": mcpManage, "ChooseBackupToRestore": mcpManage, "ClearCrashReports": mcpManage, "ClosePeriod": mcpManage,
-	"CreateUser": mcpManage, "DeleteAttendanceHoliday": mcpManage, "DeleteDocumentTemplate": mcpManage,
+	"CreateUser": mcpManage, "DeleteAttendanceHoliday": mcpManage, "DeleteAttendancePunch": mcpManage, "DeleteDocumentTemplate": mcpManage,
 	"DeleteEmployee": mcpManage, "DeleteEmployeeLeave": mcpManage, "DeletePeriod": mcpManage,
 	"DeleteTalent": mcpManage, "DeleteTalentOnboarding": mcpManage, "RemoveEmployeeFromPeriod": mcpManage,
 	"DeleteSignatureTemplate": mcpManage, "DeleteSite": mcpManage, "DeleteUser": mcpManage, "ExportEmployeesCSV": mcpManage,
@@ -157,7 +157,7 @@ var mcpMethodScopes = map[string]string{
 	"SaveAttendanceDevice": mcpManage, "DiscoverAttendanceDevices": mcpManage, "SaveAttendanceExport": mcpManage, "SaveAttendanceHoliday": mcpManage,
 	"SaveAttendanceWorkPolicy": mcpManage, "SaveCompanySettings": mcpManage, "SaveCompanySettingsEdit": mcpManage, "SaveCNSSExportSettings": mcpManage, "SaveCNSSSituation": mcpManage, "SaveDocumentTemplate": mcpManage,
 	"SaveExport": mcpManage, "SaveHRDocumentPDF": mcpManage, "SaveLetterhead": mcpManage, "SaveLetterheadEdit": mcpManage, "SaveLivrePDF": mcpManage,
-	"SaveMatriculeScheme": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,
+	"SaveMatriculeScheme": mcpManage, "RenumberMatricules": mcpManage, "SaveNavetteCSVFile": mcpManage, "SavePayslipsPDF": mcpManage, "SaveSageConfigKit": mcpManage,
 	"SavePointerConnectivity": mcpManage, "SaveSignatureTemplate": mcpManage, "SaveSignedDocument": mcpManage,
 	"SaveSite": mcpManage, "SaveSiteEdit": mcpManage, "SaveSiteIdentity": mcpManage, "SaveSiteIdentityEdit": mcpManage, "SetSiteLogo": mcpManage, "SetEmployeePhoto": mcpManage, "SaveTelemetrySettings": mcpManage, "SaveTemplatePreviewPDF": mcpManage,
 	"SendCrashReport": mcpManage, "SetDefaultPrinter": mcpManage, "SetSnapshotLimit": mcpManage,

@@ -42,7 +42,16 @@ const periodEmployeeSite = `CASE WHEN e.id IS NOT NULL THEN e.site_id WHEN pe.sn
 
 // periodEmployeeFrom joins a month's lines to their employees: a line counts
 // when its employee is held here or when it is frozen (closed month).
-const periodEmployeeFrom = `payroll_entries pe LEFT JOIN employees e ON e.id = pe.employee_id`
+//
+// A closed line keeps the matricule it was issued with; after « Réordonner
+// les matricules » it reaches its person through employee_matricule_aliases
+// (periodLineOwner), never the person who holds that matricule now.
+const periodEmployeeFrom = `payroll_entries pe ` + periodAliasJoin + ` LEFT JOIN employees e ON e.id = ` + periodLineOwner
+
+// periodAliasJoin and periodLineOwner: the person a month line belongs to
+// (empty for a frozen line whose matricule was given to someone else).
+const periodAliasJoin = `LEFT JOIN employee_matricule_aliases ema ON ema.period = pe.period AND ema.issued_id = pe.employee_id`
+const periodLineOwner = `COALESCE(ema.current_id, pe.employee_id)`
 const periodEmployeeHeld = `(e.id IS NOT NULL OR pe.snapshot_json <> '')`
 
 type payslipQuerier interface {
@@ -65,7 +74,10 @@ func employeeHasPayslips(ctx context.Context, q payslipQuerier, id string) (bool
 		PersonUID string `json:"personUid"`
 	}
 	_ = json.Unmarshal([]byte(profileJSON), &profile)
-	rows, err := q.QueryContext(ctx, `SELECT snapshot_json FROM payroll_entries WHERE employee_id = ?`, id)
+	// Lines issued under an earlier matricule follow the person; a line
+	// of this matricule linked to someone else does not count.
+	rows, err := q.QueryContext(ctx, `SELECT pe.snapshot_json FROM payroll_entries pe `+periodAliasJoin+`
+		WHERE `+periodLineOwner+` = ?`, id)
 	if err != nil {
 		return false, fmt.Errorf("suppression salarié: %w", err)
 	}

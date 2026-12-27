@@ -38,6 +38,12 @@ type Punch struct {
 	Edited       bool   `json:"edited"`
 	UpdatedAt    string `json:"updatedAt"`
 	Unlinked     bool   `json:"unlinked"`
+	// Deleted: removed from the journal (listed only with ShowDeleted), with
+	// who deleted it, when and why (its « delete » history row).
+	Deleted      bool   `json:"deleted,omitempty"`
+	DeletedAt    string `json:"deletedAt,omitempty"`
+	DeletedBy    string `json:"deletedBy,omitempty"`
+	DeleteReason string `json:"deleteReason,omitempty"`
 }
 
 type PunchInput struct {
@@ -59,6 +65,9 @@ type PunchFilter struct {
 	Query      string `json:"query"`
 	Cursor     int64  `json:"cursor"`
 	Limit      int    `json:"limit"`
+	// ShowDeleted lists the deleted punches too (journal only: exports and
+	// summaries never count them).
+	ShowDeleted bool `json:"showDeleted,omitempty"`
 }
 
 type PunchPage struct {
@@ -171,6 +180,19 @@ func ValidatePunch(input PunchInput) (PunchInput, error) {
 		return PunchInput{}, errors.New("note: 500 caractères maximum")
 	}
 	return input, nil
+}
+
+// ValidateDeleteReason checks the reason of a punch deletion: the same rule
+// as a correction (at least 5 characters, 500 at most), kept in the history.
+func ValidateDeleteReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if len([]rune(reason)) < 5 {
+		return "", errors.New("reason: expliquez la suppression en au moins 5 caractères")
+	}
+	if len([]rune(reason)) > 500 {
+		return "", errors.New("reason: 500 caractères maximum")
+	}
+	return reason, nil
 }
 
 // SummarizeDay pairs entry/exit events without changing the raw journal. It

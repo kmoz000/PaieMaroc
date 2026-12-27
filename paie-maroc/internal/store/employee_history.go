@@ -352,14 +352,14 @@ var timelineSources = []timelineSource{
 	{TimelinePayslip, `SELECT ` + fmt.Sprintf(lastDayOfMonth, "pe.period") + ` || ' 23:59:59' AS key, pe.period AS ref, pe.period AS at,
 		p.status AS a, ''::text AS b, ''::text AS c, ''::text AS d, ''::text AS e,
 		pe.gross_centimes AS n1, pe.advance_centimes AS n2, 0::double precision AS f1
-		FROM payroll_entries pe JOIN payroll_periods p ON p.period = pe.period
-		WHERE pe.employee_id = ? AND pe.period ~ '^[0-9]{4}-[0-9]{2}$'`, 1},
+		FROM payroll_entries pe JOIN payroll_periods p ON p.period = pe.period ` + periodAliasJoin + `
+		WHERE ` + periodLineOwner + ` = ? AND pe.period ~ '^[0-9]{4}-[0-9]{2}$'`, 1},
 	// Advances and deductions (prêts, retenues): a = variables, b = snapshot, n1 = advance.
 	{TimelineAdvance, `SELECT ` + fmt.Sprintf(lastDayOfMonth, "pe.period") + ` || ' 23:59:58' AS key, pe.period AS ref, pe.period AS at,
 		pe.variables_json AS a, pe.snapshot_json AS b, ''::text AS c, ''::text AS d, ''::text AS e,
 		pe.advance_centimes AS n1, 0::bigint AS n2, 0::double precision AS f1
-		FROM payroll_entries pe
-		WHERE pe.employee_id = ? AND pe.period ~ '^[0-9]{4}-[0-9]{2}$'
+		FROM payroll_entries pe ` + periodAliasJoin + `
+		WHERE ` + periodLineOwner + ` = ? AND pe.period ~ '^[0-9]{4}-[0-9]{2}$'
 		  AND (pe.advance_centimes > 0 OR pe.variables_json LIKE '%"deduction"%' OR pe.snapshot_json LIKE '%"deduction"%')`, 1},
 	// HR documents: a = kind, b = title, c = last action, d = input, e = author, n1 = uses.
 	{TimelineDocument, `SELECT created_at AS key, lpad(id::text, 20, '0') AS ref, created_at AS at,
@@ -376,7 +376,7 @@ var timelineSources = []timelineSource{
 		'p:' || substr(occurred_at, 1, 7) AS ref, substr(occurred_at, 1, 7) AS at,
 		min(occurred_at) AS a, max(occurred_at) AS b, ''::text AS c, ''::text AS d, ''::text AS e,
 		count(*)::bigint AS n1, sum(edited)::bigint AS n2, 0::double precision AS f1
-		FROM attendance_punches WHERE employee_id = ? GROUP BY substr(occurred_at, 1, 7)`, 1},
+		FROM attendance_punches WHERE employee_id = ? AND voided_at = '' AND held_month = '' GROUP BY substr(occurred_at, 1, 7)`, 1},
 	// Navette codes per month: a = "CODE:n,CODE:n".
 	{TimelineAttendance, `SELECT ` + fmt.Sprintf(lastDayOfMonth, "month") + ` || ' 23:59:57' AS key, 'n:' || month AS ref, month AS at,
 		string_agg(code || ':' || n, ',' ORDER BY code) AS a, ''::text AS b, ''::text AS c, ''::text AS d, ''::text AS e,

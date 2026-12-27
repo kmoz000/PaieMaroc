@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RUN_DIR, closeBrowser, startInstance, withShots } from "../../lib/harness.mjs";
+import { reminderComparable } from "../../lib/data.mjs";
 import {
   FIXTURES, FIXTURE_ADMIN, FIXTURE_MANAGER, NEW_VERSION, compareDumps, fixtureVersions, formatDiffs, readExpected, snapshot, triage,
 } from "../lib.mjs";
@@ -83,7 +84,18 @@ describe("upgrade: data dirs of released versions open in the new build", () => 
         const cursor = JSON.parse(inspected.stdout.trim().split("\n").pop()).relayCursorSeq;
         if (cursor !== expected.relay.lastSeq) problems.push({ section: "relay", kind: "changed", line: "curseur stocké (relay_cursor.seq)", detail: `${expected.relay.lastSeq} → ${cursor}` });
         // Data and payroll totals (fields added by the new version are allowed).
-        problems.push(...compareDumps(expected.dump, now.dump));
+        // Yearly reminders are listed in a window around today (30 days before
+        // the due date to 60 after): compare only those visible both on the day
+        // the fixture was made and today, or the calendar alone makes diffs.
+        const made = new Date(expected.generatedAt || Date.now());
+        const visible = (dump) => !dump?.reminders ? dump : {
+          ...dump,
+          reminders: dump.reminders.filter(([, key]) => {
+            const due = String(key).split("|")[3] || "";
+            return reminderComparable(due, made) && reminderComparable(due, new Date());
+          }),
+        };
+        problems.push(...compareDumps(visible(expected.dump), visible(now.dump)));
         // Bank files of a closed and the open month, generation time masked.
         for (const [key, old] of Object.entries(expected.exports)) {
           const neu = now.exports[key] || {};

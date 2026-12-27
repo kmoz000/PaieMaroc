@@ -1143,6 +1143,9 @@ func (engine *Engine) Enqueue(ctx context.Context, changes ...Change) error {
 		return fmt.Errorf("synchronisation : modification non conforme au modèle de données (%w)", refused)
 	}
 	changes = kept
+	if err := stampGeneration(ctx, engine.state, changes); err != nil {
+		return err
+	}
 	if err := stampLocal(ctx, engine.state, self, engine.now().UTC().UnixMilli(), changes); err != nil {
 		return err
 	}

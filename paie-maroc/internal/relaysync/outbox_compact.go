@@ -27,6 +27,11 @@ func outboxMergeKey(change Change) string {
 	if len(keys) != 1 {
 		return ""
 	}
+	if change.RG != "" {
+		// A save written after a renumber is never folded into one written
+		// before it: the same matricule may name another person.
+		return change.Kind + "|" + keys[0] + "|" + change.RG
+	}
 	return change.Kind + "|" + keys[0]
 }
 

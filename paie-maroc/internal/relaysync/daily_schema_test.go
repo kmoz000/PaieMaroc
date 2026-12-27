@@ -37,7 +37,7 @@ func TestSchemaDailySeniorityStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	stampSchema(&settings)
-	if settings.SV != 4 || settings.Ext["seniorityBonusOff"] != 4 {
+	if settings.SV != SchemaVersion || settings.Ext["seniorityBonusOff"] != 4 {
 		t.Fatalf("settings stamp: sv %d ext %v", settings.SV, settings.Ext)
 	}
 	// What a version-3 poste does with it: the declared field is set aside

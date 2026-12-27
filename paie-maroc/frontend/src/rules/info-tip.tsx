@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./info-tip.css";
-import { placeFloating } from "../floating-place";
+import { placeFloating, usableTop } from "../floating-place";
 
 type Placement = { top: number; left: number; above: boolean; maxHeight: number };
 
@@ -60,7 +60,7 @@ export function InfoTip({
     const rtl = getComputedStyle(button.current!).direction === "rtl";
     // Below, or above when the room below is short; shifted and capped
     // inside the window (a long text scrolls in the bubble).
-    const p = placeFloating(anchor, { width, height }, { width: viewportWidth, height: viewportHeight }, { gap: GAP, rtl, minHeight: 80 });
+    const p = placeFloating(anchor, { width, height }, { width: viewportWidth, height: viewportHeight, top: usableTop(button.current!) }, { gap: GAP, rtl, minHeight: 80 });
     setPlacement({ top: p.top, left: p.left, above: p.up, maxHeight: p.maxHeight });
   }, []);
 

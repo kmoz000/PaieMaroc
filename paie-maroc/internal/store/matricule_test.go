@@ -285,3 +285,36 @@ func TestImportCSVNumbersRowsWithoutMatricule(t *testing.T) {
 		t.Fatalf("manual import = %+v, %v", stats, err)
 	}
 }
+
+func TestImportCSVNumbersInHireDateOrder(t *testing.T) {
+	database := openStore(t)
+	ctx := context.Background()
+	rows := []struct{ tag, first, last, hire string }{
+		{"H1", "Zineb", "Berrada", "2021-03-01"}, // 3rd
+		{"H2", "Omar", "Tazi", ""},               // unknown hire date: last
+		{"H3", "Sara", "Idrissi", "15/06/2010"},  // oldest: 1st
+		{"H4", "Ali", "Berrada", "2021-03-01"},   // same date, same name: first name decides (2nd)
+	}
+	var csvText strings.Builder
+	csvText.WriteString("matricule;prenom;nom;cin;cnss;rib;jours;personnes_a_charge;salaire_brut_mad;Date d'embauche\n")
+	byCIN := map[string]string{}
+	for _, row := range rows {
+		e := validEmployee(row.tag, "")
+		byCIN[e.CIN] = row.tag
+		fmt.Fprintf(&csvText, ";%s;%s;%s;;%s;26;0;5000;%s\n", row.first, row.last, e.CIN, e.RIB, row.hire)
+	}
+	stats, err := database.ImportCSV(ctx, strings.NewReader(csvText.String()))
+	if err != nil || stats.Imported != 4 {
+		t.Fatalf("import = %+v, %v", stats, err)
+	}
+	want := map[string]string{"EMP-0001": "H3", "EMP-0002": "H4", "EMP-0003": "H1", "EMP-0004": "H2"}
+	for id, tag := range want {
+		got, err := database.GetEmployee(ctx, id)
+		if err != nil || byCIN[got.CIN] != tag {
+			t.Fatalf("%s = %s (%v), want %s", id, byCIN[got.CIN], err, tag)
+		}
+	}
+	if got, _ := database.GetEmployee(ctx, "EMP-0001"); got.HireDate != "2010-06-15" {
+		t.Fatalf("hire date not imported: %q", got.HireDate)
+	}
+}

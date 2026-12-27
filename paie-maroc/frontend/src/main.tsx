@@ -11,6 +11,7 @@ import {UndoRedoProvider} from './undo-redo'
 import {DialogHost} from './ui-dialogs'
 import {installErrorReporting} from './telemetry'
 import {installTruncationTitles} from './truncation-title'
+import {installWindowScrollGuard} from './window-scroll-guard'
 
 // Before the first render, so the first paint already has the right theme.
 initTheme()
@@ -22,6 +23,7 @@ installDialogManager()
 installErrorReporting()
 // Text cut by an ellipsis shows its full value on hover.
 installTruncationTitles()
+installWindowScrollGuard()
 
 if (import.meta.env.PROD) {
     installInspectionGuard()

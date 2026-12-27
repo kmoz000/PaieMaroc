@@ -34,3 +34,20 @@ describe("floating layers stay inside the window", () => {
     expect(placeFloating(field(100, 20, 100), { width: 272, height: 200 }, view, { rtl: true }).left).toBe(8);
   });
 });
+
+describe("floating layers never cover the title bar and the top bar", () => {
+  const app = { width: 1100, height: 560, top: 94 }; // 38 px title bar + 56 px top bar
+
+  it("opens below when the room under the top bar is shorter than below", () => {
+    const p = placeFloating({ top: 303, bottom: 335, left: 300, right: 660 }, { width: 360, height: 304 }, app, { gap: 7 });
+    expect(p.up).toBe(false);
+    expect(p.top).toBe(342);
+  });
+
+  it("caps a list opened above at the top bar, still adjacent to the field", () => {
+    const p = placeFloating({ top: 453, bottom: 485, left: 300, right: 660 }, { width: 360, height: 400 }, app, { gap: 4 });
+    expect(p.up).toBe(true);
+    expect(p.top).toBeGreaterThanOrEqual(102);
+    expect(p.top + Math.min(400, p.maxHeight)).toBe(449);
+  });
+});

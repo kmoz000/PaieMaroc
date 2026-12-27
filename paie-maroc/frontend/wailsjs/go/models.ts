@@ -161,6 +161,10 @@ export namespace attendance {
 	    edited: boolean;
 	    updatedAt: string;
 	    unlinked: boolean;
+	    deleted?: boolean;
+	    deletedAt?: string;
+	    deletedBy?: string;
+	    deleteReason?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Punch(source);
@@ -182,6 +186,10 @@ export namespace attendance {
 	        this.edited = source["edited"];
 	        this.updatedAt = source["updatedAt"];
 	        this.unlinked = source["unlinked"];
+	        this.deleted = source["deleted"];
+	        this.deletedAt = source["deletedAt"];
+	        this.deletedBy = source["deletedBy"];
+	        this.deleteReason = source["deleteReason"];
 	    }
 	}
 	export class PunchChange {
@@ -218,6 +226,7 @@ export namespace attendance {
 	    query: string;
 	    cursor: number;
 	    limit: number;
+	    showDeleted?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new PunchFilter(source);
@@ -232,6 +241,7 @@ export namespace attendance {
 	        this.query = source["query"];
 	        this.cursor = source["cursor"];
 	        this.limit = source["limit"];
+	        this.showDeleted = source["showDeleted"];
 	    }
 	}
 	export class PunchInput {
@@ -2330,6 +2340,58 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class MatriculeRenumberPreview {
+	    groups: store.RenumberGroup[];
+	    skipped: store.RenumberSkip[];
+	    changes: number;
+	    fingerprint: string;
+	    blocked?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MatriculeRenumberPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.groups = this.convertValues(source["groups"], store.RenumberGroup);
+	        this.skipped = this.convertValues(source["skipped"], store.RenumberSkip);
+	        this.changes = source["changes"];
+	        this.fingerprint = source["fingerprint"];
+	        this.blocked = source["blocked"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MatriculeRenumberResult {
+	    changes: number;
+	    sites: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MatriculeRenumberResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.changes = source["changes"];
+	        this.sites = source["sites"];
+	    }
 	}
 	export class MultiPeriodExportInput {
 	    format: string;
@@ -5580,6 +5642,88 @@ export namespace store {
 	        this.createdAt = source["createdAt"];
 	        this.lastUsedAt = source["lastUsedAt"];
 	        this.expiresAt = source["expiresAt"];
+	    }
+	}
+	export class RenumberChange {
+	    oldId: string;
+	    newId: string;
+	    firstName: string;
+	    lastName: string;
+	    hireDate: string;
+	    exited: boolean;
+	    siteId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RenumberChange(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.oldId = source["oldId"];
+	        this.newId = source["newId"];
+	        this.firstName = source["firstName"];
+	        this.lastName = source["lastName"];
+	        this.hireDate = source["hireDate"];
+	        this.exited = source["exited"];
+	        this.siteId = source["siteId"];
+	    }
+	}
+	export class RenumberGroup {
+	    siteId: string;
+	    sites: string[];
+	    prefix: string;
+	    size: number;
+	    changes: RenumberChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RenumberGroup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.siteId = source["siteId"];
+	        this.sites = source["sites"];
+	        this.prefix = source["prefix"];
+	        this.size = source["size"];
+	        this.changes = this.convertValues(source["changes"], RenumberChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class RenumberSkip {
+	    id: string;
+	    firstName: string;
+	    lastName: string;
+	    siteId: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RenumberSkip(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.firstName = source["firstName"];
+	        this.lastName = source["lastName"];
+	        this.siteId = source["siteId"];
+	        this.reason = source["reason"];
 	    }
 	}
 	export class SearchHit {

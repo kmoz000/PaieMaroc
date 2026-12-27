@@ -62,6 +62,8 @@ export function DefaultSageConfig():Promise<exporter.SageConfig>;
 
 export function DeleteAttendanceHoliday(arg1:string):Promise<void>;
 
+export function DeleteAttendancePunch(arg1:number,arg2:string):Promise<void>;
+
 export function DeleteDocumentTemplate(arg1:string):Promise<void>;
 
 export function DeleteEmployee(arg1:string):Promise<void>;
@@ -274,6 +276,8 @@ export function PreviewHRDocumentPDF(arg1:main.HRDocumentInput,arg2:hrdocs.Templ
 
 export function PreviewLetterheadPDF(arg1:hrdocs.Letterhead):Promise<main.PDFFile>;
 
+export function PreviewMatriculeRenumber():Promise<main.MatriculeRenumberPreview>;
+
 export function PreviewPayslip(arg1:main.PayslipExportRequest):Promise<hrdocs.PayslipView>;
 
 export function PreviewTalentDocumentPDF(arg1:main.TalentDocumentInput,arg2:hrdocs.Template):Promise<main.PDFFile>;
@@ -370,6 +374,8 @@ export function RenderPayslipsPDF(arg1:main.PayslipExportRequest):Promise<main.P
 
 export function RenderTalentDocumentPDF(arg1:main.TalentDocumentInput):Promise<main.PDFFile>;
 
+export function RenumberMatricules(arg1:string):Promise<main.MatriculeRenumberResult>;
+
 export function ReopenPeriod(arg1:string):Promise<void>;
 
 export function RepairDatabase():Promise<main.StartupStatus>;
@@ -385,6 +391,8 @@ export function ResetDatabaseToZero(arg1:string,arg2:string):Promise<main.ResetR
 export function ResetTelemetryID():Promise<main.TelemetrySettings>;
 
 export function ResetUserPassword(arg1:number,arg2:string):Promise<void>;
+
+export function ResolvePeriodEmployeeID(arg1:string,arg2:string):Promise<string>;
 
 export function ResolveSyncConflict(arg1:number):Promise<void>;
 

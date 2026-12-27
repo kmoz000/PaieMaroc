@@ -12,6 +12,7 @@ import {
 } from "./matricule-scheme";
 import { t } from "./i18n";
 import { useUnsavedGuard } from "./unsaved-changes";
+import MatriculeRenumberDialog from "./matricule-renumber-dialog";
 
 const isNative = () => Boolean((window as unknown as { go?: unknown }).go);
 const message = (error: unknown) => String(error).replace(/^Error:\s*/, "");
@@ -34,6 +35,7 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
   const [loaded, setLoaded] = useState(!isNative());
   const [saving, setSaving] = useState(false);
   const [sync, setSync] = useState<NumberingSync>(noSync);
+  const [renumbering, setRenumbering] = useState(false);
 
   useEffect(() => {
     if (!isNative()) return;
@@ -206,6 +208,23 @@ export function MatriculeSettingsPanel({ isAdmin, notify }: { isAdmin: boolean; 
             )}
           </div>
         </div>
+        {isAdmin && saved.mode === "auto" && (
+          <div className="matricule-renumber">
+            <small>{t("mat.renumberHint")}</small>
+            <button type="button" className="button secondary" disabled={ro || dirty} onClick={() => setRenumbering(true)}>
+              {t("mat.renumberAction")}
+            </button>
+          </div>
+        )}
+        {renumbering && (
+          <MatriculeRenumberDialog
+            onClose={() => setRenumbering(false)}
+            onDone={(count) => {
+              setRenumbering(false);
+              notify(t("mat.renumberDone", { count }));
+            }}
+          />
+        )}
         <div className="dialog-actions">
           {!ro && (
             <small className={`settings-save-state${dirty ? " is-dirty" : ""}`} role="status">

@@ -367,10 +367,16 @@ func (store *Store) EmployeeCumuls(ctx context.Context, period, employeeID strin
 	}
 	cumuls := Cumuls{Year: period[:4]}
 	halves := 0
+	// The matricule a line of period was issued with may be renumbered
+	// since: the cumuls are those of its person (a detached line: its own).
+	owner, filter, err := periodLineOwnerOf(ctx, store.q(), period, employeeID)
+	if err != nil {
+		return Cumuls{}, err
+	}
 	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, `+periodEmployeeColumns+`
 		FROM `+periodEmployeeFrom+`
-		WHERE `+periodEmployeeHeld+` AND pe.employee_id = ? AND pe.period >= ? AND pe.period <= ? ORDER BY pe.period`,
-		employeeID, cumuls.Year+"-01", period)
+		WHERE `+periodEmployeeHeld+` AND `+filter+` AND pe.period >= ? AND pe.period <= ? ORDER BY pe.period`,
+		owner, cumuls.Year+"-01", period)
 	if err != nil {
 		return Cumuls{}, fmt.Errorf("lecture cumuls: %w", err)
 	}
@@ -422,10 +428,13 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 	if len(year) != 4 {
 		return nil, fmt.Errorf("année invalide: %q", year)
 	}
-	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, `+periodEmployeeColumns+`
+	// One person = one line under the matricule they hold now (a line
+	// issued under a matricule renumbered since follows its person).
+	rows, err := store.q().QueryContext(ctx, `SELECT pe.period, `+periodLineOwner+`, `+periodEmployeeColumns+`
 		FROM `+periodEmployeeFrom+`
 		JOIN payroll_periods pp ON pp.period = pe.period AND pp.status = 'closed'
-		WHERE `+periodEmployeeHeld+` AND pe.period >= ? AND pe.period <= ? ORDER BY pe.employee_id, pe.period`, year+"-01", year+"-12")
+		WHERE `+periodEmployeeHeld+` AND pe.period >= ? AND pe.period <= ?
+		ORDER BY `+periodLineOwner+` = '', `+periodLineOwner+`, pe.employee_id, pe.period`, year+"-01", year+"-12")
 	if err != nil {
 		return nil, fmt.Errorf("lecture état annuel: %w", err)
 	}
@@ -435,8 +444,8 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 	halves := map[string]int{}
 	for rows.Next() {
 		var e payroll.Employee
-		var entryPeriod, profileJSON, variablesJSON, snapshotJSON string
-		if err := rows.Scan(&entryPeriod, &e.ID, &e.FirstName, &e.LastName, &e.CIN, &e.CNSS, &e.RIB,
+		var entryPeriod, owner, profileJSON, variablesJSON, snapshotJSON string
+		if err := rows.Scan(&entryPeriod, &owner, &e.ID, &e.FirstName, &e.LastName, &e.CIN, &e.CNSS, &e.RIB,
 			&e.DaysWorked, &e.Dependants, &e.GrossCentimes, &e.ExemptCentimes, &e.AdvanceCentimes,
 			&e.HireDate, &e.JobTitle, &e.SiteID, &profileJSON, &variablesJSON, &snapshotJSON); err != nil {
 			return nil, fmt.Errorf("décodage état annuel: %w", err)
@@ -446,11 +455,17 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 		if err != nil {
 			return nil, fmt.Errorf("calcul %s %s: %w", e.ID, entryPeriod, err)
 		}
-		i, ok := index[e.ID]
+		// A detached line (its matricule now held by someone else) stays
+		// on its own, never merged with the current holder.
+		key, shown := owner, owner
+		if owner == "" {
+			key, shown = "\x00"+e.ID, e.ID
+		}
+		i, ok := index[key]
 		if !ok {
 			i = len(out)
-			index[e.ID] = i
-			out = append(out, AnnualRow{EmployeeID: e.ID, LastName: e.LastName, FirstName: e.FirstName,
+			index[key] = i
+			out = append(out, AnnualRow{EmployeeID: shown, LastName: e.LastName, FirstName: e.FirstName,
 				CIN: e.CIN, CNSS: e.CNSS, Address: e.Address, Cumuls: Cumuls{Year: year}})
 		}
 		row := &out[i]
@@ -463,8 +478,8 @@ func (store *Store) AnnualSummary(ctx context.Context, year string) ([]AnnualRow
 		row.ProfessionalExpense += result.ProfessionalExpense
 		row.IncomeTax += result.IncomeTax
 		row.FamilyRelief += result.FamilyRelief
-		halves[e.ID] += result.Employee.DaysWorkedHalves()
-		row.DaysWorked = float64(halves[e.ID]) / 2
+		halves[key] += result.Employee.DaysWorkedHalves()
+		row.DaysWorked = float64(halves[key]) / 2
 		row.NetPay += result.NetPay
 		row.EmployerCharges += result.EmployerCost - result.Employee.GrossCentimes
 	}

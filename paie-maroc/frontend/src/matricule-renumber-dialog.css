@@ -1,0 +1,69 @@
+/* « Réordonner les matricules »: the preview scrolls inside the dialog, the
+   actions stay visible; the dialog never leaves the window. */
+.dialog.renumber-dialog {
+  width: min(720px, 94vw);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  overflow: hidden;
+}
+
+.renumber-body {
+  overflow: auto;
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  font-size: var(--fs-sm);
+}
+
+.renumber-summary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.renumber-note {
+  margin: 0;
+  color: var(--gray-600);
+}
+
+.renumber-group h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.renumber-table-wrap {
+  overflow-x: auto;
+}
+
+.renumber-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.renumber-table th,
+.renumber-table td {
+  padding: 4px 8px;
+  text-align: start;
+  border-bottom: 1px solid var(--gray-200);
+  white-space: nowrap;
+}
+
+.renumber-exited,
+.renumber-skipped {
+  color: var(--gray-600);
+}
+
+.renumber-skipped {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.matricule-renumber {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.matricule-renumber .button {
+  white-space: nowrap;
+}

@@ -13,6 +13,7 @@ import {
   CreatePeriod,
   CreateUser,
   DeleteAttendanceHoliday,
+  DeleteAttendancePunch,
   DeleteEmployeeLeave,
   DeletePeriod,
   DeleteSite,
@@ -41,6 +42,7 @@ import {
   PeekMatricule,
   PreviewExport,
   ReopenPeriod,
+  ResolvePeriodEmployeeID,
   ResetUserPassword,
   SaveAllEmployeesExport,
   SaveAttendanceDevice,
@@ -444,6 +446,10 @@ type Punch = {
   edited: boolean;
   updatedAt: string;
   unlinked: boolean;
+  deleted?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
+  deleteReason?: string;
 };
 type PunchFilter = {
   from: string;
@@ -453,6 +459,7 @@ type PunchFilter = {
   query: string;
   cursor: number;
   limit: number;
+  showDeleted?: boolean;
 };
 type PunchPage = {
   items: Punch[];
@@ -1824,7 +1831,21 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const rosterIds = useMemo(() => new Set(employees.map((e) => e.id)), [employees]);
   // Stable handlers for the memoised payroll table (a toast no longer re-renders it).
   const editMonth = useStableHandler((value: Employee) => setEditing({ value, mode: "month" }));
-  const openFileStable = useStableHandler(openEmployeeFile);
+  // A closed month's line keeps the matricule it was issued with: its fiche
+  // is that of the person, under the matricule they hold now.
+  const openFileStable = useStableHandler(async (value: Employee) => {
+    if (!isNative || period?.status !== "closed") return openEmployeeFile(value);
+    try {
+      const current = await ResolvePeriodEmployeeID(period.period, value.id);
+      if (!current) {
+        setMessage(t("mat.renumberDetached", { id: value.id }));
+        return;
+      }
+      openEmployeeFile(current === value.id ? value : { ...value, id: current });
+    } catch {
+      openEmployeeFile(value);
+    }
+  });
   const removeStable = useStableHandler((value: Employee) => void removeFromPeriod(value));
   const prepareSTCStable = useStableHandler(prepareSTC);
   const firstAllowedRoute = nav[0]?.[0];
@@ -4036,10 +4057,10 @@ function AttendancePage({
     { id: 1, employeeId: "", employeeName: "", deviceId: 1, deviceName: "Entrée principale", deviceUserId: "204", occurredAt: `${month}-09T08:11:00+01:00`, direction: "entry", verification: "fingerprint", source: "device", note: "", edited: false, updatedAt: "", unlinked: true },
   ];
 
-  async function loadJournal(cursor = 0, append = false) {
+  async function loadJournal(cursor = 0, append = false, current: PunchFilter = filter) {
     setLoadingJournal(true);
     try {
-      const request = { ...filter, cursor };
+      const request = { ...current, cursor };
       const next = isNative
         ? ((await ListAttendancePunches(request as never)) as PunchPage)
         : { items: demoPunches, nextCursor: 0, total: 3, unlinked: 1 };
@@ -4086,9 +4107,12 @@ function AttendancePage({
     loadReferenceData();
   }, [month]);
 
+  // Deleted punches (« Afficher supprimés ») are listed in the events only:
+  // the daily view and the grid count the live journal.
+  const livePunches = useMemo(() => page.items.filter((punch) => !punch.deleted), [page.items]);
   const dailyRows = useMemo(() => {
     const groups = new Map<string, Punch[]>();
-    for (const punch of page.items) {
+    for (const punch of livePunches) {
       const key = `${punch.employeeId || `zk-${punch.deviceUserId}`}|${punch.occurredAt.slice(0, 10)}`;
       const group = groups.get(key);
       if (group) group.push(punch);
@@ -4113,7 +4137,7 @@ function AttendancePage({
       if (entry) anomalies++;
       return { items: ordered, minutes, anomalies };
     });
-  }, [page.items]);
+  }, [livePunches]);
 
   // Click-to-sort for the attendance data tables (shared primitive).
   const eventSort = useSort();
@@ -4355,14 +4379,14 @@ function AttendancePage({
   // Grid cells look punches/leaves up by key instead of scanning every punch per cell.
   const punchesByCell = useMemo(() => {
     const index = new Map<string, Punch[]>();
-    for (const p of page.items) {
+    for (const p of livePunches) {
       const key = `${p.employeeId}|${p.occurredAt.slice(0, 10)}`;
       const list = index.get(key);
       if (list) list.push(p);
       else index.set(key, [p]);
     }
     return index;
-  }, [page.items]);
+  }, [livePunches]);
   const approvedLeavesByEmployee = useMemo(() => {
     const index = new Map<string, typeof leaves>();
     for (const l of leaves) {
@@ -4518,6 +4542,10 @@ function AttendancePage({
                   <button className={journalMode === "grid" ? "active" : ""} onClick={() => setJournalMode("grid")}>{t("app.grilleInteractive")}</button>
                   <button className={journalMode === "days" ? "active" : ""} onClick={() => setJournalMode("days")}>{t("app.parJour")}</button>
                 </div>
+                <label className="pm-check">
+                  <input type="checkbox" checked={!!filter.showDeleted} onChange={(event) => { const next = { ...filter, showDeleted: event.target.checked }; setFilter(next); loadJournal(0, false, next); }} />
+                  {t("app.afficherSupprimes")}
+                </label>
                 <button className="button secondary" onClick={() => setExportOpen(true)} disabled={!isAdmin}><Icon name="send" /> {t("app.exportPersonnalise")}</button>
               </div>
             </div>
@@ -4640,14 +4668,14 @@ function AttendancePage({
                 renderRow={(index, rowProps) => {
                   const punch = sortedEvents[index];
                   return (
-                    <tr key={punch.id} className={punch.unlinked ? "row-warning" : ""} {...rowProps}>
+                    <tr key={punch.id} className={punch.deleted ? "punch-deleted" : punch.unlinked ? "row-warning" : ""} {...rowProps}>
                       <td className="site-framed" style={punch.employeeId ? siteStyle(siteColorOf(sites, siteOfEmployee.get(punch.employeeId))) : undefined}><span><strong>{punch.employeeName || `ID ZK ${punch.deviceUserId}`}</strong><small>{punch.employeeId || t("app.nonRattache")}{punch.employeeId && sites.length > 1 && <> · <SiteChip sites={sites} siteId={siteOfEmployee.get(punch.employeeId)} /></>}</small></span></td>
                       <td>{new Date(punch.occurredAt).toLocaleString(intlLocale())}</td>
                       <td><em className="badge neutral">{punch.direction === "entry" ? t("app.entree") : punch.direction === "exit" ? t("app.sortie") : t("app.aQualifier")}</em></td>
                       <td>{verificationLabel(punch.verification)}</td>
                       <td>{punch.deviceName || t("app.saisieManuelle")}</td>
-                      <td>{punch.edited ? <em className="badge neutral">{t("app.corrige")}</em> : punch.source === "device" ? t("dash.brut") : t("app.manuel")}</td>
-                      <td>{isAdmin && <div className="row-actions"><button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> {t("app.controler")}</button></div>}</td>
+                      <td>{punch.deleted ? <span className="punch-deleted-info" title={deletedInfo(punch)}><em className="badge neutral">{t("app.supprime")}</em> {deletedInfo(punch)}</span> : punch.edited ? <em className="badge neutral">{t("app.corrige")}</em> : punch.source === "device" ? t("dash.brut") : t("app.manuel")}</td>
+                      <td>{isAdmin && !punch.deleted && <div className="row-actions"><button className="icon-button labeled" onClick={() => setEditing(punch)}><Icon name="more" /> {t("app.controler")}</button></div>}</td>
                     </tr>
                   );
                 }}
@@ -4902,6 +4930,18 @@ function AttendancePage({
   );
 }
 
+// « par Admin le 10/12/2026 09:00 : motif » of a deleted punch.
+function deletedInfo(punch: Punch) {
+  // paie_now(): UTC « YYYY-MM-DD HH:MM:SS ».
+  const raw = punch.deletedAt?.replace(" ", "T") || "";
+  const at = raw ? new Date(/Z|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`) : null;
+  return t("app.supprimeInfo", {
+    by: punch.deletedBy || "—",
+    at: at && !Number.isNaN(at.getTime()) ? at.toLocaleString(intlLocale()) : punch.deletedAt || "—",
+    reason: punch.deleteReason || "—",
+  });
+}
+
 export function AttendancePunchDialog({
   value,
   employees,
@@ -4928,7 +4968,8 @@ export function AttendancePunchDialog({
     [note, setNote] = useState(value?.note || ""),
     [reason, setReason] = useState(""),
     [history, setHistory] = useState<{ id: number; action: string; reason: string; changedBy: string; changedAt: string }[]>([]),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [deleting, setDeleting] = useState(false);
   const [occurredDate, occurredTime = ""] = occurredAt.split("T");
   const form = useFormValidation();
   useEffect(() => {
@@ -4957,6 +4998,30 @@ export function AttendancePunchDialog({
     }
   }
 
+  // Deletion of a manual punch: the same reason as a correction, confirmed,
+  // kept in the immutable history (the punch leaves the journal).
+  async function remove() {
+    setError("");
+    if (!value?.id || deleting || !form.validate()) return;
+    const ok = await confirmDialog({
+      title: t("app.supprimerLePointage"),
+      message: t("app.supprimerLePointageConfirm"),
+      confirmLabel: t("common.delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      if (isNative) await DeleteAttendancePunch(value.id, reason);
+      await saved();
+      notify(t("app.pointageSupprime"));
+    } catch (caught) {
+      setError(friendlyError(caught));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="backdrop" onMouseDown={close}>
       <form ref={form.ref} className="dialog attendance-dialog" noValidate onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
@@ -4981,7 +5046,17 @@ export function AttendancePunchDialog({
         </div>
         {history.length > 0 && <div className="audit-strip"><strong>{t("app.historiqueImmuable")}</strong>{history.map((item) => <span key={item.id}><b>{item.changedBy}</b> · {item.reason} · {new Date(item.changedAt).toLocaleString(intlLocale())}</span>)}</div>}
         {error && <div className="form-error dialog-error"><Icon name="warning" />{error}</div>}
-        <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary">{value ? t("app.enregistrerLaCorrection") : t("app.ajouterAuJournal")}</button></div>
+        {value ? (
+          <div className="dialog-actions split">
+            <button type="button" className="button danger" disabled={deleting} onClick={remove}>{t("app.supprimerLePointage")}</button>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button>
+              <button className="button primary" disabled={deleting}>{t("app.enregistrerLaCorrection")}</button>
+            </div>
+          </div>
+        ) : (
+          <div className="dialog-actions"><button type="button" className="button secondary" onClick={close}>{t("common.cancel")}</button><button className="button primary">{value ? t("app.enregistrerLaCorrection") : t("app.ajouterAuJournal")}</button></div>
+        )}
       </form>
     </div>
   );

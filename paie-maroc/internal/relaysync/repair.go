@@ -92,6 +92,34 @@ type aeSummary struct {
 	// domain → entity → keyed root), only where they differ from Roots
 	// (computed at aeBaseSV, what older postes hash). Absent before 0.5.35.
 	Levels map[int]map[string]map[string]string `json:"l,omitempty"`
+	// RG: each site's renumber generation (« Réordonner les matricules »),
+	// absent when none. Two postes on different generations of a site
+	// never repair it from each other: the same matricule may name another
+	// person on each side until both applied the renumber.
+	RG map[string]string `json:"rg,omitempty"`
+}
+
+// renumberHeads returns this poste's renumber generation per site.
+func (ae *antiEntropy) renumberHeads(ctx context.Context) map[string]string {
+	if ae.engine == nil {
+		return nil
+	}
+	state, ok := ae.engine.state.(RenumberHeadsState)
+	if !ok {
+		return nil
+	}
+	heads, err := state.RenumberHeads(ctx)
+	if err != nil {
+		return nil
+	}
+	return heads
+}
+
+// sameRenumberGeneration reports whether both sides are on the same
+// renumber generation of a domain (always true for the common domain).
+func sameRenumberGeneration(ours, theirs map[string]string, domain string) bool {
+	site := normalizeSite(domain)
+	return ours[site] == theirs[site]
 }
 
 // remoteRoot is the peer's root of an entity at a field level.
@@ -425,7 +453,8 @@ func (ae *antiEntropy) summary(ctx context.Context, view aeView) (aeSummary, err
 		return aeSummary{}, err
 	}
 	digest := digests[aeBaseSV]
-	summary := aeSummary{V: ae.wire(), SV: ae.schemaVersion(), Seq: view.seq, Epoch: view.epoch, Roots: map[string]map[string]string{}}
+	summary := aeSummary{V: ae.wire(), SV: ae.schemaVersion(), Seq: view.seq, Epoch: view.epoch, Roots: map[string]map[string]string{},
+		RG: ae.renumberHeads(ctx)}
 	for _, domain := range sortedKeys(digest.tree) {
 		key := view.keys(view.epoch, domain)
 		if key == nil {
@@ -516,8 +545,13 @@ func (ae *antiEntropy) startRound(ctx context.Context, peerKid string, summary a
 	round.digest = digest
 	// Domains both sides hold, whose roots differ (compared keyed with the
 	// domain key: a domain whose key is missing here is skipped).
+	heads := ae.renumberHeads(ctx)
 	for domain := range unionDomains(digest, summary) {
 		if !view.covers(domain) || !ClaimCoversDomain(peer.Sites, domain) {
+			continue
+		}
+		if !sameRenumberGeneration(heads, summary.RG, domain) {
+			ae.engine.logf("relaysync: réparation du domaine %s différée : renumérotation des matricules pas encore appliquée des deux côtés", domain)
 			continue
 		}
 		key := view.keys(summary.Epoch, domain)
@@ -1197,6 +1231,12 @@ func (ae *antiEntropy) enqueue(ctx context.Context, view aeView, changes []Chang
 		return err // a live edit is on its way: the next round decides again
 	}
 	engine := ae.engine
+	// Republished under this poste's renumber generation (only compared
+	// with a peer on the same one).
+	changes = append([]Change(nil), changes...)
+	if err := stampGeneration(ctx, engine.state, changes); err != nil {
+		return err
+	}
 	items := make([]OutboxItem, 0, len(changes))
 	for _, change := range changes {
 		scope := ScopeOf(change.Kind)

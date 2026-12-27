@@ -83,7 +83,7 @@ export function TourOverlay({
     restore.current = document.activeElement;
     return () => {
       const previous = restore.current as HTMLElement | null;
-      if (previous && previous.isConnected && typeof previous.focus === "function") previous.focus();
+      if (previous && previous.isConnected && typeof previous.focus === "function") previous.focus({ preventScroll: true });
     };
   }, []);
 
@@ -152,7 +152,7 @@ export function TourOverlay({
   useEffect(() => {
     if (!shown || !popover.current) return;
     const primary = popover.current.querySelector<HTMLElement>("[data-tour-primary]");
-    (primary ?? popover.current).focus();
+    (primary ?? popover.current).focus({ preventScroll: true });
   }, [shown, index]);
 
   // Previous visible step (skipping missing ones backwards).

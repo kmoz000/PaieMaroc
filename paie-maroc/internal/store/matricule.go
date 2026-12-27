@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -562,6 +563,33 @@ type importNumbering struct {
 	now    time.Time
 	// guard: why automatic numbering is refused (see SetInstallationGuard).
 	guard error
+	// sites: folded site code or name → site ID (CSV « Site » column).
+	sites map[string]string
+	// scope: the sites this poste manages (nil: all).
+	scope []string
+}
+
+// foldSiteKey compares site codes and names case-, accent- and
+// space-insensitively.
+func foldSiteKey(value string) string {
+	value = csvHeaderAccents.Replace(strings.ToLower(strings.TrimSpace(value)))
+	return strings.Join(strings.Fields(value), " ")
+}
+
+// resolveSite maps the CSV « Site » value (code or name) to a site ID. An
+// empty value keeps the default (new fiche: main site; update: unchanged);
+// an unknown site refuses the row.
+func (numbering *importNumbering) resolveSite(employee *payroll.Employee) error {
+	raw := strings.TrimSpace(employee.SiteID)
+	if raw == "" {
+		return nil
+	}
+	id, ok := numbering.sites[foldSiteKey(raw)]
+	if !ok {
+		return fmt.Errorf("site: « %s » inconnu (indiquez le code ou le nom d'un site de Paramètres › Sites)", raw)
+	}
+	employee.SiteID = id
+	return nil
 }
 
 func (store *Store) newImportNumbering(ctx context.Context) (*importNumbering, error) {
@@ -569,21 +597,93 @@ func (store *Store) newImportNumbering(ctx context.Context) (*importNumbering, e
 	if err != nil {
 		return nil, err
 	}
-	numbering := &importNumbering{scheme: scheme, now: time.Now()}
+	numbering := &importNumbering{scheme: scheme, now: time.Now(), sites: map[string]string{}}
+	numbering.scope, _ = ctx.Value(importSitesKey{}).([]string)
+	sites, err := store.ListSites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Codes first: a site name never shadows another site's code.
+	for _, site := range sites {
+		if key := foldSiteKey(site.Name); key != "" {
+			numbering.sites[key] = site.ID
+		}
+	}
+	for _, site := range sites {
+		numbering.sites[foldSiteKey(site.ID)] = site.ID
+	}
 	if scheme.Mode == MatriculeAuto {
 		numbering.guard = store.checkInstallation(ctx, scheme)
 	}
 	return numbering, nil
 }
 
-// assign gives employee a matricule when the CSV left it empty. A matricule
-// present in the file is kept (re-imports update the same people).
-func (numbering *importNumbering) assign(ctx context.Context, tx *Tx, employee *payroll.Employee) error {
-	if employee.ID != "" {
+// importPending is a CSV row left without a matricule: numbered once the
+// whole file is read, in hire-date order (see importNumbering.drain).
+type importPending struct {
+	employee payroll.Employee
+	line     int
+	warnings []string
+}
+
+// identify keeps the matricule present in the file, or finds the same person
+// already registered (re-import of a file without matricules: update that
+// record instead of numbering a duplicate). It reports whether the row now
+// has a matricule, and refuses a row for a site this poste does not manage
+// or one that would move a registered employee to another site.
+func (numbering *importNumbering) identify(ctx context.Context, tx *Tx, employee *payroll.Employee) (bool, error) {
+	known, err := numbering.findIdentity(ctx, tx, employee)
+	if err != nil {
+		return known, err
+	}
+	return known, numbering.checkSite(ctx, tx, employee, known)
+}
+
+// importSitesKey carries the sites this poste manages (WithImportSites).
+type importSitesKey struct{}
+
+// WithImportSites limits an import to the sites this poste manages (nil:
+// every site).
+func WithImportSites(ctx context.Context, sites []string) context.Context {
+	return context.WithValue(ctx, importSitesKey{}, sites)
+}
+
+// checkSite: an import never moves a registered employee to another site
+// (« Changer de site » does, with its history and sync), and never writes
+// for a site this poste does not manage.
+func (numbering *importNumbering) checkSite(ctx context.Context, tx *Tx, employee *payroll.Employee, known bool) error {
+	existing := ""
+	if known {
+		err := tx.QueryRowContext(ctx, `SELECT site_id FROM employees WHERE id = ?`, employee.ID).Scan(&existing)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("contrôle du site: %w", err)
+		}
+	}
+	site := strings.TrimSpace(employee.SiteID)
+	if existing != "" && site != "" && !strings.EqualFold(site, existing) {
+		return fmt.Errorf("site: %s est rattaché au site %s ; l'import ne change pas un salarié de site, utilisez « Changer de site » sur sa fiche", employee.ID, existing)
+	}
+	if site == "" {
+		site = existing
+	}
+	if site == "" {
+		site = "SITE-01"
+	}
+	if numbering.scope == nil {
 		return nil
 	}
-	// Same person already registered (re-import of a file without
-	// matricules): update that record instead of numbering a duplicate.
+	for _, managed := range numbering.scope {
+		if strings.EqualFold(strings.TrimSpace(managed), site) {
+			return nil
+		}
+	}
+	return fmt.Errorf("site: %s n'est pas géré par ce poste (sites de ce poste : %s)", site, strings.Join(numbering.scope, ", "))
+}
+
+func (numbering *importNumbering) findIdentity(ctx context.Context, tx *Tx, employee *payroll.Employee) (bool, error) {
+	if employee.ID != "" {
+		return true, nil
+	}
 	cin := strings.ToUpper(strings.ReplaceAll(employee.CIN, " ", ""))
 	lookups := []struct{ query, value string }{
 		{`SELECT id FROM employees WHERE cin = ? ORDER BY id LIMIT 1`, cin},
@@ -602,11 +702,23 @@ func (numbering *importNumbering) assign(ctx context.Context, tx *Tx, employee *
 		err := tx.QueryRowContext(ctx, lookup.query, lookup.value).Scan(&existing)
 		if err == nil {
 			employee.ID = existing
-			return nil
+			return true, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("contrôle de l'identité: %w", err)
+			return false, fmt.Errorf("contrôle de l'identité: %w", err)
 		}
+	}
+	return false, nil
+}
+
+// assign gives employee a matricule when the CSV left it empty. A matricule
+// present in the file is kept (re-imports update the same people).
+func (numbering *importNumbering) assign(ctx context.Context, tx *Tx, employee *payroll.Employee) error {
+	if known, err := numbering.findIdentity(ctx, tx, employee); err != nil || known {
+		if err == nil {
+			err = numbering.checkSite(ctx, tx, employee, true)
+		}
+		return err
 	}
 	if numbering.scheme.Mode != MatriculeAuto {
 		return errors.New("matricule: obligatoire (numérotation manuelle dans Paramètres)")
@@ -620,4 +732,30 @@ func (numbering *importNumbering) assign(ctx context.Context, tx *Tx, employee *
 	}
 	employee.ID = id
 	return nil
+}
+
+// sortImportPending orders the rows to number by seniority: hire date (oldest
+// first, unknown last), then last name, first name, and file line.
+func sortImportPending(rows []importPending) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].employee, rows[j].employee
+		ah, bh := strings.TrimSpace(a.HireDate), strings.TrimSpace(b.HireDate)
+		if (ah == "") != (bh == "") {
+			return bh == ""
+		}
+		if ah != bh {
+			return ah < bh
+		}
+		if c := compareFold(a.LastName, b.LastName); c != 0 {
+			return c < 0
+		}
+		if c := compareFold(a.FirstName, b.FirstName); c != 0 {
+			return c < 0
+		}
+		return rows[i].line < rows[j].line
+	})
+}
+
+func compareFold(a, b string) int {
+	return strings.Compare(strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b)))
 }

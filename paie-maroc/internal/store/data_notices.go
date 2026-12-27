@@ -501,7 +501,7 @@ func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
 			if month, err := time.Parse("2006-01", item.period); err == nil {
 				var punches bool
 				if err := store.q().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM attendance_punches
-					WHERE occurred_at >= ? AND occurred_at < ?)`, month.Format("2006-01-02"),
+					WHERE voided_at = '' AND held_month = '' AND occurred_at >= ? AND occurred_at < ?)`, month.Format("2006-01-02"),
 					month.AddDate(0, 1, 0).Format("2006-01-02")).Scan(&punches); err != nil {
 					return nil, fmt.Errorf("contrôle du pointage: %w", err)
 				}
@@ -514,6 +514,37 @@ func (store *Store) periodNotices(ctx context.Context) ([]DataNotice, error) {
 			notices = append(notices, notice)
 		}
 	}
+	held, err := store.heldPunchNotices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	notices = append(notices, held...)
 	sort.SliceStable(notices, func(i, j int) bool { return notices[i].EntityID > notices[j].EntityID })
 	return notices, nil
+}
+
+// heldPunchNotices: one notice per closed month holding clock punches read
+// after its close (kept aside, counted when the month is reopened).
+func (store *Store) heldPunchNotices(ctx context.Context) ([]DataNotice, error) {
+	rows, err := store.q().QueryContext(ctx, `SELECT held_month, count(*) FROM attendance_punches
+		WHERE held_month <> '' AND voided_at = '' GROUP BY held_month ORDER BY held_month`)
+	if err != nil {
+		return nil, fmt.Errorf("pointages en attente: %w", err)
+	}
+	defer rows.Close()
+	var notices []DataNotice
+	for rows.Next() {
+		var month string
+		var count int
+		if err := rows.Scan(&month, &count); err != nil {
+			return nil, err
+		}
+		builder := newNotice("period", month, "", "Paie "+month)
+		builder.add(NoticeTodo, "attendanceHeld", "Pointage en attente",
+			fmt.Sprintf("%d pointage(s) de pointeuse reçu(s) pour le mois clôturé %s : conservés à part, ils seront pris en compte à la réouverture du mois.", count, month))
+		if notice, ok := builder.result(); ok {
+			notices = append(notices, notice)
+		}
+	}
+	return notices, rows.Err()
 }

@@ -83,6 +83,17 @@ func (store *Store) StagePeriodSnapshots(ctx context.Context, closeID, period st
 	if strings.TrimSpace(closeID) == "" || !periodPattern.MatchString(period) {
 		return errors.New("instantané de clôture invalide")
 	}
+	// Written under an older renumber generation: the line stays as issued,
+	// linked to its person's current matricule (read before the transaction
+	// holds the connection).
+	ids := make([]string, 0, len(snapshots))
+	for id := range snapshots {
+		ids = append(ids, id)
+	}
+	owners, err := stagedOwners(ctx, store, ids)
+	if err != nil {
+		return err
+	}
 	tx, err := store.q().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -93,9 +104,10 @@ func (store *Store) StagePeriodSnapshots(ctx context.Context, closeID, period st
 		if err := json.Unmarshal([]byte(snapshot), &employee); err != nil || employee.ID != id {
 			return fmt.Errorf("instantané de clôture illisible pour %s", id)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_close_staging (close_id, period, employee_id, snapshot_json)
-			VALUES (?, ?, ?, ?) ON CONFLICT (close_id, employee_id) DO UPDATE SET period = excluded.period, snapshot_json = excluded.snapshot_json`,
-			closeID, period, id, snapshot); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_close_staging (close_id, period, employee_id, snapshot_json, current_id)
+			VALUES (?, ?, ?, ?, ?) ON CONFLICT (close_id, employee_id) DO UPDATE SET period = excluded.period, snapshot_json = excluded.snapshot_json,
+			current_id = excluded.current_id`,
+			closeID, period, id, snapshot, owners[id]); err != nil {
 			return fmt.Errorf("instantané de clôture: %w", err)
 		}
 	}
@@ -174,6 +186,9 @@ func writeClosedMonth(ctx context.Context, tx *Tx, closeID, period, closedAt str
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE payroll_periods SET status = 'closed',
 		closed_at = COALESCE(NULLIF(?, ''), paie_now()), updated_at = paie_now() WHERE period = ?`, closedAt, period); err != nil {
+		return fmt.Errorf("clôture %s: %w", period, err)
+	}
+	if err := writeStagedAliases(ctx, tx, closeID, period); err != nil {
 		return fmt.Errorf("clôture %s: %w", period, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM relay_close_staging WHERE close_id = ?`, closeID); err != nil {
@@ -378,7 +393,7 @@ func (store *Store) PunchSyncIDsForDeviceUser(ctx context.Context, deviceID int6
 // WalkPunchesForSync yields linked punches occurring at or after since (group snapshot).
 func (store *Store) WalkPunchesForSync(ctx context.Context, since string, yield func(PunchSync) error) error {
 	rows, err := store.q().QueryContext(ctx, `SELECT `+punchSyncColumns+` FROM attendance_punches p
-		JOIN employees e ON e.id = p.employee_id WHERE p.occurred_at >= ? ORDER BY p.id`, since)
+		JOIN employees e ON e.id = p.employee_id WHERE p.occurred_at >= ? AND p.voided_at = '' ORDER BY p.id`, since)
 	if err != nil {
 		return err
 	}
@@ -448,23 +463,45 @@ func (store *Store) ApplyRemotePunches(ctx context.Context, punches []PunchSync)
 	return tx.Commit()
 }
 
+// applyRemotePunches upserts punches received from the group. A closed month
+// is left as issued: a punch already stored there (or moved into one) is not
+// changed, and a new one is stored held (held_month) until the month is
+// reopened here, so nothing is lost nor counted twice.
 func applyRemotePunches(ctx context.Context, tx *Tx, punches []PunchSync) error {
+	closed := map[string]bool{}
 	for _, punch := range punches {
 		if err := validRemotePunch(punch); err != nil {
 			return err
+		}
+		held, err := heldMonthOf(ctx, tx, closed, punch.OccurredAt)
+		if err != nil {
+			return err
+		}
+		var stored string
+		if err := tx.QueryRowContext(ctx, `SELECT occurred_at FROM attendance_punches WHERE sync_id = ?`, punch.SyncID).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if stored != "" {
+			storedHeld, err := heldMonthOf(ctx, tx, closed, stored)
+			if err != nil {
+				return err
+			}
+			if held != "" || storedHeld != "" {
+				continue
+			}
 		}
 		edited := 0
 		if punch.Edited {
 			edited = 1
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO attendance_punches (sync_id, device_id, employee_id, device_user_id,
-			external_id, occurred_at, direction, verification, source, note, edited)
-			VALUES (?, NULL, (SELECT id FROM employees WHERE id = NULLIF(?, '')), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)
+			external_id, occurred_at, direction, verification, source, note, edited, held_month)
+			VALUES (?, NULL, (SELECT id FROM employees WHERE id = NULLIF(?, '')), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (sync_id) DO UPDATE SET employee_id = excluded.employee_id, occurred_at = excluded.occurred_at,
 			direction = excluded.direction, verification = excluded.verification, note = excluded.note,
 			edited = excluded.edited, updated_at = paie_now()`,
 			punch.SyncID, punch.EmployeeID, punch.DeviceUserID, punch.ExternalID, punch.OccurredAt, punch.Direction,
-			attendanceVerification(punch.Verification), punch.Source, punch.Note, edited); err != nil {
+			attendanceVerification(punch.Verification), punch.Source, punch.Note, edited, held); err != nil {
 			return fmt.Errorf("pointage synchronisé: %w", err)
 		}
 	}
@@ -479,6 +516,36 @@ func attendanceVerification(value string) string {
 	return "other"
 }
 
+// refuseRemotePunchChangeInClosedMonth: a correction or deletion received
+// for a punch of a month closed here (before or after the change) is
+// refused, so the apply quarantines it (SYNC_APPLY_REFUSED) and writes
+// nothing: the closed month stays as issued, whatever the delivery order.
+// A new manual punch (« create ») of a closed month is refused the same way;
+// a change already recorded here (a replay) is not.
+func refuseRemotePunchChangeInClosedMonth(ctx context.Context, tx *Tx, punch PunchSync, change PunchChangeSync) error {
+	if strings.TrimSpace(change.SyncID) == "" {
+		return nil
+	}
+	var recorded bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM attendance_punch_changes WHERE sync_id = ?)`,
+		change.SyncID).Scan(&recorded); err != nil {
+		return err
+	}
+	if recorded {
+		return nil
+	}
+	times := []string{punch.OccurredAt}
+	var stored string
+	err := tx.QueryRowContext(ctx, `SELECT occurred_at FROM attendance_punches WHERE sync_id = ?`, punch.SyncID).Scan(&stored)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if stored != "" {
+		times = append(times, stored)
+	}
+	return refusePunchInClosedMonth(ctx, tx, times...)
+}
+
 // ApplyRemotePunchCorrection upserts a punch and records its correction
 // (idempotent by the correction's sync_id). author labels the instance.
 func (store *Store) ApplyRemotePunchCorrection(ctx context.Context, punch PunchSync, change PunchChangeSync, author string) error {
@@ -487,12 +554,15 @@ func (store *Store) ApplyRemotePunchCorrection(ctx context.Context, punch PunchS
 		return err
 	}
 	defer tx.Rollback()
+	if err := refuseRemotePunchChangeInClosedMonth(ctx, tx, punch, change); err != nil {
+		return err
+	}
 	if err := applyRemotePunches(ctx, tx, []PunchSync{punch}); err != nil {
 		return err
 	}
 	if strings.TrimSpace(change.SyncID) != "" {
 		action := change.Action
-		if action != "create" && action != "edit" {
+		if action != "create" && action != "edit" && action != "delete" {
 			action = "edit"
 		}
 		label := strings.TrimSpace(change.ChangedBy)
@@ -505,6 +575,14 @@ func (store *Store) ApplyRemotePunchCorrection(ctx context.Context, punch PunchS
 			ON CONFLICT (sync_id) DO NOTHING`, change.SyncID, punch.SyncID, action, change.Reason, label,
 			change.BeforeJSON, change.AfterJSON, change.ChangedAt); err != nil {
 			return fmt.Errorf("journal de correction synchronisé: %w", err)
+		}
+		// A deletion keeps the punch as deleted; nothing received later
+		// (batch, correction from an older poste) clears voided_at.
+		if action == "delete" {
+			if _, err := tx.ExecContext(ctx, `UPDATE attendance_punches SET voided_at = COALESCE(NULLIF(?, ''), paie_now()),
+				updated_at = paie_now() WHERE sync_id = ? AND voided_at = ''`, change.ChangedAt, punch.SyncID); err != nil {
+				return fmt.Errorf("suppression du pointage synchronisée: %w", err)
+			}
 		}
 	}
 	return tx.Commit()
