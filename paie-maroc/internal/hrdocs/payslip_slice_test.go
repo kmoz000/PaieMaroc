@@ -87,3 +87,31 @@ func TestPayslipSliceViewPartitions(t *testing.T) {
 		t.Error("part-month PDF must not print a year-to-date row")
 	}
 }
+
+// A slice prints days worked in half days: 26 days, days 1 to 18 of 31 is
+// 15,00 (26 × 18 / 31 = 15,10 before), and the parts still add up to 26.
+func TestPayslipSliceDaysInHalfDays(t *testing.T) {
+	e := testEmployee()
+	e.Period, e.HireDate, e.DaysWorked = "2026-12", "2025-09-01", 26
+	row, err := payroll.Calculate(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var halves int
+	for i, slice := range [][2]int{{1, 18}, {19, 31}} {
+		share, _ := exporter.EmploymentShare(row.Employee, month, slice[0], slice[1])
+		view := ViewOf(Payslip{Period: "2026-12", Row: row, Slice: &PayslipSlice{StartDay: slice[0], EndDay: slice[1], Share: share}})
+		days := view.Cumuls[0].Days
+		if days*2 != float64(int(days*2)) {
+			t.Fatalf("%v: %v days is not a whole number of half days", slice, days)
+		}
+		if i == 0 && (view.Lines[0].Code != "30" || view.Lines[0].Number != "15,00" || days != 15) {
+			t.Fatalf("1-18: line %+v, cumul %v days", view.Lines[0], days)
+		}
+		halves += int(days * 2)
+	}
+	if halves != 52 {
+		t.Fatalf("slices add up to %v days, want 26", float64(halves)/2)
+	}
+}

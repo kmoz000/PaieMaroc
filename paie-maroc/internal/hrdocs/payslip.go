@@ -104,8 +104,12 @@ func ViewOf(slip Payslip) PayslipView {
 		switch {
 		case line.Code == "7950":
 			line.Number = amountFR(share.Amount(row.ProfessionalExpense))
+		case line.Code == "30" && !row.Employee.HourlyPaid:
+			// Days are prorated in half days (the unit of days worked), so a
+			// slice never prints 15,10 days; slices still add up to the month.
+			line.Number = fixed2(sliceDays(share, row))
 		case line.Number != "":
-			// Days and hours (two decimals) are prorated in hundredths.
+			// Hours (two decimals) are prorated in hundredths.
 			if v, err := strconv.ParseFloat(strings.Replace(line.Number, ",", ".", 1), 64); err == nil {
 				line.Number = fixed2(float64(share.Amount(int64(math.Round(v*100)))) / 100)
 			}
@@ -119,7 +123,7 @@ func ViewOf(slip Payslip) PayslipView {
 		CNSSBase: share.Amount(month.CNSSBase), IncomeTax: share.Amount(month.IncomeTax), FamilyRelief: share.Amount(month.FamilyRelief),
 		NetPay: share.Amount(month.NetPay),
 	}
-	partDays := float64(share.Amount(int64(row.Employee.DaysWorkedHalves())*50)) / 100
+	partDays := sliceDays(share, row)
 	part.DaysWorked = partDays
 	view.Cumuls = []PayslipCumulsRow{
 		{fmt.Sprintf("Du %02d au %02d", slice.StartDay, slice.EndDay), part, partDays},
@@ -184,6 +188,12 @@ func base3FR(centimes int64) string {
 // monthDays is the row's days worked to the half day (25,5).
 func monthDays(row payroll.Result) float64 {
 	return float64(row.Employee.DaysWorkedHalves()) / 2
+}
+
+// sliceDays is the month's days worked prorated to a part-month slice, in
+// half days, rounded cumulatively (consecutive slices sum to the month).
+func sliceDays(share exporter.DayShare, row payroll.Result) float64 {
+	return float64(share.Amount(int64(row.Employee.DaysWorkedHalves()))) / 2
 }
 
 func fixed2(v float64) string {

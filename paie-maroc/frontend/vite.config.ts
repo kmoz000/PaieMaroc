@@ -25,5 +25,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./src/test-setup.ts",
+    // One worker by default: this Mac is shared by several sessions.
+    // A run can still ask for more with --maxWorkers=N.
+    maxWorkers: 1,
   },
 });

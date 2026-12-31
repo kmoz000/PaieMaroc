@@ -1,4 +1,4 @@
-.PHONY: dev test lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows e2e-native shot audit-layout \
+.PHONY: dev test test-lite lint build clean postgres e2e e2e-clean e2e-perf e2e-resilience e2e-windows e2e-native shot audit-layout \
 	upgrade-audit upgrade-audit-db upgrade-audit-mixed upgrade-audit-package upgrade-audit-update upgrade-fixtures
 
 # Dev and tests use the pinned PostgreSQL archive in build/postgres
@@ -15,6 +15,13 @@ test: postgres
 	PAIEMAROC_PG_ARCHIVE=$(PG_ARCHIVE) go test -race ./...
 	cd frontend && npm test
 	cd frontend && npm run build
+
+# Light everyday check: Go packages one at a time (one test PostgreSQL at
+# once), no race detector, then Vitest (one worker by default). `make test`
+# stays the full check before a release.
+test-lite: postgres
+	PAIEMAROC_PG_ARCHIVE=$(PG_ARCHIVE) go test -p 1 ./...
+	cd frontend && npm test
 
 lint:
 	test -z "$$(gofmt -l .)"
